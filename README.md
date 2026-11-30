@@ -31,6 +31,9 @@ people you choose.
   player on their own device: a Super Nintendo party game becomes an online game.
 - **Join or watch any game.** **Live** shows the games being played right now, ready to join or watch. Send a link:
   friends watch in their browser, even without an account. Members you invite get a notification.
+- **Your server opens the way.** It relays a friend's server to your own devices — your phone sees your friend's games
+  without joining their server — and a server of your local network plays from your public address: your server
+  relays it, so nothing on your network has to be reachable from outside.
 
 ### Your consoles, anywhere, on any screen
 
@@ -58,6 +61,9 @@ people you choose.
   without opening its address. One place for all of them, and nothing more to expose.
 - **An account for each person.** Give a member their password, or send them an invitation link where they choose
   it. Two-step verification (an authenticator app) can be required for a member or for everyone.
+- **A connection for each device.** Every server or device that plays with your account has its own connection, made
+  with a six-digit code, a QR code or a token, for the time you choose; extend, regenerate or revoke one without
+  touching the others.
 - **Saves follow you, even across servers.** Your saves belong to your account, on every device. Back them up, send
   them to a friend's server and fetch them back from there.
 - **Your games stay yours.** Your library is a folder on your own disk: no online catalog, nothing that disappears
@@ -72,6 +78,7 @@ people you choose.
 - **Your games, wherever they are.** Add a disk of games in one click on the PC and the phone, and read the games of
   your Samba, WebDAV, FTP, SFTP and kDrive shares
   ([external resources](docs/federation.md#share-your-network-shares-external-resources)); more sources are coming.
+  Each account can hide the disks it does not want to see.
 - **Emulators patched for GameFlex.** The recent consoles run emulators carrying our own fixes, for more games that
   start and play. Each console has its settings and presets, which friends can share
   ([emulator settings](docs/emulator-settings.md)).
@@ -80,7 +87,8 @@ people you choose.
   the Android app.
 - **The little things that matter.** Save states, rewind and fast forward, and cheat codes on the retro consoles;
   covers and game sheets fetched for you; an on-screen controller whose buttons you place yourself, and a half-screen
-  mode for a controller clipped under the phone.
+  mode for a controller clipped under the phone; a small wheel, the same for every recent console, while it compiles
+  its shaders.
 - **Know what plays.** Each game shows whether it plays on each emulator, from what the players report; a fix or a
   setting that makes a game work travels to your friends with it. **Report the error** writes a failed launch to
   the server's logs, for the administrator.
