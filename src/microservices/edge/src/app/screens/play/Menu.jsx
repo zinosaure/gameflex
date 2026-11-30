@@ -1,17 +1,17 @@
 import { useConsoles } from "../../libs/data.jsx";
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { isOwnSession, nameIn } from "../../libs/SessionPool.js";
-import { useNames } from "../../libs/displayNames.js";
+import { isOwnSession, nameIn } from "../../libs/session-pool.js";
+import { useNames } from "../../libs/display-names.js";
 import { can, capabilities } from "../../libs/capabilities.js";
-import { canInvite, shareOrigin, streamHostOrigin } from "../../libs/serverBase.js";
+import { canInvite, shareOrigin, streamHostOrigin } from "../../libs/server-base.js";
 import { copyTextToClipboard, canShareLink, qrImage, shareLink } from "../../libs/share-link.js";
 import { deleteSaveSlot, fetchStateScreenshot, listMembers, listSaveSlots, playedHost, sendInvite } from "../../libs/api.js";
 import { dateTime, fact, formatDuration } from "../../libs/format.js";
 import { focusElement } from "../../libs/input.js";
-import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../../engine/libs/gamepadPreferences.js";
-import { useDevicePads } from "../../engine/libs/gamepadPresence.js";
-import { DEFAULT_PAD_OPACITY, setPadOpacity, usePadOpacity } from "../../engine/stream/onscreen/padOpacity.js";
+import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../../engine/libs/gamepad-preferences.js";
+import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
+import { DEFAULT_PAD_OPACITY, setPadOpacity, usePadOpacity } from "../../engine/stream/onscreen/pad-opacity.js";
 import i18n from "../../i18n.js";
 import SidePanel from "../../shell/SidePanel.jsx";
 import { Form, FormButton, formContext } from "../../ui/Forms.jsx";
@@ -38,7 +38,7 @@ import { SelectRow } from "../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useConfirm } from "../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 
 // Le sens de chaque groupe du menu : ce qui se règle (modifier), qui joue (info), inviter (ajouter), sortir (danger).
 const GROUP_SENSES = { game: "play", sound: "modify", picture: "modify", pad: "modify", players: "info", pads: "modify", together: "add", leave: "danger" };
@@ -83,7 +83,7 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     const switches = useSyncExternalStore(switchesStore.subscribe, switchesStore.getSnapshot);
     // Les réglages de la manette de CET APPAREIL : leur seule source, celle de Réglages › Manettes (#758).
     const device = useGamepadPreferences();
-    // L'opacité de la manette à l'écran : celle de sa disposition en jeu (padOpacity.js), lue par la manette dessinée.
+    // L'opacité de la manette à l'écran : celle de sa disposition en jeu (pad-opacity.js), lue par la manette dessinée.
     const padOpacity = usePadOpacity();
     // L'orientation : l'application pivote son activité ; un navigateur, le plein écran et le verrou. Refusée, la ligne le dit.
     const turnsTheApp = can("screenOrientation");
@@ -248,7 +248,7 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // LA MANETTE À L'ÉCRAN COUPÉE, SES RÉGLAGES RESTENT, GRISÉS (le porteur, 2026-11-24 : « on doit quand même voir les
     // autres paramètres qui sont liés à la manette […] au pire tu les mets en disabled mais jamais tu les caches ») —
     // SAUF L'OPACITÉ, qui reste active : elle règle aussi le pavé tactile resté seul (« ça concerne aussi le touchpad sur
-    // l'écran quand la manette est cachée »), et la manette la retrouve (`lastName`, padOpacity.js).
+    // l'écran quand la manette est cachée »), et la manette la retrouve (`lastName`, pad-opacity.js).
     // L'OPACITÉ EN DERNIER, APRÈS LES VIBRATIONS (le porteur, 2026-11-24 : « tu peux mettre le range opacité après le
     // switch de la vibration, en dernier dans la section ») ; le 2026-11-23 elle venait en premier.
     const padHidden = !switches.isControllerVisible;
@@ -375,11 +375,11 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                 )}
                 {watchOnly && <Section title={t("details")} help={t("play.info.watchOnly")} sense="info"><Rows>{info}</Rows></Section>}
                 {group("game", t("play.menu.game"), game)}
-                {/* LE SON, PUIS LA VIDÉO, AVANT LA MANETTE (le porteur, 2026-11-23 : « dans le menu de la session, tu peux mettre
-                    son et vidéo au dessus de la section manette », puis « la section son doit être en haut avant la section
-                    vidéo »). */}
-                {group("sound", t("play.menu.sound"), sound)}
+                {/* LA VIDÉO, PUIS LE SON, AVANT LA MANETTE (le porteur, 2026-11-23 : « dans le menu de la session, tu peux mettre
+                    son et vidéo au dessus de la section manette » ; puis, le 2026-11-30 : « Section vidéo avant la section
+                    son dans le menu du streaming »). */}
                 {group("picture", t("play.menu.picture"), picture, turnFailed && <OrientationFailed turnsTheApp={turnsTheApp} />)}
+                {group("sound", t("play.menu.sound"), sound)}
                 {group("pad", t("play.menu.controller"), pad)}
                 {group("players", t("play.players.title"), playerRows)}
                 {!watchOnly && group("pads", t("play.pads.title"), padRows)}
@@ -527,7 +527,7 @@ function SaveStates({ session, saves, context, onClose, onDone }) {
 }
 
 // La vignette d'un emplacement, avec le jeton (la route le demande) — celui de l'hôte quand la partie vit
-// chez un serveur fédéré (la page de jeu vise alors son adresse : libs/serverBase.js).
+// chez un serveur fédéré (la page de jeu vise alors son adresse : libs/server-base.js).
 function SlotThumbnail({ session, slot, info }) {
     const [url, setUrl] = useState(null);
 

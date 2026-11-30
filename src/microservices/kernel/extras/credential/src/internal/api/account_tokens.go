@@ -1,27 +1,24 @@
 package api
 
-// LE JETON D'UN COMPTE — chantier 20 (le porteur, 2026-10-21).
+// LES CONNEXIONS VERS UN COMPTE — chantier 90 (le porteur, 2026-11-30 : « un jeton par connexion »), après le jeton
+// unique du chantier 20.
 //
-// « Chaque utilisateur créé sur le webapp/mobileapp aura un token généré avec
-// le compte, ce token est par défaut disabled. Mais quand on le enabled, on doit
-// définir le temps que ça va expirer et sur le compte du user en question, il
-// pourra copier le token pour réutiliser sur son serveur. »
+// Une connexion sert à JOUER ICI DEPUIS UN AUTRE SERVEUR (ou un appareil) sous ce compte. Son propriétaire la crée dans
+// Réglages › Profil › Fédération › Mon compte vers un serveur fédéré — un jeton classique, une invitation (QR code) ou
+// un code d'appairage —, avec un nom (« Pour qui ? ») et une durée ; le serveur d'en face l'échange contre une session à
+// son nom (handleFederationSession). Elle se prolonge, se régénère, se révoque, SEULE : les autres connexions du compte
+// n'en savent rien. Ce qu'elle ouvre ne vit pas ici mais dans le compte : ses consoles (`users.consoles`).
 //
-// Un jeton par compte (account_tokens, créé par un déclencheur avec le compte).
-// L'administrateur l'active pour une durée, le désactive, le régénère. Il sert
-// à JOUER ICI DEPUIS UN AUTRE SERVEUR : son propriétaire le colle là-bas, à la
-// place de l'identifiant et du mot de passe (« un formulaire de token […] on
-// met le token valide et c'est bon »), et ce serveur-là l'échange contre une
-// session à son nom (handleFederationSession). Ce qu'il ouvre ne vit pas ici
-// mais dans le compte : ses consoles (`users.consoles`).
-//
-// Il n'est PAS le lien entre deux serveurs : celui-là reste un jeton de
-// catalogue (federation_handlers.go), qui fait lister et télécharger.
+// Elle n'est PAS le lien entre deux serveurs : celui-là reste un jeton de catalogue (federation_handlers.go), qui fait
+// lister et télécharger.
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,17 +26,18 @@ import (
 	"gameflex/credential/internal/auth"
 )
 
-// accountTokenResponse — l'état du jeton d'un compte. `token` n'y est que pour
-// l'administrateur, et pour son propriétaire quand il est actif.
+// accountTokenResponse — une connexion vers un compte. `token` n'y est que sur sa page (et à sa création), jamais dans
+// la liste ; `connections`, qui s'en sert, aussi.
 type accountTokenResponse struct {
+	ID         int64  `json:"id"`
+	Label      string `json:"label"`
 	Token      string `json:"token,omitempty"`
-	Enabled    bool   `json:"enabled"`
 	ExpiresAt  any    `json:"expires_at"`
 	CreatedAt  any    `json:"created_at"`
 	UseCount   int    `json:"use_count"`
 	LastUsedAt any    `json:"last_used_at"`
-	// Connections — qui s'en sert (#781) : les serveurs et appareils qui l'ont échangé, le plus récent d'abord.
-	Connections []tokenConnection `json:"connections"`
+	// Connections — qui s'en sert (#781) : les serveurs et appareils qui l'ont échangée, le plus récent d'abord.
+	Connections []tokenConnection `json:"connections,omitempty"`
 }
 
 // tokenConnection — un serveur ou un appareil qui a ouvert une session avec ce jeton : le nom qu'il se donne, l'adresse
@@ -126,39 +124,81 @@ func effectiveGrants(roleLevel int, stored string) []string {
 	return consoles.SplitGrants(stored)
 }
 
-// accountToken — le jeton d'un compte, tel que la page le montre.
-func (server *Server) accountToken(userID int64, withValue bool) (accountTokenResponse, error) {
-	var (
-		token                          string
-		enabled, useCount              int
-		expiresAt, createdAt, lastUsed sql.NullString
-	)
-	err := server.db.QueryRow(
-		`SELECT token, enabled, expires_at, created_at, use_count, last_used_at FROM account_tokens WHERE user_id = ?`,
-		userID,
-	).Scan(&token, &enabled, &expiresAt, &createdAt, &useCount, &lastUsed)
+// accountTokenLabelMax — la longueur du nom d'une connexion (« Pour qui ? »).
+const accountTokenLabelMax = 100
+
+// accountTokenExpiry — l'échéance d'une durée choisie, en UTC, ou faux pour une durée inconnue.
+func accountTokenExpiry(duration string) (string, bool) {
+	until, known := tokenDurations[duration]
+	if !known {
+		return "", false
+	}
+
+	return until(time.Now()).UTC().Format(time.RFC3339), true
+}
+
+// createAccountToken — une connexion neuve vers ce compte : son nom, sa durée, un jeton tiré maintenant. La création
+// par la page (jeton classique) et l'échange d'une invitation ou d'un code d'appairage passent par ici.
+func (server *Server) createAccountToken(userID int64, label, duration string) (accountTokenResponse, error) {
+	expiresAt, known := accountTokenExpiry(duration)
+	if !known {
+		return accountTokenResponse{}, errUnknownDuration
+	}
+	token := newAccountTokenValue()
+	result, err := server.db.Exec(`INSERT INTO account_tokens (user_id, label, token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
+		userID, trimmedTo(label, accountTokenLabelMax), token, expiresAt, now())
 	if err != nil {
 		return accountTokenResponse{}, err
 	}
-	response := accountTokenResponse{
-		Enabled:    enabled == 1,
-		ExpiresAt:  isoDatetime(expiresAt),
-		CreatedAt:  isoDatetime(createdAt),
-		UseCount:   useCount,
-		LastUsedAt: isoDatetime(lastUsed),
-	}
-	if withValue {
-		response.Token = token
-	}
-	response.Connections, err = server.tokenConnections(userID)
+	id, _ := result.LastInsertId()
+	// Une connexion de plus dans la copie des kernels : une session ouverte avec elle y est reconnue.
+	server.accountsChanged()
 
-	return response, err
+	return server.accountToken(userID, id, true)
 }
 
-// tokenConnections — les connexions faites avec le jeton d'un compte, la plus récente d'abord.
-func (server *Server) tokenConnections(userID int64) ([]tokenConnection, error) {
+// newAccountTokenValue — 256 bits d'aléa en hexadécimal, comme les jetons de compte l'ont toujours été.
+func newAccountTokenValue() string {
+	buffer := make([]byte, 32)
+	if _, err := rand.Read(buffer); err != nil {
+		panic(err) // entropy failure is unrecoverable
+	}
+
+	return hex.EncodeToString(buffer)
+}
+
+// errUnknownDuration — une durée hors de `tokenDurations`.
+var errUnknownDuration = errors.New("unknown duration")
+
+// accountToken — une connexion de ce compte, telle que sa page la montre ; `withValue` : avec son jeton et qui s'en
+// sert. sql.ErrNoRows si elle n'est pas à lui.
+func (server *Server) accountToken(userID, id int64, withValue bool) (accountTokenResponse, error) {
+	var (
+		row                            accountTokenResponse
+		token                          string
+		expiresAt, createdAt, lastUsed sql.NullString
+	)
+	err := server.db.QueryRow(
+		`SELECT id, label, token, expires_at, created_at, use_count, last_used_at FROM account_tokens WHERE id = ? AND user_id = ?`, id, userID,
+	).Scan(&row.ID, &row.Label, &token, &expiresAt, &createdAt, &row.UseCount, &lastUsed)
+	if err != nil {
+		return accountTokenResponse{}, err
+	}
+	row.ExpiresAt, row.CreatedAt, row.LastUsedAt = isoDatetime(expiresAt), isoDatetime(createdAt), isoDatetime(lastUsed)
+	if withValue {
+		row.Token = token
+		if row.Connections, err = server.tokenConnections(id); err != nil {
+			return accountTokenResponse{}, err
+		}
+	}
+
+	return row, nil
+}
+
+// tokenConnections — qui s'est servi de cette connexion, le plus récent d'abord.
+func (server *Server) tokenConnections(tokenID int64) ([]tokenConnection, error) {
 	rows, err := server.db.Query(`SELECT name, member, kind, address, first_used_at, last_used_at, use_count FROM account_token_connections
-		WHERE user_id = ? ORDER BY last_used_at DESC`, userID)
+		WHERE token_id = ? ORDER BY last_used_at DESC`, tokenID)
 	if err != nil {
 		return nil, err
 	}
@@ -179,122 +219,190 @@ func (server *Server) tokenConnections(userID int64) ([]tokenConnection, error) 
 	return list, rows.Err()
 }
 
-// handleUpdateMyAccountToken — PATCH /api/v1/auth/me/token {enabled, duration}. Activer demande une durée (« quand on
-// le enabled, on doit définir le temps que ça va expirer ») ; désactiver efface l'échéance.
-//
-// LE MEMBRE ET LUI SEUL (le porteur, 2026-11-20 : « Le membre l'active lui-même ») : la page d'un membre, où un
-// administrateur activait son jeton, est partie avec ses routes (`/users/{id}/token`). Jamais depuis une session ouverte
-// par le jeton (refuseFederated) : un jeton ne se prolonge pas lui-même.
-func (server *Server) handleUpdateMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+// liveAccountTokens — le nombre de connexions de ce compte qui valent encore (la liste des membres).
+func (server *Server) liveAccountTokens(userID int64) int {
+	var count int
+	_ = server.db.QueryRow(`SELECT count(*) FROM account_tokens WHERE user_id = ? AND expires_at > ?`, userID, time.Now().UTC().Format(time.RFC3339)).Scan(&count)
+
+	return count
+}
+
+// handleListMyAccountTokens — GET /api/v1/auth/me/tokens : mes connexions, la plus récemment utilisée d'abord (puis la
+// plus récente), sans leurs jetons ; et les consoles qu'elles ouvrent (celles du compte). Jamais depuis une session
+// ouverte par une connexion (refuseFederated) : une connexion ne lit pas les autres.
+func (server *Server) handleListMyAccountTokens(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	if refuseFederated(w, principal) {
 		return
 	}
-	id := principal.ID
+	rows, err := server.db.Query(`SELECT id FROM account_tokens WHERE user_id = ? ORDER BY last_used_at IS NULL, last_used_at DESC, id DESC`, principal.ID)
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	items := make([]accountTokenResponse, 0, len(ids))
+	for _, id := range ids {
+		item, err := server.accountToken(principal.ID, id, false)
+		if err != nil {
+			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+			return
+		}
+		items = append(items, item)
+	}
+	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
+}
+
+// handleCreateMyAccountToken — POST /api/v1/auth/me/tokens {label, duration} : une connexion par jeton classique.
+func (server *Server) handleCreateMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	if refuseFederated(w, principal) {
+		return
+	}
 	var body struct {
-		Enabled  bool   `json:"enabled"`
+		Label    string `json:"label"`
+		Duration string `json:"duration"`
+	}
+	if !decodeBody(w, r, &body) || !validConnection(w, body.Label, body.Duration) {
+		return
+	}
+	created, err := server.createAccountToken(principal.ID, body.Label, body.Duration)
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	respondItem(w, http.StatusCreated, created)
+}
+
+// validConnection — le nom et la durée d'une connexion à créer (jeton, invitation, code d'appairage) : un nom, et une
+// durée de `tokenDurations`. Répond lui-même en cas de refus.
+func validConnection(w http.ResponseWriter, label, duration string) bool {
+	if strings.TrimSpace(label) == "" {
+		respondValidationError(w, []map[string]any{{"loc": []string{"body", "label"}, "msg": "A name is required.", "type": "value_error.missing"}})
+
+		return false
+	}
+	if _, known := tokenDurations[duration]; !known {
+		respondErrorCode(w, http.StatusBadRequest, "bad_request", "Choose how long the connection stays valid: 1d, 1w, 1m, 3m, 6m, 1y or 2y.")
+
+		return false
+	}
+
+	return true
+}
+
+// myAccountTokenID — la connexion nommée par l'adresse (`{id}`), si elle est à l'appelant. Répond lui-même sinon.
+func (server *Server) myAccountTokenID(w http.ResponseWriter, r *http.Request, principal auth.Principal) (int64, bool) {
+	if refuseFederated(w, principal) {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err == nil {
+		var owner int64
+		err = server.db.QueryRow(`SELECT user_id FROM account_tokens WHERE id = ?`, id).Scan(&owner)
+		if err == nil && owner != principal.ID {
+			err = sql.ErrNoRows
+		}
+	}
+	if err != nil {
+		respondErrorCode(w, http.StatusNotFound, "not_found", "Connection not found.")
+
+		return 0, false
+	}
+
+	return id, true
+}
+
+// handleMyAccountToken — GET /api/v1/auth/me/tokens/{id} : une connexion, son jeton, qui s'en sert — « Depuis votre
+// réseau actuel » quand une ligne vient de l'adresse d'où son propriétaire lit la page.
+func (server *Server) handleMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	id, ok := server.myAccountTokenID(w, r, principal)
+	if !ok {
+		return
+	}
+	server.respondAccountToken(w, r, principal.ID, id)
+}
+
+// handleExtendMyAccountToken — PATCH /api/v1/auth/me/tokens/{id} {duration} : prolonger — l'échéance devient
+// maintenant plus la durée choisie.
+func (server *Server) handleExtendMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	id, ok := server.myAccountTokenID(w, r, principal)
+	if !ok {
+		return
+	}
+	var body struct {
 		Duration string `json:"duration"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-
-	var expiresAt any
-	if body.Enabled {
-		until, known := tokenDurations[body.Duration]
-		if !known {
-			respondErrorCode(w, http.StatusBadRequest, "bad_request", "Choose how long the token stays valid: 1d, 1w, 1m, 3m, 6m, 1y or 2y.")
-			return
-		}
-		expiresAt = until(time.Now()).UTC().Format(time.RFC3339)
+	expiresAt, known := accountTokenExpiry(body.Duration)
+	if !known {
+		respondErrorCode(w, http.StatusBadRequest, "bad_request", "Choose how long the connection stays valid: 1d, 1w, 1m, 3m, 6m, 1y or 2y.")
+		return
 	}
-
-	enabled := 0
-	if body.Enabled {
-		enabled = 1
-	}
-	result, err := server.db.Exec(`UPDATE account_tokens SET enabled = ?, expires_at = ? WHERE user_id = ?`, enabled, expiresAt, id)
-	if err != nil {
+	if _, err := server.db.Exec(`UPDATE account_tokens SET expires_at = ? WHERE id = ?`, expiresAt, id); err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		respondErrorCode(w, http.StatusNotFound, "not_found", "User not found.")
-		return
-	}
-	server.respondAccountToken(w, id)
-}
-
-// handleRegenerateMyAccountToken — POST /api/v1/auth/me/token/regenerate. L'ancien jeton cesse de valoir à l'instant, et
-// les sessions qu'il avait ouvertes avec lui (leur génération ne correspond plus) ; l'état — actif, échéance — ne change
-// pas, les compteurs repartent de zéro. Le membre lui-même, jamais depuis une session ouverte par le jeton.
-func (server *Server) handleRegenerateMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	if refuseFederated(w, principal) {
-		return
-	}
-	id := principal.ID
-	result, err := server.db.Exec(
-		`UPDATE account_tokens SET token = lower(hex(randomblob(32))), created_at = ?, use_count = 0, last_used_at = NULL WHERE user_id = ?`,
-		now(), id,
-	)
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		respondErrorCode(w, http.StatusNotFound, "not_found", "User not found.")
-		return
-	}
-	// Les connexions parlaient de l'ancien jeton.
-	_, _ = server.db.Exec(`DELETE FROM account_token_connections WHERE user_id = ?`, id)
-	server.respondAccountToken(w, id)
-}
-
-// respondAccountToken — après un changement du jeton : la liste des comptes à
-// jour part au kernel, puis le jeton revient à son propriétaire.
-func (server *Server) respondAccountToken(w http.ResponseWriter, userID int64) {
 	server.accountsChanged()
-	token, err := server.accountToken(userID, true)
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	respondItem(w, http.StatusOK, token)
+	server.respondAccountToken(w, r, principal.ID, id)
 }
 
-// handleMyAccountToken — GET /api/v1/auth/me/token : ce que Réglages › Profil
-// montre à son propriétaire. Le jeton lui-même seulement quand il est actif
-// (« il pourra copier le token et lien si ce dernier est enabled »), et ses
-// consoles. Pas dans /auth/me : celle-ci s'ouvre aux autres origines.
-func (server *Server) handleMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	if refuseFederated(w, principal) {
+// handleRegenerateMyAccountToken — POST /api/v1/auth/me/tokens/{id}/regenerate : l'ancien jeton de CETTE connexion
+// cesse de valoir à l'instant, et les sessions qu'il avait ouvertes (leur génération ne correspond plus) ; son échéance
+// ne change pas, ses compteurs repartent de zéro, qui s'en servait s'efface.
+func (server *Server) handleRegenerateMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	id, ok := server.myAccountTokenID(w, r, principal)
+	if !ok {
 		return
 	}
-	token, err := server.accountToken(principal.ID, false)
+	if _, err := server.db.Exec(`UPDATE account_tokens SET token = ?, created_at = ?, use_count = 0, last_used_at = NULL WHERE id = ?`,
+		newAccountTokenValue(), now(), id); err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	_, _ = server.db.Exec(`DELETE FROM account_token_connections WHERE token_id = ?`, id)
+	server.accountsChanged()
+	server.respondAccountToken(w, r, principal.ID, id)
+}
+
+// handleRevokeMyAccountToken — DELETE /api/v1/auth/me/tokens/{id} : la connexion part, et les sessions ouvertes avec
+// elle ; les autres restent.
+func (server *Server) handleRevokeMyAccountToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	id, ok := server.myAccountTokenID(w, r, principal)
+	if !ok {
+		return
+	}
+	if _, err := server.db.Exec(`DELETE FROM account_tokens WHERE id = ?`, id); err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	server.accountsChanged()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// respondAccountToken — une connexion, son jeton et qui s'en sert, à son propriétaire.
+func (server *Server) respondAccountToken(w http.ResponseWriter, r *http.Request, userID, id int64) {
+	token, err := server.accountToken(userID, id, true)
+	if errors.Is(err, sql.ErrNoRows) {
+		respondErrorCode(w, http.StatusNotFound, "not_found", "Connection not found.")
+		return
+	}
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
-	if token.Enabled {
-		token, err = server.accountToken(principal.ID, true)
-		if err != nil {
-			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-			return
-		}
-	}
-	// « Depuis votre réseau actuel » : la connexion vient de l'adresse d'où son propriétaire lit cette page.
 	viewer := claimedClientAddress(r)
 	for index := range token.Connections {
 		token.Connections[index].Here = viewer != "" && token.Connections[index].Address == viewer
 	}
-	var stored string
-	if err := server.db.QueryRow(`SELECT consoles FROM users WHERE id = ?`, principal.ID).Scan(&stored); err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	respondItem(w, http.StatusOK, map[string]any{
-		"token":    token,
-		"consoles": effectiveGrants(principal.RoleLevel, stored),
-	})
+	respondItem(w, http.StatusOK, token)
 }
 
 // refuseFederated — une session ouverte par le jeton du compte, depuis le
@@ -310,11 +418,11 @@ func refuseFederated(w http.ResponseWriter, principal auth.Principal) bool {
 	return true
 }
 
-// TokenAccount — le compte derrière un jeton, s'il vaut encore : actif, pas
-// échu, et le compte existe. Sinon ErrTokenRefused. Exporté pour le téléphone,
-// dont le kernel échange ces jetons sans passer par HTTP (embed).
+// TokenAccount — le compte derrière un jeton, s'il vaut encore : pas échu, et le compte existe. Sinon ErrTokenRefused.
+// Exporté pour le téléphone, dont le kernel échange ces jetons sans passer par HTTP (embed). `TokenID` : la connexion.
 type TokenAccount struct {
 	UserID      int64
+	TokenID     int64
 	Username    string
 	DisplayName string
 	RoleLevel   int
@@ -328,45 +436,36 @@ var ErrTokenRefused = errors.New("token refused")
 // ErrAccessRefused — le serveur qui ouvre la session ne présente pas d'accès délivré valable (chantier 66).
 var ErrAccessRefused = errors.New("access refused")
 
+// AccountByToken — le compte de la connexion de ce jeton, si elle vaut encore.
 func (server *Server) AccountByToken(token string) (TokenAccount, error) {
 	if len(token) < 16 {
 		return TokenAccount{}, ErrTokenRefused
 	}
-	account, _, err := server.validAccount(`t.token = ?`, token)
-
-	return account, err
-}
-
-// validAccount — le compte d'UN jeton qui vaut encore, choisi par `where`
-// (le jeton lui-même, ou son compte pour une invitation), et sa valeur.
-func (server *Server) validAccount(where string, arg any) (TokenAccount, string, error) {
 	var (
 		account   TokenAccount
-		token     string
-		enabled   int
 		expiresAt sql.NullString
 		stored    string
 	)
 	err := server.db.QueryRow(
-		`SELECT u.id, u.username, u.display_name, u.role_level, u.consoles, t.token, t.enabled, t.expires_at
-		 FROM account_tokens t JOIN users u ON u.id = t.user_id WHERE `+where,
-		arg,
-	).Scan(&account.UserID, &account.Username, &account.DisplayName, &account.RoleLevel, &stored, &token, &enabled, &expiresAt)
+		`SELECT u.id, t.id, u.username, u.display_name, u.role_level, u.consoles, t.expires_at
+		 FROM account_tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?`,
+		token,
+	).Scan(&account.UserID, &account.TokenID, &account.Username, &account.DisplayName, &account.RoleLevel, &stored, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return TokenAccount{}, "", ErrTokenRefused
+		return TokenAccount{}, ErrTokenRefused
 	}
 	if err != nil {
-		return TokenAccount{}, "", err
+		return TokenAccount{}, err
 	}
 	until, dated := parseStoredTime(expiresAt)
-	if enabled != 1 || !dated || !time.Now().Before(until) {
-		return TokenAccount{}, "", ErrTokenRefused
+	if !dated || !time.Now().Before(until) {
+		return TokenAccount{}, ErrTokenRefused
 	}
 	account.Grants = effectiveGrants(account.RoleLevel, stored)
 	account.Generation = token[:8]
 	account.ExpiresAt = until
 
-	return account, token, nil
+	return account, nil
 }
 
 // handleFederationSession — POST /internal/federation/session {token}.
@@ -414,11 +513,10 @@ func (server *Server) handleFederationSession(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// FederatedSession — une session au nom du compte de ce jeton, jamais
-// administrateur, qui ne dure pas plus que le jeton et porte sa génération ;
-// le compteur avance (« une connexion »), et la ligne de son appelant (#781).
-// ErrTokenRefused si le jeton ne vaut plus. La route interne du serveur et le
-// téléphone (embed) passent par ici.
+// FederatedSession — une session au nom du compte de ce jeton, jamais administrateur, qui ne dure pas plus que sa
+// connexion et porte sa génération ; le compteur de la connexion avance (« une connexion »), et la ligne de son
+// appelant (#781). ErrTokenRefused si le jeton ne vaut plus. La route interne du serveur et le téléphone (embed) passent
+// par ici.
 func (server *Server) FederatedSession(token string, caller TokenCaller) (string, TokenAccount, error) {
 	account, err := server.AccountByToken(token)
 	if err != nil {
@@ -441,16 +539,15 @@ func (server *Server) FederatedSession(token string, caller TokenCaller) (string
 		return "", TokenAccount{}, err
 	}
 	at := now()
-	_, _ = server.db.Exec(`UPDATE account_tokens SET use_count = use_count + 1, last_used_at = ? WHERE user_id = ?`,
-		at, account.UserID)
+	_, _ = server.db.Exec(`UPDATE account_tokens SET use_count = use_count + 1, last_used_at = ? WHERE id = ?`, at, account.TokenID)
 	kind := caller.Kind
 	if kind != "server" && kind != "phone" {
 		kind = ""
 	}
-	_, _ = server.db.Exec(`INSERT INTO account_token_connections (user_id, name, member, kind, address, first_used_at, last_used_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, name, address)
+	_, _ = server.db.Exec(`INSERT INTO account_token_connections (token_id, name, member, kind, address, first_used_at, last_used_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (token_id, name, address)
 		DO UPDATE SET last_used_at = excluded.last_used_at, use_count = use_count + 1, member = excluded.member, kind = excluded.kind`,
-		account.UserID, trimmedTo(caller.Name, 100), trimmedTo(caller.Member, 64), kind, trimmedTo(caller.Address, 64), at, at)
+		account.TokenID, trimmedTo(caller.Name, 100), trimmedTo(caller.Member, 64), kind, trimmedTo(caller.Address, 64), at, at)
 
 	return session, account, nil
 }

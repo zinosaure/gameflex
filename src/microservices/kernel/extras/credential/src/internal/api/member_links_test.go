@@ -342,13 +342,13 @@ func presenceOf(t *testing.T, server *Server, token string) (*websocket.Conn, fu
 // RÉINITIALISER COUPE TOUT, ET DONNE UN NOUVEAU LIEN : l'ancien mot de passe est
 // refusé, l'ancien jeton aussi (/auth/me), sa présence se ferme en 1008, la liste
 // des kernels porte la génération des sessions qui a avancé, et celle des parties
-// (le kernel les finit) ; le lien `reset` le fait rejoindre, et le jeton du
-// compte n'a pas changé.
+// (le kernel les finit) ; le lien `reset` le fait rejoindre, et les connexions
+// du compte n'ont pas changé.
 func TestAResetEndsEverySessionAndGivesANewLink(t *testing.T) {
 	server := memberServer(t)
 	id, code := invite(t, server, "lea")
 	session := decoded[joined](t, join(server, code, strongPassword, "a")).Item.AccessToken
-	accountToken := tokenOf(t, server.db, id)
+	connection := newConnection(t, server, id, "Gamebox", "1w")
 	_, closedWith := presenceOf(t, server, session)
 	slot := server.accounts.subscribe()
 
@@ -377,8 +377,8 @@ func TestAResetEndsEverySessionAndGivesANewLink(t *testing.T) {
 	if entry := list[2]; entry.Username != "lea" || entry.SessionGeneration != 1 || entry.GamesGeneration != 1 {
 		t.Fatalf("la liste des kernels : %+v", entry)
 	}
-	if tokenOf(t, server.db, id) != accountToken {
-		t.Fatal("la réinitialisation a changé le jeton du compte")
+	if tokenByID(t, server.db, connection.ID) != connection.Token {
+		t.Fatal("la réinitialisation a changé une connexion du compte")
 	}
 
 	if check := decoded[map[string]any](t, public(server.handleCheckJoin, `{"code":"`+link.Code+`"}`, "a")); check.Item["kind"] != InvitationReset {

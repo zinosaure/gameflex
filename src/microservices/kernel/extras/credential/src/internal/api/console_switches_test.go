@@ -84,13 +84,13 @@ func TestAnAccessIsRestrictedLikeAMember(t *testing.T) {
 
 func TestTheFederatedSessionCarriesItsAccess(t *testing.T) {
 	server, db := tokenServer(t)
-	ownerCall(server, server.handleUpdateMyAccountToken, "2", `{"enabled":true,"duration":"1m"}`)
+	created := newConnection(t, server, 2, "Gamebox", "1m")
 	var id int64
 	if err := db.QueryRow(`SELECT id FROM federation_tokens WHERE token_hash = ?`, hashToken(testAccess)).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 
-	answer := sessionCall(server, tokenOf(t, db, 2))
+	answer := sessionCall(server, created.Token)
 	var body struct {
 		Item struct {
 			AccessToken string `json:"access_token"`
@@ -132,8 +132,7 @@ func TestRemoteAdministrationIsGrantedPerAccess(t *testing.T) {
 	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'admin'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	ownerCall(server, server.handleUpdateMyAccountToken, strconv.FormatInt(id, 10), `{"enabled":true,"duration":"1m"}`)
-	answer := sessionCall(server, tokenOf(t, db, id))
+	answer := sessionCall(server, newConnection(t, server, id, "Gamebox", "1m").Token)
 	var body struct {
 		Item struct {
 			AccessToken string `json:"access_token"`

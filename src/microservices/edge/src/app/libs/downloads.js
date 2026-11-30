@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { explained, handToBrowser } from "./api.js";
-import { kernelCommand, subscribeTopic } from "./kernelChannel.js";
+import { kernelCommand, subscribeTopic } from "./kernel-channel.js";
 import { can } from "./data.jsx";
 import { fact } from "./format.js";
 import { followLink } from "./links.js";

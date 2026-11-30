@@ -1,10 +1,10 @@
 import { can } from "./capabilities.js";
-import { getScreenOrientation, setScreenOrientation } from "./screenOrientation.js";
+import { getScreenOrientation, setScreenOrientation } from "./screen-orientation.js";
 
 // L'ORIENTATION DANS UN NAVIGATEUR (le porteur, 2026-11-14 : « pour info les orientations ne fonctionnent pas encore,
 // du moins pas sur navigateur du téléphone »).
 //
-// Le réglage est celui de la webapp (libs/screenOrientation.js, repris tel quel) : une valeur gardée dans ce
+// Le réglage est celui de la webapp (libs/screen-orientation.js, repris tel quel) : une valeur gardée dans ce
 // navigateur, que l'application Android applique à toute son activité (`can("screenOrientation")`). Dans un
 // navigateur, il ne faisait RIEN hors d'une partie : rien ne demandait à l'écran de tourner. Et dans une partie, la
 // page de jeu demandait le plein écran au montage, longtemps après le geste qui avait lancé le jeu : Chrome le refuse

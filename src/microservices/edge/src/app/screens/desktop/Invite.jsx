@@ -5,7 +5,7 @@ import { qrImage } from "../../libs/share-link.js";
 import { CopyField } from "../../bricks/CopyField.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { DesktopPage, useDesktopState } from "./shared.jsx";
+import { DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Invite() {
     const { t } = useTranslation();

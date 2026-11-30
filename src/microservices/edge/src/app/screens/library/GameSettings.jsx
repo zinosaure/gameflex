@@ -30,7 +30,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { originView } from "../../bricks/Origin.jsx";
 
 // L'ENGRENAGE D'UN JEU : « Informations et réglages » — ce que la fiche verrouillée
@@ -88,7 +88,9 @@ const saveStreamChoice = (key, value) => {
 // 2026-11-16). Les deux kernels ont le même (`consoles.DefaultStreamResolution`).
 // 1440p ET 120 (le porteur, 2026-11-26 : « on devrait aussi proposer le flux 1440p et 120fps ») ; leurs débits avec eux.
 const STREAM_OPTIONS = {
-    resolution: ["360p", "540p", "720p", "1080p", "1440p"],
+    // 360p RETIRÉ (le porteur, 2026-11-30 : « on ne fait plus de 360p ») : quatre choix, en choix segmenté comme la
+    // cadence.
+    resolution: ["540p", "720p", "1080p", "1440p"],
     frameRate: ["30", "60", "120"],
     bitrate: ["auto", "2000", "4000", "8000", "15000", "25000", "40000"],
 };
@@ -103,7 +105,12 @@ const streamLabel = (name, value) => (name === "frameRate" ? `${value} FPS` : na
 
 // Le flux d'une console dans ce navigateur : son choix, et le défaut pour ce qu'il n'a pas touché — ce que sa tuile
 // résume et ce que son lancement envoie.
-export const streamOf = (key) => ({ ...STREAM_DEFAULTS, ...streamChoiceOf(key) });
+// Un choix retenu qui n'est plus à l'échelle (un « 360p » d'avant le 2026-11-30) vaut le défaut.
+export const streamOf = (key) => {
+    const chosen = streamChoiceOf(key) || {};
+
+    return Object.fromEntries(Object.entries(STREAM_DEFAULTS).map(([name, fallback]) => [name, STREAM_OPTIONS[name].includes(chosen[name]) ? chosen[name] : fallback]));
+};
 
 // Le résumé d'un flux, sur sa tuile : « 720p · 60 FPS · Auto ».
 export const streamSummaryOf = (stream, t) => [fact(t("gear.resolution"), stream.resolution), fact(t("facts.fps"), counted(t, "fps", stream.frameRate)), fact(t("gear.bitrate"), streamLabel("bitrate", stream.bitrate))];
@@ -264,19 +271,37 @@ export function useSaveRAM(consoleId, reference, enabled) {
 // l'émulateur par défaut de la console (le porteur, 2026-11-13 : « dans la fiche de jeu avant de lancer le jeu on peut
 // toujours choisir quel émulateur on veut »), sinon le premier installé, sinon le premier.
 //
-// UN JEU QUI NE SE JOUE QU'AVEC CERTAINS (`rom.cores`, posé par le kernel) : un jeu des ports PC n'a que son port.
+// CE QUE « JOUER » LANCERA (chantier 91) : un émulateur de la console, ou l'un de ses PORTS — un cœur qui n'est pas un
+// émulateur mais le jeu recompilé, que le registre nomme (`console.ports`) et que le kernel ne propose que pour les jeux
+// qu'il accepte (`rom.ports`). Tous dans UNE liste (le porteur, 2026-11-30 : « Pour le préréglage il faut que ça soit
+// dans un seul selectbox avec les options, par exemple : kytyPS5 (streamex), AstroHybrid (streamex - ports[-mobile]) ») :
+// `labelOf` ajoute « ports » (« ports-mobile » pour un port du téléphone) au nom d'un port ; `accepts` dit si le cœur
+// peut lancer ce jeu — un port qui n'accepte pas cette copie est grisé. Un port choisi qui ne l'accepte plus revient à
+// l'émulateur par défaut.
 export const coreChoice = (console, facts, game, rom) => {
-    const names = (console.cores || []).filter((name) => !rom?.cores?.length || rom.cores.includes(name));
+    const ports = console.ports || [];
+    const portOf = (name) => ports.find((port) => port.core === name);
+    const names = console.cores || [];
+    const emulators = names.filter((name) => !portOf(name));
+    const accepts = (name) => !portOf(name) || (rom?.ports || []).includes(name);
+    const labelOf = (name) => {
+        const port = portOf(name);
+
+        if (!port) {
+            return name;
+        }
+        const kind = port.mobile ? "ports-mobile" : "ports";
+
+        return name.endsWith(")") ? `${name.slice(0, -1)} - ${kind})` : `${name} (${kind})`;
+    };
     const installed = (name) => !facts?.cores?.length || facts.cores.some((core) => core.installed && core.name === name);
     const chosen = choiceOf(game.key).core;
+    const fallback = facts?.defaults?.core;
+    const selected = names.includes(chosen) && accepts(chosen) ? chosen
+        : names.includes(fallback) && accepts(fallback) && installed(fallback) ? fallback
+            : emulators.find(installed) || emulators[0] || "";
 
-    return {
-        names,
-        installed,
-        selected: names.includes(chosen) ? chosen
-            : names.includes(facts?.defaults?.core) && installed(facts.defaults.core) ? facts.defaults.core
-                : names.find(installed) || names[0] || "",
-    };
+    return { names, hasPorts: ports.length > 0, accepts, labelOf, installed, selected };
 };
 
 // LES BIOS d'une console : ceux qu'elle réclame, ceux qu'elle accepte, puis ceux
@@ -517,7 +542,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
     const discLabel = pickDisc ? t("library.discOf", { name: discName(game.discs[disc], disc), count: game.discs.length }) : "";
     const tiles = [
         // Sa tuile dit l'essentiel : l'émulateur, et le disque quand il y en a plusieurs.
-        { id: "gt-preset", icon: "bi-sliders", tone: "indigo", label: t("gear.preset"), value: [fact(t("gear.emulator"), cores.selected || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)], onClick: () => setSub("preset") },
+        { id: "gt-preset", icon: "bi-sliders", tone: "indigo", label: t("gear.preset"), value: [fact(t("gear.emulator"), cores.labelOf(cores.selected) || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)], onClick: () => setSub("preset") },
         { id: "gt-stream", icon: "bi-broadcast", tone: "sky", label: t("gear.streamTile"), value: streamSummaryOf(stream, t), onClick: () => setSub("stream") },
     ];
     const presetFirst = pickDisc ? "g-disc" : cores.names.length ? "g-core" : pickBios ? "g-bios" : "p-close";
@@ -590,9 +615,12 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                                     <SelectRow id="g-disc" label={t("gear.disc")} help={t("gear.discHelp")} value={String(disc)} disabled={discsLocked} onChange={(value) => onDisc(Number(value))}
                                         options={game.discs.map((entry, index) => ({ value: String(index), label: t("library.disc", { name: discName(entry, index) }) }))} />
                                 )}
+                                {/* L'ÉMULATEUR OU UN PORT, dans la même liste (coreChoice) ; un port qui n'accepte pas cette copie est grisé,
+                                    comme un émulateur absent d'ici. */}
                                 {cores.names.length > 0 && (
-                                    <SelectRow id="g-core" label={t("gear.emulator")} help={t("gear.emulatorHelp")} value={cores.selected} onChange={(value) => change({ core: value })}
-                                        options={cores.names.map((name) => ({ value: name, label: name, attributes: { disabled: !rom.peer && !cores.installed(name) } }))} />
+                                    <SelectRow id="g-core" label={t("gear.emulator")} help={t(cores.hasPorts ? "gear.emulatorPortsHelp" : "gear.emulatorHelp")} value={cores.selected}
+                                        onChange={(value) => change({ core: value })}
+                                        options={cores.names.map((name) => ({ value: name, label: cores.labelOf(name), attributes: { disabled: !cores.accepts(name) || (!rom.peer && !cores.installed(name)) } }))} />
                                 )}
                                 {/* Les BIOS absents restent listés, grisés, comme dans la webapp. */}
                                 {pickBios && (

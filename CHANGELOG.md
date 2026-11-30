@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-11-30
+
+### Added
+
+- **Hide the games of a disk**: **Settings › Application › Disks** has a switch per disk, like the one per federated
+  server. Turned off, its games leave your library for your account, on all your devices; the Catalog and the console
+  settings still show them. A game also on a disk you show stays, from that disk.
+
+### Changed
+
+- **More disks of games are declared by one line each again**: `<the disk's folder>:/mnt/<name>` in the
+  `gameflex-kernel` service of `docker-compose.yml` (see [Storage](docs/storage.md#more-disks-of-games)), kept by
+  `./launch.sh update`. A disk not mounted when GameFlex starts shows as *Missing*.
+- **Settings › Federation**: after **Sharing**, a **Start sharing** section (**Create a new access**, **Join a server**)
+  and **More › Pending shares**. A new access is created by **Pairing code** (the default), **QR code** or **Token** on
+  one page — the pairing code's own page is gone —, and **Join a server** uses the same three words and starts with
+  the pairing code too, as does signing in with your account on a federated server.
+- **Pairing codes** have no discovery mode switch anymore: creating a code opens it, for five minutes or until the code
+  is used or cancelled. The six digits show without a space, so they paste as they are.
+- **Settings › Profile › Federation** has two links: **Connection to federated servers** (each server says
+  *connected • last use* or *sign in*; connected, its page shows what it announced and **Sign out**) and **My account
+  to a federated server**. **One token per connection**: each server or device that plays here with your account has
+  its own connection — created by pairing code, QR code or token, with a name and a duration —, which is
+  extended, regenerated or revoked alone; unused invitations wait under **Pending connections**. The single account
+  token is gone: devices that played with it create a new connection.
+- **A delivered access** shows only its games, metadata and last use under **Details**; **Console access**, **Remote
+  rights** (remote administration), **Remote uses** (metadata providers, relaying) and **Relay federated servers** have
+  their own sections. A joined server shows its graphics card and its video memory on two lines.
+- **PC Ports is not a console anymore**: a port is a way to launch a PS5 game. The game's **Preset** lists it with
+  the emulators, as *AstroHybrid (streamex - ports)* (*ports-mobile* for a port that runs on the phone), greyed out
+  when it does not accept that copy. The game keeps one sheet and one play time.
+- **Stream settings**: 360p is gone; the resolution is chosen with buttons, like the frame rate. In the game menu,
+  **Video** comes before **Sound**.
+- **AMD graphics cards** are named by their model (*AMD Radeon RX 6700 XT*), not only *AMD*.
+- **PlayStation 5**: the emulator package moves to KytyPS5 of 2026-11-22 with our fixes; *Final Fantasy XVI* plays,
+  with its **Patch** from the official source (the game's page in **Settings › Consoles › PlayStation 5 › Games**).
+
+### Removed
+
+- `GAMEFLEX_DISKS` and the disks folder: declare each disk by its line instead.
+- **Settings › Resources ›** a disk **› Disk enabled**, and unplugging a disk while GameFlex runs.
+
+### Fixed
+
+- **Installing an emulator from the official source** failed for most recent consoles ("does not match its index"):
+  the list of packages no longer matched the files it points to.
+- **On a public page, a game from a federated server added by a local address** (192.168.x.x) made the browser ask
+  for access to the local network: your server now relays that server.
+- **Scrolling the home screen with a touchpad** did not turn the page.
+
 ## [0.21.0] - 2026-11-28
 
 ### Added

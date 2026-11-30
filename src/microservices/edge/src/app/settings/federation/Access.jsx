@@ -6,25 +6,24 @@ import { Listing } from "../../bricks/Listing.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { counted, fact } from "../../libs/format.js";
+import { fact } from "../../libs/format.js";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../profile/Federation.jsx";
-import { FEDERATION, lastUseOf, loadInvitations, loadTokens, PENDING } from "../Federation.jsx";
+import { FEDERATION, lastUseOf, loadTokens } from "../Federation.jsx";
 
-// /settings/federation/access : LES ACCÈS DÉLIVRÉS — les jetons émis ici —, puis « Plus » : en créer un, et ceux qui
-// attendent encore d'être échangés ; puis le guide.
+// /settings/federation/access : LES ACCÈS DÉLIVRÉS — les jetons émis ici —, puis « Plus » : en créer un (par code
+// d'appairage, QR code ou jeton) ; puis le guide. Les partages en attente sont sur l'accueil de la Fédération, et
+// seulement là (le porteur, 2026-11-30 : « Enlève le lien "partage en attente" dans federation/accès délivrés »).
 export default function Accesses() {
     const { t, i18n } = useTranslation();
     const { open } = useSettingsNavigation();
     const [items, setItems] = useState([]);
-    const [pending, setPending] = useState(null);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
 
     useEffect(() => {
-        Promise.all([loadTokens(), loadInvitations()]).then(([tokens, invitations]) => {
+        loadTokens().then((tokens) => {
             setItems(tokens);
-            setPending(invitations.length);
             setLoading(false);
         });
     }, []);
@@ -45,9 +44,6 @@ export default function Accesses() {
             <Section title={t("more")} help={t("fed.accessMoreHelp")} sense="add">
                 <Rows>
                     <NavRow id="fd-generate" icon="bi-key" label={t("fed.newAccess")} help={t("fed.newAccessHelp")} onOpen={() => open(`${FEDERATION}/new-token`, "fd-generate")} />
-                    <NavRow id="fd-pairing" icon="bi-123" label={t("pairing.code")} help={t("pairing.codeRowHelp")} onOpen={() => open(`${FEDERATION}/new-pairing`, "fd-pairing")} />
-                    <NavRow id="fd-pending" icon="bi-qr-code" label={t("fed.pendingTitle")} help={t("fed.pendingHelp")} value={fact(t("facts.accesses"), counted(t, "accesses", pending))}
-                        onOpen={() => open(PENDING, "fd-pending")} />
                 </Rows>
             </Section>
             <GuideSection guides={FEDERATION_GUIDES} />

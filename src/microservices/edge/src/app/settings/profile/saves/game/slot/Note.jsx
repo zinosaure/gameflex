@@ -10,7 +10,7 @@ import { GuideSection } from "../../../../../bricks/GuideSection.jsx";
 import { Section } from "../../../../../bricks/Section.jsx";
 import { SubmitRow } from "../../../../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../../../bricks/use-feedback.jsx";
 import { writeSaveNote } from "../../../../../libs/api.js";
 import { slotName } from "../../../../../screens/library/GameSettings.jsx";
 import { Form, FormButton } from "../../../../../ui/Forms.jsx";

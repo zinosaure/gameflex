@@ -37,11 +37,12 @@ const (
 
 // Account — un compte, tel que le service d'identité le décrit.
 type Account struct {
-	ID        int64      `json:"id"`
-	Username  string     `json:"username"`
-	RoleLevel int        `json:"role_level"`
-	Consoles  []string   `json:"consoles"`
-	Token     TokenState `json:"token"`
+	ID        int64    `json:"id"`
+	Username  string   `json:"username"`
+	RoleLevel int      `json:"role_level"`
+	Consoles  []string `json:"consoles"`
+	// Tokens — ses connexions (chantier 90, une par serveur ou appareil qui joue ici sous ce compte).
+	Tokens []TokenState `json:"tokens"`
 	// SessionGeneration — la génération de ses sessions (chantier 55) : un jeton
 	// d'une génération plus ancienne ne vaut plus.
 	SessionGeneration int `json:"session_generation"`
@@ -51,17 +52,38 @@ type Account struct {
 	GamesGeneration int `json:"games_generation"`
 }
 
-// TokenState — le jeton de fédération du compte : sa génération (régénéré, elle
-// change), s'il est actif, et son échéance.
+// TokenState — une connexion vers le compte : la génération de son jeton (régénéré, elle change ; révoquée, elle part
+// de la liste) et son échéance.
 type TokenState struct {
 	Generation string    `json:"generation"`
-	Enabled    bool      `json:"enabled"`
 	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-// valid — le jeton de cette génération vaut-il encore, maintenant ?
-func (token TokenState) valid(generation string, now time.Time) bool {
-	return token.Enabled && generation != "" && token.Generation == generation && now.Before(token.ExpiresAt)
+// tokenValid — une connexion de cette génération vaut-elle encore, maintenant ?
+func tokenValid(tokens []TokenState, generation string, now time.Time) bool {
+	for _, token := range tokens {
+		if generation != "" && token.Generation == generation && now.Before(token.ExpiresAt) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// tokensRetired — une connexion de `before` est-elle partie, régénérée ou raccourcie dans `after` ?
+func tokensRetired(before, after []TokenState) bool {
+	kept := make(map[string]time.Time, len(after))
+	for _, token := range after {
+		kept[token.Generation] = token.ExpiresAt
+	}
+	for _, token := range before {
+		until, present := kept[token.Generation]
+		if !present || until.Before(token.ExpiresAt) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Change — ce qu'une nouvelle liste retire, pour couper.
@@ -70,9 +92,9 @@ type Change struct {
 	Deleted []string
 	// Demoted — les administrateurs devenus joueurs.
 	Demoted []string
-	// TokenRetired — les comptes dont le jeton a été désactivé, régénéré ou
-	// raccourci : les sessions ouvertes avec lui depuis un autre serveur
-	// tombent.
+	// TokenRetired — les comptes dont une connexion a été révoquée, régénérée
+	// ou raccourcie : les sessions qu'elle avait ouvertes depuis un autre
+	// serveur tombent (FederatedValid dit lesquelles), les autres restent.
 	TokenRetired []string
 	// Revoked — les comptes dont la génération des sessions a avancé (chantier
 	// 55) : les canaux d'une génération plus ancienne tombent, celui d'un jeton
@@ -161,9 +183,7 @@ func (store *Store) Replace(list []Account, deleted ...string) Change {
 				if before.RoleLevel <= RoleAdmin && after.RoleLevel > RoleAdmin {
 					change.Demoted = append(change.Demoted, name)
 				}
-				if before.Token.Generation != after.Token.Generation ||
-					(before.Token.Enabled && !after.Token.Enabled) ||
-					after.Token.ExpiresAt.Before(before.Token.ExpiresAt) {
+				if tokensRetired(before.Tokens, after.Tokens) {
 					change.TokenRetired = append(change.TokenRetired, name)
 				}
 				if after.SessionGeneration > before.SessionGeneration {
@@ -228,7 +248,7 @@ func (store *Store) Admit(username, subject, fed string, access int64, generatio
 		return 0, false
 	}
 	if fed != "" {
-		if !account.Token.valid(fed, store.now()) {
+		if !tokenValid(account.Tokens, fed, store.now()) {
 			return 0, false
 		}
 		if store.adminAccesses[access] {
@@ -239,6 +259,20 @@ func (store *Store) Admit(username, subject, fed string, access int64, generatio
 	}
 
 	return account.RoleLevel, true
+}
+
+// FederatedValid — la connexion de génération `fed` de ce compte vaut-elle encore ? Avant toute liste : oui. Les
+// coupures d'une connexion retirée (TokenRetired) ne ferment que les canaux dont la connexion ne vaut plus.
+func (store *Store) FederatedValid(username, fed string) bool {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	if !store.ready {
+		return true
+	}
+	account, known := store.byName[username]
+
+	return known && tokenValid(account.Tokens, fed, store.now())
 }
 
 // Grants — les consoles que ce compte peut lancer. `known` est faux avant

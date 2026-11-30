@@ -12,14 +12,14 @@
 // use-device-status, Streaming.jsx) only change their import line.
 
 import { readToken } from "../../../../libs/api.js";
-import { onGameInputSuspension } from "../../../libs/gameInput.js";
+import { onGameInputSuspension } from "../../../libs/game-input.js";
 import { PS5_BUTTON_MAP } from "./gamepad.service.js";
 
 // Tous les boutons qu'une entrée peut tenir — ceux de la manette, que le
 // clavier et le pad tactile nomment de la même façon (voir setSuspended).
 const RELEASABLE_BUTTONS = [...new Set(Object.values(PS5_BUTTON_MAP))];
-import { streamAuthToken } from "../../../../libs/serverBase.js";
-import { wsUrl } from "../../../../libs/serverBase.js";
+import { streamAuthToken } from "../../../../libs/server-base.js";
+import { wsUrl } from "../../../../libs/server-base.js";
 
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;

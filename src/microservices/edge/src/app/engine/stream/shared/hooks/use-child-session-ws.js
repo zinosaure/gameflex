@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useMemo } from "react";
-import { wsUrl } from "../../../../libs/serverBase.js";
+import { wsUrl } from "../../../../libs/server-base.js";
 
 // useChildSessionWs — the socket a tab holds to the container that RUNS its
 // session (chantier-4), reached through the kernel proxy so the page stays on

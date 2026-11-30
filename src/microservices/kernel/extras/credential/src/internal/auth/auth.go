@@ -233,22 +233,20 @@ func LoadToken(db *sql.DB, secret string, token string) (Principal, error) {
 		return Principal{}, ErrInvalidToken
 	}
 	principal.Generation = generation
-	// UNE SESSION OUVERTE PAR JETON SUIT SON JETON (chantier 20) : désactivé,
+	// UNE SESSION OUVERTE PAR JETON SUIT SON JETON (chantier 20) : révoqué,
 	// régénéré ou échu, il ne la porte plus — et elle n'est jamais
 	// administrateur ici non plus. La page du serveur qui l'a ouverte apprend
 	// ainsi (401) qu'il faut la redemander.
 	// SAUF SI L'ACCÈS PAR LEQUEL ELLE EST VENUE L'A REÇU (chantier 73, coupé par défaut, accordé accès par accès) :
 	// l'administration à distance rend alors à la session le rang du compte — lue à chaque requête, couper
 	// l'interrupteur la ramène tout de suite au rang de joueur.
+	// UNE SESSION SUIT SA CONNEXION (chantier 90) : celle dont le jeton commence par sa génération — révoquer ou
+	// régénérer une connexion ne coupe que les siennes.
 	if claims.Fed != "" {
-		var (
-			token     string
-			enabled   int
-			expiresAt sql.NullString
-		)
-		err := db.QueryRow(`SELECT token, enabled, expires_at FROM account_tokens WHERE user_id = ?`, principal.ID).
-			Scan(&token, &enabled, &expiresAt)
-		if err != nil || enabled != 1 || len(token) < 8 || token[:8] != claims.Fed || !stillValid(expiresAt) {
+		var expiresAt sql.NullString
+		err := db.QueryRow(`SELECT expires_at FROM account_tokens WHERE user_id = ? AND substr(token, 1, 8) = ? ORDER BY expires_at DESC LIMIT 1`,
+			principal.ID, claims.Fed).Scan(&expiresAt)
+		if err != nil || len(claims.Fed) != 8 || !stillValid(expiresAt) {
 			return Principal{}, ErrInvalidToken
 		}
 		if !RemoteAdministration(db, claims.Acc) {

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 17:14:14 +0000
+Subject: [PATCH 21/24] hybrid: the game's param.json is read before memory is
+ sized, as Kyty's launcher does
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 3fc72473..ad77b9b2 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include "common/abi.h"
+ #include "common/emulatorConfig.h"
++#include "common/file.h"
+ #include "common/hostException.h"
+ #include "graphics/host_gpu/pageManager.h"
+ #include "common/logging/log.h"
+@@ -31,6 +32,7 @@
+ #include "libs/controller.h"
+ #include "libs/padData.h"
+ #include "loader/symbolDatabase.h"
++#include "loader/systemContent.h"
+ #include "loader/timer.h"
+ #include "loader/x64InstructionEmulator.h"
+ 
+@@ -590,6 +592,14 @@ void RendererThread() {
+ 		subsystems.Initialize<Config::Lifecycle>();
+ 		Config::Load(options);
+ 		subsystems.Initialize<Log::Lifecycle>();
++		// The game's memory is sized from its param.json (flexible memory, page tables, PS5 Pro), which Kyty's loader
++		// reads when Kyty runs the game. Here AnyPS5 loads it, from app0 in the working directory.
++		const std::filesystem::path param_json = "app0/sce_sys/param.json";
++		if (Common::File::IsFileExisting(param_json)) {
++			Loader::SystemContentLoadParamSfo(param_json);
++		} else {
++			std::fprintf(stderr, "[astrohybrid] no app0/sce_sys/param.json: Kyty's default memory sizes\n");
++		}
+ 		subsystems.Initialize<Libs::LibKernel::PthreadLifecycle>();
+ 		subsystems.Initialize<Profiler::Lifecycle>();
+ 		subsystems.Initialize<Libs::LibKernel::Memory::Lifecycle>();

@@ -1,7 +1,7 @@
 import { readToken } from "../../../../libs/api.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStreamexStreamingConnection } from "./use-streamex-streaming-connection.js";
-import { absoluteApiUrl } from "../../../../libs/serverBase.js";
+import { absoluteApiUrl } from "../../../../libs/server-base.js";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
 import { resolveControllerLayout } from "../../shared/controller-layout.js";
 import { markActivity } from "../../shared/activity-store.js";

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18n from "../i18n.js";
-import { kernelRequest, kernelTarget } from "./kernelChannel.js";
+import { kernelRequest, kernelTarget } from "./kernel-channel.js";
 import { can, loadHostCapabilities } from "./capabilities.js";
-import { federatedId } from "./federatedHost.js";
+import { federatedId } from "./federated-host.js";
 import { withStep } from "../engine/stream/shared/hooks/use-launch-progress.js";
 import { withNetworkBitrate } from "../engine/stream/shared/libs/network-probe.js";
-import { connectedGamepads } from "../engine/libs/keyMapping.js";
-import { menuGestureOf } from "../engine/libs/gameInput.js";
+import { connectedGamepads } from "../engine/libs/key-mapping.js";
+import { menuGestureOf } from "../engine/libs/game-input.js";
 import { explained, readToken, tokenUsername } from "./api.js";
 
 // LES COMMANDES D'UNE PARTIE, par le canal du kernel (le centre de messages) : le serveur ET le téléphone les servent sous
@@ -183,7 +183,7 @@ export function useLaunch() {
     return { screen, start, cancel, close };
 }
 
-// LE MENU D'UNE PARTIE, À LA MANETTE (le geste : libs/gameInput.js, menuGestureOf) — Home seul en rétro, un appui ;
+// LE MENU D'UNE PARTIE, À LA MANETTE (le geste : libs/game-input.js, menuGestureOf) — Home seul en rétro, un appui ;
 // L2 + R2 + Home tenus deux secondes pour streamex et le Remote Play. Tant que le geste est tenu, Home n'atteint pas le
 // jeu (isMenuHome : les trois plateformes le lisent comme lâché).
 //

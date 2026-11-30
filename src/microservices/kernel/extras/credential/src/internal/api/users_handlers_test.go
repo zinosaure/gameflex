@@ -27,7 +27,7 @@ func TestAUsernameIsAFolderName(t *testing.T) {
 	}
 }
 
-// LE FILTRE « JETON ACTIVÉ » DES MEMBRES (chantier 53, P11) : appliqué par le
+// LE FILTRE « AVEC UNE CONNEXION ACTIVE » DES MEMBRES (chantier 53, P11 ; chantier 90) : appliqué par le
 // serveur, compteur compris, et combiné en ET avec les groupes de `search`, qui
 // se combinent entre eux en OU.
 func TestTheMembersListFiltersOnAnEnabledToken(t *testing.T) {
@@ -35,7 +35,10 @@ func TestTheMembersListFiltersOnAnEnabledToken(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO users (username, hashed_password, display_name, role_level) VALUES ('lea', 'x', 'lea', 2)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE account_tokens SET enabled = 1, expires_at = ? WHERE user_id IN (1, 2)`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)); err != nil {
+	// Une connexion qui vaut pour l'administrateur et marc ; une échue pour lea (chantier 90).
+	newConnection(t, server, 1, "Gamebox", "1d")
+	newConnection(t, server, 2, "Gamebox", "1d")
+	if _, err := db.Exec(`INSERT INTO account_tokens (user_id, label, token, expires_at) VALUES (3, 'échue', 'echue-0123456789abcdef', ?)`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
 

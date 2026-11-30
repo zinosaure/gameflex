@@ -1,5 +1,5 @@
 // Route : /settings/members/<id>/saves — ses sauvegardes, de loin.
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerSection } from "../../bricks/DangerSection.jsx";

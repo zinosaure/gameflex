@@ -18,7 +18,7 @@ import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
 import { MfaEnrollment, RecoveryCodes } from "../../ui/Mfa.jsx";
 import SettingsPage, { PROFILE, usePageText } from "../SettingsPage.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 
 // Les champs des trois formulaires de la page, chacun les siens.
 const EMPTY = { password: "", code: "", renewPassword: "", renewCode: "", offPassword: "", offCode: "" };

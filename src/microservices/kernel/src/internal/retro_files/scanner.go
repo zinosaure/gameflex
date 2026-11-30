@@ -102,9 +102,9 @@ type RomEntry struct {
 	// Engine — le moteur du jeu (storage.GameEngine, chantier 36), absent
 	// s'il n'est pas reconnu.
 	Engine string `json:"engine,omitempty"`
-	// Cores — les émulateurs de la console qui acceptent ce jeu, quand ce ne sont pas tous : un jeu des ports PC n'a
-	// que son port (catalogEntry.Cores). Absent : tous ceux de la console.
-	Cores []string `json:"cores,omitempty"`
+	// Ports — les ports qui acceptent ce jeu (catalogEntry.Ports, chantier 91) : le préréglage ne propose
+	// qu'eux. Absent : aucun port ne le joue.
+	Ports []string `json:"ports,omitempty"`
 
 	// Les disques et la série (chantier 49, pour le launcher), posés par la
 	// liste d'après les noms seulement (api/rom_groups.go). La règle et ses

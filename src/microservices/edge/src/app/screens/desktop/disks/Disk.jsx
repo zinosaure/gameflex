@@ -9,9 +9,9 @@ import { EmptyRow } from "../../../bricks/EmptyRow.jsx";
 import { InfoRow } from "../../../bricks/InfoRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { DISK_GUIDES } from "../Disks.jsx";
-import { call, DesktopPage, useDesktopState } from "../shared.jsx";
+import { call, DesktopPage, useDesktopState } from "../Shared.jsx";
 
 export default function Disk() {
     const { t } = useTranslation();

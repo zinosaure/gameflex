@@ -157,8 +157,6 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 	// The unified 5-min idle shutdown (étape 3) — replaces the manager's
 	// per-platform TTL/grace rules.
 	go server.idleWatchdog()
-	// Les disques internes branchés, débranchés : la table des montages (chantier 86).
-	server.followMounts()
 	// Le listing de ce serveur (chantier 15) : construit s'il manque.
 	server.startSelfListing()
 
@@ -396,6 +394,9 @@ func (server *Server) Routes() http.Handler {
 		auth.Middleware(server.config.JWTSecret, localOnly(server.handleForgetServerAccount)))
 	mux.HandleFunc("GET /api/v1/servers/{id}/session",
 		auth.Middleware(server.config.JWTSecret, localOnly(server.handleServerSession)))
+	// LE RELAIS D'UN SERVEUR FÉDÉRÉ DU RÉSEAU LOCAL (chantier 92, federation_via.go) : la page lui parle par ici quand
+	// son adresse est privée. Le ticket du chemin est la clé — une WebSocket ne porte pas d'en-tête.
+	mux.HandleFunc("/api/v1/servers/{id}/via/{ticket}/{rest...}", server.handleServerVia)
 
 	// LE CENTRE DE MESSAGES (facade_ws.go) — un seul canal par onglet : la
 	// liste des sessions, l'état d'une partie et la progression d'un

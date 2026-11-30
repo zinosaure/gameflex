@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:36:00 +0100
+Subject: [PATCH] gameflex 0108: S_GETPC_B64 in the back stage of a fused
+ program
+
+A fused front/back program (kGsFront) stopped on S_GETPC_B64 in its back stage (FF XVI, after its
+first scenes): its PC-relative data lies at the back shader's guest address, not after the front
+one. The decoder keeps where the back stage starts and how far its code is from the front's; the
+translator moves S_GETPC_B64 by that distance, and the distance joins the program hash.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/graphics/shader/recompiler/ShaderRecompiler.cpp        | 7 +++++--
+ .../shader/recompiler/frontend/decode/ShaderDecoder.h      | 4 ++++
+ .../shader/recompiler/frontend/translate/Control.cpp       | 7 +++++--
+ .../shader/recompiler/frontend/translate/Translate.cpp     | 2 ++
+ .../shader/recompiler/frontend/translate/Translator.h      | 3 +++
+ src/graphics/shader/shader.cpp                             | 3 ++-
+ 6 files changed, 21 insertions(+), 5 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ShaderRecompiler.cpp b/src/graphics/shader/recompiler/ShaderRecompiler.cpp
+index 58002eee..b320a5f5 100644
+--- a/src/graphics/shader/recompiler/ShaderRecompiler.cpp
++++ b/src/graphics/shader/recompiler/ShaderRecompiler.cpp
+@@ -454,9 +454,12 @@ Decoder::Program DecodeFusedProgram(std::span<const uint32_t> front, std::span<c
+ 	Decoder::DecodeProgram(back, back_program);
+ 	result.has_swap_pc |= back_program.has_swap_pc;
+ 	const auto back_pc = front_words * sizeof(uint32_t);
++	// A back-stage PC-relative data reference needs its guest code address: the translator moves
++	// S_GETPC_B64 by the distance between the two stages (FF XVI).
++	result.back_pc         = back_pc;
++	result.back_base_delta = static_cast<int64_t>(reinterpret_cast<uint64_t>(back.data())) -
++	                         static_cast<int64_t>(reinterpret_cast<uint64_t>(front.data()));
+ 	for (auto& inst: back_program.instructions) {
+-		// A back-stage PC-relative data reference requires its guest code address.
+-		EXIT_NOT_IMPLEMENTED(inst.opcode == Decoder::Opcode::S_GETPC_B64);
+ 		inst.pc += back_pc;
+ 		inst.branch_target += back_pc;
+ 		result.instructions.push_back(std::move(inst));
+diff --git a/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h b/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
+index 2efacd34..e8ff5e23 100644
+--- a/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
++++ b/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
+@@ -897,6 +897,10 @@ struct Program {
+ 	std::span<const uint32_t> code;
+ 	std::vector<Instruction>  instructions;
+ 	bool                     has_swap_pc = false;
++	// A fused program's back stage starts at back_pc; its guest code lies back_base_delta bytes
++	// from the front stage's, which its PC-relative data references need (S_GETPC_B64).
++	uint32_t                 back_pc         = 0;
++	int64_t                  back_base_delta = 0;
+ };
+ 
+ // Code spans are trusted to contain complete instructions, valid branch targets, and 32-bit PCs.
+diff --git a/src/graphics/shader/recompiler/frontend/translate/Control.cpp b/src/graphics/shader/recompiler/frontend/translate/Control.cpp
+index 90b0243c..58499425 100644
+--- a/src/graphics/shader/recompiler/frontend/translate/Control.cpp
++++ b/src/graphics/shader/recompiler/frontend/translate/Control.cpp
+@@ -200,8 +200,11 @@ void Translator::S_INST_PREFETCH() {
+ 
+ void Translator::S_GETPC_B64(const Decoder::Instruction& inst) {
+ 	const auto base    = IR::U64(ir.Emit(IR::ValueOpcode::GetShaderBase));
+-	const auto address = IR::U64(
+-	    ir.Emit(IR::ValueOpcode::IAdd64, {base, IR::Value(static_cast<uint64_t>(inst.pc) + 4u)}));
++	auto offset = static_cast<uint64_t>(inst.pc) + 4u;
++	if (back_pc != 0u && inst.pc >= back_pc) {
++		offset += static_cast<uint64_t>(back_base_delta) - back_pc;
++	}
++	const auto address = IR::U64(ir.Emit(IR::ValueOpcode::IAdd64, {base, IR::Value(offset)}));
+ 	if (inst.dst.kind == Decoder::OperandKind::Null) {
+ 		return;
+ 	}
+diff --git a/src/graphics/shader/recompiler/frontend/translate/Translate.cpp b/src/graphics/shader/recompiler/frontend/translate/Translate.cpp
+index 74597a3b..d9ab61a5 100644
+--- a/src/graphics/shader/recompiler/frontend/translate/Translate.cpp
++++ b/src/graphics/shader/recompiler/frontend/translate/Translate.cpp
+@@ -1434,6 +1434,8 @@ IR::Program TranslateProgram(const Decoder::Program& decoded, const CFG::Graph&
+ 	for (const auto& cfg_block: cfg.blocks) {
+ 		auto*      block = blocks_by_id.at(cfg_block.id);
+ 		Translator translator(result, block, vector_limit, lane_spills, flush_f32_inputs);
++		translator.back_pc         = decoded.back_pc;
++		translator.back_base_delta = decoded.back_base_delta;
+ 		for (uint32_t index = cfg_block.inst_begin; index < cfg_block.inst_end; index++) {
+ 			const auto& instruction = decoded.instructions[index];
+ 			if (IsCodeTableLoad(cfg, instruction.pc)) {
+diff --git a/src/graphics/shader/recompiler/frontend/translate/Translator.h b/src/graphics/shader/recompiler/frontend/translate/Translator.h
+index 315363b0..bc4283fe 100644
+--- a/src/graphics/shader/recompiler/frontend/translate/Translator.h
++++ b/src/graphics/shader/recompiler/frontend/translate/Translator.h
+@@ -37,6 +37,9 @@ public:
+ 	      flush_f32_inputs(flush_f32_inputs) {}
+ 
+ 	void TranslateInstruction(const Decoder::Instruction& inst);
++	// The back stage of a fused program (Decoder::Program::back_pc, back_base_delta).
++	uint32_t back_pc         = 0;
++	int64_t  back_base_delta = 0;
+ 	void TranslateEmbeddedFetch(const Decoder::Instruction& inst, uint32_t attribute,
+ 	                            uint32_t component_count, const ShaderBufferResource& resource);
+ 	void AddBranchCondition(const CFG::Graph& graph, const CFG::BasicBlock& source,
+diff --git a/src/graphics/shader/shader.cpp b/src/graphics/shader/shader.cpp
+index bf0b6538..44e5c6f1 100644
+--- a/src/graphics/shader/shader.cpp
++++ b/src/graphics/shader/shader.cpp
+@@ -601,7 +601,8 @@ ShaderParams PrepareProgram(const HW::VertexShaderInfo& regs, const HW::Context&
+ 		params.back_code = back_params.code;
+ 		params.user_data[0] = static_cast<uint32_t>(regs.gs_regs.user_data_addr);
+ 		params.user_data[1] = static_cast<uint32_t>(regs.gs_regs.user_data_addr >> 32u);
+-		const uint64_t hashes[] = {params.hash, back_params.hash};
++		// The back stage's place matters too: its PC-relative data is read where it lies.
++		const uint64_t hashes[] = {params.hash, back_params.hash, back_params.Base() - params.Base()};
+ 		params.hash = XXH3_64bits(hashes, sizeof(hashes));
+ 		mesh.scratch_size_dwords = std::max(mesh.scratch_size_dwords, back.scratch_size_dwords);
+ 	}

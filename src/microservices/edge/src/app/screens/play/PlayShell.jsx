@@ -15,17 +15,17 @@ import { markActivity, takeActivityStamp } from "../../engine/stream/shared/acti
 import { createSwitchesStore } from "../../engine/stream/shared/switches-store.js";
 import { castErrorKey, castSender } from "../../engine/stream/onscreen/cast.js";
 import { TouchpadOnlyContext, PAD_COLUMN_WIDTH, PadLookContext } from "../../engine/stream/onscreen/Controllers.jsx";
-import { setGameInputSuspended } from "../../engine/libs/gameInput.js";
-import { connectedGamepads } from "../../engine/libs/keyMapping.js";
-import { useScreenOrientation } from "../../libs/screenOrientation.js";
-import { setPadSeats, usePhysicalGamepad } from "../../engine/libs/gamepadPresence.js";
-import { useNames } from "../../libs/displayNames.js";
-import { onDeviceFailed, recentDeviceFailure } from "../../engine/libs/deviceStream.js";
-import { streamHostUsername } from "../../libs/serverBase.js";
+import { setGameInputSuspended } from "../../engine/libs/game-input.js";
+import { connectedGamepads } from "../../engine/libs/key-mapping.js";
+import { useScreenOrientation } from "../../libs/screen-orientation.js";
+import { setPadSeats, usePhysicalGamepad } from "../../engine/libs/gamepad-presence.js";
+import { useNames } from "../../libs/display-names.js";
+import { onDeviceFailed, recentDeviceFailure } from "../../engine/libs/device-stream.js";
+import { streamHostUsername } from "../../libs/server-base.js";
 import { requestFullscreen, exitFullscreen, isFullscreen, isMobileDevice, isTabletDevice } from "../../libs/device-detection.js";
-import { PAD_LOOK } from "../../libs/padLook.jsx";
+import { PAD_LOOK } from "../../libs/pad-look.jsx";
 import { standbyConsole, stopSession, useMenuHotkey } from "../../libs/play.js";
-import { menuGestureOf } from "../../engine/libs/gameInput.js";
+import { menuGestureOf } from "../../engine/libs/game-input.js";
 import { can } from "../../libs/capabilities.js";
 import { fetchCastSettings, tokenUsername } from "../../libs/api.js";
 import { focusElement, suspendNavigation, useScreenInput } from "../../libs/input.js";
@@ -650,7 +650,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         videoCurrent: 0,
         videoWant: 0,
         // Les retours tactiles, les vibrations et le stick flottant ne sont pas ici : des réglages de l'APPAREIL, que le
-        // menu lit et écrit dans leur seule source (engine/libs/gamepadPreferences.js, #758). Les recopier ici, lus au
+        // menu lit et écrit dans leur seule source (engine/libs/gamepad-preferences.js, #758). Les recopier ici, lus au
         // montage puis réécrits, annulait un choix fait dans Réglages › Manettes depuis.
         // La manette à l'écran se cache par défaut quand une vraie est branchée ; le menu la rend.
         isControllerVisible: drivesPad && !hasPhysicalGamepad,
@@ -988,7 +988,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
 
     // UN PANNEAU OUVERT SUSPEND LE JEU, UNE PARTIE EN COURS SUSPEND LA NAVIGATION (#407, #408) : tant
     // qu'il y en a un, la croix, A et B le servent et le jeu n'entend rien (chaque plateforme relâche ce
-    // qu'elle tenait, libs/gameInput.js) ; sans panneau et la manette en main, la navigation du launcher
+    // qu'elle tenait, libs/game-input.js) ; sans panneau et la manette en main, la navigation du launcher
     // se tait et plus rien n'a le focus. Une question qui demande la manette (« X demande votre
     // manette ») compte comme un panneau, et une fenêtre de Skeleton (la sortie) aussi.
     const overlays = panels.length + Skeleton.useOverlayCount();

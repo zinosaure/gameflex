@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 16:48:46 +0000
+Subject: [PATCH 17/24] AstroHybrid Linux: kyty_gpu bridge (dlopen, System V
+ trap, dladdr), host placeholders adopted on Linux
+
+---
+ src/hybrid/kytyGpuBridge.cpp      | 30 +++++++++++++++++++++++++++++-
+ src/kernel/memoryAddressSpace.inc | 10 ++++++++++
+ 2 files changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index c29f1e60..5f2bdcc0 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -52,6 +52,16 @@
+ 
+ #if defined(_WIN32)
+ #include <windows.h>
++#else
++#include <dlfcn.h>
++#include <sys/auxv.h>
++#endif
++
++// Le résolveur prend le numéro du NID en premier argument : rcx en convention Microsoft (Windows), rdi en System V.
++#if defined(_WIN32)
++#define KYTY_GPU_TRAP_ARG "movl %r11d, %ecx\n\t"
++#else
++#define KYTY_GPU_TRAP_ARG "movl %r11d, %edi\n\t"
+ #endif
+ 
+ namespace Libs {
+@@ -144,7 +154,7 @@ __attribute__((naked)) void KytyGpuUnboundTrap() {
+ 	                 "movdqu %xmm5, 112(%rsp)\n\t"
+ 	                 "movdqu %xmm6, 128(%rsp)\n\t"
+ 	                 "movdqu %xmm7, 144(%rsp)\n\t"
+-	                 "movl %r11d, %ecx\n\t"
++	                 KYTY_GPU_TRAP_ARG
+ 	                 "callq KytyGpuLazyResolve\n\t"
+ 	                 "movq %rax, %r11\n\t"
+ 	                 "movdqu 32(%rsp), %xmm0\n\t"
+@@ -567,11 +577,21 @@ bool BridgeGuestAccessFault(const Common::HostException::ExceptionInfo& info) {
+ 	}();
+ 	bool guest_code = false;
+ 	if (guest_loads && access == GpuAccess::Read) {
++#if defined(_WIN32)
+ 		static const HMODULE game = GetModuleHandleW(nullptr);
+ 		HMODULE              module = nullptr;
+ 		guest_code = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+ 		                                reinterpret_cast<LPCWSTR>(info.exception_address), &module) != 0 &&
+ 		             module == game;
++#else
++		// Linux : le module du jeu est celui qui contient le point d'entrée du programme (AT_ENTRY).
++		static const void* const game = [] {
++			Dl_info entry {};
++			return dladdr(reinterpret_cast<void*>(getauxval(AT_ENTRY)), &entry) != 0 ? entry.dli_fbase : nullptr;
++		}();
++		Dl_info where {};
++		guest_code = game != nullptr && dladdr(info.exception_address, &where) != 0 && where.dli_fbase == game;
++#endif
+ 	}
+ 	const GuestLoad::FaultScope guest_load(guest_code ? info.native_context : nullptr);
+ 	return Libs::LibKernel::Memory::HandleGpuFault(access, info.access_violation_vaddr);
+@@ -796,12 +816,20 @@ std::mutex g_lazy;
+ 
+ const KytyGpuHostCallbacks* FindHost() {
+ 	const char* name   = std::getenv("KYTY_GPU_HOST_MODULE");
++#if defined(_WIN32)
+ 	HMODULE     module = LoadLibraryA(name != nullptr ? name : KYTY_GPU_HOST_MODULE_DEFAULT);
++#else
++	void*       module = dlopen(name != nullptr ? name : KYTY_GPU_HOST_MODULE_DEFAULT, RTLD_NOW);
++#endif
+ 	if (module == nullptr) {
+ 		return nullptr;
+ 	}
+ 	const auto entry = reinterpret_cast<KytyGpuHostEntryFn>(
++#if defined(_WIN32)
+ 	    reinterpret_cast<void*>(GetProcAddress(module, KYTY_GPU_HOST_ENTRY)));
++#else
++	    dlsym(module, KYTY_GPU_HOST_ENTRY));
++#endif
+ 	return entry != nullptr ? entry() : nullptr;
+ }
+ 
+diff --git a/src/kernel/memoryAddressSpace.inc b/src/kernel/memoryAddressSpace.inc
+index 89ed7326..19c93b07 100644
+--- a/src/kernel/memoryAddressSpace.inc
++++ b/src/kernel/memoryAddressSpace.inc
+@@ -976,6 +976,16 @@ private:
+ 		}
+ #else
+ #if KYTY_PLATFORM == KYTY_PLATFORM_LINUX && !defined(__APPLE__)
++		// AstroHybrid sous Linux : l'hôte (AnyPS5) a déjà réservé l'espace du jeu et cède à Kyty des plages réservées
++		// (PROT_NONE) ; Kyty les adopte, comme sous Windows, au lieu de chercher des trous qu'il ne trouverait pas.
++		if (!g_host_placeholders.empty()) {
++			for (const auto& [start, size]: g_host_placeholders) {
++				AddFreeUnlocked(start, size);
++				m_owned.emplace_back(start, size);
++				m_adopted.emplace_back(start, size);
++			}
++			return;
++		}
+ 		std::vector<std::pair<uint64_t, uint64_t>> occupied;
+ 		FILE*                                      maps = fopen("/proc/self/maps", "r");
+ 		EXIT_IF(maps == nullptr);

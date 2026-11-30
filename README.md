@@ -198,7 +198,8 @@ should work, but has not been tried.
 - **The browser:** Google Chrome, on Linux and on Android.
 - **Recent consoles,** games played in game on the server, with the on-screen controller or a real one:
   - **PlayStation 5:** Astro Bot, Black Myth: Wukong, Clair Obscur: Expedition 33, Final Fantasy VII
-    Remake Intergrade, Kingdom Hearts III, Tekken 8, Richman 11. They run at about 15 to 30 frames per
+    Remake Intergrade, Final Fantasy XVI (with its patch, which GameFlex offers), Kingdom Hearts III,
+    Tekken 8, Richman 11. They run at about 15 to 30 frames per
     second at 540p, depending on the game; big games take a few minutes to start the first time (their
     shaders compile).
   - **PlayStation 4:** Final Fantasy VII Remake, Final Fantasy XV Pocket Edition, Grand Theft Auto
@@ -209,7 +210,7 @@ should work, but has not been tried.
     Legend of Zelda: Ocarina of Time, with its saves. **Wii U:** New Super Mario Bros. U (as a disc
     image and extracted). **Xbox:** Dead or Alive 3. **Xbox 360:** Halo 3.
 
-  Not yet playable: Final Fantasy XVI (it stays on its loading screen), the Marvel games. Every game is different: see the
+  Not yet playable: the Marvel games. Every game is different: see the
   known limitations in [Consoles](docs/consoles.md).
 - **Remote Play:** with a PlayStation 5 (Black Myth: Wukong), from a phone. The PlayStation 4 has
   not been tried: we have none.

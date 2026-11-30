@@ -1,6 +1,6 @@
 import { gatewayViewerOffer, gatewayViewerDelete } from "../../api/gateway.js";
-import { applyReceiverLatencyHints } from "../../libs/webrtcLatencyHints.js";
-import { streamHostOrigin } from "../../../libs/serverBase.js";
+import { applyReceiverLatencyHints } from "../../libs/webrtc-latency-hints.js";
+import { streamHostOrigin } from "../../../libs/server-base.js";
 import { ICE_SERVERS, NO_POSTER, answerGatewayOffer } from "./gateway-helpers.js";
 
 // LE FOND DE L'ÉCRAN DE LANCEMENT — chantier 35.

@@ -1,6 +1,6 @@
 import React from "react";
 import NavRow from "./NavRow.jsx";
-import { useConfirm } from "./useConfirm.jsx";
+import { useConfirm } from "./use-confirm.jsx";
 
 // UN GESTE QUI DÉTRUIT : une ligne rouge (une NavRow) de la section « Danger », qui ouvre la fenêtre de confirmation
 // de Skeleton — « ? » à son bord droit (`opens="confirm"`) ; grisée quand le geste n'est pas disponible, sa raison en

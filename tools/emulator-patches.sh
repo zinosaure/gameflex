@@ -84,7 +84,8 @@ case "${2:-}" in
         clone=${KYTY_CLONE:-$HOME/Github/KytyPS5}
         base=$(base_of "$HERE/kyty/build.sh")
         series "$clone" "$base" gameflex "$HERE/kyty/patches"
-        single "$clone" "$base" gameflex-phone-2 "$HERE/kyty/patches-phone/gameflex-phone.patch"
+        single "$clone" "$(sed -n 's/^BASE_PHONE=//p' "$HERE/kyty/build.sh")" gameflex-phone-2 \
+            "$HERE/kyty/patches-phone/gameflex-phone.patch"
         ;;
     *)
         fail "usage : tools/emulator-patches.sh export shadps4|kyty"

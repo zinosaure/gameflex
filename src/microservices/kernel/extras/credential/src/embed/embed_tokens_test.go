@@ -71,10 +71,6 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 			drained = true
 		}
 	}
-	var token string
-	if err := service.DB.QueryRow(`SELECT t.token FROM account_tokens t JOIN users u ON u.id = t.user_id WHERE u.username = 'marc'`).Scan(&token); err != nil {
-		t.Fatal(err)
-	}
 
 	// LE SERVEUR QUI OUVRE LA SESSION PRÉSENTE SON ACCÈS (chantier 66) : un jeton de catalogue d'ici.
 	issued := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", root, map[string]any{"label": "Serveur de Marc"})
@@ -91,14 +87,21 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 	}
 	caller := Caller{Access: delivered.Item.Token}
 
-	if _, _, err := service.OpenFederatedSession(token, caller); !errors.Is(err, ErrTokenRefused) {
-		t.Fatalf("un jeton désactivé : %v, attendu ErrTokenRefused", err)
+	if _, _, err := service.OpenFederatedSession("un-jeton-que-personne-n-a-cree", caller); !errors.Is(err, ErrTokenRefused) {
+		t.Fatalf("un jeton inconnu : %v, attendu ErrTokenRefused", err)
 	}
-	enabled := call(t, service, http.MethodPatch, "/api/v1/auth/me/token", marc, map[string]any{"enabled": true, "duration": "1w"})
-	if enabled.Code != http.StatusOK {
-		t.Fatalf("activation : %d %s", enabled.Code, enabled.Body.String())
+	// UNE CONNEXION VERS LE COMPTE (chantier 90), créée par son propriétaire.
+	opened := call(t, service, http.MethodPost, "/api/v1/auth/me/tokens", marc, map[string]any{"label": "Gamebox", "duration": "1w"})
+	var connection struct {
+		Item struct {
+			Token string `json:"token"`
+		} `json:"item"`
 	}
-	waitChange("activation")
+	if opened.Code != http.StatusCreated || json.Unmarshal(opened.Body.Bytes(), &connection) != nil || connection.Item.Token == "" {
+		t.Fatalf("la connexion : %d %s", opened.Code, opened.Body.String())
+	}
+	token := connection.Item.Token
+	waitChange("connexion")
 	// Sans accès, pas de session.
 	if _, _, err := service.OpenFederatedSession(token, Caller{}); !errors.Is(err, ErrAccessRefused) {
 		t.Fatalf("une session sans accès : %v, attendu ErrAccessRefused", err)

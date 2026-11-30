@@ -113,6 +113,33 @@
         }
       }
     },
+    "hdrSdrWhite": {
+      "type": "select",
+      "label": "HDR game brightness",
+      "description": "How bright a game that sends HDR pictures looks on an ordinary screen: the HDR brightness shown as full white. A lower value makes the picture brighter. 203 nits is the broadcast reference.",
+      "config": "Environment > KYTY_HDR_SDR_WHITE",
+      "value": "203",
+      "options": {
+        "100": "100 nits (brightest)",
+        "150": "150 nits",
+        "203": "203 nits (reference)",
+        "250": "250 nits",
+        "300": "300 nits (darkest)"
+      },
+      "translations": {
+        "fr": {
+          "label": "Luminosité des jeux HDR",
+          "description": "La luminosité, sur un écran ordinaire, d'un jeu qui envoie des images HDR : la luminosité HDR montrée comme blanc pur. Une valeur plus basse rend l'image plus claire. 203 nits est la référence de la télévision.",
+          "options": {
+            "100": "100 nits (le plus clair)",
+            "150": "150 nits",
+            "203": "203 nits (référence)",
+            "250": "250 nits",
+            "300": "300 nits (le plus sombre)"
+          }
+        }
+      }
+    },
     "coarseShading": {
       "type": "switch",
       "label": "Coarse shading",

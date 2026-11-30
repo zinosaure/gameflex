@@ -1,5 +1,5 @@
 // Route : /settings/remote-play/<id>/background — son fond d'écran.
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerSection } from "../../bricks/DangerSection.jsx";

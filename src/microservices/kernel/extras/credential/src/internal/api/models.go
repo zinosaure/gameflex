@@ -27,9 +27,9 @@ type userResponse struct {
 	// `retro` tout le rétro, puis des consoles une à une ; vide, aucune. Un
 	// administrateur a toujours `*`. Voir gameflex/consoles, grants.go.
 	Consoles []string `json:"consoles"`
-	// Token — l'état de son jeton de fédération, pour l'administrateur (activé, échéance, usages) — JAMAIS sa valeur :
-	// le jeton est à son propriétaire seul (le porteur, 2026-11-20 : « ça ne sert à rien l'accès au token »).
-	Token *accountTokenResponse `json:"token,omitempty"`
+	// Connections — le nombre de ses connexions qui valent encore (chantier 90), pour l'administrateur — JAMAIS leurs
+	// jetons : ils sont à leur propriétaire seul (le porteur, 2026-11-20 : « ça ne sert à rien l'accès au token »).
+	Connections int `json:"connections"`
 	// PasswordSetAt — quand le membre a choisi son mot de passe (chantier 55) ;
 	// null, il attend son lien.
 	PasswordSetAt any `json:"password_set_at"`

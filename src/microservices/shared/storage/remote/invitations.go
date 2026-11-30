@@ -33,8 +33,6 @@ var (
 	// ErrInvitationKind — l'autre sorte : rien n'a été consommé, elle se colle
 	// ailleurs.
 	ErrInvitationKind = errors.New("invitation d'une autre sorte")
-	// ErrInvitationTokenOff — le jeton de ce compte n'est pas actif là-bas.
-	ErrInvitationTokenOff = errors.New("le jeton de ce compte n'est pas actif")
 	// ErrInvitationThrottled — trop d'échecs depuis chez nous : attendre.
 	ErrInvitationThrottled = errors.New("trop d'invitations refusées, réessayer plus tard")
 	// ErrPairingClosed — un code d'appairage (chantier 60) présenté à un
@@ -159,8 +157,6 @@ func (server *Server) Redeem(code, kind, from string) (Redeemed, error) {
 		return Redeemed{}, ErrInvitationRefused
 	case http.StatusConflict:
 		return Redeemed{}, ErrInvitationKind
-	case http.StatusForbidden:
-		return Redeemed{}, ErrInvitationTokenOff
 	case http.StatusTooManyRequests:
 		return Redeemed{}, ErrInvitationThrottled
 	case http.StatusLocked:
@@ -226,8 +222,6 @@ func RefusalCode(err error) (status int, code string, ok bool) {
 		return http.StatusBadRequest, "invitationRefused", true
 	case errors.Is(err, ErrInvitationKind):
 		return http.StatusBadRequest, "invitationWrongKind", true
-	case errors.Is(err, ErrInvitationTokenOff):
-		return http.StatusBadRequest, "invitationTokenOff", true
 	case errors.Is(err, ErrInvitationThrottled):
 		return http.StatusTooManyRequests, "invitationThrottled", true
 	case errors.Is(err, ErrPairingClosed):

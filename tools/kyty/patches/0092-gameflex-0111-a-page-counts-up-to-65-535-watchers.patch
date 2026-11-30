@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 05:57:34 +0100
+Subject: [PATCH] gameflex 0111: a page counts up to 65,535 watchers
+
+FF VII Rebirth stopped entering its intro video on "PageManager fatal: write-watcher overflow": more
+than 255 cached images watch one page on the base of 2026-11-26. The per-page counters are 16-bit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/graphics/host_gpu/pageManager.cpp | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/src/graphics/host_gpu/pageManager.cpp b/src/graphics/host_gpu/pageManager.cpp
+index 44a150d8..55f25a9c 100644
+--- a/src/graphics/host_gpu/pageManager.cpp
++++ b/src/graphics/host_gpu/pageManager.cpp
+@@ -78,8 +78,9 @@ void ValidateRange(uint64_t vaddr, uint64_t size) {
+ 
+ struct PageManager::Impl {
+ 	struct PageState {
+-		uint8_t write_watchers  = 0;
+-		uint8_t access_watchers = 0;
++		// 16 bits: FF VII Rebirth puts more than 255 cached images on one page at its intro video.
++		uint16_t write_watchers  = 0;
++		uint16_t access_watchers = 0;
+ 
+ 		[[nodiscard]] Common::VirtualMemory::Mode Perms() const noexcept {
+ 			if (access_watchers != 0) {
+@@ -96,7 +97,7 @@ struct PageManager::Impl {
+ 			static_assert(delta >= -1 && delta <= 1);
+ 			if constexpr (is_read) {
+ 				if constexpr (delta == 1) {
+-					if (access_watchers == UINT8_MAX) {
++					if (access_watchers == UINT16_MAX) {
+ 						Fatal("read-watcher overflow at 0x%016" PRIx64, address);
+ 					}
+ 					return ++access_watchers;
+@@ -110,7 +111,7 @@ struct PageManager::Impl {
+ 				}
+ 			} else {
+ 				if constexpr (delta == 1) {
+-					if (write_watchers == UINT8_MAX) {
++					if (write_watchers == UINT16_MAX) {
+ 						Fatal("write-watcher overflow at 0x%016" PRIx64, address);
+ 					}
+ 					return ++write_watchers;
+@@ -125,7 +126,7 @@ struct PageManager::Impl {
+ 			}
+ 		}
+ 	};
+-	static_assert(sizeof(PageState) == 2);
++	static_assert(sizeof(PageState) == 4);
+ 
+ 	struct Region {
+ 		std::atomic_flag                    lock = ATOMIC_FLAG_INIT;

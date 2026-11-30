@@ -5,11 +5,11 @@ import { can, isOwnSession, useAuth, useData, usePlatforms } from "../../libs/da
 import { focusElement, useScreenInput } from "../../libs/input.js";
 import { goDown, recalledGame } from "../../libs/memory.js";
 import { resolveUsers, wakeDevice } from "../../libs/api.js";
-import { subscribeFederatedDevices } from "../../libs/kernelChannel.js";
+import { subscribeFederatedDevices } from "../../libs/kernel-channel.js";
 import { useDeviceStatus } from "../../engine/stream/remoteplay/hooks/use-device-status.js";
-import { federationSession, peerHost, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
+import { federationSession, peerHost, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
 import { federatedAccountPath } from "../../settings/profile/Federation.jsx";
-import { federatedId } from "../../libs/federatedHost.js";
+import { federatedId } from "../../libs/federated-host.js";
 import { toast } from "../../shell/Shell.jsx";
 import { streamingService } from "../../engine/stream/remoteplay/service/streaming.service.js";
 import { playPath } from "../../libs/play.js";
@@ -376,7 +376,7 @@ export default function Platforms({ tab }) {
 
                 return;
             }
-            host = { serverId: server.id, origin: server.link, token: opened.session.token, username: opened.session.username };
+            host = { serverId: server.id, origin: peerOrigin(server, opened.session), token: opened.session.token, username: opened.session.username };
         }
         const stream = await withNetworkBitrate(streamOf(plat.id), host);
 

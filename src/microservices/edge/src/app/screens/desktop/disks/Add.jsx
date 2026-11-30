@@ -6,10 +6,10 @@ import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { Form, formContext, FormButton } from "../../../ui/Forms.jsx";
 import { DISK_GUIDES } from "../Disks.jsx";
-import { call, DesktopPage, useDesktopState } from "../shared.jsx";
+import { call, DesktopPage, useDesktopState } from "../Shared.jsx";
 
 const DISK_ERRORS = ["disk_name_refused", "disk_not_absolute", "disk_folder_unreadable", "disk_not_a_folder", "disk_name_taken", "disk_already_declared",
     "disk_overlaps", "disk_overlaps_library", "disk_brings_nothing"];

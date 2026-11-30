@@ -50,7 +50,6 @@ import Federation from "../settings/Federation.jsx";
 import FederationAccesses from "../settings/federation/Access.jsx";
 import FederationAdd from "../settings/federation/Add.jsx";
 import FederationInvitation from "../settings/federation/invitations/Invitation.jsx";
-import FederationNewPairing from "../settings/federation/NewPairing.jsx";
 import FederationNewToken from "../settings/federation/NewToken.jsx";
 import FederationPending from "../settings/federation/Pending.jsx";
 import FederationServer from "../settings/federation/servers/Server.jsx";
@@ -72,10 +71,11 @@ import FavoriteGame from "../settings/profile/favorites/Game.jsx";
 import MyFederation from "../settings/profile/Federation.jsx";
 import Connections from "../settings/profile/federation/Connections.jsx";
 import Connection from "../settings/profile/federation/connections/Connection.jsx";
-import Pairing from "../settings/profile/federation/Pairing.jsx";
+import NewConnection from "../settings/profile/federation/NewConnection.jsx";
+import PendingConnections from "../settings/profile/federation/Pending.jsx";
+import PendingConnection from "../settings/profile/federation/pending/Invitation.jsx";
 import Servers from "../settings/profile/federation/Servers.jsx";
 import Server from "../settings/profile/federation/servers/Server.jsx";
-import Token from "../settings/profile/federation/Token.jsx";
 import Saves from "../settings/profile/Saves.jsx";
 import SaveConsole from "../settings/profile/saves/console/Console.jsx";
 import SaveConsoleGames from "../settings/profile/saves/console/All.jsx";
@@ -119,10 +119,11 @@ export const SETTINGS_ROUTES = [
     { entry: "profile", path: "profile/password", page: Password },
     { entry: "profile", path: "profile/mfa", page: Mfa },
     { entry: "profile", path: "profile/federation", page: MyFederation },
-    { entry: "profile", path: "profile/federation/token", page: Token },
-    { entry: "profile", path: "profile/federation/pairing", page: Pairing },
     { entry: "profile", path: "profile/federation/connections", page: Connections },
-    { entry: "profile", path: "profile/federation/connections/:key", page: Connection },
+    { entry: "profile", path: "profile/federation/connections/new", page: NewConnection },
+    { entry: "profile", path: "profile/federation/connections/pending", page: PendingConnections },
+    { entry: "profile", path: "profile/federation/connections/pending/:invitationId", page: PendingConnection },
+    { entry: "profile", path: "profile/federation/connections/:id", page: Connection },
     { entry: "profile", path: "profile/federation/servers", page: Servers },
     { entry: "profile", path: "profile/federation/servers/:serverId", page: Server },
     { entry: "profile", path: "profile/saves", page: Saves },
@@ -196,7 +197,6 @@ export const SETTINGS_ROUTES = [
     { entry: "federation", path: "federation/access", page: FederationAccesses },
     { entry: "federation", path: "federation/pending", page: FederationPending },
     { entry: "federation", path: "federation/new-token", page: FederationNewToken },
-    { entry: "federation", path: "federation/new-pairing", page: FederationNewPairing },
     { entry: "federation", path: "federation/add", page: FederationAdd },
     { entry: "federation", path: "federation/servers", page: FederationServers },
     { entry: "federation", path: "federation/servers/:serverId", page: FederationServer },

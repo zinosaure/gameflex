@@ -5,10 +5,10 @@ import {
     gatewayViewerOffer,
     gatewayViewerDelete,
 } from "../../api/gateway.js";
-import { applyReceiverLatencyHints } from "../../libs/webrtcLatencyHints.js";
+import { applyReceiverLatencyHints } from "../../libs/webrtc-latency-hints.js";
 import { scanWebRTCReport, rateDeltas, nextCounters } from "../libs/webrtc-stats.js";
 import { ICE_SERVERS, NO_POSTER, answerGatewayOffer, applyLowLatencyAnswerSdp } from "./gateway-helpers.js";
-import { streamHostOrigin } from "../../../libs/serverBase.js";
+import { streamHostOrigin } from "../../../libs/server-base.js";
 
 // GatewayVideoScreen — the ONE way any platform (retro-gaming, streamex,
 // remote-play) pulls video/audio from gateway-webrtc. Extracted from
@@ -442,7 +442,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
         pcRef.current = pc;
 
         pc.ontrack = (event) => {
-            // See webrtcLatencyHints.js's doc — without this the browser's
+            // See webrtc-latency-hints.js's doc — without this the browser's
             // own jitter buffer can hold video back by a couple of
             // seconds before settling.
             applyReceiverLatencyHints(event.receiver);

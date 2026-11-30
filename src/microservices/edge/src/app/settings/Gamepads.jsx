@@ -7,7 +7,7 @@
 // réinitialise celle de l'appareil choisi, en bas de la page, dans « Danger ». Chaque groupe a son titre (le
 // porteur, 2026-11-13 : « chaque section doit toujours avoir un titre si possible »). Les réglages de l'appareil
 // (retours tactiles, rumble, stick flottant) sont ceux de ce navigateur, dans la seule source que lisent aussi le menu
-// d'une partie et la manette à l'écran (engine/libs/gamepadPreferences.js, #758).
+// d'une partie et la manette à l'écran (engine/libs/gamepad-preferences.js, #758).
 //
 // La DISPOSITION de la manette à l'écran (ButtonPositioning) s'édite sur sa propre page (Layout.jsx),
 // sur la manette tactile des parties elle-même.
@@ -18,7 +18,7 @@
 //   /settings/gamepads                   la manette virtuelle (`?controller=`), cet appareil, la correspondance
 //   /settings/gamepads/layout/<manette>  la disposition de la manette à l'écran
 
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -35,12 +35,12 @@ import { Section } from "../bricks/Section.jsx";
 import { SelectRow } from "../bricks/SelectRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { CONTROLLER_PRESETS } from "../engine/controllers/presets.js";
-import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../engine/libs/gamepadPreferences.js";
+import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../engine/libs/gamepad-preferences.js";
 import { focusElement, suspendPads } from "../libs/input.js";
-import { applyAutoMapping, captureGamepadChord, captureKeyboardChord, deleteKeyMapping, gamepadDeviceId, keyboardDeviceId, loadKeyMapping, remapKey } from "../libs/keyMapping.js";
+import { applyAutoMapping, captureGamepadChord, captureKeyboardChord, deleteKeyMapping, gamepadDeviceId, keyboardDeviceId, loadKeyMapping, remapKey } from "../libs/key-mapping.js";
 import { toast } from "../shell/Shell.jsx";
 import SettingsPage, { useSearchParam, useSettingsNavigation } from "./SettingsPage.jsx";
-import { useDevicePads } from "../engine/libs/gamepadPresence.js";
+import { useDevicePads } from "../engine/libs/gamepad-presence.js";
 import { counted } from "../libs/format.js";
 
 export const DEFAULT_CONTROLLER = "dualshock";
@@ -92,7 +92,7 @@ export default function Gamepads() {
     const { t } = useTranslation();
     const feedback = useFeedback();
     const { open } = useSettingsNavigation();
-    // LES MANETTES BRANCHÉES : la seule détection de l'application (gamepadPresence.js, chantier 84).
+    // LES MANETTES BRANCHÉES : la seule détection de l'application (gamepad-presence.js, chantier 84).
     const pads = useDevicePads().map((entry) => entry.gamepad);
     const [controllerParam, setControllerParam] = useSearchParam("controller", DEFAULT_CONTROLLER);
     const controllerName = CONTROLLER_PRESETS[controllerParam] ? controllerParam : DEFAULT_CONTROLLER;

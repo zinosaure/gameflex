@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { readStoredBool, store } from "../../../libs/gamepadPreferences.js";
+import { readStoredBool, store } from "../../../libs/gamepad-preferences.js";
 
 // LA VOIX D'UNE PARTIE, CÔTÉ PAGE (chantier 71 ; le porteur, 2026-11-23 : « Le micro et le son des joueurs, c'est eux
 // qui décident. Le micro et le son des spectateurs, c'est le owner qui décide s'ils peuvent interagir »).

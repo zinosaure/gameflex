@@ -520,16 +520,6 @@ var consoleBackgroundGames = map[string][]string{
 		"Titanfall 2",
 		"Cuphead",
 	},
-	"ports": {
-		"Legend of Zelda, The - Majora's Mask (USA)",
-		"Legend of Zelda, The - Ocarina of Time (USA)",
-		"Super Mario 64 (USA)",
-		"Star Fox 64 (USA)",
-		"Mario Kart 64 (USA)",
-		"Perfect Dark (USA)",
-		"Banjo-Kazooie (USA)",
-		"GoldenEye 007 (USA)",
-	},
 }
 
 // consoleBackgroundAliases — une console qui prend la liste et les sources
@@ -538,12 +528,6 @@ var consoleBackgroundAliases = map[string]string{
 	"rp-ps4":     "ps4",
 	"rp-ps5":     "ps5",
 	"rp-switch2": "switch2",
-}
-
-// consoleBackgroundSources — la console dont les sources servent : celle
-// des ports lit les ROM de la N64, et libretro range ses jaquettes là.
-var consoleBackgroundSources = map[string]string{
-	consoles.PortsID: "n64",
 }
 
 // backgroundMarker — la trace du remplissage par défaut, dans le dossier du
@@ -856,9 +840,6 @@ func backgroundGames(consoleID string) []string {
 func backgroundSourceConsole(consoleID string) string {
 	if alias, found := consoleBackgroundAliases[consoleID]; found {
 		return alias
-	}
-	if source, found := consoleBackgroundSources[consoleID]; found {
-		return source
 	}
 
 	return consoleID

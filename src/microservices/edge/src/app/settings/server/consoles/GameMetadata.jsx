@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useNames } from "../../../libs/displayNames.js";
+import { useNames } from "../../../libs/display-names.js";
 import { useTranslation } from "react-i18next";
 import { dropMetadataSource, fetchGameStatus, fetchMetadataSource, metadataCandidates, putManualImage, removeGameStatus, reportGameStatus, saveManualMetadata, searchGameImages } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
@@ -26,9 +26,9 @@ import { SelectRow } from "../../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
 import { Thumb } from "../../../bricks/Thumb.jsx";
-import { useConfirm } from "../../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { helpLines } from "../../../globals/subtitles.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 
 // LES MÉTADONNÉES D'UN JEU, CORRIGÉES À LA MAIN (les gestes du kernel, 869923ad) : les pages du « Plus » d'un jeu
 // d'ici (Réglages › Consoles › une console › Jeux, Games.jsx ; chantier 53, P8, modèles 23 à 25), une page
@@ -541,7 +541,7 @@ function GameStatusForm({ consoleId, reference }) {
             cancelled = true;
         };
     }, [consoleId, reference]);
-    // Les auteurs de l'historique, sous leur nom affiché (libs/displayNames.js).
+    // Les auteurs de l'historique, sous leur nom affiché (libs/display-names.js).
     const names = useNames((answer?.data?.reports || []).map((report) => report.by));
     // Ses signalements, le plus récent d'abord, qui se cherchent par leur statut, leur auteur, leur version, leur note.
     const history = useListSearch([...(answer?.data?.reports || [])].reverse(), (report) => [t(`status.${report.status}`), report.by, names[report.by],

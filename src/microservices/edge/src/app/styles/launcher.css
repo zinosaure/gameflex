@@ -60,7 +60,7 @@
     :root { --gameflex-visible-height: 100dvh; }
 }
 /* LE DEMI-ÉCRAN DES MANETTES CLIPSÉES (#410) : tout le launcher tient dans le haut de l'écran, la manette
-   couvre le bas. libs/screenOrientation.js de la webapp le décide (le mode « portrait-half », une manette
+   couvre le bas. libs/screen-orientation.js de la webapp le décide (le mode « portrait-half », une manette
    branchée, l'écran debout) et pose `data-half-screen` et `--gameflex-covered-height` sur <html>. <body>
    prend la hauteur visible et devient le bloc de référence de ce qui est en `position: fixed` (la page de
    jeu, les panneaux, les avis) ; sous la manette, du noir. En plein écran, la part cachée devient une
@@ -395,7 +395,7 @@ body { overflow: hidden; }
 /* Les pastilles de l'appareil qu'on tient (sa chaleur, sa batterie), à côté du bouton du menu. */
 .play-power { width: 3rem; height: 3rem; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
     background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); font-size: .7rem; line-height: 1.1; transition: opacity 300ms ease; }
-/* Une lettre de la manette à l'écran (libs/padLook.jsx) : en gras, un peu plus petite que l'icône. */
+/* Une lettre de la manette à l'écran (libs/pad-look.jsx) : en gras, un peu plus petite que l'icône. */
 .pad-letter { font-weight: 700; font-size: .8em; line-height: 1; }
 
 /* LA DIRECTION C (« tuiles et groupes », validée par le porteur le 2026-11-13 ; ui/Bricks.jsx et
@@ -478,8 +478,11 @@ body { overflow: hidden; }
 .gf-row-switch:has(> .gf-row-label) .gf-row-switch-line > .gf-row-help { padding-top: .1rem; }
 /* Les valeurs d'une ligne (Pill), sous le titre : en texte coloré, l'une après l'autre, jointes par « • » ; une valeur
    longue (un chemin, une adresse) passe à la ligne comme une phrase. */
-.gf-row-pills { display: block; margin: .2rem 0; }
-.gf-pill { font-size: .85rem; font-weight: 600; overflow-wrap: anywhere; }
+/* LA VALEUR COLORÉE D'UNE LIGNE (« Installé », « 3 accès ») SERRÉE COMME SES AUTRES LIGNES (le porteur, 2026-11-30 : « le
+   titre "Correctif" et le sous-titre "installé" et le sous-titre description sont beaucoup trop espacés entre les
+   lignes ») : pas de marge à elle, et la taille des sous-titres. */
+.gf-row-pills { display: block; margin: 0; }
+.gf-pill { font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; }
 .gf-pill + .gf-pill::before { content: "•"; margin: 0 .4rem; color: var(--bs-secondary-color); font-weight: 400; }
 /* La fine barre d'un téléchargement sous le texte de sa ligne (NavRow, `progress`) : la `progress` de Bootstrap, 4 px. */
 .gf-progress { height: 4px; margin-top: .375rem; }

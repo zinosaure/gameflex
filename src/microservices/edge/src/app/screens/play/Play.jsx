@@ -1,11 +1,11 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { SessionPoolProvider, isOwnSession, useResolvedSession } from "../../libs/SessionPool.js";
-import { useDownloadProgress } from "../../engine/libs/deviceStream.js";
-import { federatedHostOf, parseFederatedId } from "../../libs/federatedHost.js";
-import { clearStreamBase, setStreamBase } from "../../libs/serverBase.js";
-import { kernelSnapshot } from "../../libs/kernelChannel.js";
+import { SessionPoolProvider, isOwnSession, useResolvedSession } from "../../libs/session-pool.js";
+import { useDownloadProgress } from "../../engine/libs/device-stream.js";
+import { federatedHostOf, parseFederatedId } from "../../libs/federated-host.js";
+import { clearStreamBase, setStreamBase } from "../../libs/server-base.js";
+import { kernelSnapshot } from "../../libs/kernel-channel.js";
 import { loadHostCapabilities } from "../../libs/capabilities.js";
 import { useLaunchProgress } from "../../engine/stream/shared/hooks/use-launch-progress.js";
 import { stopSession } from "../../libs/play.js";

@@ -32,12 +32,15 @@ const (
 )
 
 type Console struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Publisher  string   `json:"publisher"`
-	Method     string   `json:"method"`
-	Cores      []string `json:"cores"`
-	MaxPlayers int      `json:"maxPlayers"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Publisher string   `json:"publisher"`
+	Method    string   `json:"method"`
+	Cores     []string `json:"cores"`
+	// Ports — ceux de ses cœurs qui sont des ports (ports.go, chantier 91), posés par List et All : le préréglage les
+	// propose parmi ses émulateurs, en « … (streamex - ports) » ou « - ports-mobile », grisés pour un jeu qu'ils n'acceptent pas.
+	Ports      []ConsolePort `json:"ports,omitempty"`
+	MaxPlayers int           `json:"maxPlayers"`
 	// Extensions — les extensions de fichier de cette console, en minuscules
 	// et sans le point. Servent de SECONDE vérification au scanner : le
 	// dossier dit à quelle console un jeu appartient, l'extension le
@@ -436,7 +439,9 @@ var registry = []Console{
 	// libre depuis le 2026-10-17 (amont, « Support multiple controllers for
 	// local multiplayer »), compris dans la version du serveur. Les joueurs 2
 	// à 4 y sont des invités, sans profil ni trophées. Le téléphone reste à un.
-	{ID: "ps5", Name: "PlayStation 5", Publisher: "Sony", Year: 2020, Method: MethodStreamex, Cores: []string{"KytyPS5 (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true, Extensions: []string{"elf", "zar"}},
+	// SON SECOND CŒUR EST UN PORT (chantier 91, ports.go) : AstroHybrid, que le
+	// préréglage propose en « AstroHybrid (streamex - ports) » pour les jeux qu'il accepte.
+	{ID: "ps5", Name: "PlayStation 5", Publisher: "Sony", Year: 2020, Method: MethodStreamex, Cores: []string{"KytyPS5 (streamex)", "AstroHybrid (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true, Extensions: []string{"elf", "zar"}},
 	// wiiu — streamex + Cemu. Comme switch/ps3/xbox, le champ Cores est une
 	// ÉTIQUETTE d'affichage pour le sélecteur (il ne doit pas être vide, voir
 	// le commentaire de switch juste en dessous) : le cœur n'est pas un .so
@@ -565,17 +570,6 @@ var registry = []Console{
 	{ID: "xbox360", Name: "Xbox 360", Publisher: "Microsoft", Year: 2005, Method: MethodStreamex, Cores: []string{"Xenia Canary (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true},
 	{ID: "xboxone", Name: "Xbox One", Publisher: "Microsoft", Year: 2013, Method: MethodStreamex, Cores: []string{}, MaxPlayers: 2, Enabled: false},
 
-	// ── Les ports PC (chantier 40, #609) ──
-	//
-	// Pas une machine : des jeux recompilés pour le PC par leur communauté,
-	// qui ne lisent de la ROM du joueur que ses données (le porteur,
-	// 2026-10-29 : « nouvelle console dans streamex »). Chaque cœur est un
-	// port (ports.go), et ne joue qu'un jeu dans une version précise. PAS DE
-	// DOSSIER À ELLE : ses jeux sont les ROM des autres consoles qu'un port
-	// accepte (le porteur : « trouvés dans roms/n64 »). Pas d'extensions donc,
-	// ni d'année : comme ScummVM, ce n'est pas une machine.
-	{ID: PortsID, Name: "PC Ports", Publisher: "Community", Method: MethodStreamex, Cores: []string{"Zelda 64: Recompiled (streamex)", "AstroHybrid (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Enabled: true},
-
 	// ── Consoles jouées À DISTANCE : identifiants préfixés `rp-` ──
 	//
 	// LE TEMPORAIRE PORTE LE QUALIFICATIF, PAS LE DURABLE (décidé le
@@ -623,6 +617,7 @@ func List() []Console {
 	out := make([]Console, 0, len(registry))
 	for _, c := range registry {
 		if c.Enabled {
+			c.Ports = portsOf(c.ID)
 			out = append(out, c)
 		}
 	}
@@ -643,6 +638,9 @@ func List() []Console {
 func All() []Console {
 	out := make([]Console, len(registry))
 	copy(out, registry)
+	for index := range out {
+		out[index].Ports = portsOf(out[index].ID)
+	}
 
 	return out
 }
@@ -670,10 +668,7 @@ func All() []Console {
 func Stored() []Console {
 	out := make([]Console, 0, len(registry))
 	for _, console := range registry {
-		// Les ports PC n'ont ni ROM ni BIOS à eux : leurs jeux vivent dans
-		// les dossiers des consoles dont ils lisent les ROM (ports.go). Leur
-		// `cores/ports/` est celui du serveur, que tient emulators.sh.
-		if console.Enabled && console.Method != MethodRemotePlay && console.ID != PortsID {
+		if console.Enabled && console.Method != MethodRemotePlay {
 			out = append(out, console)
 		}
 	}

@@ -19,13 +19,16 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"gameflex/credential/internal/auth"
 )
 
 // ErrNoFederatedAccount — ce membre n'a pas de jeton pour ce serveur (ou l'un
 // des deux n'existe pas).
 var ErrNoFederatedAccount = errors.New("no federated account")
 
-// FederatedAccountToken — le jeton que ce membre a collé pour ce serveur.
+// FederatedAccountToken — le jeton que ce membre a collé pour ce serveur. Le kernel le demande pour ouvrir une session
+// chez lui : c'est sa dernière utilisation (chantier 90, « Connecté • dernière utilisation »).
 func (server *Server) FederatedAccountToken(username string, serverID int64) (string, error) {
 	var token string
 	err := server.db.QueryRow(
@@ -36,8 +39,39 @@ func (server *Server) FederatedAccountToken(username string, serverID int64) (st
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoFederatedAccount
 	}
+	if err == nil {
+		_, _ = server.db.Exec(`UPDATE federated_accounts SET last_used_at = ?
+			WHERE server_id = ? AND user_id = (SELECT id FROM users WHERE username = ?)`, now(), serverID, username)
+	}
 
 	return token, err
+}
+
+// handleListMyFederatedAccounts — GET /api/v1/auth/me/federated-accounts : les serveurs fédérés où je suis connecté —
+// depuis quand, et ma dernière utilisation. Jamais les jetons.
+func (server *Server) handleListMyFederatedAccounts(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	if refuseFederated(w, principal) {
+		return
+	}
+	rows, err := server.db.Query(`SELECT server_id, created_at, last_used_at FROM federated_accounts WHERE user_id = ? ORDER BY server_id`, principal.ID)
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var (
+			serverID          int64
+			created, lastUsed sql.NullString
+		)
+		if err := rows.Scan(&serverID, &created, &lastUsed); err != nil {
+			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+			return
+		}
+		items = append(items, map[string]any{"server_id": serverID, "created_at": isoDatetime(created), "last_used_at": isoDatetime(lastUsed)})
+	}
+	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
 }
 
 // SetFederatedAccountToken — garder le jeton que ce membre colle pour ce
@@ -46,7 +80,7 @@ func (server *Server) SetFederatedAccountToken(username string, serverID int64, 
 	result, err := server.db.Exec(
 		`INSERT INTO federated_accounts (user_id, server_id, token, created_at)
 		 SELECT u.id, s.id, ?, ? FROM users u, federation_servers s WHERE u.username = ? AND s.id = ?
-		 ON CONFLICT (user_id, server_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at`,
+		 ON CONFLICT (user_id, server_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at, last_used_at = NULL`,
 		token, now(), username, serverID,
 	)
 	if err != nil {

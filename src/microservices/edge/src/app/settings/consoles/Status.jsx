@@ -8,7 +8,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { fetchConsoleStatus, setConsoleStatus } from "../../libs/api.js";
 import { useData } from "../../libs/data.jsx";
 import { dateTime, GAME_STATUSES, STATUS_VARIANT } from "../../libs/format.js";

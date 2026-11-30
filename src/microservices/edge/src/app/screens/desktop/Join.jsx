@@ -11,7 +11,7 @@ import { Section } from "../../bricks/Section.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
 import { Form, formContext, FormButton } from "../../ui/Forms.jsx";
-import { DesktopPage, useDesktopState, useJoin } from "./shared.jsx";
+import { DesktopPage, useDesktopState, useJoin } from "./Shared.jsx";
 
 export default function Join() {
     const { t } = useTranslation();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../../../libs/kernelChannel.js";
+import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../../../libs/kernel-channel.js";
 
 // useLaunchProgress — ce que le serveur a fait pendant qu'on attendait (#191).
 //
@@ -16,7 +16,7 @@ import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from 
 //
 // Le téléphone rend un `launchId` (pour le fond de l'intro, chantier 35) mais
 // ne sert pas ce sujet : sa progression passe par son flux de nouvelles
-// (`deviceStream.js`), et l'abonnement refusé laisse la liste vide.
+// (`device-stream.js`), et l'abonnement refusé laisse la liste vide.
 /**
  * withStep — la liste des étapes avec une de plus. Une étape republiée à la
  * suite remplace la dernière au lieu de s'empiler : la progression d'un

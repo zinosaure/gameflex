@@ -5,8 +5,6 @@ import (
 	_ "embed"
 	"sort"
 	"strings"
-
-	"gameflex/consoles"
 )
 
 // LES ÉMULATEURS DE CHAQUE CONSOLE, ET L'IMAGE DE CHACUN.
@@ -76,12 +74,13 @@ var streamexEmulators = map[string][]streamexEmulator{
 	"xbox":    {{core: "xemu (streamex)", params: "xemu", image: "streamex-xbox"}},
 	"wiiu":    {{core: "Cemu (streamex)", params: "cemu", image: "streamex-wiiu"}},
 	"ps4":     {{core: "shadPS4 (streamex)", params: "shadps4", image: "streamex-ps4"}},
-	"ps5":     {{core: "KytyPS5 (streamex)", params: "kyty", image: "streamex-ps5"}},
-	"xbox360": {{core: "Xenia Canary (streamex)", params: "xenia", image: "streamex-xbox360"}},
-	consoles.PortsID: {
-		// AstroHybrid (chantier 72, à l'essai) : son dossier porte la construction du jeu, ses sauvegardes et ses caches.
+	"ps5": {
+		{core: "KytyPS5 (streamex)", params: "kyty", image: "streamex-ps5"},
+		// LE PORT, SECOND CŒUR DE LA PS5 (chantiers 72, 89 et 91) : AstroHybrid. Son dossier porte la construction du
+		// jeu et ses caches ; ses sauvegardes de jeu sont celles de la PS5 (savedata), partagées avec Kyty.
 		{core: "AstroHybrid (streamex)", params: "astrohybrid", image: "streamex-ports-astrohybrid", data: "/root/.local/share/astrohybrid", writeWatch: true},
 	},
+	"xbox360": {{core: "Xenia Canary (streamex)", params: "xenia", image: "streamex-xbox360"}},
 }
 
 // StreamexCores — les cœurs du registre que ce serveur fait tourner pour

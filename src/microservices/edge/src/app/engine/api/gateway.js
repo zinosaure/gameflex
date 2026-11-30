@@ -6,8 +6,8 @@
 // backends).
 //
 // La passerelle du serveur que la page vise : la nôtre (un chemin relatif), ou celle de l'hôte d'une partie fédérée
-// pendant sa page (apiUrl, wsUrl : serverBase.js).
-import { apiUrl, wsUrl } from "../../libs/serverBase.js";
+// pendant sa page (apiUrl, wsUrl : server-base.js).
+import { apiUrl, wsUrl } from "../../libs/server-base.js";
 
 // Lue à chaque appel, jamais figée à l'import : la page de jeu pose l'hôte d'une partie fédérée en arrivant.
 const BASE = () => apiUrl("/api/v1/gateway-webrtc/streams");

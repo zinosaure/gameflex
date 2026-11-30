@@ -56,7 +56,7 @@ import { downloadTicket, listLentResources, listRoms, listStreamexSaves, listUse
 import { fold, fromResource, useData } from "../../libs/data.jsx";
 import { browserDownload } from "../../libs/downloads.js";
 import { favoriteKey, isFavorite, setFavorite, useFavorites } from "../../libs/favorites.js";
-import { useFederationSession } from "../../libs/federation.js";
+import { peerOrigin, useFederationSession } from "../../libs/federation.js";
 import { fact, formatSize, MEGABYTE, originOf, serverName, sheetRefusalOf, statusOf } from "../../libs/format.js";
 import { gameMetadataStatus, sourcesOf, useGameMetadata } from "../../libs/metadata.js";
 import { useDebounced } from "../../libs/ui.js";
@@ -394,7 +394,7 @@ export function useSavesLink(console, game, metadata) {
     const retro = console.method === "retrogaming";
     const gameId = retro ? null : metadata?.gameId || null;
     const reference = referenceThere(game.reference);
-    const host = useMemo(() => (peer && federation.session ? { origin: peer.link, token: federation.session.token } : null), [peer, federation.session]);
+    const host = useMemo(() => (peer && federation.session ? { origin: peerOrigin(peer, federation.session), token: federation.session.token } : null), [peer, federation.session]);
     const ready = (game.peer == null || Boolean(host)) && (retro || metadata !== undefined);
 
     useEffect(() => {

@@ -217,7 +217,7 @@ function Account() {
     );
 }
 
-// L'ACCUEIL DE L'APPLICATION, LE MÊME AU TÉLÉPHONE ET AU PC (§7) : l'écran d'edge du PC (screens/desktop/routes.jsx)
+// L'ACCUEIL DE L'APPLICATION, LE MÊME AU TÉLÉPHONE ET AU PC (§7) : l'écran d'edge du PC (screens/desktop/Routes.jsx)
 // devient celui des deux ; une capacité dit ce qui diffère (le disque externe du téléphone, le port du PC).
 function Home() {
     return (

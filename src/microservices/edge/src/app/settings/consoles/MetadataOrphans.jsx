@@ -1,5 +1,5 @@
 // Route : /settings/consoles/<console>/metadata-orphans — les métadonnées sans jeu.
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -9,10 +9,10 @@ import { Chip } from "../../bricks/Chip.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { PlaceholderRow } from "../../bricks/PlaceholderRow.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { useConfirm } from "../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { deleteMetadataOrphan, listMetadataOrphans, metadataOrphanCoverPath, readToken, remoteTargetNow } from "../../libs/api.js";
 import { useImage } from "../../libs/images.js";
-import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernelChannel.js";
+import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernel-channel.js";
 import { toast } from "../../shell/Shell.jsx";
 import SettingsPage, { useQueryState } from "../SettingsPage.jsx";
 import { consolePath, useEmulated } from "../Consoles.jsx";

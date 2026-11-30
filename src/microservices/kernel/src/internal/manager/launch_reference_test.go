@@ -3,9 +3,9 @@ package manager
 import (
 	"testing"
 
-	"gameflex/consoles"
 	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/docker"
+	"gameflex/storage"
 )
 
 // UNE PARTIE STREAMEX PORTE LA RÉFÉRENCE DE BIBLIOTHÈQUE qu'on a lancée (le
@@ -23,8 +23,9 @@ func TestAStreamexSessionKeepsItsLibraryReference(t *testing.T) {
 	if got := launchReference("switch", "Crash Bandicoot", crash); got != reference {
 		t.Fatalf("lancé par son titre : %q, attendu %q", got, reference)
 	}
-	if got := launchReference(consoles.PortsID, "Astro Bot", catalog.Game{RelPath: "ps5/Astro Bot"}); got != "" {
-		t.Fatalf("un port natif : %q", got)
+	// Un jeu PS5, qu'il se lance par l'émulateur ou par son port (chantier 91), garde la référence de sa fiche.
+	if got, want := launchReference("ps5", "Astro Bot", catalog.Game{RelPath: "Astro Bot"}), storage.RomID("ps5", "Astro Bot"); got != want {
+		t.Fatalf("un jeu PS5 : %q, attendu %q", got, want)
 	}
 
 	adopted := (&Manager{}).sessionFromAdopted(docker.AdoptedSession{SessionID: "s1", Console: "switch", Game: "Crash Bandicoot", Reference: reference})

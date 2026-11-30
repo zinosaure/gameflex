@@ -1,14 +1,16 @@
-# streamex-ports-astrohybrid — PC Ports : Astro Bot par AstroHybrid (chantier 72, À L'ESSAI SUR LA DEV).
+# streamex-ports-astrohybrid — le port de la PS5 : les jeux reliés par le moteur d'AstroHybrid, lancés en « Ports (Serveur) »
+# depuis le préréglage d'un jeu PS5 (chantiers 72, 89 et 91, À L'ESSAI SUR LA DEV).
 #
-# Le jeu relié en programme Linux par AnyPS5, rendu par la couche GPU de KytyPS5 (kyty_gpu.so). L'image ne porte ni le
-# moteur ni le jeu : le moteur se déballe depuis cores/ports (AstroHybrid-Linux-X64-*.zip, bibliothèques d'AnyPS5,
-# kyty_gpu.so, relinker) ; le jeu se construit à la première partie depuis la copie du joueur (run-astrohybrid.sh).
+# Le jeu relié en programme Linux par AnyPS5, rendu par la couche graphique de notre Kyty (kyty_gpu.so, moteur 0.2.0).
+# L'image ne porte ni le moteur ni le jeu : le moteur se déballe depuis cores/ps5 (AstroHybrid-Linux-X64-*.zip,
+# bibliothèques d'AnyPS5, kyty_gpu.so, relinker) ; le jeu se construit à la première partie depuis la copie du joueur,
+# et reçoit le correctif de code de sa fiche (run-astrohybrid.sh, apply-gamepatch.py).
 ARG STREAMEX_BIN=streamex-bin
 FROM ${STREAMEX_BIN} AS skeleton
 FROM debian:trixie-slim
 LABEL gameflex.prune=keep
 ENV DEBIAN_FRONTEND=noninteractive
-ARG ASTROHYBRID_FILE=AstroHybrid-Linux-X64-0.1.2.zip
+ARG ASTROHYBRID_FILE=AstroHybrid-Linux-X64-0.2.2.zip
 RUN echo "deb http://deb.debian.org/debian trixie-backports main" \
         > /etc/apt/sources.list.d/backports.list \
     && apt-get update \
@@ -29,7 +31,7 @@ RUN echo "deb http://deb.debian.org/debian trixie-backports main" \
 RUN id pulse >/dev/null 2>&1 || useradd -r -d /var/run/pulse -s /usr/sbin/nologin pulse
 RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pulse-access pulse
 ARG ASTROHYBRID_TESTED="${ASTROHYBRID_FILE}"
-ENV GAMEFLEX_EMULATOR_FILE=${ASTROHYBRID_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/ports \
+ENV GAMEFLEX_EMULATOR_FILE=${ASTROHYBRID_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/ps5 \
     GAMEFLEX_EMULATOR_PATTERN="AstroHybrid-Linux-X64-*.zip" GAMEFLEX_EMULATOR_NAME="AstroHybrid" \
     GAMEFLEX_EMULATOR_TESTED="${ASTROHYBRID_TESTED}"
 LABEL gameflex.emulator.file=${ASTROHYBRID_FILE} \
@@ -44,6 +46,7 @@ COPY --from=skeleton /sdiag-guid /usr/local/bin/sdiag-guid
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/entrypoint.sh /entrypoint.sh
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/system.pa /opt/pulse/system.pa
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/run-astrohybrid.sh /opt/run-astrohybrid.sh
+COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/apply-gamepatch.py /opt/apply-gamepatch.py
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/adapter.json /opt/adapter.json
 
 # LA MANETTE, MAPPÉE POUR SDL (AnyPS5 et Kyty lisent les manettes par SDL) : le même GUID que les autres ports.

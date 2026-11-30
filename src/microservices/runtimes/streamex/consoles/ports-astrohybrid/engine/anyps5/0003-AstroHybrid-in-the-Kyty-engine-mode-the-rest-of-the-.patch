@@ -1,0 +1,75 @@
+From 60d9c5e8e25d48cba87636b182bf30d46f3355ce Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 14:54:46 +0000
+Subject: [PATCH] AstroHybrid: in the Kyty engine mode, the rest of the direct
+ memory family goes to Kyty (available size, checked release, batch maps, type
+ protection, page table stats)
+
+---
+ .../prx/libkernel/DirectMemory/Export.cpp     | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/core/libs/prx/libkernel/DirectMemory/Export.cpp b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+index d7083a728c..ce72e873a5 100644
+--- a/core/libs/prx/libkernel/DirectMemory/Export.cpp
++++ b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+@@ -296,6 +296,11 @@ int APS5_VABI sceKernelAllocateMainDirectMemory(size_t len, size_t alignment, in
+ }
+ 
+ int APS5_VABI sceKernelAvailableDirectMemorySize(int64_t search_start, int64_t search_end, size_t alignment, int64_t* phys_addr_out, size_t* size_out) {
++ // Kyty allocates the direct memory: the free space is his. FF XVI sizes what it gives the AMM from this answer.
++ if (KytyGpuEngine()) {
++  static const auto kyty = KytyGpuExport<int (APS5_VABI*)(int64_t, int64_t, size_t, int64_t*, size_t*)>("C0f7TJcbfac");
++  return kyty(search_start, search_end, alignment, phys_addr_out, size_out);
++ }
+  int64_t start = 0;
+  size_t size = 0;
+  const int result = DirectMemoryLargestFree(search_start, search_end, alignment, &start, &size);
+@@ -585,6 +590,10 @@ int APS5_VABI sceKernelVirtualQuery(const void* addr, int flags, VirtualQueryInf
+ // ---------------------------------------------------------------------------
+ 
+ int APS5_VABI sceKernelCheckedReleaseDirectMemory(int64_t start, size_t len) {
++ if (KytyGpuEngine()) {
++  static const auto kyty = KytyGpuExport<int (APS5_VABI*)(int64_t, size_t)>("hwVSPCmp5tM");
++  return kyty(start, len);
++ }
+  if (start < 0 || (static_cast<uint64_t>(start) & (PS5_PAGE_SIZE - 1)) != 0 || (len & (PS5_PAGE_SIZE - 1)) != 0) return SCE_KERNEL_ERROR_EINVAL;
+  if (len == 0) return 0;
+  if (!DirectMemoryClaimRelease(start, len, true)) return SCE_KERNEL_ERROR_ENOENT;
+@@ -593,6 +602,10 @@ int APS5_VABI sceKernelCheckedReleaseDirectMemory(int64_t start, size_t len) {
+ }
+ 
+ int APS5_VABI sceKernelMtypeprotect(const void* addr, size_t len, int type, int prot) {
++ if (KytyGpuOwns(addr, len)) {
++  static const auto kyty = KytyGpuExport<int (APS5_VABI*)(const void*, size_t, int, int)>("9bfdLIyuwCY");
++  return kyty(addr, len, type, prot);
++ }
+  if (len == 0) return 0;
+  return DoMtypeprotect(addr, len, type, prot);
+ }
+@@ -673,6 +686,10 @@ int APS5_VABI sceKernelClearVirtualRangeName(const void* addr, uint64_t len) {
+ }
+ 
+ int APS5_VABI sceKernelGetPageTableStats(int* cpu_total, int* cpu_available, int* gpu_total, int* gpu_available) {
++ if (KytyGpuEngine()) {
++  static const auto kyty = KytyGpuExport<int (APS5_VABI*)(int*, int*, int*, int*)>("tZ2yplY8MBY");
++  return kyty(cpu_total, cpu_available, gpu_total, gpu_available);
++ }
+  if (!cpu_total || !cpu_available || !gpu_total || !gpu_available) return SCE_KERNEL_ERROR_EFAULT;
+  constexpr std::uint64_t PageTableGranularity = 2ULL * 1024 * 1024;
+  constexpr std::uint64_t PageTablePoolEntries = 8192;
+@@ -713,6 +730,11 @@ int APS5_VABI sceKernelBatchMap(KernelBatchMapEntry* entries, int num_entries, i
+ }
+ 
+ int APS5_VABI sceKernelBatchMap2(KernelBatchMapEntry* entries, int num_entries, int* num_entries_out, int flags) {
++ // Direct and flexible memory are both Kyty's: so are their mappings.
++ if (KytyGpuEngine()) {
++  static const auto kyty = KytyGpuExport<int (APS5_VABI*)(KernelBatchMapEntry*, int, int*, int)>("kBJzF8x4SyE");
++  return kyty(entries, num_entries, num_entries_out, flags);
++ }
+  if (!entries || num_entries < 0) return SCE_KERNEL_ERROR_EINVAL;
+  constexpr int OpMapDirect = 0;
+  constexpr int OpUnmap = 1;
+-- 
+2.43.0
+

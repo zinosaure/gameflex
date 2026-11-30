@@ -137,7 +137,7 @@ type federationTokenResponse struct {
 	RelayAllowed   bool    `json:"relay_allowed"`
 	RelayedServers []int64 `json:"relayed_servers"`
 	CreatedAt      any     `json:"created_at"`
-	LastUsedAt  any  `json:"last_used_at"`
+	LastUsedAt     any     `json:"last_used_at"`
 	// Token n'est rempli qu'à la création, jamais dans une liste.
 	Token string `json:"token,omitempty"`
 }
@@ -202,13 +202,13 @@ func (server *Server) handleCreateFederationToken(w http.ResponseWriter, r *http
 	server.accountsChanged()
 
 	respondItem(w, http.StatusCreated, federationTokenResponse{
-		ID:          id,
-		Label:       label,
-		Scopes:      scopes,
+		ID:           id,
+		Label:        label,
+		Scopes:       scopes,
 		RemoteAdmin:  body.RemoteAdmin,
 		RelayAllowed: body.RelayAllowed,
 		Consoles:     []string{consoles.GrantAll},
-		Prefix:      secret[:tokenPrefixLength],
+		Prefix:       secret[:tokenPrefixLength],
 		// La seule et unique fois où il sort d'ici.
 		Token: secret,
 	})
@@ -663,4 +663,3 @@ func joinRelayed(ids []int64) string {
 
 	return strings.Join(parts, ",")
 }
-

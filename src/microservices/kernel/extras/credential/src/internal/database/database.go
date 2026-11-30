@@ -134,38 +134,34 @@ CREATE TABLE IF NOT EXISTS federation_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_federation_tokens_hash ON federation_tokens(token_hash);
 
--- LE JETON D'UN COMPTE (chantier 20, le porteur, 2026-10-21) — pour JOUER ici
--- depuis un autre serveur. Son propriétaire le recopie dans Réglages › Profil
--- et le colle chez lui, sur la fiche d'un de nos jeux, à la place de
--- l'identifiant et du mot de passe d'autrefois : « un token et c'est bon ».
+-- LES CONNEXIONS VERS UN COMPTE (chantier 90, le porteur, 2026-11-30 : « un jeton par connexion ») — pour JOUER ici
+-- depuis un autre serveur ou un appareil. Chacune naît d'un geste de son propriétaire, dans Réglages › Profil ›
+-- Fédération › Mon compte vers un serveur fédéré : un jeton classique, une invitation (QR code) ou un code d'appairage,
+-- avec un nom (« Pour qui ? ») et une durée. Elle vaut jusqu'à son échéance, se prolonge, se régénère, se révoque —
+-- seule : les autres connexions du compte n'en savent rien. Ce qu'elle ouvre n'est pas ici : ce sont les consoles du
+-- compte (users.consoles) — « le compte gère les accès et le token ne fait que suivre ».
 --
--- Un seul par compte, créé avec lui (le déclencheur ci-dessous : tous les
--- chemins qui créent un compte, d'ici ou du téléphone, en reçoivent un) et
--- DÉSACTIVÉ par défaut. L'administrateur l'active pour une durée
--- (expires_at), le désactive, ou le régénère. Ce qu'il ouvre n'est pas ici :
--- ce sont les consoles du compte (users.consoles) — « le compte gère les
--- accès et le token ne fait que suivre ».
+-- Elle remplace le jeton unique du chantier 20, créé avec chaque compte (son déclencheur est parti, ses lignes aussi).
+-- Stocké tel quel, pas haché : son propriétaire le recopie depuis sa page, à tout moment.
 --
--- Stocké tel quel, pas haché : le joueur le recopie depuis son profil, à tout
--- moment ; l'administrateur le coupe d'un geste.
---
--- use_count compte les sessions ouvertes avec lui (« le nombre de fois c'est
--- connecté ») ; last_used_at, la dernière d'entre elles.
+-- use_count compte les sessions ouvertes avec lui ; last_used_at, la dernière d'entre elles.
 CREATE TABLE IF NOT EXISTS account_tokens (
-    user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label        VARCHAR(100) NOT NULL,
     token        VARCHAR(64) NOT NULL UNIQUE,
-    enabled      INTEGER NOT NULL DEFAULT 0,
-    expires_at   DATETIME,
+    expires_at   DATETIME NOT NULL,
     created_at   DATETIME,
     use_count    INTEGER NOT NULL DEFAULT 0,
     last_used_at DATETIME
 );
--- LES CONNEXIONS FAITES AVEC CE JETON (#781, le porteur, 2026-11-18 : « on peut voir l'état d'un token mais on ne sait
--- pas sur quel lien/appareils c'est utilisé ») : une ligne par serveur ou appareil qui l'a échangé contre une session —
+CREATE INDEX IF NOT EXISTS account_tokens_user ON account_tokens (user_id);
+-- QUI SE SERT D'UNE CONNEXION (#781, le porteur, 2026-11-18 : « on peut voir l'état d'un token mais on ne sait pas sur
+-- quel lien/appareils c'est utilisé ») : une ligne par serveur ou appareil qui a échangé son jeton contre une session —
 -- le nom qu'il se donne (from, déclaré par lui) et l'adresse d'où il est venu (celle que le proxy a vue) —, la première
 -- et la dernière fois, et combien. Régénérer le jeton les efface : elles parlaient de l'ancien.
 CREATE TABLE IF NOT EXISTS account_token_connections (
-    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_id      INTEGER NOT NULL REFERENCES account_tokens(id) ON DELETE CASCADE,
     name          TEXT NOT NULL,
     address       TEXT NOT NULL,
     first_used_at DATETIME NOT NULL,
@@ -173,13 +169,8 @@ CREATE TABLE IF NOT EXISTS account_token_connections (
     use_count     INTEGER NOT NULL DEFAULT 1,
     member        TEXT NOT NULL DEFAULT '',
     kind          TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (user_id, name, address)
+    PRIMARY KEY (token_id, name, address)
 );
-CREATE TRIGGER IF NOT EXISTS users_account_token AFTER INSERT ON users
-BEGIN
-    INSERT OR IGNORE INTO account_tokens (user_id, token, created_at)
-    VALUES (NEW.id, lower(hex(randomblob(32))), strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime'));
-END;
 
 -- L'AUTRE sens de la fédération : les serveurs auxquels NOUS avons accès.
 --
@@ -254,6 +245,9 @@ CREATE TABLE IF NOT EXISTS federated_accounts (
     server_id  INTEGER NOT NULL REFERENCES federation_servers(id) ON DELETE CASCADE,
     token      VARCHAR(255) NOT NULL,
     created_at DATETIME,
+    -- La dernière fois que le kernel l'a demandé pour ouvrir une session chez ce serveur (chantier 90) : « Connecté •
+    -- dernière utilisation » dans Réglages › Profil › Fédération.
+    last_used_at DATETIME,
     PRIMARY KEY (user_id, server_id)
 );
 
@@ -297,6 +291,16 @@ CREATE TABLE IF NOT EXISTS hidden_relayed_servers (
     relayed_id INTEGER NOT NULL,
     created_at DATETIME,
     PRIMARY KEY (user_id, via_id, relayed_id)
+);
+
+-- LES DISQUES INTERNES DONT UN COMPTE NE VEUT PAS VOIR LES JEUX (chantier 88 ; le porteur, 2026-11-28 : « cacher les
+-- jeux de Gamebox et afficher que les jeux de la fédération ») : comme hidden_servers, seulement les cachés, par le nom
+-- du disque (le kernel ou le téléphone les déclare ; ils ne sont pas dans cette base). Le compte supprimé, elles partent.
+CREATE TABLE IF NOT EXISTS hidden_disks (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    disk       VARCHAR(255) NOT NULL,
+    created_at DATETIME,
+    PRIMARY KEY (user_id, disk)
 );
 
 -- LE STATUT DES CONSOLES ET DES JEUX (chantier 30 ; le porteur, 2026-11-17 : « je vois que les statuts des jeux et
@@ -355,9 +359,26 @@ func Open() (*sql.DB, error) {
 		return nil, fmt.Errorf("set pragmas: %w", err)
 	}
 
+	// LE JETON UNIQUE D'UN COMPTE EST PARTI (chantier 90) : une ligne par connexion le remplace. L'ancienne table (sans
+	// `label`), ses connexions et son déclencheur sont supprimés avant que le schéma pose les nouvelles — les appareils
+	// qui jouaient ici avec l'ancien jeton refont une connexion.
+	if err := dropSingleAccountTokens(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	if err := ensureColumn(db, "federated_accounts", "last_used_at", "DATETIME"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// La durée d'une connexion vers un compte, choisie avec son invitation ou son code d'appairage (chantier 90) : la
+	// connexion naît à l'échange.
+	if err := ensureColumn(db, "invitations", "duration", "VARCHAR(4) NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
 	}
 
 	// Same idempotent column patch as the Python service's on_startup:
@@ -402,13 +423,6 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("drop remote_mounts: %w", err)
 	}
-	// Un jeton pour chaque compte d'avant le déclencheur.
-	if _, err := db.Exec(`INSERT INTO account_tokens (user_id, token, created_at)
-		SELECT id, lower(hex(randomblob(32))), strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
-		FROM users WHERE id NOT IN (SELECT user_id FROM account_tokens)`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("seed account tokens: %w", err)
-	}
 	// ADMINISTRER CE SERVEUR DEPUIS SES SERVEURS FÉDÉRÉS (chantier 73) : accordé ACCÈS PAR ACCÈS, coupé par défaut — le
 	// porteur, 2026-11-20 : « je ne veux pas que ma smart TV puisse avoir la possibilité de faire du remote admin ».
 	// Il remplace l'interrupteur de chaque jeton de compte, puis celui de tout le serveur, essayés le même jour.
@@ -442,10 +456,6 @@ func Open() (*sql.DB, error) {
 	if _, err := db.Exec(`DROP TABLE IF EXISTS remote_administration`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("drop remote_administration: %w", err)
-	}
-	if err := dropColumn(db, "account_tokens", "remote_admin"); err != nil {
-		db.Close()
-		return nil, err
 	}
 	// Invite list sorting — existing databases predate the column.
 	if err := ensureColumn(db, "users", "last_login", "DATETIME"); err != nil {
@@ -530,6 +540,30 @@ func Open() (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// dropSingleAccountTokens — l'ancien jeton unique d'un compte (chantier 20), s'il est encore là : sa table n'a pas de
+// `label`. Elle part avec ses connexions et le déclencheur qui la remplissait.
+func dropSingleAccountTokens(db *sql.DB) error {
+	var tables, labelled int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'account_tokens'`).Scan(&tables); err != nil {
+		return fmt.Errorf("inspect account_tokens: %w", err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('account_tokens') WHERE name = 'label'`).Scan(&labelled); err != nil {
+		return fmt.Errorf("inspect account_tokens: %w", err)
+	}
+	if tables == 0 || labelled > 0 {
+		_, err := db.Exec(`DROP TRIGGER IF EXISTS users_account_token`)
+
+		return err
+	}
+	for _, statement := range []string{`DROP TRIGGER IF EXISTS users_account_token`, `DROP TABLE IF EXISTS account_token_connections`, `DROP TABLE IF EXISTS account_tokens`} {
+		if _, err := db.Exec(statement); err != nil {
+			return fmt.Errorf("drop the single account tokens: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // dropColumn — retire une colonne qui n'a plus d'usage, si elle est encore là.

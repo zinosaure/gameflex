@@ -6,7 +6,7 @@ import "strings"
 // deux kernels (2026-10-11).
 //
 // Le panneau (`stream/shared/StreamSettings.jsx`) parle le même vocabulaire
-// aux trois plateformes : « 360p » … « 1440p », 30, 60 ou 120 images par seconde,
+// aux trois plateformes : « 540p » … « 1440p », 30, 60 ou 120 images par seconde,
 // un débit en kbps. Le serveur le traduisait seul (`manager.resolutionEnvs`),
 // et le téléphone l'ignorait : une PS3 lancée sur le S25 restait en 720p à 60
 // images quoi qu'on choisisse. Plutôt que d'écrire une seconde table là-bas,
@@ -14,9 +14,8 @@ import "strings"
 // (360p et 540p manquaient d'un côté, 480p de l'autre).
 //
 // 360p, RETIRÉ le 2026-10-26 (« de nos jours 540p est assez bien partout »),
-// REVIENT le 2026-11-06 (#636) : un jeu que l'émulateur rend en 360p (une PS5 sur
-// téléphone) n'a rien à gagner d'un flux plus grand, et le porteur le redemande.
-// C'est aussi un des quatre modes de Remote Play.
+// revenu le 2026-11-06 (#636), RETIRÉ DE NOUVEAU le 2026-11-30 (le porteur :
+// « on ne fait plus de 360p ») : 540p est le bas de l'échelle.
 //
 // 480p A ÉTÉ RETIRÉ PARTOUT le 2026-09-20, sur décision de l'utilisateur.
 //
@@ -27,7 +26,6 @@ import "strings"
 // plateformes. Une entrée déjà enregistrée en « 480p » ne casse rien :
 // `StreamSize` ne la connaît pas, et la console garde sa géométrie d'époque.
 var streamSizes = map[string][2]int{
-	"360p":  {640, 360},
 	"540p":  {960, 540},
 	"720p":  {1280, 720},
 	"1080p": {1920, 1080},
@@ -104,7 +102,7 @@ const maxTierCount = 2
 // TierHeights — les hauteurs des paliers d'un flux de cette hauteur, du plus
 // grand au plus petit : les deux plus grandes de l'échelle strictement sous le
 // flux, et pas au-dessus de ce que l'émulateur rend. Aucune sous 540p : un flux
-// en 540p ou en 360p n'en a pas.
+// en 540p n'en a pas.
 func TierHeights(streamHeight, renderedHeight int) []int {
 	if renderedHeight <= 0 || renderedHeight > streamHeight {
 		renderedHeight = streamHeight
@@ -162,7 +160,7 @@ func StreamBitrate(kbps int) int {
 }
 
 // LE REMOTE PLAY S'ARRÊTE À 1080p ET 60 IMAGES PAR SECONDE : une PlayStation
-// n'ouvre que ses modes (360p à 1080p, 30 ou 60) et refuse la partie sinon
+// n'ouvre que ses modes (de 540p à 1080p pour nous, 30 ou 60) et refuse la partie sinon
 // (« AvCap failed to initialize video »). Plus haut, elle prend son plus grand.
 
 // RemotePlayResolution — StreamResolution, ramenée à 1080p au-delà.

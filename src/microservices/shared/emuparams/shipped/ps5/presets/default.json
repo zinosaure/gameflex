@@ -18,6 +18,7 @@
     "unifiedMemory": true,
     "coarseShading": true,
     "outputResolution": "1080",
+    "hdrSdrWhite": "203",
     "frameRateCap": "auto",
     "suspendPointsAhead": "1",
     "renderHeight": "540",

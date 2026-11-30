@@ -83,13 +83,9 @@ type catalogEntry struct {
 	IsDir bool
 	// Engine — le moteur du jeu (storage.GameEngine, chantier 36).
 	Engine string
-	// From — la console dont le DOSSIER porte ce jeu, quand ce n'est pas la
-	// sienne : un jeu des ports PC est une copie de `roms/ps5` (chantier 72).
-	// Vide pour tous les autres.
-	From string
-	// Cores — les ports qui acceptent ce jeu (storage.PortOf), pour un jeu des ports PC : la fiche ne propose qu'eux
-	// (Astro Bot proposait aussi les autres ports de la console). Vide pour tous les autres.
-	Cores []string
+	// Ports — les ports qui acceptent ce jeu (storage.PortOf, chantier 91) : le préréglage ne propose
+	// qu'eux. Vide pour un jeu qu'aucun port ne joue.
+	Ports []string
 }
 
 type catalogState struct {
@@ -178,11 +174,6 @@ func (catalog *catalogState) rebuild() error {
 	stampDir(stamps, root)
 
 	for _, cs := range consoleSummaries {
-		// Les ports PC n'ont pas de dossier : un `roms/ports` n'est pas le
-		// leur (leurs jeux se trouvent plus bas, chez les autres consoles).
-		if cs.ID == consoles.PortsID {
-			continue
-		}
 		entries, err := scanConsoleEntries(root, cs.ID)
 		if err != nil {
 			continue
@@ -206,7 +197,7 @@ func (catalog *catalogState) rebuild() error {
 		}
 		byConsole[cs.ID] = ids
 	}
-	addPortGames(root, byID, byConsole)
+	markPortGames(root, byID, byConsole)
 
 	catalog.mu.Lock()
 	catalog.byID = byID
@@ -218,41 +209,25 @@ func (catalog *catalogState) rebuild() error {
 	return nil
 }
 
-// addPortGames — LES JEUX DES PORTS PC (chantier 40) : les ROM des consoles
-// qu'un port lit, qu'il accepte (storage.PortOf). Chacune devient un jeu de
-// `ports`, sous un identifiant à elle : ses sauvegardes, son temps de jeu et
-// son statut ne sont pas ceux du jeu N64. Pas de date à relever en plus :
-// celle du dossier de la console source l'est déjà, et c'est lui qui bouge
-// quand une ROM arrive.
-func addPortGames(root string, byID map[string]catalogEntry, byConsole map[string][]string) {
-	ids := []string{}
+// markPortGames — LES PORTS QUI ACCEPTENT UN JEU (chantiers 40, 72, 91) : un jeu-dossier d'une console qu'un port lit,
+// et que ce port reconnaît à son identifiant et à sa version (storage.PortOf), le dit dans `Ports` — le préréglage
+// propose alors de le lancer par son port. Un port n'est plus une console : le jeu ne se dédouble pas.
+func markPortGames(root string, byID map[string]catalogEntry, byConsole map[string][]string) {
 	for _, from := range consoles.PortSources() {
-		for _, sourceID := range byConsole[from] {
-			source := byID[sourceID]
-			// Une ROM (un seul fichier) ou un jeu-dossier (une copie PS5, reconnue à son identifiant : chantier 72).
-			if !source.IsDir && len(source.Files) != 1 {
+		for _, id := range byConsole[from] {
+			entry := byID[id]
+			if !entry.IsDir {
 				continue
 			}
-			path, err := safeJoin(root, from, source.Path)
+			path, err := safeJoin(root, from, entry.Path)
 			if err != nil {
 				continue
 			}
-			port, ok := storage.PortOf(from, path)
-			if !ok {
-				continue
+			if port, ok := storage.PortOf(from, path); ok {
+				entry.Ports = []string{port.Core}
+				byID[id] = entry
 			}
-			game := source
-			game.Cores = []string{port.Core}
-			game.ID = deriveRomID(consoles.PortsID, source.Path)
-			game.ConsoleID = consoles.PortsID
-			game.From = from
-			byID[game.ID] = game
-			ids = append(ids, game.ID)
 		}
-	}
-	if len(ids) > 0 {
-		sort.Slice(ids, func(left, right int) bool { return byID[ids[left]].Title < byID[ids[right]].Title })
-		byConsole[consoles.PortsID] = ids
 	}
 }
 
@@ -347,7 +322,7 @@ func ListCatalog(root, consoleID, query string) ([]RomEntry, error) {
 
 	out := make([]RomEntry, len(matches))
 	for i, e := range matches {
-		out[i] = RomEntry{Reference: e.ID, Title: e.Title, Files: e.Files, SizeBytes: e.SizeBytes, Folder: e.IsDir, Engine: e.Engine, Cores: e.Cores}
+		out[i] = RomEntry{Reference: e.ID, Title: e.Title, Files: e.Files, SizeBytes: e.SizeBytes, Folder: e.IsDir, Engine: e.Engine, Ports: e.Ports}
 	}
 	return out, nil
 }
@@ -426,12 +401,12 @@ func CatalogTitle(root, consoleID, id string) (string, bool) {
 // mirrors ResolveRom's: Files holds every file inside consoleID/Title/.
 // CatalogCores — les ports qui acceptent ce jeu des ports PC (catalogEntry.Cores), vide s'il n'est pas au catalogue.
 // Le listing de la bibliothèque ne les connaît pas : la liste les reprend ici.
-func CatalogCores(root, id string) []string {
+func CatalogPorts(root, id string) []string {
 	catalog := ensureCatalogScanned(root)
 	catalog.mu.RLock()
 	defer catalog.mu.RUnlock()
 
-	return catalog.byID[id].Cores
+	return catalog.byID[id].Ports
 }
 
 func ResolveCatalogRom(root, consoleID, id string) (path string, isDir bool, err error) {
@@ -480,12 +455,8 @@ func CatalogPaths(root, consoleID string) (paths map[string]string, current bool
 // entryPath — où un jeu du catalogue de `root` vit sur le disque : son
 // dossier, ou son fichier.
 func entryPath(root string, e catalogEntry) (path string, isDir bool, err error) {
-	// Le dossier qui porte le jeu : le sien, ou celui de la console dont un
-	// port lit la ROM.
+	// Le dossier qui porte le jeu : celui de sa console.
 	folder := e.ConsoleID
-	if e.From != "" {
-		folder = e.From
-	}
 	consoleDir, err := safeJoin(root, folder)
 	if err != nil {
 		return "", false, err

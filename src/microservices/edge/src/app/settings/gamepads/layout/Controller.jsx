@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import { CONTROLLER_PRESETS } from "../../../engine/controllers/presets.js";
 import ControllerLayout, { PadLookContext } from "../../../engine/stream/onscreen/Controllers.jsx";
-import { DEFAULT_PAD_OPACITY } from "../../../engine/stream/onscreen/padOpacity.js";
-import { PAD_LOOK } from "../../../libs/padLook.jsx";
+import { DEFAULT_PAD_OPACITY } from "../../../engine/stream/onscreen/pad-opacity.js";
+import { PAD_LOOK } from "../../../libs/pad-look.jsx";
 import { credential } from "../../../libs/api.js";
 import { toast } from "../../../shell/Shell.jsx";
 import { fieldContext, FormButton } from "../../../ui/Forms.jsx";
@@ -19,7 +19,7 @@ import { SelectRow } from "../../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 
 // LA DISPOSITION DE LA MANETTE À L'ÉCRAN (profile/settings/gamepad/ButtonPositioning.jsx de la webapp) :
 // cinq dispositions par manette virtuelle (`/key-positioning`), dont une en jeu ; l'opacité ; la
@@ -134,7 +134,7 @@ function LayoutEditor({ controllerName }) {
             const items = answer.ok ? answer.items || [] : [];
             const existing = items.find((slot) => slot.slot_index === slotIndex);
             setSlots(items);
-            // Une disposition vide (créée par la glissière d'opacité du menu d'une partie, padOpacity.js) est celle par défaut.
+            // Une disposition vide (créée par la glissière d'opacité du menu d'une partie, pad-opacity.js) est celle par défaut.
             setLayout(existing?.layout?.length ? existing.layout.map((button) => ({ ...button })) : presetButtons(controllerName));
             setIsDefault(existing ? existing.is_default : false);
             setOpacity(existing ? existing.opacity ?? DEFAULT_PAD_OPACITY : DEFAULT_PAD_OPACITY);

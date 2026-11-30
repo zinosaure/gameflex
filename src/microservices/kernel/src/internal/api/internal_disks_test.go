@@ -156,9 +156,26 @@ func TestConsoleCountsIncludeTheDisksWithoutDoubles(t *testing.T) {
 		testDisk(t, "usb", true, "nes/Zelda.nes"),
 	)
 
-	counts := server.mergedConsoleCounts(context.Background(), map[string]int{"nes": 1})
+	counts := server.mergedConsoleCounts(context.Background(), map[string]int{"nes": 1}, nil)
 	if counts["nes"] != 2 || counts["gba"] != 1 {
 		t.Fatalf("compteurs %v, attendu nes 2 (Mario, Zelda), gba 1", counts)
+	}
+}
+
+// UN DISQUE CACHÉ PAR LE COMPTE NE COMPTE PAS, mais un jeu qu'il partage avec
+// un disque montré compte une fois : Zelda est aussi sur « ssd ». La page
+// retirait du total tout ce que le disque caché avait, Zelda compris (*FF XVI*
+// sur Gamebox et Nuxbox, Nuxbox caché : « Bibliothèque (1) » pour deux ports).
+func TestConsoleCountsSkipTheHiddenDisksButKeepTheirSharedGames(t *testing.T) {
+	server, _ := listingServer(t)
+	withDisks(server,
+		testDisk(t, "ssd", true, "nes/Mario.nes", "nes/Zelda.nes"),
+		testDisk(t, "usb", true, "nes/Zelda.nes", "nes/Metroid.nes", "gba/Golden Sun.gba"),
+	)
+
+	counts := server.mergedConsoleCounts(context.Background(), map[string]int{}, map[string]bool{"usb": true})
+	if counts["nes"] != 2 || counts["gba"] != 0 {
+		t.Fatalf("compteurs %v, attendu nes 2 (Mario, Zelda) et rien en gba", counts)
 	}
 }
 
@@ -173,7 +190,7 @@ func TestConsoleCountsDoNotDoubleWhatTheListingStillShows(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, "roms")); err != nil {
 		t.Fatal(err)
 	}
-	counts := server.mergedConsoleCounts(context.Background(), map[string]int{"nes": 2})
+	counts := server.mergedConsoleCounts(context.Background(), map[string]int{"nes": 2}, nil)
 	if counts["nes"] != 2 {
 		t.Fatalf("nes compte %d, attendu 2 (les deux jeux, une seule fois)", counts["nes"])
 	}

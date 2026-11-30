@@ -23,7 +23,7 @@ import Library from "./screens/library/Library.jsx";
 import Live from "./screens/live/Live.jsx";
 import Settings from "./settings/Settings.jsx";
 import Play from "./screens/play/Play.jsx";
-import DesktopConsole from "./screens/desktop/routes.jsx";
+import DesktopConsole from "./screens/desktop/Routes.jsx";
 import { Toast } from "./shell/Shell.jsx";
 import { lastTabPath } from "./libs/tabs.js";
 import Skeleton from "./skeleton/skeleton.js";
@@ -133,7 +133,7 @@ function App() {
 
     // SKELETON (sa copie, app/skeleton/skeleton.js) autour de tout : ses fenêtres de confirmation
     // (`context.modal.open`), partout dans le launcher (chantier 53).
-    // LA CONSOLE DU PC (chantier 70, screens/desktop/routes.jsx) : servie par le lanceur à la machine seule, sans compte
+    // LA CONSOLE DU PC (chantier 70, screens/desktop/Routes.jsx) : servie par le lanceur à la machine seule, sans compte
     // ni session — l'écran d'accueil de l'APK, en pages d'edge.
     if (window.location.pathname.startsWith("/desktop")) {
         return (

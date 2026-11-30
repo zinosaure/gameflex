@@ -491,4 +491,3 @@ func sameRelayed(a, b []listing.RelayedServer) bool {
 
 	return true
 }
-

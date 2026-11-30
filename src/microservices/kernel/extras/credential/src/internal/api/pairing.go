@@ -51,8 +51,9 @@ const (
 	// pairingModeLifetime — « une option qui permet la découverte et
 	// l'invitation venu d'ailleurs pendant une durée de 5 minutes ».
 	pairingModeLifetime = 5 * time.Minute
-	// pairingCodeLifetime — « 2 minutes suffiront ».
-	pairingCodeLifetime = 2 * time.Minute
+	// pairingCodeLifetime — le code vit autant que le mode qu'il ouvre (le porteur, 2026-11-30 : « La durée reste 5
+	// min ou jusqu'à activation ») : cinq minutes, ou jusqu'à ce qu'il serve.
+	pairingCodeLifetime = pairingModeLifetime
 	// pairingWrongTries — au cinquième code faux d'une sorte, son mode se ferme.
 	pairingWrongTries = 5
 	// pairingRecent — combien de temps la trame dit ce qu'un code ou un mode
@@ -327,27 +328,6 @@ func (server *Server) modeTimedOut(scope string, mode *pairingMode) {
 	server.forgetCodes(cancelled)
 }
 
-// closeMode — l'interrupteur. Faux s'il n'était pas ouvert.
-func (server *Server) closeMode(scope string, principal auth.Principal) bool {
-	state := server.pairing
-	state.mu.Lock()
-	mode := state.server
-	if scope == PairingScopeAccount {
-		mode = state.accounts[principal.ID]
-	}
-	if mode == nil {
-		state.mu.Unlock()
-
-		return false
-	}
-	cancelled := state.closeModeLocked(scope, mode, pairingOwner)
-	state.publishLocked()
-	state.mu.Unlock()
-	server.forgetCodes(cancelled)
-
-	return true
-}
-
 // codeTimedOut — la minuterie d'un code : échu, il quitte la base et la trame
 // le dit.
 func (server *Server) codeTimedOut(id int64) {
@@ -378,7 +358,7 @@ func randomPairingCode() (string, error) {
 // createPairingCode — un code de cette sorte, pour l'auteur. Son échéance est
 // la plus proche de deux dates : deux minutes, ou la fin de son mode. Il
 // remplace le code vivant de son auteur, dans la même transaction.
-func (server *Server) createPairingCode(kind, label, scopes string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
+func (server *Server) createPairingCode(kind, label, scopes, duration string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
 	state := server.pairing
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -416,9 +396,9 @@ func (server *Server) createPairingCode(kind, label, scopes string, rights acces
 			return invitationResponse{}, err
 		}
 		result, err := transaction.Exec(
-			`INSERT INTO invitations (kind, code_hash, label, scopes, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id, pairing)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			kind, hashToken(code), label, scopes, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
+			`INSERT INTO invitations (kind, code_hash, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id, pairing)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			kind, hashToken(code), label, scopes, duration, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
 		)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -490,13 +470,30 @@ func (server *Server) wrongPairingCode(kind, address string) {
 func (server *Server) usedPairingCode(id int64, from, address string) {
 	state := server.pairing
 	state.mu.Lock()
-	defer state.mu.Unlock()
-
+	var cancelled []int64
 	if code, alive := state.codes[id]; alive {
 		slog.Info("pairing code used", "kind", code.kind, "by", from, "from", address)
 		state.endCodeLocked(code, pairingUsed, from, address)
+		// Le code a servi : son mode, ouvert pour lui, se referme (« 5 min ou jusqu'à activation »).
+		cancelled = state.closeCodeModeLocked(code, pairingUsed)
 		state.publishLocked()
 	}
+	state.mu.Unlock()
+	server.forgetCodes(cancelled)
+}
+
+// closeCodeModeLocked — le mode qu'un code avait ouvert se ferme : le mode serveur pour un code d'accès, le mode du
+// compte de son auteur pour un code de compte. Les codes encore vivants de ce mode partent avec lui (il n'y en a qu'un
+// par auteur).
+func (state *pairing) closeCodeModeLocked(code *pairingCode, reason string) []int64 {
+	scope, mode := PairingScopeServer, state.server
+	if code.kind == InvitationAccount {
+		scope, mode = PairingScopeAccount, state.accounts[code.authorID]
+	}
+	if mode == nil {
+		return nil
+	}
+	return state.closeModeLocked(scope, mode, reason)
 }
 
 // redeemPairingCode — le chemin des six chiffres dans RedeemInvitation.
@@ -529,15 +526,15 @@ func (server *Server) redeemPairingCode(code, kind, from, address string) (Redee
 	}
 
 	var (
-		id                       int64
-		label, scopes, expiresAt string
-		userID, createdBy        sql.NullInt64
-		rights                   accessRights
+		id                                 int64
+		label, scopes, duration, expiresAt string
+		userID, createdBy                  sql.NullInt64
+		rights                             accessRights
 	)
 	err := server.db.QueryRow(
-		`SELECT id, label, scopes, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
+		`SELECT id, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
 		hashToken(code), kind,
-	).Scan(&id, &label, &scopes, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
+	).Scan(&id, &label, &scopes, &duration, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refuse()
 	}
@@ -546,20 +543,6 @@ func (server *Server) redeemPairingCode(code, kind, from, address string) (Redee
 	}
 	if expiresAt <= pairingStamp(server.pairing.clock.Now()) {
 		return refuse()
-	}
-
-	var (
-		account      TokenAccount
-		accountToken string
-	)
-	if kind == InvitationAccount {
-		account, accountToken, err = server.validAccount(`t.user_id = ?`, userID.Int64)
-		if errors.Is(err, ErrTokenRefused) {
-			return Redeemed{}, ErrInvitationTokenOff
-		}
-		if err != nil {
-			return Redeemed{}, err
-		}
 	}
 
 	result, err := server.db.Exec(`DELETE FROM invitations WHERE id = ? AND pairing = 1`, id)
@@ -573,57 +556,18 @@ func (server *Server) redeemPairingCode(code, kind, from, address string) (Redee
 	server.logins.succeed(limiterKey, address)
 	server.usedPairingCode(id, from, address)
 
-	return server.deliverInvitation(kind, label, scopes, rights, createdBy, account, accountToken, address)
-}
-
-// handleOpenServerPairing — POST /api/v1/token-invitations/pairing/server/open.
-func (server *Server) handleOpenServerPairing(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	if refuseFederated(w, principal) {
-		return
-	}
-	respondItem(w, http.StatusOK, map[string]string{"open_until": pairingStamp(server.openMode(PairingScopeServer, principal))})
-}
-
-// handleCloseServerPairing — POST /api/v1/token-invitations/pairing/server/close.
-func (server *Server) handleCloseServerPairing(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	server.closeMode(PairingScopeServer, principal)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// handleOpenAccountPairing — POST /api/v1/token-invitations/pairing/account/open :
-// le mode du compte de l'appelant, quand son jeton est actif — un code de
-// compte n'aurait rien à rendre sinon.
-func (server *Server) handleOpenAccountPairing(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	if refuseFederated(w, principal) {
-		return
-	}
-	if _, _, err := server.validAccount(`t.user_id = ?`, principal.ID); err != nil {
-		if errors.Is(err, ErrTokenRefused) {
-			respondErrorCode(w, http.StatusForbidden, "token_not_enabled", "Your token is not enabled: ask an administrator.")
-
-			return
-		}
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-
-		return
-	}
-	respondItem(w, http.StatusOK, map[string]string{"open_until": pairingStamp(server.openMode(PairingScopeAccount, principal))})
-}
-
-// handleCloseAccountPairing — POST /api/v1/token-invitations/pairing/account/close.
-func (server *Server) handleCloseAccountPairing(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	server.closeMode(PairingScopeAccount, principal)
-	w.WriteHeader(http.StatusNoContent)
+	return server.deliverInvitation(kind, label, scopes, duration, rights, createdBy, userID.Int64, address)
 }
 
 // handleCreatePairingCode — POST /api/v1/token-invitations/pairing/codes
-// {kind, label, scopes}. Les règles d'une invitation de sa sorte (handleCreateInvitation),
-// plus son mode ouvert : 409 `pairingClosed` sinon. Le code n'en sort qu'une fois.
+// {kind, label, scopes, duration}. Les règles d'une invitation de sa sorte (handleCreateInvitation) ; il ouvre son
+// mode. Le code n'en sort qu'une fois.
 func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
 		Kind         string   `json:"kind"`
 		Label        string   `json:"label"`
 		Scopes       []string `json:"scopes"`
+		Duration     string   `json:"duration"`
 		RemoteAdmin  bool     `json:"remote_admin"`
 		RelayAllowed bool     `json:"relay_allowed"`
 	}
@@ -635,8 +579,8 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 	}
 
 	var (
-		label, scopes string
-		userID        any
+		label, scopes, duration string
+		userID                  any
 	)
 	switch body.Kind {
 	case InvitationFederation:
@@ -662,22 +606,25 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 		}
 		scopes = parsed
 	case InvitationAccount:
-		if _, _, err := server.validAccount(`t.user_id = ?`, principal.ID); err != nil {
-			respondErrorCode(w, http.StatusForbidden, "token_not_enabled", "Your token is not enabled: ask an administrator.")
-
+		if !validConnection(w, body.Label, body.Duration) {
 			return
 		}
-		if label = principal.DisplayName; label == "" {
-			label = principal.Username
-		}
-		userID = principal.ID
+		label, duration, userID = trimmedTo(body.Label, accountTokenLabelMax), body.Duration, principal.ID
 	default:
 		respondErrorCode(w, http.StatusBadRequest, "bad_request", "kind must be federation or account")
 
 		return
 	}
 
-	created, err := server.createPairingCode(body.Kind, label, scopes, accessRights{
+	// LE MODE S'OUVRE AVEC LE CODE (le porteur, 2026-11-30 : « pas besoin d'avoir le switch mode découverte, celui-ci
+	// va s'activer automatiquement quand on crée le lien ») : cinq minutes — le serveur se signale sur le réseau local
+	// et le code s'accepte —, jusqu'à ce que le code serve ou soit annulé.
+	scope := PairingScopeServer
+	if body.Kind == InvitationAccount {
+		scope = PairingScopeAccount
+	}
+	server.openMode(scope, principal)
+	created, err := server.createPairingCode(body.Kind, label, scopes, duration, accessRights{
 		RemoteAdmin:  body.RemoteAdmin && body.Kind == InvitationFederation,
 		RelayAllowed: body.RelayAllowed && body.Kind == InvitationFederation,
 	}, userID, principal)
@@ -695,7 +642,7 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 }
 
 // handleCancelPairingCode — DELETE /api/v1/token-invitations/pairing/codes/{id} :
-// son auteur l'annule.
+// son auteur l'annule, et le mode qu'il avait ouvert se referme.
 func (server *Server) handleCancelPairingCode(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -713,9 +660,10 @@ func (server *Server) handleCancelPairingCode(w http.ResponseWriter, r *http.Req
 		return
 	}
 	state.endCodeLocked(code, pairingCancelled, "", "")
+	cancelled := state.closeCodeModeLocked(code, pairingOwner)
 	state.publishLocked()
 	state.mu.Unlock()
-	server.forgetCodes([]int64{id})
+	server.forgetCodes(append(cancelled, id))
 	w.WriteHeader(http.StatusNoContent)
 }
 

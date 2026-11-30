@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 17:14:03 +0000
+Subject: [PATCH 22/24] hybrid: a faulting load of the compiled SRT walker
+ completes as a zero read, as in kyty_emulator's handler
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index ad77b9b2..a53363c6 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -18,6 +18,7 @@
+ #include "common/file.h"
+ #include "common/hostException.h"
+ #include "graphics/host_gpu/pageManager.h"
++#include "graphics/shader/recompiler/ir/passes/SrtWalker.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+ #include "common/subsystems.h"
+@@ -544,7 +545,8 @@ int                     g_renderer_result = 1;
+ // installs that handler when it loads the game (runtimeLinker.cpp); in AstroBot.exe nothing loads
+ // through Kyty, so the bridge installs it, as a first-chance handler: AnyPS5's crash reporter is a
+ // first-chance handler too and would treat these expected faults as crashes. Faults outside Kyty's
+-// tracked memory are not handled here and still reach AnyPS5's handlers.
++// tracked memory, and outside the compiled SRT walker, are not handled here and still reach AnyPS5's
++// handlers.
+ bool BridgeGuestAccessFault(const Common::HostException::ExceptionInfo& info) {
+ 	if (info.type != Common::HostException::ExceptionType::AccessViolation) {
+ 		return false;
+@@ -558,7 +560,16 @@ bool BridgeGuestAccessFault(const Common::HostException::ExceptionInfo& info) {
+ 		case CoreAccess::Execute: access = GpuAccess::Execute; break;
+ 		default: return false;
+ 	}
+-	return Libs::LibKernel::Memory::HandleGpuFault(access, info.access_violation_vaddr);
++	if (Libs::LibKernel::Memory::HandleGpuFault(access, info.access_violation_vaddr)) {
++		return true;
++	}
++	// A guest load of the compiled SRT walker that faults completes as a zero read (SrtWalker.cpp), as in
++	// kyty_emulator's handler.
++	if (const auto length = Libs::Graphics::ShaderRecompiler::IR::SrtWalkerLoadLength(info.exception_address)) {
++		Loader::X64InstructionEmulator::SkipLoad(info.native_context, length);
++		return true;
++	}
++	return false;
+ }
+ 
+ uint32_t EnvironmentSize(const char* name, uint32_t fallback) {

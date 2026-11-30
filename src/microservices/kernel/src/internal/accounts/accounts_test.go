@@ -22,8 +22,8 @@ func list(t *testing.T, payload string) []Account {
 }
 
 const twoAccounts = `{"type":"accounts","accounts":[
-	{"id":1,"username":"admin","role_level":1,"consoles":["*"],"token":{"generation":"aaaa1111","enabled":false}},
-	{"id":2,"username":"marc","role_level":2,"consoles":["ps3"],"token":{"generation":"bbbb2222","enabled":true,"expires_at":"2099-01-01T00:00:00Z"}}]}`
+	{"id":1,"username":"admin","role_level":1,"consoles":["*"],"tokens":[]},
+	{"id":2,"username":"marc","role_level":2,"consoles":["ps3"],"tokens":[{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"}]}]}`
 
 // AVANT TOUTE LISTE, RIEN NE BLOQUE : la promesse de internal/auth — une panne
 // du service d'identité n'empêche pas de jouer.
@@ -85,7 +85,7 @@ func TestANewListSaysWhatItRetires(t *testing.T) {
 	}
 
 	change := store.Replace(list(t, `{"accounts":[
-		{"id":1,"username":"admin","role_level":2,"consoles":["*"],"token":{"generation":"aaaa1111","enabled":false}}]}`))
+		{"id":1,"username":"admin","role_level":2,"consoles":["*"],"tokens":[]}]}`))
 	if len(change.Deleted) != 1 || change.Deleted[0] != "marc" || len(change.Demoted) != 1 || change.Demoted[0] != "admin" {
 		t.Fatalf("suppression et rétrogradation : %+v", change)
 	}
@@ -95,17 +95,25 @@ func TestANewListSaysWhatItRetires(t *testing.T) {
 
 	store.Replace(list(t, twoAccounts))
 	for _, retire := range []string{
-		`{"generation":"dddd4444","enabled":true,"expires_at":"2099-01-01T00:00:00Z"}`,
-		`{"generation":"bbbb2222","enabled":false}`,
-		`{"generation":"bbbb2222","enabled":true,"expires_at":"2098-01-01T00:00:00Z"}`,
+		`[{"generation":"dddd4444","expires_at":"2099-01-01T00:00:00Z"}]`,
+		`[]`,
+		`[{"generation":"bbbb2222","expires_at":"2098-01-01T00:00:00Z"}]`,
 	} {
 		store.Replace(list(t, twoAccounts))
 		change := store.Replace(list(t, `{"accounts":[
-			{"id":1,"username":"admin","role_level":1,"consoles":["*"],"token":{"generation":"aaaa1111","enabled":false}},
-			{"id":2,"username":"marc","role_level":2,"consoles":["ps3"],"token":`+retire+`}]}`))
+			{"id":1,"username":"admin","role_level":1,"consoles":["*"],"tokens":[]},
+			{"id":2,"username":"marc","role_level":2,"consoles":["ps3"],"tokens":`+retire+`}]}`))
 		if len(change.TokenRetired) != 1 || change.TokenRetired[0] != "marc" {
-			t.Fatalf("jeton %s : %+v", retire, change)
+			t.Fatalf("connexions %s : %+v", retire, change)
 		}
+	}
+	// UNE CONNEXION DE PLUS ne retire rien (chantier 90).
+	store.Replace(list(t, twoAccounts))
+	if change := store.Replace(list(t, `{"accounts":[
+		{"id":1,"username":"admin","role_level":1,"consoles":["*"],"tokens":[]},
+		{"id":2,"username":"marc","role_level":2,"consoles":["ps3"],"tokens":[{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"},
+			{"generation":"eeee5555","expires_at":"2099-01-01T00:00:00Z"}]}]}`)); len(change.TokenRetired) != 0 {
+		t.Fatalf("une connexion ajoutée : %+v", change)
 	}
 }
 
@@ -193,7 +201,7 @@ func TestAnOlderSessionGenerationIsRefused(t *testing.T) {
 	}
 	// Une session ouverte par jeton suit aussi la génération du compte.
 	store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"session_generation":3,
-		"token":{"generation":"bbbb2222","enabled":true,"expires_at":"2099-01-01T00:00:00Z"}}]}`))
+		"tokens":[{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
 	if _, ok := store.Admit("marc", "2", "bbbb2222", 0, 2, 2); ok {
 		t.Fatal("une session fédérée d'une génération coupée est entrée")
 	}
@@ -252,7 +260,7 @@ func TestOnlyAnAccountNamedDeletedLosesItsSaves(t *testing.T) {
 func TestARemoteAdminSessionKeepsTheRankOnlyThroughAnAllowedAccess(t *testing.T) {
 	store := New()
 	store.Replace(list(t, `{"type":"accounts","accounts":[
-		{"id":1,"username":"admin","role_level":1,"consoles":["*"],"token":{"generation":"aaaa1111","enabled":true,"expires_at":"2099-01-01T00:00:00Z"}}]}`))
+		{"id":1,"username":"admin","role_level":1,"consoles":["*"],"tokens":[{"generation":"aaaa1111","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
 	store.SetRights([]Access{{ID: 7, Consoles: []string{"*"}, RemoteAdmin: true}, {ID: 8, Consoles: []string{"*"}}}, nil)
 	if role, ok := store.Admit("admin", "", "aaaa1111", 8, 0, 1); !ok || role != RoleUser {
 		t.Fatalf("accès sans l'administration : %d / %v, attendu joueur", role, ok)
@@ -262,5 +270,26 @@ func TestARemoteAdminSessionKeepsTheRankOnlyThroughAnAllowedAccess(t *testing.T)
 	}
 	if role, ok := store.Admit("admin", "", "", 0, 0, 1); !ok || role != 1 {
 		t.Fatalf("session d'ici : %d / %v, attendu administrateur", role, ok)
+	}
+}
+
+// UNE CONNEXION RÉVOQUÉE NE COUPE QUE SES SESSIONS (chantier 90) : l'autre connexion du compte vaut encore.
+func TestARevokedConnectionCutsOnlyItsOwnSessions(t *testing.T) {
+	store := New()
+	store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"tokens":[
+		{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"},{"generation":"cccc3333","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
+	change := store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"tokens":[
+		{"generation":"cccc3333","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
+	if len(change.TokenRetired) != 1 || change.TokenRetired[0] != "marc" {
+		t.Fatalf("la révocation : %+v", change)
+	}
+	if store.FederatedValid("marc", "bbbb2222") || !store.FederatedValid("marc", "cccc3333") {
+		t.Fatal("la révocation d'une connexion a mal tranché entre ses sessions et celles de l'autre")
+	}
+	if _, ok := store.Admit("marc", "2", "bbbb2222", 0, 0, 2); ok {
+		t.Fatal("une session de la connexion révoquée est entrée")
+	}
+	if _, ok := store.Admit("marc", "2", "cccc3333", 0, 0, 2); !ok {
+		t.Fatal("une session de l'autre connexion est refusée")
 	}
 }

@@ -263,4 +263,3 @@ func RelayedListing(path string, body io.Reader) (map[string]json.RawMessage, er
 
 	return envelope.Data, nil
 }
-

@@ -77,16 +77,6 @@ const MOTIFS = {
 
         return out + `<circle cx='200' cy='190' r='64' fill='${p[1]}' stroke='${p[2]}' stroke-width='3'/>`;
     },
-    chip: (p, r) => {
-        let out = `<circle cx='200' cy='200' r='230' fill='url(#gl)' opacity='.45'/><rect x='130' y='120' width='140' height='140' rx='18' fill='${p[1]}' stroke='${p[2]}' stroke-width='4'/>`;
-
-        for (let i = 0; i < 6; i++) {
-            const y = 136 + i * 22;
-            out += `<path d='M130 ${y} H ${60 - r() * 30} V ${y + (r() > 0.5 ? 40 : -40)}' stroke='${p[2]}' stroke-width='3' fill='none' opacity='.6'/><path d='M270 ${y} H ${340 + r() * 30}' stroke='${p[3]}' stroke-width='3' opacity='.5'/>`;
-        }
-
-        return out;
-    },
     pixels: (p, r) => {
         let out = "";
 
@@ -229,7 +219,6 @@ const LOOKS = {
     wiiu: ["tablet", ["#0a1b20", "#134650", "#59d0d6", "#e6fbff"]],
     xbox: ["orb", ["#140c07", "#3a2410", "#ff9a3d", "#ffe2c0"]],
     xbox360: ["ringlight", ["#0c0f14", "#232e3b", "#c9d4e3", "#ffffff"]],
-    ports: ["chip", ["#0d0c14", "#26223a", "#a78bfa", "#ede9fe"]],
     nes: ["pixels", ["#171213", "#3a2b2c", "#e0645a", "#f1e3d3"]],
     snes: ["dots", ["#13111c", "#302a4a", "#9b8cff", "#e8e4ff"]],
     n64: ["trio", ["#0f0f16", "#272740", "#43c59e", "#ffd25a"]],

@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:29:09 +0100
+Subject: [PATCH] gameflex 0104: automatic AMM maps keep the pages already
+ mapped; AMM unmaps are applied late
+
+FF XVI maps neighbouring buffers rounded to 64 KiB, so two neighbours share a boundary page, and
+its background jobs free blocks minutes after it unmapped their memory (an emulated frame takes
+several console frames). Kyty replaced the shared page on the second map, then released memory the
+jobs still read and wrote: the game crashed three to four minutes into a new game, on a heap header
+(BackgroundJobExecutor00, ResourceThread0x).
+
+A map only fills the holes of its span. An unmap removes the automatic maps it contains entirely,
+keeps the pages of a map it only reaches into, and is applied KYTY_AMM_UNMAP_DELAY seconds later
+(900 by default), or sooner, oldest first, when automatic memory runs short; what is mapped again in
+between stays. FF XVI: 14 minutes of bench, the opening, the Primordials' fight and Clive's first
+steps, no crash.
+---
+ src/kernel/memory.cpp | 137 +++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 115 insertions(+), 22 deletions(-)
+
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 618d805a..06f4f8e3 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -15,9 +15,11 @@
+ #include <array>
+ #include <atomic>
+ #include <bit>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdlib>
+ #include <cstring>
++#include <deque>
+ #include <magic_enum.hpp>
+ #include <map>
+ #include <memory>
+@@ -1922,6 +1924,13 @@ int KYTY_SYSV_ABI KernelMunmap(uint64_t vaddr, size_t len) {
+ 	return UnmapMemory(vaddr, len);
+ }
+ 
++// AUTOMATIC AMM MAPS ARE KEPT WHOLE. Games map neighbouring buffers rounded to 64 KiB, so a
++// boundary page can belong to the neighbour, and an unmap rounded the other way reaches into it
++// (FF XVI: 445 shared pages in its opening, then unmaps 64 KiB past their own map). An unmap
++// removes the automatic maps it contains entirely; a map it only reaches into keeps all its pages.
++// Under g_memory_operation_mutex.
++static std::multimap<uint64_t, uint64_t> g_amm_auto_maps; // start -> end
++
+ static bool IsAmmMemoryRange(uint64_t vaddr, size_t size) {
+ 	constexpr uint64_t page_size = 0x4000;
+ 	return size != 0 && ((vaddr | size) & (page_size - 1)) == 0 &&
+@@ -1940,14 +1949,67 @@ bool IsAmmAddress(uint64_t vaddr) {
+ 	return vaddr >= kExtendedMemoryBase && vaddr < kExtendedMemoryBase + kExtendedMemorySize;
+ }
+ 
++// AMM UNMAPS ARE APPLIED LATE. A game frees its blocks on background jobs and unmaps their memory
++// on its own schedule; on the console the jobs are long done by then, but an emulated frame takes
++// several console frames, and FF XVI's jobs then read and write block headers minutes after the
++// unmap (a two-minute delay was not enough). An unmap waits KYTY_AMM_UNMAP_DELAY seconds (900 by
++// default), or less when memory runs short, oldest first; what the game maps again in between
++// stays. Under g_memory_operation_mutex.
++struct DeferredAmmUnmap {
++	uint64_t                              start;
++	uint64_t                              end;
++	std::chrono::steady_clock::time_point due;
++};
++static std::deque<DeferredAmmUnmap> g_amm_deferred_unmaps;
++
++static void ReleaseAmmRange(uint64_t vaddr, uint64_t end) {
++	// The range minus the automatic maps that still reach into it.
++	std::vector<std::pair<uint64_t, uint64_t>> kept;
++	for (const auto& [map_start, map_end]: g_amm_auto_maps) {
++		if (map_start >= end) break;
++		if (map_end > vaddr) kept.emplace_back(std::max(map_start, vaddr), std::min(map_end, end));
++	}
++	std::sort(kept.begin(), kept.end());
++	std::vector<std::pair<uint64_t, uint64_t>> spans;
++	uint64_t                                   at = vaddr;
++	for (const auto& [kept_start, kept_end]: kept) {
++		if (kept_start > at) spans.emplace_back(at, kept_start - at);
++		at = std::max(at, kept_end);
++	}
++	if (at < end) spans.emplace_back(at, end - at);
++	for (const auto& [start, length]: spans) {
++		std::vector<VirtualRanges::Range> ranges;
++		g_virtual_ranges->QueryFragments(start, length, &ranges);
++		UnmapMemoryOwners(ranges, [] {});
++	}
++}
++
++// Applies the deferred unmaps that are due.
++static void ReleaseDueAmmUnmaps() {
++	const auto now = std::chrono::steady_clock::now();
++	while (!g_amm_deferred_unmaps.empty() && g_amm_deferred_unmaps.front().due <= now) {
++		const auto unmap = g_amm_deferred_unmaps.front();
++		g_amm_deferred_unmaps.pop_front();
++		ReleaseAmmRange(unmap.start, unmap.end);
++	}
++}
++
+ int UnmapAmmMemory(uint64_t vaddr, size_t size) {
+ 	std::lock_guard<std::recursive_mutex> memory_operation_lock(g_memory_operation_mutex);
+ 	if (!IsAmmMemoryRange(vaddr, size)) return KERNEL_ERROR_EINVAL;
+ 
+-	// AMM unmap accepts holes, including a completely unmapped range.
+-	std::vector<VirtualRanges::Range> ranges;
+-	g_virtual_ranges->QueryFragments(vaddr, size, &ranges);
+-	UnmapMemoryOwners(ranges, [] {});
++	// AMM unmap accepts holes, including a completely unmapped range. The automatic maps inside it
++	// go now; a page an automatic map only reaching into the range still covers stays.
++	const uint64_t end = vaddr + size;
++	for (auto it = g_amm_auto_maps.begin(); it != g_amm_auto_maps.end() && it->first < end;) {
++		it = (it->first >= vaddr && it->second <= end) ? g_amm_auto_maps.erase(it) : std::next(it);
++	}
++	static const auto delay = std::chrono::seconds([] {
++		const char* value = std::getenv("KYTY_AMM_UNMAP_DELAY");
++		return value != nullptr ? std::atoi(value) : 900;
++	}());
++	g_amm_deferred_unmaps.push_back({vaddr, end, std::chrono::steady_clock::now() + delay});
++	ReleaseDueAmmUnmaps();
+ 	return OK;
+ }
+ 
+@@ -2417,26 +2479,57 @@ int MapAutomaticMemory(uint64_t vaddr, size_t size, int type, int prot) {
+ 	if ((prot & PROT_CPU_EXEC) != 0) {
+ 		return KERNEL_ERROR_EACCES;
+ 	}
+-	PhysicalMemory::PhysicalRanges ranges;
+-	{
+-		std::lock_guard state(g_memory_state_mutex);
+-		if (!g_physical_memory->ReserveAutomatic(size, &ranges)) {
++	ReleaseDueAmmUnmaps();
++	// Registered first: a late unmap released below for memory leaves this span alone.
++	const auto self = g_amm_auto_maps.emplace(vaddr, vaddr + size);
++	// Pages the span already maps keep their memory and contents: only the holes are mapped. Games
++	// map neighbouring buffers rounded out to 64 KiB, so two neighbours share their boundary page
++	// (FF XVI: 445 such maps in its opening, 64 KiB each); replacing that page threw away what the
++	// first buffer had written there, and the game later read a cleared heap header.
++	std::vector<VirtualRanges::Range> fragments;
++	g_virtual_ranges->QueryFragments(vaddr, size, &fragments);
++	std::vector<std::pair<uint64_t, uint64_t>> holes;
++	uint64_t                                   at = vaddr;
++	for (const auto& fragment: fragments) {
++		if (IsReservedRangeType(fragment.type)) continue;
++		if (fragment.start > at) holes.emplace_back(at, fragment.start - at);
++		at = fragment.start + fragment.size;
++	}
++	if (at < vaddr + size) holes.emplace_back(at, vaddr + size - at);
++
++	for (const auto& [hole_start, hole_size]: holes) {
++		PhysicalMemory::PhysicalRanges ranges;
++		bool                           reserved = false;
++		for (;;) {
++			{
++				std::lock_guard state(g_memory_state_mutex);
++				reserved = g_physical_memory->ReserveAutomatic(hole_size, &ranges);
++			}
++			if (reserved || g_amm_deferred_unmaps.empty()) break;
++			// Memory runs short: the oldest late unmap goes now.
++			const auto unmap = g_amm_deferred_unmaps.front();
++			g_amm_deferred_unmaps.pop_front();
++			ReleaseAmmRange(unmap.start, unmap.end);
++		}
++		if (!reserved) {
++			g_amm_auto_maps.erase(self);
+ 			return KERNEL_ERROR_EAGAIN;
+ 		}
+-	}
+-	const int result = ReplaceFixedRangeWithReserved(vaddr, size);
+-	if (result != OK) {
+-		std::lock_guard state(g_memory_state_mutex);
+-		g_physical_memory->RestoreAutomatic(ranges);
+-		return result;
+-	}
+-	// The pieces map into the validated reservation.
+-	uint64_t mapped = 0;
+-	for (const auto& [offset, length]: ranges) {
+-		void* address = reinterpret_cast<void*>(vaddr + mapped);
+-		EXIT_IF(MapDirectMemory(&address, length, prot, 0x10, static_cast<int64_t>(offset),
+-		                        page_size, "", type) != OK);
+-		mapped += length;
++		const int result = ReplaceFixedRangeWithReserved(hole_start, hole_size);
++		if (result != OK) {
++			std::lock_guard state(g_memory_state_mutex);
++			g_physical_memory->RestoreAutomatic(ranges);
++			g_amm_auto_maps.erase(self);
++			return result;
++		}
++		// The pieces map into the validated reservation.
++		uint64_t mapped = 0;
++		for (const auto& [offset, length]: ranges) {
++			void* address = reinterpret_cast<void*>(hole_start + mapped);
++			EXIT_IF(MapDirectMemory(&address, length, prot, 0x10, static_cast<int64_t>(offset),
++			                        page_size, "", type) != OK);
++			mapped += length;
++		}
+ 	}
+ 	return OK;
+ }

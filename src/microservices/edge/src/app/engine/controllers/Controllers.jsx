@@ -80,7 +80,7 @@ export const JoyCon = makeController("joycon");
 // Xbox (360 layout)
 export const Xbox = makeController("xbox");
 
-// Retro-gaming — inverted from libs/gamepadMapping.js's own DEFAULT_MAPPING
+// Retro-gaming — inverted from libs/gamepad-mapping.js's own DEFAULT_MAPPING
 // (Gamepad API index -> libretro action name), so a real controller lights
 // up the right marker here too instead of guessing a second mapping.
 export const RETRO_GAMEPAD_INDEX = {
@@ -162,7 +162,7 @@ export const RETRO_BUTTON_INDEX = {
     SHARE: 2,
     TOUCHPAD: 2,
     // LE BOUTON PS — pas un bit libretro (ils s'arrêtent à 15) : l'index du
-    // bouton « guide » de la Gamepad API, que keyMapping.js lui donne déjà
+    // bouton « guide » de la Gamepad API, que key-mapping.js lui donne déjà
     // (dualshock3, dualsense). Un cœur libretro ne le demande jamais ; le
     // pont X du téléphone en fait la touche que le profil de RPCS3 lui
     // attribue (GlibcGuest.RPCS3_KEYS). Sans lui, le PS de la DualShock 3
@@ -192,7 +192,7 @@ export const RETRO_DIAGONAL_BUTTONS = {
 
 // Map consoleId → virtual controller PRESET NAME (CONTROLLER_PRESETS key) —
 // the single source of truth RETRO_CONTROLLER_MAP (component) below AND
-// KeyMapping (Phase 8, engine/libs/keyMapping.js — a physical device is
+// KeyMapping (Phase 8, engine/libs/key-mapping.js — a physical device is
 // mapped against a preset NAME, not a component) both derive from, so the
 // two can never drift apart.
 export const RETRO_CONTROLLER_PRESET_MAP = {

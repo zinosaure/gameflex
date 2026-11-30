@@ -8,12 +8,12 @@ import SettingsPage, { usePageText } from "./SettingsPage.jsx";
 import { EmptyState } from "../bricks/EmptyState.jsx";
 import { OrientationFailed } from "../bricks/OrientationFailed.jsx";
 import { offersOrientation, OrientationRows, savedOrientation, saveOrientation } from "../bricks/OrientationRows.jsx";
-import { useScreenOrientation } from "../libs/screenOrientation.js";
+import { useScreenOrientation } from "../libs/screen-orientation.js";
 import { SaveSection } from "../bricks/SaveSection.jsx";
 import { Section } from "../bricks/Section.jsx";
 import { SelectRow } from "../bricks/SelectRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
-import { fact } from "../libs/format.js";
+import { counted, fact } from "../libs/format.js";
 import { fullscreenElement } from "../libs/orientation.js";
 
 // APPLICATION (Settings.jsx en fait l'entrée et la route) : une seule page. Les Manettes ont leur entrée
@@ -109,6 +109,45 @@ function FederatedServers() {
     );
 }
 
+// LES DISQUES INTERNES DONT CE COMPTE VOIT LES JEUX (chantier 88 ; le porteur, 2026-11-28 : « cacher les jeux de
+// Gamebox et afficher que les jeux de la fédération pour tester. Un peu comme ce qu'on a dans settings/application/
+// Serveurs fédérés ») : la même section, pour les disques branchés de cet hôte (data.jsx, `disks`). Éteint, ses jeux
+// quittent les bibliothèques et leurs nombres (`shownDisks`, `shownHere`) ; enregistré sous le compte (hidden_disks.go).
+function Disks() {
+    const { t } = useTranslation();
+    const { disks, hiddenDisks, setDiskShown } = useData();
+    const saved = Object.fromEntries(disks.map((disk) => [disk.name, !hiddenDisks.has(disk.name)]));
+    const save = async (values) => {
+        for (const disk of disks) {
+            if (values[disk.name] !== saved[disk.name]) {
+                const answer = await setDiskShown(disk.name, values[disk.name]);
+
+                if (!answer.ok) {
+                    return answer;
+                }
+            }
+        }
+
+        return { ok: true };
+    };
+
+    return disks.length ? (
+        <SaveSection id="ap-disks" title={t("settings.disksShownTitle")} help={t("settings.disksShownHelp")} saved={saved} onSave={save}
+            list={{
+                items: disks, textOf: (disk) => disk.name, placeholder: t("resources.searchDisk"),
+                render: (disk, values, set) => (
+                    <SwitchRow key={disk.name} id={`ap-disk-${disk.name}`} label={disk.name} texts="shown"
+                        help={counted(t, "games", Object.values(disk.consoles || {}).reduce((total, count) => total + count, 0))}
+                        checked={values[disk.name]} onChange={(on) => set({ [disk.name]: on })} />
+                ),
+            }} />
+    ) : (
+        <Section title={t("settings.disksShownTitle")} help={t("settings.disksShownHelp")} sense="modify">
+            <EmptyState icon="bi-device-hdd" text={t("settings.disksShownNone")} />
+        </Section>
+    );
+}
+
 // L'ORIENTATION, POUR TOUT L'APPAREIL (#406, #410 ; chantier 52 P7) : les lignes de bricks/ (OrientationRows), les
 // mêmes que dans le menu d'une partie (#758). Ce sont des lignes du groupe « Apparence » (le porteur, 2026-11-14 :
 // « language et orientation doivent être dans la même section "appearance" »).
@@ -178,6 +217,7 @@ export function ApplicationPage() {
                 )}
             </SaveSection>
             <FederatedServers />
+            <Disks />
             {notifies && <PushSection push={push} />}
         </SettingsPage>
     );

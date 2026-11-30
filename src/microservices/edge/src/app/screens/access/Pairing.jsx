@@ -1,34 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { closePairing, openPairing, readToken } from "../../libs/api.js";
+import { readToken } from "../../libs/api.js";
 import { useData } from "../../libs/data.jsx";
-import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernelChannel.js";
+import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernel-channel.js";
 import { useShareOrigin } from "./Invitation.jsx";
-import { toast } from "../../shell/Shell.jsx";
 import { EmptyRow } from "../../bricks/EmptyRow.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Note } from "../../bricks/Note.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SwitchRow } from "../../bricks/SwitchRow.jsx";
-import { SaveSection } from "../../bricks/SaveSection.jsx";
-import { fact, timeOf } from "../../libs/format.js";
+import { fact } from "../../libs/format.js";
 
 // LE CODE D'APPAIRAGE (chantier 60 ; le porteur, 2026-11-17 : « Comme ça à côté de la création du token on a "code
 // appairage" et dans rejoins un serveur et s'authentifier on aura entrér le code d'appairage ») : six chiffres, affichés
-// par un serveur et tapés dans l'autre, valables deux minutes, une fois. Ils ne s'acceptent que pendant un MODE
-// DÉCOUVERTE de cinq minutes : le mode serveur (l'administrateur, le code qui crée le lien entre deux serveurs) ou le
-// mode compte (chacun pour le sien, le code qui sert à s'authentifier).
+// par un serveur et tapés dans l'autre, une fois. Ils ne s'acceptent que pendant un MODE DÉCOUVERTE — le mode serveur
+// (l'administrateur, le code qui crée le lien entre deux serveurs) ou le mode compte (chacun pour le sien, le code qui
+// sert à s'authentifier) — QUE LE CODE OUVRE LUI-MÊME (le porteur, 2026-11-30 : « pas besoin d'avoir le switch mode
+// découverte ») : cinq minutes, ou jusqu'à ce qu'il serve ou soit annulé.
 //
 // PAS DE SONDAGE (CODE_CONVENTIONS.md) : l'état des modes et des codes arrive par le sujet `pairing` du kernel ; la
 // fenêtre d'un code se ferme quand le sujet dit qu'il a servi, expiré ou été annulé. Le compte à rebours affiché est une
 // horloge : il ne décide de rien. Les serveurs du réseau local arrivent par le sujet `discovery`, auquel la page ne
 // s'abonne que le temps où elle les montre ; « Chercher de nouveau » est un geste.
 
-
-// Les six chiffres en deux groupes : « 482 913 ».
-export const groupedCode = (code) => `${String(code).slice(0, 3)} ${String(code).slice(3)}`;
 
 // Le canal de CE kernel, tant que le composant vit, ou null.
 function useOwnChannel(enabled = true) {
@@ -63,66 +58,6 @@ export function useDiscovery(enabled) {
     return { servers, search: () => channel?.request("discovery.search") };
 }
 
-// Le mode d'une sorte dans le sujet : ouvert jusqu'à quand, ou la dernière fermeture.
-const modeOf = (pairing, scope) => (scope === "server" ? pairing?.server : pairing?.account) || null;
-const closureOf = (pairing, scope) => [...(pairing?.closed || [])].reverse().find((entry) => entry.scope === scope) || null;
-
-// LA SECTION « MODE DÉCOUVERTE », une seule pour les deux modes (`scope` : "server" ou "account") : l'interrupteur, son
-// aide qui suit le sujet, enregistré par le bouton de la section (le porteur, 2026-11-25 : « Faudra rajouter des boutons
-// pour tous les formulaires qui n'en ont pas ») — le bouton tient lieu de la confirmation d'avant —, la réponse en
-// fenêtre (SaveSection) ; puis « Prolonger de 5 minutes ». Le sujet le referme seul : l'interrupteur le suit.
-// `children` : des lignes de plus, actives tant que le mode est ouvert — sur l'accueil de la fédération, les deux
-// formulaires qui acceptent une connexion (le porteur, 2026-11-18 : « Comme ça on va directement sur les formulaires
-// pour accepter une connexion »).
-export function DiscoveryModeSection({ scope, pairing, children }) {
-    const { t, i18n } = useTranslation();
-    const [pending, setPending] = useState(false);
-    const mode = modeOf(pairing, scope);
-    const closure = closureOf(pairing, scope);
-
-    const open = async () => {
-        setPending(true);
-        const answer = await openPairing(scope);
-        setPending(false);
-
-        if (!answer.ok) {
-            toast(answer.detail || t("settings.actionFailed"));
-        }
-    };
-    const saveMode = async ({ on }) => {
-        const answer = on ? await openPairing(scope) : await closePairing(scope);
-
-        return answer.status === 204 ? { ok: true } : answer;
-    };
-
-    let help = t(scope === "server" ? "pairing.serverModeHelp" : "pairing.accountModeHelp");
-
-    if (mode) {
-        help = t("pairing.openUntil", { time: timeOf(mode.open_until, i18n.language) });
-    } else if (closure && closure.reason !== "owner") {
-        help = t(closure.reason === "too_many_failures" ? "pairing.closedFailures" : "pairing.closedTimeout");
-    }
-
-    return (
-        <SaveSection id={`pr-${scope}`} title={t("pairing.modeTitle")} help={t("pairing.modeHelp")} saved={{ on: Boolean(mode) }} disabled={!pairing}
-            onSave={saveMode} success={({ on }) => t(on ? "pairing.opened" : "pairing.closed")}
-            after={(
-                <Rows className="mt-3">
-                    {/* JAMAIS CACHÉES, DÉSACTIVÉES (le porteur, 2026-11-25 : « le discovery mode ne respecte pas la règle "pas de
-                        hide/show". Il faut que les switches soient en enabled/disabled ») : fermé, ses lignes restent là, leur
-                        raison à la place de leur aide. */}
-                    <NavRow id={`pr-${scope}-extend`} icon="bi-clock-history" label={t("pairing.extend")} help={mode ? t("pairing.extendHelp") : t("pairing.needsMode")}
-                        pending={pending} disabled={!mode} opens="action" onOpen={open} />
-                    {mode ? children : React.Children.map(children, (child) => (React.isValidElement(child) ? React.cloneElement(child, { disabled: true, help: t("pairing.needsMode") }) : child))}
-                </Rows>
-            )}>
-            {(values, set) => (
-                <SwitchRow id={`pr-${scope}-mode`} label={t("pairing.modeSwitch")} help={help} checked={values.on} disabled={!pairing} onChange={(on) => set({ on })} />
-            )}
-        </SaveSection>
-    );
-}
-
 // Ce qu'un code est devenu, dit à la fermeture de sa fenêtre.
 const endedText = (t, ended) => {
     switch (ended?.reason) {
@@ -146,7 +81,8 @@ const leftText = (t, milliseconds) => {
         : t("pairing.leftSeconds", { seconds });
 };
 
-// LA FENÊTRE DU CODE (comme InvitationReveal) : ses six chiffres en deux groupes, le temps qui reste, ce serveur (son
+// LA FENÊTRE DU CODE (comme InvitationReveal) : ses six chiffres d'un seul tenant — copiés, ils se collent sans espace
+// (le porteur, 2026-11-30) —, le temps qui reste, ce serveur (son
 // nom, celui que voient ses serveurs fédérés, et son adresse : l'autre côté vérifie qu'il vise le bon) ; puis
 // « Plus » › « Annuler le code ». Elle se ferme d'elle-même quand le sujet dit que le code a servi, expiré ou été
 // annulé — `onDone(texte)` dit pourquoi.
@@ -182,7 +118,7 @@ export function PairingReveal({ created, pairing, onCancel, onDone }) {
     return (
         <>
             <Section title={t("pairing.code")} sense="modify">
-                <p className="display-4 font-monospace text-center mb-0" data-key="pr-code" aria-label={t("pairing.code")}>{groupedCode(created.code)}</p>
+                <p className="display-4 font-monospace text-center mb-0" data-key="pr-code" aria-label={t("pairing.code")}>{created.code}</p>
                 <Note>{t("pairing.validFor", { left: leftText(t, Date.parse(created.expires_at) - now) })}</Note>
             </Section>
             <Section title={t("fed.serverTitle")} sense="info">

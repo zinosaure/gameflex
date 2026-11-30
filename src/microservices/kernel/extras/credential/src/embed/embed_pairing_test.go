@@ -30,9 +30,6 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	if _, err := service.RedeemInvitation("123456", "federation", "Salon", "a"); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("un code federation, mode fermé : %v", err)
 	}
-	if answer := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/server/open", root, nil); answer.Code != http.StatusOK {
-		t.Fatalf("le mode serveur : %d %s", answer.Code, answer.Body.String())
-	}
 	fed := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", root, map[string]any{
 		"kind": "federation", "label": "Salon", "scopes": []string{"metadata-providers"},
 	})
@@ -52,13 +49,7 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	if label, scopes, err := service.VerifyCatalogToken(joined.Token); err != nil || label != "Salon" || scopes != "catalog,metadata-providers" {
 		t.Fatalf("le jeton délivré : %q %q %v", label, scopes, err)
 	}
-	if answer := call(t, service, http.MethodPatch, "/api/v1/auth/me/token", root, map[string]any{"enabled": true, "duration": "1w"}); answer.Code != http.StatusOK {
-		t.Fatalf("activation : %d", answer.Code)
-	}
-	if answer := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/account/open", root, nil); answer.Code != http.StatusOK {
-		t.Fatalf("le mode compte : %d %s", answer.Code, answer.Body.String())
-	}
-	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", root, map[string]any{"kind": "account"})
+	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", root, map[string]any{"kind": "account", "label": "Salon", "duration": "1w"})
 	var envelope struct {
 		Item struct {
 			Code string `json:"code"`

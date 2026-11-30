@@ -74,8 +74,12 @@ func (server *Server) cutAccounts(change accounts.Change) {
 		slog.Info("administrateur rétrogradé : canaux fermés", "username", name, "canaux", closed)
 	}
 	for _, name := range change.TokenRetired {
-		closed := facade.Close(facade.SessionEnded, func(username, token string) bool { return username == name && server.federatedToken(token) })
-		slog.Info("jeton retiré : sessions fédérées fermées", "username", name, "canaux", closed)
+		closed := facade.Close(facade.SessionEnded, func(username, token string) bool {
+			federated := server.federatedGeneration(token)
+
+			return username == name && federated != "" && !server.accounts.FederatedValid(name, federated)
+		})
+		slog.Info("connexion retirée : ses sessions fédérées fermées", "username", name, "canaux", closed)
 	}
 	for name, generation := range change.Revoked {
 		closed := facade.Close(facade.SessionEnded, func(username, token string) bool {
@@ -120,12 +124,15 @@ func (server *Server) eraseSavesOf(username string) {
 	slog.Info("compte supprimé : ses sauvegardes partent", "username", username, "dossier", dir, "parties", ended)
 }
 
-// federatedToken — cette session a-t-elle été ouverte par un jeton de compte,
-// depuis un autre serveur ?
-func (server *Server) federatedToken(token string) bool {
+// federatedGeneration — la génération de la connexion qui a ouvert cette session depuis un autre serveur ; vide pour
+// une session d'ici (ou un jeton illisible).
+func (server *Server) federatedGeneration(token string) string {
 	claims, err := auth.ParseToken(server.config.JWTSecret, token)
+	if err != nil {
+		return ""
+	}
 
-	return err == nil && claims.Fed != ""
+	return claims.Fed
 }
 
 // tokenGeneration — la génération des sessions que porte ce jeton ; un jeton

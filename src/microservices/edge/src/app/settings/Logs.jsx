@@ -8,7 +8,7 @@ import { deleteLog, fetchLogs } from "../libs/api.js";
 import { can, useData } from "../libs/data.jsx";
 import { fact, formatSize } from "../libs/format.js";
 import { toast } from "../shell/Shell.jsx";
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import { Form, useCalendarDays } from "../ui/Forms.jsx";
 import SettingsPage, { useQueryState, useSettingsNavigation } from "./SettingsPage.jsx";
 import { BlockRow } from "../bricks/BlockRow.jsx";

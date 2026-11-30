@@ -186,7 +186,7 @@ RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pul
 # version ici ET dans consoles/emulators.sh, puis
 #   tools/streamex-emulators.sh build ps5
 # Elle est déclarée ici, après les apt : une montée ne refait que la suite.
-ARG KYTY_RELEASE=KytyPS5-2026-11-04-91c5820
+ARG KYTY_RELEASE=KytyPS5-2026-11-22-dfe0f3b
 
 # KytyPS5, la publication officielle, DÉBALLÉE AU LANCEMENT. L'archive porte
 # le binaire, son Qt et ses plugins : on la déballe telle quelle, sans rien

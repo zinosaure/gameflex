@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 02:44:16 +0100
+Subject: [PATCH] gameflex 0106: a texel buffer write that an image reloads
+ from gets the image first
+
+FF XVI writes single texels into a GPU-produced image of its lighting through a formatted buffer
+store, swizzling the addresses itself (one texel per grid cell, where a classification reads 32).
+Kyty only copies an image into the memory under a texel buffer that is read: under this write the
+memory still held old data, and InvalidateMemoryFromGPU then took the buffer as the image's contents
+and reloaded it. The whole scene went black under a grid of lit points, one per 16x16 pixels of the
+1080p output (its sunny canyon looked like a dark cave).
+
+A texel buffer write now copies the image into the memory first when the image will reload from it
+(same start, not an aliased write): ReloadsFromBufferWrite.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../host_gpu/renderer/cache/bufferCache.cpp         | 10 ++++++----
+ .../host_gpu/renderer/cache/textureCache.cpp        | 13 +++++++++++++
+ src/graphics/host_gpu/renderer/cache/textureCache.h |  1 +
+ 3 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 9b8d1955..28d70c36 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -455,7 +455,8 @@ BufferId BufferCache::CreateBuffer(uint64_t vaddr, uint64_t size) {
+ bool BufferCache::SynchronizeBuffer(Buffer& buffer, uint64_t vaddr, uint64_t size, bool is_written,
+                                     bool is_texel_buffer) {
+ 	if (buffer.IsExternal()) {
+-		return is_texel_buffer && !is_written && SynchronizeBufferFromImage(buffer, vaddr, size);
++		return is_texel_buffer && (!is_written || m_texture_cache.ReloadsFromBufferWrite(vaddr, size)) &&
++		       SynchronizeBufferFromImage(buffer, vaddr, size);
+ 	}
+ 	std::vector<vk::BufferCopy> copies;
+ 	uint64_t                    total_size = 0;
+@@ -469,7 +470,7 @@ bool BufferCache::SynchronizeBuffer(Buffer& buffer, uint64_t vaddr, uint64_t siz
+ 		    const BufferUpload upload {&buffer, copies.size()};
+ 		    UploadCopies({&upload, 1}, copies, total_size);
+ 	    });
+-	if (is_texel_buffer && !is_written) {
++	if (is_texel_buffer && (!is_written || m_texture_cache.ReloadsFromBufferWrite(vaddr, size))) {
+ 		return SynchronizeBufferFromImage(buffer, vaddr, size);
+ 	}
+ 	return false;
+@@ -533,8 +534,9 @@ std::pair<Buffer*, uint64_t> BufferCache::ObtainBuffer(uint64_t vaddr, uint64_t
+ 		if (unified) {
+ 			// The windows live as long as the cache: they have no LRU entry to touch.
+ 			auto& buffer = m_slot_buffers[unified];
+-			// An image newer than the memory under a texel read still lands in it first.
+-			if (is_texel_buffer && !is_written) {
++			// An image newer than the memory under a texel read still lands in it first, and under a texel
++			// write that the image reloads from (ReloadsFromBufferWrite).
++			if (is_texel_buffer && (!is_written || m_texture_cache.ReloadsFromBufferWrite(vaddr, size))) {
+ 				(void)SynchronizeBufferFromImage(buffer, vaddr, size);
+ 			}
+ 			if (is_written) {
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 1e947e01..08e25ab8 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1987,6 +1987,19 @@ void TextureCache::InvalidateMemoryFromGPU(uint64_t address, uint64_t size) {
+ 	});
+ }
+ 
++// A shader write through a texel buffer that InvalidateMemoryFromGPU takes as the contents of a GPU-modified
++// image reloads the image from the memory, so the image must be there first: a write that leaves texels out
++// (FF XVI stores one texel in its tiled lighting grid, its own swizzle) would otherwise reload stale memory.
++bool TextureCache::ReloadsFromBufferWrite(uint64_t address, uint64_t size) {
++	std::scoped_lock lock {m_lock};
++	bool             reloads = false;
++	ForEachImageInRegion(address, size, [&](ImageId, Image& image) {
++		reloads |= image.info.data.address == address && image.IsGpuModified() &&
++		           !IsAliasedBufferWrite(image, size);
++	});
++	return reloads;
++}
++
+ bool TextureCache::CopyToImage(uint64_t address, uint64_t source, uint64_t size) {
+ 	std::scoped_lock lock {m_lock};
+ 	Common::SmallVector<ImageId, 8> targets;
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.h b/src/graphics/host_gpu/renderer/cache/textureCache.h
+index 3b38aeea..963f2668 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.h
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.h
+@@ -86,6 +86,7 @@ public:
+ 	                                        uint32_t packed_clear);
+ 	void               InvalidateMemory(uint64_t address, uint64_t size);
+ 	void               InvalidateMemoryFromGPU(uint64_t address, uint64_t size);
++	[[nodiscard]] bool ReloadsFromBufferWrite(uint64_t address, uint64_t size);
+ 	// Writes a copy into whole levels of one layer of a GPU-written image straight into it, and
+ 	// returns false for any other copy.
+ 	[[nodiscard]] bool CopyToImage(uint64_t address, uint64_t source, uint64_t size);

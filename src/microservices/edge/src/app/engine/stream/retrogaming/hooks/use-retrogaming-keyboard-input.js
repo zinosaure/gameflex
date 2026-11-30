@@ -1,5 +1,5 @@
 // Keyboard input for retro-gaming — relays keydown/keyup straight to
-// sendButton via KeyMapping-first-then-libs/keyboardMapping.js (see
+// sendButton via KeyMapping-first-then-libs/keyboard-mapping.js (see
 // resolveBitIndex's own doc in use-retro-physical-gamepad.js). Always
 // enabled (unlike the physical gamepad hook, there is no "is a keyboard
 // connected" concept to gate on). capture:true so a key still reaches this
@@ -13,11 +13,11 @@
 // diagonal chord and its two single directions can coexist without the
 // chord's release fighting the still-held single direction.
 import { useEffect, useRef } from "react";
-import { loadKeyboardMapping, subscribeKeyboardMapping } from "../../../libs/keyboardMapping.js";
-import { getKeyboardDeviceId, getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping } from "../../../libs/keyMapping.js";
+import { loadKeyboardMapping, subscribeKeyboardMapping } from "../../../libs/keyboard-mapping.js";
+import { getKeyboardDeviceId, getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping } from "../../../libs/key-mapping.js";
 import { RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/Controllers.jsx";
 import { resolveBitIndex, resolveVirtualBits, RETRO_PHYSICAL_BUTTON_INDEX } from "./use-retrogaming-physical-gamepad.js";
-import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/gameInput.js";
+import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/game-input.js";
 
 export function useRetroKeyboardInput(enabled, sendButton, consoleId, token) {
     const mappingRef = useRef(loadKeyboardMapping(consoleId));

@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 16:48:46 +0000
+Subject: [PATCH 16/24] AstroHybrid Linux: InstallFirstAccessHandler
+ (sigaction, chaining to the previous handler), ported from the U59 base
+
+---
+ src/common/hostException.cpp | 68 ++++++++++++++++++++++++++++++++++++
+ src/common/hostException.h   |  4 +++
+ 2 files changed, 72 insertions(+)
+
+diff --git a/src/common/hostException.cpp b/src/common/hostException.cpp
+index dc531a6f..31879dec 100644
+--- a/src/common/hostException.cpp
++++ b/src/common/hostException.cpp
+@@ -266,4 +266,72 @@ bool InstallHandler(Handler handler) {
+ 	return installed && g_handler.load(std::memory_order_acquire) == handler;
+ }
+ 
++#if KYTY_PLATFORM != KYTY_PLATFORM_WINDOWS && !defined(__APPLE__)
++static std::atomic<Handler> g_first_access_handler {nullptr};
++static struct sigaction     g_first_previous_segv {};
++static struct sigaction     g_first_previous_bus {};
++
++static void FirstAccessSignal(int signal_number, siginfo_t* signal_info, void* native_context) {
++	auto* context = static_cast<ucontext_t*>(native_context);
++	auto* gregs   = context->uc_mcontext.gregs;
++	const auto handler = g_first_access_handler.load(std::memory_order_acquire);
++	if (handler != nullptr) {
++		ExceptionInfo info {};
++		info.type              = ExceptionType::AccessViolation;
++		info.exception_address = static_cast<uint64_t>(gregs[REG_RIP]);
++		info.native_code       = static_cast<uint32_t>(signal_number);
++		info.native_context    = context;
++		const auto error_code  = static_cast<uint64_t>(gregs[REG_ERR]);
++		info.access_violation_type = (error_code & 0x10u) != 0 ? AccessViolationType::Execute
++		                             : (error_code & 0x2u) != 0 ? AccessViolationType::Write
++		                                                        : AccessViolationType::Read;
++		info.access_violation_vaddr = reinterpret_cast<uint64_t>(signal_info->si_addr);
++		if (handler(info)) {
++			return;
++		}
++	}
++	const struct sigaction& previous = signal_number == SIGBUS ? g_first_previous_bus : g_first_previous_segv;
++	if ((previous.sa_flags & SA_SIGINFO) != 0 && previous.sa_sigaction != nullptr) {
++		previous.sa_sigaction(signal_number, signal_info, native_context);
++		return;
++	}
++	if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN && previous.sa_handler != nullptr) {
++		previous.sa_handler(signal_number);
++		return;
++	}
++	struct sigaction restore {};
++	restore.sa_handler = SIG_DFL;
++	sigemptyset(&restore.sa_mask);
++	::sigaction(signal_number, &restore, nullptr); // the fault recurs on return and takes the default
++}
++#endif
++
++bool InstallFirstAccessHandler(Handler handler) {
++#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
++	(void)handler;
++	return false;
++#elif !defined(__APPLE__)
++	if (handler == nullptr) {
++		return false;
++	}
++	Handler expected = nullptr;
++	if (!g_first_access_handler.compare_exchange_strong(expected, handler, std::memory_order_acq_rel)) {
++		return expected == handler;
++	}
++	struct sigaction action {};
++	action.sa_sigaction = FirstAccessSignal;
++	action.sa_flags     = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
++	sigemptyset(&action.sa_mask);
++	if (::sigaction(SIGSEGV, &action, &g_first_previous_segv) != 0 || ::sigaction(SIGBUS, &action, &g_first_previous_bus) != 0) {
++		g_first_access_handler.store(nullptr, std::memory_order_release);
++		printf("sigaction(first) failed\n");
++		return false;
++	}
++	return true;
++#else
++	(void)handler;
++	return false;
++#endif
++}
++
+ } // namespace Common::HostException
+diff --git a/src/common/hostException.h b/src/common/hostException.h
+index 21713b0a..1f958354 100644
+--- a/src/common/hostException.h
++++ b/src/common/hostException.h
+@@ -38,6 +38,10 @@ struct ExceptionInfo {
+ using Handler = bool (*)(const ExceptionInfo&);
+ 
+ bool InstallHandler(Handler handler);
++// AstroHybrid : sous Linux, installe `handler` devant le gestionnaire de signaux déjà en place (celui de l'hôte) pour
++// les fautes d'accès ; il rend false pour une faute qu'il ne résout pas, qui va alors au gestionnaire précédent.
++// Rend false (rien d'installé) ailleurs.
++bool InstallFirstAccessHandler(Handler handler);
+ 
+ #if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
+ bool InitializeThreadSignalStack();

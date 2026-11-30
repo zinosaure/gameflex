@@ -1,5 +1,5 @@
 // Route : /settings/consoles/<console>/games/<source>/patch?ref= — son correctif.
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerRow } from "../../../bricks/DangerRow.jsx";
@@ -12,7 +12,7 @@ import NavRow from "../../../bricks/NavRow.jsx";
 import { Note } from "../../../bricks/Note.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useConfirm } from "../../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { deleteInstalled, gamePatch } from "../../../libs/api.js";
 import { downloadOutcome, runDownload, useDownloads } from "../../../libs/downloads.js";
 import { fact, formatMegabytes } from "../../../libs/format.js";

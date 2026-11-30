@@ -10,7 +10,7 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { DesktopPage, useDesktopState } from "./shared.jsx";
+import { DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Desktop() {
     const { t } = useTranslation();

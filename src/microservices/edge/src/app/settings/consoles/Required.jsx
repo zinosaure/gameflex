@@ -1,5 +1,5 @@
 // Route : /settings/consoles/<console>/cores/<nom> et …/bios/<nom> — un émulateur ou un BIOS (cores/Core.jsx, bios/File.jsx).
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -15,7 +15,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { SaveSection } from "../../bricks/SaveSection.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
-import { useConfirm } from "../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { consoleDefaults, deleteInstalled, fetchAvailability, fetchRequired, setConsoleDefaults } from "../../libs/api.js";
 import { downloadOutcome, runDownload, useDownloads } from "../../libs/downloads.js";
 import { fact, formatMegabytes } from "../../libs/format.js";

@@ -6,7 +6,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { addServerRegistry, checkFederationServer, redeemServerCode, redeemServerInvitation, rescanServer } from "../../libs/api.js";
 import { useData } from "../../libs/data.jsx";
 import { focusElement } from "../../libs/input.js";
@@ -17,16 +17,18 @@ import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../profile/Federation.jsx";
 import { JOINED, useLevels } from "../Federation.jsx";
 
-// REJOINDRE UN SERVEUR : son invitation (et le nom sous lequel il apparaîtra), son code d'appairage (chantier 60 : les
-// serveurs du réseau local en mode découverte, et l'adresse, toujours tapable), ou son lien et son jeton — le choix de
-// la méthode est un choix segmenté (ChoiceRow), plus des onglets.
+// REJOINDRE UN SERVEUR : son code d'appairage (chantier 60 : les serveurs du réseau local en mode découverte, et
+// l'adresse, toujours tapable), son QR code — une invitation — (et le nom sous lequel il apparaîtra), ou son jeton
+// classique et son lien — le choix de la méthode est un choix segmenté (ChoiceRow), plus des onglets, aux mêmes mots et
+// dans le même ordre que « Créer un nouvel accès » (le porteur, 2026-11-30 : « Code appairage, QR code, Jeton
+// classique »).
 export default function AddServer() {
     const { t } = useTranslation();
     const feedback = useFeedback();
     const levels = useLevels();
     const { refreshServers } = useData();
     const { back } = useSettingsNavigation();
-    const [values, setValues] = useState({ mode: "invitation", invitation: "", name: "", url: "", token: "", address: "", code: "" });
+    const [values, setValues] = useState({ mode: "code", invitation: "", name: "", url: "", token: "", address: "", code: "" });
     const [pending, setPending] = useState(false);
     const form = formContext(values, setValues);
     const set = (patch) => setValues((previous) => ({ ...previous, ...patch }));
@@ -125,7 +127,7 @@ export default function AddServer() {
                 <Section title={t("fed.joinMethodTitle")} help={t("fed.joinMethodHelp")} sense="modify">
                     <Rows>
                         <ChoiceRow id="fd-mode" label={t("fed.joinMethod")} help={t("fed.joinMethodHelp")} value={values.mode} onChange={(mode) => set({ mode })}
-                            options={[["invitation", t("invitations.tab")], ["code", t("pairing.code")], ["token", t("invitations.tokenTab")]]} />
+                            options={[["code", t("pairing.code")], ["invitation", t("fed.shareQr")], ["token", t("fed.shareToken")]]} />
                     </Rows>
                 </Section>
                 {values.mode === "code" ? (
@@ -141,7 +143,7 @@ export default function AddServer() {
                             <Rows>
                                 {field("address", t("pairing.urlLabel"), t("pairing.urlHelp"), "http://192.168.1.10:10200")}
                                 <TextRow id="code" context={form} label={t("pairing.codeLabel")} help={t("pairing.codeHelp")}
-                                    props={{ placeholder: "000 000", "data-key": "fd-code", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7 }} />
+                                    props={{ placeholder: "000000", "data-key": "fd-code", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7 }} />
                                 {field("name", t("fed.nameLabel"), t("invitations.nameHelp"), t("fed.namePlaceholder"))}
                                 {submit}
                             </Rows>

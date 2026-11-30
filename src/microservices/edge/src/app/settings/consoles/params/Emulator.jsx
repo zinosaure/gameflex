@@ -13,7 +13,7 @@ import { SelectRow } from "../../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { deleteEmulatorPreset, fetchRequired, listEmulatorParams, writeEmulatorParams } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
 import { fact } from "../../../libs/format.js";

@@ -8,9 +8,9 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { Note } from "../../bricks/Note.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { useConfirm } from "../../bricks/useConfirm.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
-import { call, DesktopPage, useDesktopState } from "./shared.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
+import { call, DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Account() {
     const { t } = useTranslation();

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getHapticFeedback } from "../../libs/gamepadPreferences.js";
+import { getHapticFeedback } from "../../libs/gamepad-preferences.js";
 
 // LE PAVÉ TACTILE — une surface, pas un bouton.
 //
@@ -36,7 +36,7 @@ const TAP_MAX_TRAVEL = 0.05;
 // enfoncé ce temps-là.
 const CLICK_HOLD_MS = 80;
 
-// `look` : le dessin du launcher (libs/padLook.jsx, `surface`), celui des boutons ; sans lui, le dessin d'origine.
+// `look` : le dessin du launcher (libs/pad-look.jsx, `surface`), celui des boutons ; sans lui, le dessin d'origine.
 export default function TouchpadSurface({ button, callback, isLandscape = false, alone = null, look = null }) {
 	// Les callbacks sont reconstruits à chaque rendu du pad ; les gestes, eux,
 	// durent plus longtemps qu'un rendu. On lit toujours les plus récents.

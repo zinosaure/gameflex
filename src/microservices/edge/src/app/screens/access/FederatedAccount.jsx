@@ -10,7 +10,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 
 // NOTRE COMPTE CHEZ UN SERVEUR FÉDÉRÉ (shared/FederatedAccountPanel.jsx de la webapp) : le coller
 // une fois (son invitation — son lien, ou l'image de son QR — ou son jeton), le voir, l'oublier ; ou
@@ -23,15 +23,16 @@ export const refusalText = (t, code, server) => t(`federation.errors.${code === 
     defaultValue: t("federation.errors.peerUnreachable", { server: server.name }),
 });
 
-// LE FORMULAIRE (Skeleton) : l'invitation, le code d'appairage (chantier 60) ou le jeton, une fois — le même choix
-// segmenté que « Rejoindre un serveur » (ChoiceRow ; la même méthode se choisit d'une seule manière, accepté par le
-// porteur le 2026-11-17) ; son bouton dans l'encadré du groupe, après son dernier champ (SubmitRow). Avec le code, il
+// LE FORMULAIRE (Skeleton) : le code d'appairage (chantier 60), le QR code (l'invitation) ou le jeton classique, une
+// fois — le même choix segmenté, aux mêmes mots et dans le même ordre, que « Rejoindre un serveur » (ChoiceRow ; la même
+// méthode se choisit d'une seule manière, accepté par le porteur le 2026-11-17 ; les mots, le 2026-11-30) ; son bouton dans l'encadré du groupe, après son dernier champ (SubmitRow). Avec le code, il
 // n'y a que son champ : le serveur est connu, rien n'est à découvrir. Il sert hors des réglages (l'engrenage d'un jeu) :
 // PadReach y mène la manette jusqu'aux contrôles que Skeleton dessine seul.
 export function FederatedTokenForm({ server, refused = false }) {
     const { t } = useTranslation();
     const feedback = useFeedback();
-    const [mode, setMode] = useState("invitation");
+    // Le code d'appairage d'abord, le plus simple (le porteur, 2026-11-30), comme pour rejoindre un serveur.
+    const [mode, setMode] = useState("code");
     const [values, setValues] = useState({ invitation: "", code: "", token: "" });
     const [pending, setPending] = useState(false);
     const form = formContext(values, setValues);
@@ -66,7 +67,7 @@ export function FederatedTokenForm({ server, refused = false }) {
                 <Section title={t("federation.tokenTitle", { server: server.name })} help={t(refused ? "federation.tokenRefusedHelp" : "federation.tokenHelp", { server: server.name })} sense="modify">
                     <Rows>
                         <ChoiceRow id="fa-mode" label={t("federation.methodLabel")} help={t("federation.methodHelp", { server: server.name })} value={mode} onChange={setMode}
-                            options={[["invitation", t("invitations.tab")], ["code", t("pairing.code")], ["token", t("federation.tokenLabel")]]} />
+                            options={[["code", t("pairing.code")], ["invitation", t("fed.shareQr")], ["token", t("fed.shareToken")]]} />
                     </Rows>
                     {mode === "invitation" ? (
                         <InvitationField id="fa-field" label={t("federation.invitationLabel")} help={t("federation.invitationHelp", { server: server.name })}
@@ -78,7 +79,7 @@ export function FederatedTokenForm({ server, refused = false }) {
                     ) : mode === "code" ? (
                         <Rows>
                             <TextRow id="code" label={t("pairing.codeLabel")} help={t("pairing.accountCodeHelp", { server: server.name })} context={form}
-                                props={{ "data-key": "fa-field", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7, placeholder: "000 000" }} />
+                                props={{ "data-key": "fa-field", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 7, placeholder: "000000" }} />
                             <SubmitRow>
                                 <FormButton id="fa-use" label={t("pairing.codeUse")} isReplaced={/^\d{3} ?\d{3}$/.test(pasted)} pending={pending} />
                             </SubmitRow>

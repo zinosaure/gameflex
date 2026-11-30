@@ -1,0 +1,245 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Mon, 30 Nov 2026 03:10:30 +0000
+Subject: [PATCH] AstroHybrid: in the Kyty engine mode, the AMM follows Kyty's
+ own rules: late unmaps, automatic maps kept whole
+
+An unmap leaves the records at once but its pages stay mapped, with their physical pages, for KYTY_AMM_UNMAP_DELAY
+seconds (900 by default), or less when the mapper runs short of memory, oldest first: FF XVI's background jobs read
+block headers minutes after the unmap, and an unmap applied at once stopped it after its first fight. An unmap takes
+the automatic maps it contains, and a map it only reaches into keeps its pages; a new automatic map keeps the pages
+its range already maps (a neighbour's boundary page, or a page a late unmap still holds) and maps only the holes.
+---
+ core/libs/prx/libkernel/Apr/src/Apr.cpp | 172 ++++++++++++++++++++++++
+ 1 file changed, 172 insertions(+)
+
+diff --git a/core/libs/prx/libkernel/Apr/src/Apr.cpp b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+index 7a5bc68e5c..5a9b4a94cb 100644
+--- a/core/libs/prx/libkernel/Apr/src/Apr.cpp
++++ b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+@@ -282,10 +282,28 @@ static_assert(AmmPool::PageBytes == PS5_PAGE_SIZE);
+ 
+ using AmmPage = AmmPool::Page;
+ 
++// Kyty engine mode: a late unmap (see _deferUnmap), and a page it still holds.
++struct AmmDeferredUnmap {
++    std::uint64_t sequence;
++    std::uintptr_t start;
++    std::uintptr_t end;
++    std::chrono::steady_clock::time_point due;
++};
++
++struct AmmHeldPage {
++    AmmPage page;
++    std::uint64_t unmap;
++};
++
+ struct AmmState : AmmPool::Records {
+     std::mutex lock;
+     std::uintptr_t base = 0;
+     std::set<std::uintptr_t> prt;
++    // Kyty engine mode: the automatic maps (start -> end), the late unmaps, oldest first, and the pages they hold.
++    std::multimap<std::uintptr_t, std::uintptr_t> automaticMaps;
++    std::deque<AmmDeferredUnmap> deferred;
++    std::map<std::uintptr_t, AmmHeldPage> held;
++    std::uint64_t unmaps = 0;
+ };
+ 
+ AmmState& _amm() {
+@@ -378,11 +396,18 @@ private:
+     const std::vector<AmmPage>& pages;
+ };
+ 
++void _dropHeld(AmmState& state, std::uint64_t address, std::uint64_t size);
++void _clearPrt(AmmState& state, std::uint64_t address, std::uint64_t size);
++void _reserve(std::uint64_t address, std::uint64_t size);
++void _mapRun(std::uint64_t address, std::uint64_t physical, std::uint64_t size, std::int32_t protection);
++
+ void _forgetPages(AmmState& state, std::uint64_t address, std::uint64_t size) {
+     for (auto it = state.pages.lower_bound(address); it != state.pages.end() && it->first < address + size;) {
+         _releasePage(state, it->second);
+         it = state.pages.erase(it);
+     }
++    // The pages a late unmap still holds there go too: the caller replaces the range.
++    if (_kytyEngine()) _dropHeld(state, address, size);
+ }
+ 
+ std::vector<AmmPage> _mappedPages(AmmState& state, std::uint64_t address, std::uint64_t size) {
+@@ -439,6 +464,141 @@ void _mapPages(AmmState& state, std::uint64_t address, const std::vector<AmmPage
+     }
+ }
+ 
++// KYTY'S AMM RULES, IN THE KYTY ENGINE MODE (GameFlex). Kyty's own AMM (kernel/memory.cpp) has them for FF XVI, and
++// in the Kyty engine mode the game runs on Kyty's memory as well:
++// - AN UNMAP IS APPLIED LATE. A game frees its blocks on background jobs and unmaps their memory on its own schedule;
++//   on the console the jobs are long done by then, but an emulated frame takes several console frames, and FF XVI's
++//   jobs then read and write block headers minutes after the unmap. The pages leave the AMM's records at once, but stay
++//   mapped, with their physical pages, for KYTY_AMM_UNMAP_DELAY seconds (900 by default), or less when the mapper's
++//   memory runs short, oldest first. Applied at once, the unmap stopped FF XVI after its first fight ("attempted to
++//   access invalid address").
++// - AN AUTOMATIC MAP IS KEPT WHOLE. Games map neighbouring buffers rounded to 64 KiB, so a boundary page can belong to
++//   the neighbour (FF XVI: 445 in its opening), and an unmap rounded the other way reaches into it (FF XVI unmaps
++//   64 KiB past its own map): an unmap takes the automatic maps it contains, and a map it only reaches into keeps its
++//   pages. A new automatic map keeps the pages its range already maps, memory and contents (the neighbour's boundary
++//   page, or a page a late unmap still holds), and maps only the holes: replacing the boundary page threw away what
++//   the first buffer had written there.
++std::chrono::seconds _ammUnmapDelay() {
++    static const std::chrono::seconds delay([] {
++        const char* value = std::getenv("KYTY_AMM_UNMAP_DELAY");
++        return value != nullptr ? std::atoi(value) : 900;
++    }());
++    return delay;
++}
++
++std::uint64_t _poolFreeBytes(const AmmState& state) {
++    std::uint64_t total = 0;
++    for (const auto& [offset, size] : state.pool) total += size;
++    return total;
++}
++
++// The pages the late unmap still holds are unmapped, and their physical pages go back.
++void _applyDeferredUnmap(AmmState& state, const AmmDeferredUnmap& unmap) {
++    std::vector<std::pair<std::uint64_t, std::uint64_t>> runs;
++    std::vector<AmmPage> pages;
++    for (auto it = state.held.lower_bound(unmap.start); it != state.held.end() && it->first < unmap.end;) {
++        if (it->second.unmap != unmap.sequence) {
++            ++it;
++            continue;
++        }
++        if (!runs.empty() && runs.back().first + runs.back().second == it->first) {
++            runs.back().second += PS5_PAGE_SIZE;
++        } else {
++            runs.emplace_back(it->first, PS5_PAGE_SIZE);
++        }
++        pages.push_back(it->second.page);
++        it = state.held.erase(it);
++    }
++    for (const auto& [start, bytes] : runs) _reserve(start, bytes);
++    for (const auto& page : pages) _releasePage(state, page);
++}
++
++// The late unmaps that are due; with `needed`, also the oldest ones until the mapper has that many free bytes.
++void _applyDueUnmaps(AmmState& state, std::uint64_t needed = 0) {
++    const auto now = std::chrono::steady_clock::now();
++    while (!state.deferred.empty() && (state.deferred.front().due <= now || (needed != 0 && _poolFreeBytes(state) < needed))) {
++        const auto unmap = state.deferred.front();
++        state.deferred.pop_front();
++        _applyDeferredUnmap(state, unmap);
++    }
++}
++
++void _dropHeld(AmmState& state, std::uint64_t address, std::uint64_t size) {
++    for (auto it = state.held.lower_bound(address); it != state.held.end() && it->first < address + size;) {
++        _releasePage(state, it->second.page);
++        it = state.held.erase(it);
++    }
++}
++
++void _deferUnmap(AmmState& state, std::uint64_t address, std::uint64_t size) {
++    const auto end = address + size;
++    for (auto it = state.automaticMaps.lower_bound(address); it != state.automaticMaps.end() && it->first < end;) {
++        it = it->second <= end ? state.automaticMaps.erase(it) : std::next(it);
++    }
++    std::vector<std::pair<std::uint64_t, std::uint64_t>> kept;
++    for (auto it = state.automaticMaps.begin(); it != state.automaticMaps.end() && it->first < end; ++it) {
++        if (it->second > address) kept.emplace_back(std::max<std::uint64_t>(it->first, address), std::min<std::uint64_t>(it->second, end));
++    }
++    const auto isKept = [&](std::uint64_t page) {
++        return std::any_of(kept.begin(), kept.end(), [&](const auto& span) { return page >= span.first && page < span.second; });
++    };
++    const AmmDeferredUnmap unmap{++state.unmaps, address, end, std::chrono::steady_clock::now() + _ammUnmapDelay()};
++    bool holds = false;
++    for (auto page = state.pages.lower_bound(address); page != state.pages.end() && page->first < end;) {
++        if (isKept(page->first)) {
++            ++page;
++            continue;
++        }
++        state.held[page->first] = {page->second, unmap.sequence};
++        page = state.pages.erase(page);
++        holds = true;
++    }
++    _clearPrt(state, address, size);
++    if (holds) state.deferred.push_back(unmap);
++    _applyDueUnmaps(state);
++}
++
++void _ammMapKeepingPages(AmmState& state, const Apr::AmmMapCommand& command) {
++    const auto end = command.address + command.size;
++    _applyDueUnmaps(state);
++    // The pages a late unmap still holds come back, contents included.
++    for (auto it = state.held.lower_bound(command.address); it != state.held.end() && it->first < end;) {
++        state.pages[it->first] = it->second.page;
++        it = state.held.erase(it);
++    }
++    std::vector<std::pair<std::uint64_t, std::uint64_t>> holes;
++    std::uint64_t at = command.address;
++    for (auto it = state.pages.lower_bound(command.address); it != state.pages.end() && it->first < end; ++it) {
++        if (it->first > at) holes.emplace_back(at, it->first - at);
++        at = it->first + PS5_PAGE_SIZE;
++    }
++    if (at < end) holes.emplace_back(at, end - at);
++    std::uint64_t needed = 0;
++    for (const auto& [start, bytes] : holes) needed += bytes;
++    if (needed != 0) _applyDueUnmaps(state, needed);
++    _clearPrt(state, command.address, command.size);
++    const auto self = state.automaticMaps.emplace(command.address, end);
++    try {
++        for (const auto& [start, bytes] : holes) {
++            std::uint64_t physical = 0;
++            if (!_tryTakePoolPages(state, bytes, physical)) {
++                AmmPool::MapScattered(state, start, bytes, command.type, command.protection, [&](std::uint64_t address, std::uint64_t physicalRun, std::uint64_t size) { _mapRun(address, physicalRun, size, command.protection); });
++                continue;
++            }
++            try {
++                _mapRun(start, physical, bytes, command.protection);
++            } catch (...) {
++                _returnPoolPages(state, physical, bytes);
++                throw;
++            }
++            for (std::uint64_t offset = 0; offset < bytes; offset += PS5_PAGE_SIZE) _addPage(state, start + offset, {physical + offset, command.type, command.protection, true});
++        }
++    } catch (...) {
++        state.automaticMaps.erase(self);
++        throw;
++    }
++}
++
+ void _clearPrt(AmmState& state, std::uint64_t address, std::uint64_t size) {
+     state.prt.erase(state.prt.lower_bound(address), state.prt.lower_bound(address + size));
+ }
+@@ -460,6 +620,10 @@ void _ammUnmap(const Apr::AmmUnmapCommand& command) {
+     auto& state = _amm();
+     const std::lock_guard lock(state.lock);
+     _ammCheckRange(state, command.address, command.size);
++    if (_kytyEngine()) {
++        _deferUnmap(state, command.address, command.size);
++        return;
++    }
+     _forgetPages(state, command.address, command.size);
+     _clearPrt(state, command.address, command.size);
+     _reserve(command.address, command.size);
+@@ -517,6 +681,11 @@ void _ammMap(const Apr::AmmMapCommand& command, bool direct) {
+     auto& state = _amm();
+     const std::lock_guard lock(state.lock);
+     _ammCheckRange(state, command.address, command.size);
++    if (_kytyEngine() && !direct) {
++        _ammMapKeepingPages(state, command);
++        return;
++    }
++    if (_kytyEngine()) _applyDueUnmaps(state);
+     _reserve(command.address, command.size);
+     _forgetPages(state, command.address, command.size);
+     _clearPrt(state, command.address, command.size);
+@@ -554,6 +723,9 @@ void _ammRemap(const Apr::AmmRemapCommand& command, bool alias, bool intoPrt) {
+         _reserve(command.source, command.size);
+         _forgetPages(state, command.source, command.size);
+         _clearPrt(state, command.source, command.size);
++        for (auto it = state.automaticMaps.lower_bound(command.source); it != state.automaticMaps.end() && it->first < command.source + command.size;) {
++            it = it->second <= command.source + command.size ? state.automaticMaps.erase(it) : std::next(it);
++        }
+     }
+     _reserve(command.address, command.size);
+     _forgetPages(state, command.address, command.size);
+-- 
+2.47.3
+

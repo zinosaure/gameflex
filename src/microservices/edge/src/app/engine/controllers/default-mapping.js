@@ -1,7 +1,7 @@
 // LES CORRESPONDANCES PAR DÉFAUT d'une manette physique vers chaque manette virtuelle — des données
-// et deux fonctions pures, SANS AUCUN IMPORT : le moteur (engine/libs/keyMapping.js) et les
-// Réglages (libs/keyMapping.js : Réglages › Manettes, « Auto ») lisent la même
-// table — jamais une copie qui divergerait. Sorti de libs/keyMapping.js le 2026-11-12 (chantier 51) ; rapatrié de
+// et deux fonctions pures, SANS AUCUN IMPORT : le moteur (engine/libs/key-mapping.js) et les
+// Réglages (libs/key-mapping.js : Réglages › Manettes, « Auto ») lisent la même
+// table — jamais une copie qui divergerait. Sorti de libs/key-mapping.js le 2026-11-12 (chantier 51) ; rapatrié de
 // la webapp dans edge au chantier 56.
 
 // ── Auto-mapping (Phase 8 follow-up) ─────────────────────────────────────
@@ -15,7 +15,7 @@
 // like a hand-made one.
 //
 // The defaults below mirror what the per-console fallback layer
-// (gamepadMapping.js's DEFAULT_MAPPING) already does today — same physical
+// (gamepad-mapping.js's DEFAULT_MAPPING) already does today — same physical
 // Gamepad API indices, just expressed in each preset's own button
 // vocabulary instead of libretro names.
 

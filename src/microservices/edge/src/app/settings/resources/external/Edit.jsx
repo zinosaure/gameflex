@@ -7,11 +7,11 @@ import { Loading } from "../../../bricks/Loading.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { updateResource } from "../../../libs/api.js";
 import { FormButton, Ruleset } from "../../../ui/Forms.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../SettingsPage.jsx";
-import { accessOf, composeAddress, emptyResource, ResourceFields, resourceForm, resourceReady, sentValues, splitAddress } from "../../people/externalResources.jsx";
+import { accessOf, composeAddress, emptyResource, ResourceFields, resourceForm, resourceReady, sentValues, splitAddress } from "../../people/ExternalResources.jsx";
 import { EXTERNAL_GUIDES, useExternalResources } from "../../Resources.jsx";
 
 // MODIFIER LA CONNEXION (`…/external/<id>/edit`) : le formulaire de son genre, rempli ; un mot de passe laissé vide garde

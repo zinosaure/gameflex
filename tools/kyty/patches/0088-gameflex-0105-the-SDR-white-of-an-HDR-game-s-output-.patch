@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 16:28:41 +0100
+Subject: [PATCH] gameflex 0105: the SDR white of an HDR game's output is 100
+ nits, KYTY_HDR_SDR_WHITE
+
+Kyty showed a PQ output on an SDR screen with 250 nits as white: FF XVI, the only game here that
+sends HDR, came out at a fifth of full brightness on average (its playable cave at 21/255). The
+white is now a push constant of the video-out shader, 100 nits by default (31/255 in the same
+cave), KYTY_HDR_SDR_WHITE (10 to 10,000) to change it.
+---
+ .../shaders/gpu_video_out_hdr10_to_sdr.inc    | 14 ++++++-------
+ .../shaders/gpu_video_out_overlay.frag        |  3 ++-
+ .../presentation/window/swapchain.cpp         | 21 +++++++++++++++----
+ 3 files changed, 26 insertions(+), 12 deletions(-)
+
+diff --git a/src/graphics/host_gpu/shaders/gpu_video_out_hdr10_to_sdr.inc b/src/graphics/host_gpu/shaders/gpu_video_out_hdr10_to_sdr.inc
+index 8f82d1d2..607fc03f 100644
+--- a/src/graphics/host_gpu/shaders/gpu_video_out_hdr10_to_sdr.inc
++++ b/src/graphics/host_gpu/shaders/gpu_video_out_hdr10_to_sdr.inc
+@@ -4,10 +4,10 @@ vec3 LinearToSrgb(vec3 linear) {
+ 	           greaterThan(linear, vec3(0.0031308)));
+ }
+ 
+-// Converts SMPTE ST 2084 PQ (or linear nits) Rec.2020 to sRGB-encoded Rec.709. The 250-nit SDR
+-// white scales to 1.0, then an extended Reinhard curve rolls off luminance above 0.75 so that
+-// 10,000 nits reaches 1.0.
+-vec3 Hdr10ToSdr(vec3 rgb, bool source_linear) {
++// Converts SMPTE ST 2084 PQ (or linear nits) Rec.2020 to sRGB-encoded Rec.709. The SDR white
++// (`sdr_white` nits, KYTY_HDR_SDR_WHITE) scales to 1.0, then an extended Reinhard curve rolls off
++// luminance above 0.75 so that 10,000 nits reaches 1.0.
++vec3 Hdr10ToSdr(vec3 rgb, bool source_linear, float sdr_white) {
+ 	vec3 nits = clamp(rgb, 0.0, 10000.0);
+ 	if (!source_linear) {
+ 		rgb = clamp(rgb, 0.0, 1.0);
+@@ -16,14 +16,14 @@ vec3 Hdr10ToSdr(vec3 rgb, bool source_linear) {
+ 		                         (2413.0 / 128.0 - (2392.0 / 128.0) * powered),
+ 		                     vec3(16384.0 / 2610.0));
+ 	}
+-	const mat3 to_rec709 = (1.0 / 250.0) *
++	const mat3 to_rec709 =
+ 	    mat3(1.660491, -0.124550, -0.018151,
+ 	         -0.587641, 1.132900, -0.100579,
+ 	         -0.072850, -0.008349, 1.118730);
+-	vec3 linear = max(to_rec709 * nits, 0.0);
++	vec3 linear = max(to_rec709 * nits / sdr_white, 0.0);
+ 	const float knee = 0.75;
+ 	const float span = 1.0 - knee;
+-	const float white = (10000.0 / 250.0 - knee) / span;
++	float white = (10000.0 / sdr_white - knee) / span;
+ 	float luma = dot(linear, vec3(0.2126, 0.7152, 0.0722));
+ 	if (luma > knee) {
+ 		float x = (luma - knee) / span;
+diff --git a/src/graphics/host_gpu/shaders/gpu_video_out_overlay.frag b/src/graphics/host_gpu/shaders/gpu_video_out_overlay.frag
+index f67d5874..c95b0c6b 100644
+--- a/src/graphics/host_gpu/shaders/gpu_video_out_overlay.frag
++++ b/src/graphics/host_gpu/shaders/gpu_video_out_overlay.frag
+@@ -38,6 +38,7 @@ layout(location = 0) in vec2 uv;
+ layout(binding = 0) uniform sampler2D source;
+ layout(push_constant) uniform AlphaControl {
+ 	uint flags; // bit 0: premultiplied, 1: HDR target, 2: PQ source, 3: linear source, 4: opaque
++	float sdr_white; // nits shown as SDR white when a PQ source goes to an SDR target
+ };
+ 
+ void main() {
+@@ -57,7 +58,7 @@ void main() {
+ 	if (conversion == HDR_TARGET) {
+ 		sampled.rgb = SdrToHdr10(sampled.rgb, source_linear);
+ 	} else if (conversion == PQ_SOURCE) {
+-		sampled.rgb = Hdr10ToSdr(sampled.rgb, source_linear);
++		sampled.rgb = Hdr10ToSdr(sampled.rgb, source_linear, sdr_white);
+ 	} else if (source_linear) {
+ 		sampled.rgb = conversion == 0u ? LinearToSrgb(sampled.rgb)
+ 		                               : LinearToPq(sampled.rgb * (1.0 / 10000.0));
+diff --git a/src/graphics/presentation/window/swapchain.cpp b/src/graphics/presentation/window/swapchain.cpp
+index 8b4c3652..5b0e111b 100644
+--- a/src/graphics/presentation/window/swapchain.cpp
++++ b/src/graphics/presentation/window/swapchain.cpp
+@@ -23,6 +23,7 @@
+ #include <array>
+ #include <atomic>
+ #include <chrono>
++#include <cstdlib>
+ #include <limits>
+ #include <memory>
+ #include <vector>
+@@ -649,7 +650,8 @@ void Swapchain::DrawLayer(vk::CommandBuffer command, const Presenter::Layer& lay
+ 		RequireVulkanSuccess(
+ 		    device.createDescriptorSetLayout(&descriptors, nullptr, &m_overlay_descriptors),
+ 		    "create video-out overlay descriptor layout");
+-		const vk::PushConstantRange alpha {vk::ShaderStageFlagBits::eFragment, 0, sizeof(uint32_t)};
++		const vk::PushConstantRange alpha {vk::ShaderStageFlagBits::eFragment, 0,
++		                                   2 * sizeof(uint32_t)};
+ 		vk::PipelineLayoutCreateInfo layout {};
+ 		layout.setLayoutCount         = 1;
+ 		layout.pSetLayouts            = &m_overlay_descriptors;
+@@ -732,10 +734,21 @@ void Swapchain::DrawLayer(vk::CommandBuffer command, const Presenter::Layer& lay
+ 	write.pImageInfo      = &image;
+ 	command.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, m_overlay_layout, 0, 1, &write);
+ 	// The main bus ignores alpha.
+-	const uint32_t flags = (layer.premultiplied_alpha ? 1u : 0u) | (m_hdr_active ? 2u : 0u) |
+-	                       frame.source_flags | (layer.bus == 0 ? 16u : 0u);
++	// KYTY_HDR_SDR_WHITE: the nits an HDR game's output shows as SDR white (100 by default). At 250,
++	// FF XVI, the only game here sending HDR, came out at a fifth of full brightness on average.
++	static const float sdr_white = [] {
++		const char* value = std::getenv("KYTY_HDR_SDR_WHITE");
++		const float nits  = value != nullptr ? std::strtof(value, nullptr) : 0.0f;
++		return nits >= 10.0f && nits <= 10000.0f ? nits : 100.0f;
++	}();
++	struct {
++		uint32_t flags;
++		float    sdr_white;
++	} constants {(layer.premultiplied_alpha ? 1u : 0u) | (m_hdr_active ? 2u : 0u) |
++	                 frame.source_flags | (layer.bus == 0 ? 16u : 0u),
++	             sdr_white};
+ 	command.pushConstants(m_overlay_layout, vk::ShaderStageFlagBits::eFragment, 0,
+-	                      sizeof(flags), &flags);
++	                      sizeof(constants), &constants);
+ 	command.bindPipeline(vk::PipelineBindPoint::eGraphics, m_overlay_pipeline);
+ 	vk::RenderingAttachmentInfo attachment {};
+ 	attachment.imageView   = m_image_views[m_image_index];

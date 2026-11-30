@@ -45,4 +45,3 @@ func TestTheProcessorIsNamedWithoutItsGraphics(t *testing.T) {
 		}
 	}
 }
-

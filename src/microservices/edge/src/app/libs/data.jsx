@@ -1,10 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
     fetchConsoles, fetchMe, listConsoleCounts, listDevices, listDisks, listEmulatorParams, listFederatedDevices, listRoms,
-    listHiddenServers, listServers, login as loginRequest, onAuthLost, readToken, setServerHidden, subscribeInvites, writeToken,
+    listHiddenDisks, listHiddenServers, listServers, login as loginRequest, onAuthLost, readToken, setDiskHidden, setServerHidden, subscribeInvites, writeToken,
 } from "./api.js";
 import { capabilities as hostCapabilities, refreshCapabilities, WEB_DEFAULTS } from "./capabilities.js";
-import { subscribeSessions, subscribeTopic } from "./kernelChannel.js";
+import { subscribeSessions } from "./kernel-channel.js";
 
 // CE QUE LE BACKEND FOURNIT, chargé une fois pour toute la page : le compte,
 // le registre des consoles, les disques internes, les serveurs fédérés, les
@@ -142,7 +142,7 @@ export function allows(grants, console) {
 }
 
 // Une partie est-elle la mienne ? Le nom sous lequel le kernel me connaît
-// (`me.username`), sinon le mien d'ici. La seule définition : libs/SessionPool.js la réexporte.
+// (`me.username`), sinon le mien d'ici. La seule définition : libs/session-pool.js la réexporte.
 export const isOwnSession = (session, username) => {
     const name = session?.me?.username || username || "";
 
@@ -179,6 +179,13 @@ const toCounts = (answer) => (answer.ok && Array.isArray(answer.data)
 const readDevices = (declared) => Promise.all([declared.pairsConsoles !== false ? listDevices() : Promise.resolve({ ok: true, data: [] }), listFederatedDevices()])
     .then(([own, federated]) => [...(own.ok ? own.data || [] : []), ...(federated.ok ? federated.data || [] : [])]);
 
+// LA PREMIÈRE COPIE DE CHAQUE JEU (sa référence), dans l'ordre des sources : la bibliothèque, puis les disques par nom.
+const firstCopies = (copies) => {
+    const seen = new Set();
+
+    return copies.filter((rom) => !seen.has(rom.reference) && seen.add(rom.reference));
+};
+
 // `remote` : LES DONNÉES D'UN SERVEUR FÉDÉRÉ QU'ON ADMINISTRE D'ICI (chantier 73) — les mêmes listes, lues chez lui
 // (libs/api.js, la cible posée par settings/Settings.jsx › RemoteAdmin), sans les abonnements du canal, qui parlent
 // à notre kernel.
@@ -196,12 +203,17 @@ export function DataProvider({ children, idle = false, remote = false }) {
     const [invites, setInvites] = useState([]);
     const [paramsConsoles, setParamsConsoles] = useState(() => new Set());
     const [counts, setCounts] = useState(null);
+    // LES MÊMES NOMBRES SANS LES DISQUES QUE CE COMPTE A CACHÉS (`hide`), quand il en a : ceux de la bibliothèque.
+    const [shownCounts, setShownCounts] = useState(null);
     const [showEmpty, setShowEmptyState] = useState(readShowEmpty);
     // LES SERVEURS FÉDÉRÉS QUE CE COMPTE A ÉTEINTS (Réglages › Application ; le porteur, 2026-11-16 : « chaque utilisateur
     // choisit quel serveur fédéré il a envie de voir les jeux ») : leurs identifiants, lus au service des comptes
     // (hidden_servers.go) — le choix suit le compte d'un appareil à l'autre. Tous montrés par défaut, et tant qu'ils se
     // lisent ; un serveur ajouté plus tard aussi.
     const [hiddenServers, setHiddenServers] = useState(() => new Set());
+    // LES DISQUES INTERNES QUE CE COMPTE A CACHÉS (chantier 88 ; hidden_disks.go) : leurs noms, pareil — tous montrés par
+    // défaut, et tant qu'ils se lisent.
+    const [hiddenDisks, setHiddenDisks] = useState(() => new Set());
     const [channelReady, setChannelReady] = useState(false);
     const lists = useRef(new Map());
     const disksPromise = useRef(Promise.resolve([]));
@@ -256,12 +268,6 @@ export function DataProvider({ children, idle = false, remote = false }) {
     }, [idle]);
 
     useEffect(() => (idle || remote || !channelReady ? undefined : subscribeSessions(setSessions)), [idle, remote, channelReady]);
-    // UN DISQUE BRANCHÉ, DÉBRANCHÉ OU COUPÉ (chantier 86) : ses jeux arrivent ou partent des listes sans recharger.
-    useEffect(() => (idle || remote || !channelReady ? undefined : subscribeTopic("disks", (data) => {
-        if (Array.isArray(data)) {
-            setDisks(data.filter((disk) => disk.present));
-        }
-    })), [idle, remote, channelReady]);
 
     // LES CONSOLES QUI ONT DES RÉGLAGES D'ÉMULATEUR (Réglages › Stockage ›
     // Paramètres des émulateurs, #347) : la liste n'est servie qu'aux
@@ -300,23 +306,17 @@ export function DataProvider({ children, idle = false, remote = false }) {
 
             return Promise.all(sources.map((disk) => listRoms(consoleId, { disk })));
         }).then((answers) => {
-            const seen = new Set();
-            const merged = [];
             const failed = answers.every((answer) => !answer.ok);
+            // TOUTES LES COPIES, chacune sous son disque (`copies`) : un jeu copié sur deux disques reste là quand l'un est
+            // caché (`shownHere`, chantier 88).
+            const copies = answers.flatMap((answer, index) => (answer.ok ? answer.data || [] : [])
+                .map((rom) => (sources[index] && !rom.disk ? { ...rom, disk: sources[index] } : rom)));
 
-            answers.forEach((answer, index) => {
-                for (const rom of (answer.ok ? answer.data || [] : [])) {
-                    if (!seen.has(rom.reference)) {
-                        seen.add(rom.reference);
-                        merged.push(sources[index] && !rom.disk ? { ...rom, disk: sources[index] } : rom);
-                    }
-                }
-            });
             if (failed) {
                 lists.current.delete(consoleId);
             }
 
-            return { ok: !failed, roms: merged };
+            return { ok: !failed, roms: firstCopies(copies), copies };
         });
         lists.current.set(consoleId, promise);
 
@@ -331,10 +331,9 @@ export function DataProvider({ children, idle = false, remote = false }) {
         const kept = lists.current.get(consoleId);
 
         if (kept) {
-            lists.current.set(consoleId, kept.then((result) => ({
-                ...result,
-                roms: (result.roms || []).map((rom) => (rom.reference === reference ? { ...rom, ...changes } : rom)),
-            })));
+            const patched = (roms) => (roms || []).map((rom) => (rom.reference === reference ? { ...rom, ...changes } : rom));
+
+            lists.current.set(consoleId, kept.then((result) => ({ ...result, roms: patched(result.roms), copies: patched(result.copies) })));
         }
     }, []);
 
@@ -355,6 +354,11 @@ export function DataProvider({ children, idle = false, remote = false }) {
                 setHiddenServers(new Set(answer.ok ? (answer.items || []).map((item) => String(item.server_id)) : []));
             }
         });
+        listHiddenDisks().then((answer) => {
+            if (!cancelled) {
+                setHiddenDisks(new Set(answer.ok ? (answer.items || []).map((item) => item.name) : []));
+            }
+        });
 
         return () => {
             cancelled = true;
@@ -365,6 +369,14 @@ export function DataProvider({ children, idle = false, remote = false }) {
     // et ses nombres (libraryCountOf) ne lisent que ceux-là ; les Réglages des consoles lisent toujours `servers`.
     const shownServers = useMemo(() => servers.filter((server) => !hiddenServers.has(String(server.id))),
         [servers, hiddenServers]);
+    // LES DISQUES DONT CE COMPTE VOIT LES JEUX, pareil : la bibliothèque (Library.jsx, `shownHere`) et ses nombres ; les
+    // Réglages et le Catalogue lisent toujours `disks`.
+    const shownDisks = useMemo(() => disks.filter((disk) => !hiddenDisks.has(disk.name)), [disks, hiddenDisks]);
+    // LES JEUX D'ICI QUE MONTRE LA BIBLIOTHÈQUE, d'une réponse de `loadHere` : la première copie de chaque jeu parmi celles
+    // des disques montrés — un jeu aussi sur un disque caché vient de l'autre.
+    const shownHere = useCallback((result) => (hiddenDisks.size
+        ? firstCopies((result.copies || []).filter((rom) => !(rom.disk && hiddenDisks.has(rom.disk))))
+        : result.roms || []), [hiddenDisks]);
 
     // LE NOMBRE DE JEUX D'ICI d'une console (besoin B4) : `GET /retrogaming/consoles`, la
     // bibliothèque de cet hôte et ses disques internes — ce que comptent Réglages › Consoles
@@ -373,6 +385,28 @@ export function DataProvider({ children, idle = false, remote = false }) {
     // ou un nouveau parcours change le compte pendant qu'on navigue.
     const countOf = useCallback((consoleId) => (counts ? counts[consoleId] || 0 : null), [counts]);
 
+    // Les nombres sans les disques cachés : relus quand le compte en cache un ou le remontre.
+    const readShownCounts = useCallback(() => {
+        if (!hiddenDisks.size) {
+            setShownCounts(null);
+
+            return;
+        }
+        listConsoleCounts([...hiddenDisks]).then((answer) => {
+            const next = toCounts(answer);
+
+            if (next) {
+                setShownCounts(next);
+            }
+        });
+    }, [hiddenDisks]);
+
+    useEffect(() => {
+        if (!idle && user) {
+            readShownCounts();
+        }
+    }, [idle, user?.id, readShownCounts]);
+
     // LE NOMBRE DE JEUX QUE MONTRE LA BIBLIOTHÈQUE d'une console : ceux d'ici, plus ceux de
     // chaque serveur fédéré tels que la copie de son listing les compte (`listing.consoles`
     // de `GET /servers`) — la bibliothèque réunit toutes ses sources (Library.jsx). Le bouton
@@ -380,13 +414,16 @@ export function DataProvider({ children, idle = false, remote = false }) {
     // ceux d'ici seulement, et un téléphone sans jeu à lui voyait « Bibliothèque (0) » grisée
     // sur chaque console : aucun jeu de ses serveurs ne s'atteignait (le porteur, 2026-11-15).
     // Un serveur sans copie ne compte rien ; null si l'on ne sait pas ce qu'il y a ici. UN SERVEUR QUE CE COMPTE A ÉTEINT
-    // (Réglages › Application, `shownServers`) ne compte pas : ses jeux ne sont pas dans la bibliothèque.
+    // (Réglages › Application, `shownServers`) ne compte pas : ses jeux ne sont pas dans la bibliothèque. Ni un disque
+    // caché (`hiddenDisks`) : le kernel compte sans lui (`shownCounts`). La page retirait du total tout ce que le disque
+    // caché avait, même les jeux aussi sur un disque montré : *FF XVI* sur Gamebox et Nuxbox, Nuxbox caché,
+    // « Bibliothèque (1) » pour deux ports (le porteur, 2026-11-30).
     const libraryCountOf = useCallback((consoleId) => {
-        const here = countOf(consoleId);
+        const here = hiddenDisks.size ? (shownCounts ? shownCounts[consoleId] || 0 : null) : countOf(consoleId);
 
         // Moins ceux qu'il ne fait que prêter (ses ressources externes, `lent`) : la bibliothèque ne les montre pas.
         return here === null ? null : shownServers.reduce((total, server) => total + Math.max(0, (server.listing?.consoles?.[consoleId] || 0) - (server.listing?.lent?.[consoleId] || 0)), here);
-    }, [countOf, shownServers]);
+    }, [countOf, hiddenDisks, shownCounts, shownServers]);
 
     const refreshCounts = useCallback(() => {
         listConsoleCounts().then((answer) => {
@@ -396,7 +433,8 @@ export function DataProvider({ children, idle = false, remote = false }) {
                 setCounts(next);
             }
         });
-    }, []);
+        readShownCounts();
+    }, [readShownCounts]);
 
     // Relire les appareils Remote Play (après en avoir enregistré ou supprimé un, Réglages › Remote Play) : l'écran
     // Remote Play les montre sans recharger la page.
@@ -450,12 +488,37 @@ export function DataProvider({ children, idle = false, remote = false }) {
         return answer;
     }, []);
 
+    // MONTRER OU CACHER LES JEUX D'UN DISQUE INTERNE pour ce compte (chantier 88) : comme un serveur fédéré.
+    const setDiskShown = useCallback(async (name, on) => {
+        const apply = (shown) => setHiddenDisks((current) => {
+            const next = new Set(current);
+
+            if (shown) {
+                next.delete(name);
+            } else {
+                next.add(name);
+            }
+
+            return next;
+        });
+        apply(on);
+        const answer = await setDiskHidden(name, !on);
+
+        if (!answer.ok) {
+            apply(!on);
+        }
+
+        return answer;
+    }, []);
+
     const value = useMemo(() => ({
         consoles, capabilities, disks, servers, serversRead, refreshServers, devices, refreshDevices, sessions, invites, answerInvite, loadHere, patchHere, forgetHere, countOf, libraryCountOf,
         refreshCounts, paramsConsoles, showEmpty, setShowEmpty, shownServers, hiddenServers, setServerShown, markConsoleDisabled,
+        shownDisks, hiddenDisks, setDiskShown, shownHere,
         ownSessions: sessions.filter((session) => isOwnSession(session, user?.username)),
     }), [consoles, capabilities, disks, servers, serversRead, refreshServers, devices, refreshDevices, sessions, invites, answerInvite, loadHere, patchHere, forgetHere, countOf, libraryCountOf,
-        refreshCounts, paramsConsoles, showEmpty, setShowEmpty, shownServers, hiddenServers, setServerShown, markConsoleDisabled, user]);
+        refreshCounts, paramsConsoles, showEmpty, setShowEmpty, shownServers, hiddenServers, setServerShown, markConsoleDisabled,
+        shownDisks, hiddenDisks, setDiskShown, shownHere, user]);
 
     return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

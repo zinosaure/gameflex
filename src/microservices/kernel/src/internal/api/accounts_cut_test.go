@@ -231,6 +231,36 @@ func TestCutSessionsCloseTheOlderChannelsIn1008(t *testing.T) {
 	}
 }
 
+// UNE CONNEXION RÉVOQUÉE FERME SES CANAUX, ET SEULEMENT LES SIENS (chantier 90) : deux serveurs jouent ici sous le
+// compte de marc, chacun par sa connexion ; la révocation de l'une ferme son canal, l'autre reste.
+func TestARevokedConnectionClosesOnlyItsChannels(t *testing.T) {
+	server, httpServer := facadeTestServer(t)
+	until := time.Now().Add(24 * time.Hour)
+	store := accountsTestStore(t, server, accounts.Account{ID: 2, Username: "marc", RoleLevel: accounts.RoleUser, Consoles: []string{"*"},
+		Tokens: []accounts.TokenState{{Generation: "bbbb2222", ExpiresAt: until}, {Generation: "cccc3333", ExpiresAt: until}}})
+	dial := func(fed string) *websocket.Conn {
+		t.Helper()
+		page, _, err := facadeTestDial(t, httpServer, testToken(t, auth.Claims{Username: "marc", Fed: fed, RegisteredClaims: jwt.RegisteredClaims{Subject: "2"}}))
+		if err != nil {
+			t.Fatalf("connexion %s : %v", fed, err)
+		}
+		t.Cleanup(func() { page.Close() })
+
+		return page
+	}
+	revoked, kept := dial("bbbb2222"), dial("cccc3333")
+	time.Sleep(100 * time.Millisecond)
+
+	store.Replace([]accounts.Account{{ID: 2, Username: "marc", RoleLevel: accounts.RoleUser, Consoles: []string{"*"},
+		Tokens: []accounts.TokenState{{Generation: "cccc3333", ExpiresAt: until}}}})
+	if code := closeCode(t, revoked); code == 0 {
+		t.Fatal("le canal de la connexion révoquée est resté ouvert")
+	}
+	if code := closeCode(t, kept); code != 0 {
+		t.Fatalf("le canal de l'autre connexion s'est fermé : %d", code)
+	}
+}
+
 // UN COMPTE SUPPRIMÉ PERD SES SAUVEGARDES, ET LUI SEUL (le porteur, 2026-11-14 :
 // « Supprimer ») : son dossier saves/<compte>/ part en entier quand le service
 // d'identité le nomme supprimé ; celui d'un compte qui manque sans être nommé

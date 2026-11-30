@@ -1,0 +1,134 @@
+From 39ef75038281e5d28ac8b2a67ed5e21b69bc8aa3 Mon Sep 17 00:00:00 2001
+From: AstroHybrid <noreply@localhost>
+Date: Fri, 20 Nov 2026 10:02:51 +0000
+Subject: [PATCH 4/4] AstroHybrid Linux: read into guest memory through a
+ staging buffer when a syscall hits a Kyty-protected page (EFAULT)
+
+---
+ core/libs/prx/libc/include/GuestArena.hpp  | 30 ++++++++++++++++++++++
+ core/libs/prx/libkernel/Aio/src/Aio.cpp    |  4 ++-
+ core/libs/prx/libkernel/Apr/src/Apr.cpp    |  8 ++----
+ core/libs/prx/libkernel/File/src/Open.cpp  |  2 +-
+ core/libs/prx/libkernel/File/src/Stdio.cpp |  4 ++-
+ 5 files changed, 39 insertions(+), 9 deletions(-)
+
+diff --git a/core/libs/prx/libc/include/GuestArena.hpp b/core/libs/prx/libc/include/GuestArena.hpp
+index ee019cfa53..723284f972 100644
+--- a/core/libs/prx/libc/include/GuestArena.hpp
++++ b/core/libs/prx/libc/include/GuestArena.hpp
+@@ -3,6 +3,12 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#ifndef _WIN32
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#include <vector>
++#endif
+ 
+ // Guest virtual memory is placed inside one reserved arena below the PS5 application map limit
+ // absolute address and breaks on host addresses outside that range.
+@@ -85,6 +91,30 @@ void GuestArenaPrepareHostRead_nid_no_patch(const void* pointer, std::size_t byt
+ 
+ }
+ 
++#ifndef _WIN32
++// AstroHybrid Linux : un appel système qui écrit dans une page que la couche GPU de Kyty protège en écriture (le suivi
++// de ses ressources, par mprotect) rend EFAULT au lieu de passer par son gestionnaire de fautes — Astro Bot s'arrêtait en
++// chargeant ses textures (« APR: read failed »). Sur EFAULT, la lecture se refait par un tampon intermédiaire puis une
++// copie : la copie, elle, faute en espace utilisateur, et Kyty rend la page inscriptible en la sachant modifiée.
++// `read(buffer, bytes, done)` lit `bytes` octets, `done` étant ce qui est déjà lu (pour une lecture positionnée).
++template <class Read>
++std::int64_t StagedGuestRead(void* destination, std::size_t bytes, Read read) {
++    const std::int64_t direct = read(destination, bytes, 0);
++    if (direct >= 0 || errno != EFAULT) return direct;
++    std::vector<char> staging(std::min<std::size_t>(bytes, 1u << 20));
++    std::uint64_t done = 0;
++    while (done < bytes) {
++        const auto wanted = std::min<std::size_t>(bytes - done, staging.size());
++        const std::int64_t obtained = read(staging.data(), wanted, done);
++        if (obtained < 0) return done != 0 ? static_cast<std::int64_t>(done) : obtained;
++        std::memcpy(static_cast<char*>(destination) + done, staging.data(), static_cast<std::size_t>(obtained));
++        done += static_cast<std::uint64_t>(obtained);
++        if (static_cast<std::size_t>(obtained) != wanted) break;
++    }
++    return static_cast<std::int64_t>(done);
++}
++#endif
++
+ class HostWrite {
+ public:
+     HostWrite(void* pointer, std::size_t bytes) : pointer(pointer), bytes(bytes), open(GuestArenaBeginHostWrite_nid_postfix(pointer, bytes)) {}
+diff --git a/core/libs/prx/libkernel/Aio/src/Aio.cpp b/core/libs/prx/libkernel/Aio/src/Aio.cpp
+index e228a480e5..9c9cbee82c 100644
+--- a/core/libs/prx/libkernel/Aio/src/Aio.cpp
++++ b/core/libs/prx/libkernel/Aio/src/Aio.cpp
+@@ -175,7 +175,9 @@ std::int64_t NativePread(std::int32_t fd, void* buf, std::size_t nbyte, std::int
+     }
+     return NativePositioned_nid_no_patch(fd, buf, nbyte, offset, false);
+ #else
+-    return static_cast<std::int64_t>(::pread(fd, buf, nbyte, static_cast<off_t>(offset)));
++    return GuestArena::StagedGuestRead(buf, nbyte, [fd, offset](void* into, std::size_t bytes, std::uint64_t done) {
++        return static_cast<std::int64_t>(::pread(fd, into, bytes, static_cast<off_t>(offset + static_cast<std::int64_t>(done))));
++    });
+ #endif
+ }
+ 
+diff --git a/core/libs/prx/libkernel/Apr/src/Apr.cpp b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+index 0ba7bbafeb..eb73ff86b5 100644
+--- a/core/libs/prx/libkernel/Apr/src/Apr.cpp
++++ b/core/libs/prx/libkernel/Apr/src/Apr.cpp
+@@ -166,7 +166,8 @@ void _readFile(const Apr::ReadFileCommand& command) {
+     stream.seekg(static_cast<std::streamoff>(command.offset));
+     const GuestArena::HostWrite destination(reinterpret_cast<void*>(command.destination), command.size);
+     if (!destination.Open()) throw std::runtime_error("APR: the read destination of " + file.path.string() + " is not writable guest memory");
+-#ifdef _WIN32
++    // Par un tampon intermédiaire sur toutes les plateformes : sous Linux aussi, lire directement dans une page que Kyty
++    // protège en écriture échoue (voir GuestArena::StagedGuestRead).
+     std::vector<char> staging(static_cast<std::size_t>(std::min<std::uint64_t>(command.size, 64u * 1024u)));
+     std::uint64_t read = 0;
+     while (read < command.size) {
+@@ -178,11 +179,6 @@ void _readFile(const Apr::ReadFileCommand& command) {
+         if (stream.bad()) throw std::runtime_error("APR: read failed for " + file.path.string());
+         if (obtained != static_cast<std::uint64_t>(wanted)) break;
+     }
+-#else
+-    stream.read(reinterpret_cast<char*>(command.destination), static_cast<std::streamsize>(command.size));
+-    if (stream.bad()) throw std::runtime_error("APR: read failed for " + file.path.string());
+-    const auto read = static_cast<std::uint64_t>(stream.gcount());
+-#endif
+     if (read != command.size && (!stream.eof() || command.offset + read < std::filesystem::file_size(file.path))) throw std::runtime_error("APR: read of " + file.path.string() + " at offset " + std::to_string(command.offset) + " returned " + std::to_string(read) + " of " + std::to_string(command.size) + " bytes");
+     if (read != command.size) std::memset(reinterpret_cast<char*>(command.destination) + read, 0, static_cast<std::size_t>(command.size - read));
+ }
+diff --git a/core/libs/prx/libkernel/File/src/Open.cpp b/core/libs/prx/libkernel/File/src/Open.cpp
+index 13bfaf43b8..05d1b72d4c 100644
+--- a/core/libs/prx/libkernel/File/src/Open.cpp
++++ b/core/libs/prx/libkernel/File/src/Open.cpp
+@@ -154,7 +154,7 @@ static std::int64_t NativeLseek(int fd, std::int64_t offset, int whence) {
+     return result == -2 ? ::lseek(fd, static_cast<off_t>(offset), whence) : result;
+ }
+ static std::int64_t NativeRead(int fd, void* buf, std::size_t n) {
+-    return ::read(fd, buf, n);
++    return GuestArena::StagedGuestRead(buf, n, [fd](void* into, std::size_t bytes, std::uint64_t) { return static_cast<std::int64_t>(::read(fd, into, bytes)); });
+ }
+ static std::int64_t NativeWrite(int fd, const void* buf, std::size_t n) {
+     const auto result = File::WriteSharedMemory_nid_no_patch(fd, buf, n);
+diff --git a/core/libs/prx/libkernel/File/src/Stdio.cpp b/core/libs/prx/libkernel/File/src/Stdio.cpp
+index b94988ef1f..c21c50c6ff 100644
+--- a/core/libs/prx/libkernel/File/src/Stdio.cpp
++++ b/core/libs/prx/libkernel/File/src/Stdio.cpp
+@@ -411,7 +411,9 @@ static int NativeFlock(int descriptor, int operation) {
+     return ::flock(descriptor, operation);
+ }
+ static std::int64_t NativePread(int descriptor, void* buf, std::size_t nbytes, std::int64_t offset) {
+-    return static_cast<std::int64_t>(::pread(descriptor, buf, nbytes, static_cast<off_t>(offset)));
++    return GuestArena::StagedGuestRead(buf, nbytes, [descriptor, offset](void* into, std::size_t bytes, std::uint64_t done) {
++        return static_cast<std::int64_t>(::pread(descriptor, into, bytes, static_cast<off_t>(offset + static_cast<std::int64_t>(done))));
++    });
+ }
+ #ifdef __APPLE__
+ std::int64_t File::WritevAtEnd(int descriptor, const iovec* iov, int iovcnt) {
+-- 
+2.47.3
+

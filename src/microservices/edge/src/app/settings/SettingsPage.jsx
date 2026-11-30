@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { InSettings } from "../globals/backoffice.js";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { toRemote, useRemoteAdmin } from "../libs/remoteAdmin.js";
+import { toRemote, useRemoteAdmin } from "../libs/remote-admin.js";
 import { focusElement, useScreenInput } from "../libs/input.js";
 import { ButtonPlace, MUTED } from "../libs/ui.js";
 import { PageHeader } from "../bricks/PageHeader.jsx";

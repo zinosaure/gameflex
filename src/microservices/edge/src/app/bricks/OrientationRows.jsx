@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { usePhysicalGamepad } from "../engine/libs/gamepadPresence.js";
+import { usePhysicalGamepad } from "../engine/libs/gamepad-presence.js";
 import { canLockOrientation, chooseOrientation } from "../libs/orientation.js";
-import { getHalfScreenHeight, HALF_SCREEN_MAX, HALF_SCREEN_MIN, SCREEN_ORIENTATIONS, setHalfScreenHeight, useScreenOrientation } from "../libs/screenOrientation.js";
+import { getHalfScreenHeight, HALF_SCREEN_MAX, HALF_SCREEN_MIN, SCREEN_ORIENTATIONS, setHalfScreenHeight, useScreenOrientation } from "../libs/screen-orientation.js";
 import { RangeRow } from "./RangeRow.jsx";
 import { SelectRow } from "./SelectRow.jsx";
 
 // L'ORIENTATION DE L'ÉCRAN (#406, #410 ; #758) : les mêmes lignes dans Réglages › Application et dans le menu d'une partie —
-// UNE valeur, gardée dans ce navigateur (libs/screenOrientation.js), que lit la page de jeu. Dans l'application Android
+// UNE valeur, gardée dans ce navigateur (libs/screen-orientation.js), que lit la page de jeu. Dans l'application Android
 // (`turnsTheApp`), l'activité pivote tout ; dans un navigateur, choisir un paysage allume le plein écran et verrouille
 // l'écran (libs/orientation.js) — un navigateur qui ne sait pas, ou qui refuse, le dit (`onFailed`) : seule l'image d'une
 // partie tourne alors (use-screen-rotation.js). Choisi pendant une partie, il s'applique tout de suite, sans la couper.

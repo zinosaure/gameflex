@@ -237,4 +237,3 @@ func TestAFolderGameWeighsItsWholeTree(t *testing.T) {
 		t.Fatalf("la taille de tout le dossier, 4 096 octets, attendue : %+v", games)
 	}
 }
-

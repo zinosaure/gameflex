@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { can } from "../../libs/capabilities.js";
-import { streamHostOrigin } from "../../libs/serverBase.js";
-import { describeResources } from "../../libs/hostResources.js";
+import { streamHostOrigin } from "../../libs/server-base.js";
+import { describeResources } from "../../libs/host-resources.js";
 
 // LES PERFORMANCES D'UNE PARTIE — le panneau (toutes les mesures, en haut de l'écran sur un voile) et la
 // vue discrète (les chiffres principaux, en petit, sur deux lignes : l'émulateur, puis le flux). Le

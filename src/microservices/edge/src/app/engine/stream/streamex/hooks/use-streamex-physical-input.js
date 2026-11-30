@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
-import { positionalButtonIndex } from "../../../libs/keyMapping.js";
-import { isGameInputSuspended, onGameInputSuspension, isMenuHome } from "../../../libs/gameInput.js";
-import { devicePads, withPad } from "../../../libs/gamepadPresence.js";
+import { positionalButtonIndex } from "../../../libs/key-mapping.js";
+import { isGameInputSuspended, onGameInputSuspension, isMenuHome } from "../../../libs/game-input.js";
+import { devicePads, withPad } from "../../../libs/gamepad-presence.js";
 
 // Reading a physical controller must NOT depend on drawing one.
 //
@@ -114,7 +114,7 @@ export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendI
                 }
                 gamepad.buttons.forEach((button, index) => {
                     // Par position : une manette à étiquettes Nintendo envoie
-                    // son A (à droite) comme le bouton du bas (keyMapping.js).
+                    // son A (à droite) comme le bouton du bas (key-mapping.js).
                     const id = order[positionalButtonIndex(gamepad.id, index)];
                     if (!id) {
                         return;

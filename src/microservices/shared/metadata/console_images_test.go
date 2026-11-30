@@ -277,7 +277,7 @@ func TestSetManualConsoleImage(t *testing.T) {
 	}
 }
 
-// LE CHOIX NE NOMME QUE DES CONSOLES RÉTRO DU REGISTRE (et les ports) : une
+// LE CHOIX NE NOMME QUE DES CONSOLES RÉTRO DU REGISTRE : une
 // faute de frappe laisserait une console sans image, et une console
 // streamex n'a pas d'icône tant qu'une source cohérente n'est pas trouvée.
 func TestConsoleIconsNameRetroConsoles(t *testing.T) {
@@ -285,7 +285,7 @@ func TestConsoleIconsNameRetroConsoles(t *testing.T) {
 		if !consoles.Exists(consoleID) {
 			t.Errorf("%s n'est pas au registre", consoleID)
 		}
-		if consoles.MethodOf(consoleID) != consoles.MethodRetroGaming && consoleID != consoles.PortsID {
+		if consoles.MethodOf(consoleID) != consoles.MethodRetroGaming {
 			t.Errorf("%s n'est pas une console rétro", consoleID)
 		}
 		if !strings.HasSuffix(file, ".png") {

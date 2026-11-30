@@ -18,7 +18,7 @@
 // value never reaches an already-open panel, since its props are frozen to
 // whatever they were when `.open()` was called. Same fix already used
 // elsewhere in this app for exactly this class of problem
-// (libs/gamepadPreferences.js's useSyncExternalStore) — a plain external
+// (libs/gamepad-preferences.js's useSyncExternalStore) — a plain external
 // store both StreamingShell and FloatingPanel subscribe to independently,
 // so FloatingPanel re-renders itself from the inside on every toggle
 // regardless of whether its own props ever change.

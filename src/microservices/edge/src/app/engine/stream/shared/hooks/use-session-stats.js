@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { can } from "../../../../libs/capabilities.js";
-import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../../../libs/kernelChannel.js";
-import { streamAuthToken } from "../../../../libs/serverBase.js";
+import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../../../libs/kernel-channel.js";
+import { streamAuthToken } from "../../../../libs/server-base.js";
 
 // The performance-panel plumbing every platform's useXInput hook rebuilt on
 // its own: a statsOpen toggle, syncing it into the connection hook's own
@@ -11,7 +11,7 @@ import { streamAuthToken } from "../../../../libs/serverBase.js";
 // `sessionstatus.Status`, which the caller reads via `serverStatus?.data`.
 //
 // PUSHED, NEVER POLLED. The panel subscribes to `status/<platform>/<session>`
-// on the kernel's message centre (libs/kernelChannel.js) — the same socket as
+// on the kernel's message centre (libs/kernel-channel.js) — the same socket as
 // the session list and the launch steps — and the kernel pushes the snapshot
 // at the requested pace (`every`, bounded server-side) until the panel
 // closes. A missed reading on the server side simply sends nothing: the

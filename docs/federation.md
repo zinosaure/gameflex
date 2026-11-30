@@ -26,14 +26,14 @@ Two words come back on every federation page of GameFlex. They are not the same 
 a friend's server takes both.
 
 - **A federated server** is another GameFlex that an **administrator** connects to yours, in
-  **Settings › Federation**. Either they add your friend's server here (**Joined servers › Join a
-  server**, with the invitation or the token your friend created), or they give access to your own
-  server (**Delivered accesses › Create a new access**). A federated
+  **Settings › Federation**. Either they add your friend's server here (**Start sharing › Join a
+  server**, with the pairing code, the QR code or the token your friend created), or they give access
+  to your own server (**Start sharing › Create a new access**). A federated
   server's games, BIOS files and emulators can then be **seen and downloaded** from here. Each
   administrator decides what their server opens, and can revoke it at any time.
 - **A federated account** is **your own account on a federated server**: an account your friend
-  created for you on their GameFlex, with the consoles you may play. You paste its token **once**, in
-  **Settings › Profile › Federation › Sign in at federated servers**; it stays with your account
+  created for you on their GameFlex, with the consoles you may play. You sign in with it **once**, in
+  **Settings › Profile › Federation › Connection to federated servers**; it stays with your account
   here, on all your devices. It is what lets you **play** on that server. Each member signs in with
   their own account: an administrator does not do it for them.
 
@@ -41,15 +41,15 @@ a friend's server takes both.
 
 1. **The server opens the console to the federation**: its games of that console show on your side,
    because its administrator gave your server access.
-2. **Your federated account allows that console**: you pasted a valid token of your account over
-   there, and that account has the console (in **Settings › Members**, on their side).
+2. **Your federated account allows that console**: you signed in with a valid connection of your account
+   over there, and that account has the console (in **Settings › Members**, on their side).
 
 If one of the two is missing, the game can be seen and downloaded, but not played there: every
 console of a federated server needs your federated account.
 
 **Settings › Federation** belongs to the administrator and only creates the connection between
-servers; **Settings › Profile › Federation** belongs to each user, for their own token and their
-federated accounts.
+servers; **Settings › Profile › Federation** belongs to each user, for the connections to their own
+account and their federated accounts.
 
 **Before you start:**
 
@@ -62,15 +62,16 @@ federated accounts.
 
 1. Open GameFlex through the address your friend will use to reach it (its public HTTPS address,
    see [Play away from home](remote-access.md)): the **Server address** GameFlex gives is the address
-   you opened. Then, in **Settings › Federation › Delivered accesses**, open **Create a new access**.
-2. Keep **Share with** on **QR code**.
+   you opened. Then, in **Settings › Federation › Start sharing**, open **Create a new access**.
+2. Set **Share with** on **QR code** (it opens on **Pairing code**, below, with **Token**).
 3. In **Who is it for?**, give a name you will recognize, such as *Marc's server*. It is shown next
    to your games on their side, and lets you cut off this access alone.
-4. Under **Remote rights**, two switches, both off by default:
-   - **Remote metadata providers** lets their searches for game sheets use your metadata provider
-     accounts (their searches count in your quota);
-   - **Remote administration** lets one of your administrators who comes through this access manage
-     your server from theirs (see [Manage your server from another one](#manage-your-server-from-another-one)).
+4. Three switches, all off by default:
+   - under **Remote rights**, **Remote administration** lets one of your administrators who comes through this access
+     manage your server from theirs (see [Manage your server from another one](#manage-your-server-from-another-one));
+   - under **Remote uses**, **Metadata providers** lets their searches for game sheets use your metadata provider
+     accounts (their searches count in your quota), and **May relay me to its devices** lets their server show your
+     games to its own devices (see [Relay a friend's server to your devices](#relay-a-friends-server-to-your-devices)).
 5. Press **Create the invitation**.
 
    ![Create a new access: how to share it, who it is for, and its remote rights](images/federation-token-create.png)
@@ -81,15 +82,18 @@ federated accounts.
 
    ![The invitation: its QR code, how long it is valid, its link, Download the QR and Share](images/federation-invitation.png)
 
-Until your friend uses it, the invitation waits under **Delivered accesses › Pending delivered
-accesses**, where you can revoke it. Once used, it becomes one of the delivered accesses, with the
+Until your friend uses it, the invitation waits under **Settings › Federation › More › Pending
+shares**, where you can revoke it. Once used, it becomes one of the delivered accesses, with the
 name you gave.
 
-**The address and the token instead:** choose **Share with › Classic token**, then press **Create the
+**The address and the token instead:** choose **Share with › Token**, then press **Create the
 token**. GameFlex shows a **Server address** and an **Access token**: send both, in a private
 message. The token is shown only once: if it is lost, revoke it and create another.
 
-A pairing code (**Delivered accesses › Pairing code**) offers the same **Remote rights**.
+**A pairing code instead** (the method the page opens on): keep **Share with** on **Pairing code** and press **Create
+the code**: six digits to type on your friend's device. Your server waits for it for five minutes, or until it is used,
+and shows itself to the devices of your local network meanwhile. It offers the same **Who is it for?** and **Remote
+rights**.
 
 ### Choose the consoles of an access
 
@@ -112,7 +116,7 @@ administration** on the access of a device, you manage your server from that dev
 1. On your server, in **Settings › Federation › Delivered accesses**, open the access of the device and turn on
    **Remote administration** (under **Remote rights**). Leave it off on a device that other people use, such as a TV.
 2. On the device, your administrator account must be signed in at your server (**Settings › Profile › Federation ›
-   Sign in at federated servers**).
+   Connection to federated servers**).
 3. On the device, open **Settings › Federation › Joined servers** and your server: the section **Shared with you as an
    admin** opens its **Members**, **Federation**, **Consoles**, **Remote Play**, **Logs** and **Rescan everything**.
    Their title carries the server's name, in orange: what you change there changes on your server.
@@ -127,9 +131,9 @@ A server you joined can reach your own devices through your server: your phone s
 joining your friend's server itself. Both sides agree:
 
 1. **Your friend allows it.** On their server, in **Settings › Federation › Delivered accesses**, they open the access
-   they gave you and turn on **May relay me to its devices** (under **Remote rights**). It is off by default.
-2. **You choose what each of your devices sees.** On your server, open the access you gave your device: **Relayed
-   servers** lists your joined servers, and you turn on the ones to relay. A server that does not allow it is greyed
+   they gave you and turn on **May relay me to its devices** (under **Remote uses**). It is off by default.
+2. **You choose what each of your devices sees.** On your server, open the access you gave your device: **Relay
+   federated servers** lists your joined servers, and you turn on the ones to relay. A server that does not allow it is greyed
    out.
 
 On the device, the relayed server appears among the sources of each console, and its games show where they come from
@@ -141,8 +145,8 @@ account there. A relayed server is never relayed further.
 ## Add a friend's server
 
 1. Ask your friend for an invitation (the steps above, on their side).
-2. In **Settings › Federation › Joined servers**, open **Join a server**.
-3. With **Join with** on **Invitation**, paste the **Invitation link**, or choose the image of the QR
+2. In **Settings › Federation › Start sharing**, open **Join a server**.
+3. With **Join with** on **QR code**, paste the **Invitation link**, or choose the image of the QR
    (the one they sent you, or a screenshot of it): GameFlex reads it and fills in the link. A
    **Display name** is optional.
 4. Press **Save**. Your server exchanges the invitation with theirs for a token, and checks it right
@@ -150,7 +154,7 @@ account there. A relayed server is never relayed further.
 
    ![Join a server: paste the invitation link, or choose the image of its QR](images/federation-add-server.png)
 
-If they sent you an address and a token instead, choose **Address and token** and fill them in.
+If they sent you a pairing code, choose **Pairing code**; an address and a token, **Token**.
 
 The page of their server, in **Settings › Federation › Joined servers**, shows what it announced when
 it was last read: its version, its machine, and what it shares with you.
@@ -190,9 +194,9 @@ owner only.
 ## Play on a friend's server
 
 The game runs on your friend's machine, which streams it to you. It runs under **your account on
-their server** — your federated account: you need one there, and its token. You paste that token
-once per server; each member of your GameFlex who wants to play there needs their own account over
-there (see [Federated servers and federated accounts](#federated-servers-and-federated-accounts)).
+their server** — your federated account: you need one there, and a connection to it. You sign in
+with it once per server; each member of your GameFlex who wants to play there needs their own account
+over there (see [Federated servers and federated accounts](#federated-servers-and-federated-accounts)).
 
 **On your friend's side:**
 
@@ -200,27 +204,27 @@ there (see [Federated servers and federated accounts](#federated-servers-and-fed
 
 **On your side:**
 
-2. Sign in on your friend's GameFlex page with that account. In **Settings › Profile › Federation › See my connection
-   token**, choose a **Duration** and press **Enable the token**.
-3. On the same page, open **Use a QR code instead**: GameFlex shows an invitation for your
-   account, valid once within 12 hours. Copy its link, or download or share its QR.
+2. Sign in on your friend's GameFlex page with that account. In **Settings › Profile › Federation › My account to a
+   federated server**, open **Create a new connection**. Set **Share with** on **QR code**, name the connection after
+   your server in **Who is it for?**, choose its **Duration**, and press **Create the invitation**: GameFlex shows an
+   invitation for your account, valid once within 12 hours. Copy its link, or download its QR. A **Pairing code** (the
+   method the page opens on) or a **Token** works too.
 
-   ![Settings › Profile › Federation › See my connection token, on the friend's server](images/federation-my-token.png)
+   ![Settings › Profile › Federation › Create a new connection, on the friend's server](images/federation-my-token.png)
 
-4. Back on your own GameFlex, in **Settings › Profile › Federation › Sign in at federated
-   servers**, open their server. Under **Play at <their server>**, on the **Invitation** tab, paste
-   the link or choose the image of the QR, then press **Use this invitation**. You can also copy the
-   **Token** itself from their **See my connection token** page and paste it on the **Token** tab. The same
-   form shows in the settings of one of their games, when you have not signed in yet.
+3. Back on your own GameFlex, in **Settings › Profile › Federation › Connection to federated servers**, open their
+   server (its line says **sign in**). With **Sign in with** on **QR code**, paste the link or choose the image of the
+   QR, then press **Use this invitation** — or use the **Pairing code** or **Token** you created. The same form
+   shows in the settings of one of their games, when you have not signed in yet.
 
-5. The page now says which account you play under over there. Start one of their games with
+4. The page now says which account you play under over there. Start one of their games with
    **Play**.
 
 When a game cannot start, its button says why instead of **Play**:
 
 | The button says | Because | What to do |
 |---|---|---|
-| **Sign-in required** | You have no account token for that server yet. | Press it: it opens the page where you paste it. |
+| **Sign-in required** | You are not signed in at that server yet. | Press it: it opens the page where you sign in. |
 | **Console disabled** | That server has switched the console off for everyone. | Wait for its owner to switch it back on. |
 | **Federation disabled** | The access that server gave yours does not include that console. | Ask its owner to add it to your access. |
 | **Restricted access** | Your account does not include that console. | Ask the server's administrator to add it to your account. |
@@ -230,22 +234,22 @@ The same words show on a game of your own server: **Console disabled** when you 
 
 The game starts on their server and plays in your page, like any other game.
 
-The token stays with your account here, on all your devices: every game of that server now starts
-with **Play**. To play there under another account, press **Forget my token** on that server's page
-in **Settings › Profile › Federation**.
+Your connection there stays with your account here, on all your devices: every game of that server now starts with
+**Play**, and its line in **Connection to federated servers** says **connected** with the last time you used it. To play
+there under another account, open that server's page and press **Sign out** (under **Danger**).
 
-To see who uses your token, open **Settings › Profile › Federation › Connections with my token**:
-each server or device that opened a session with it, under the name it gives itself, the account
-that pasted your token there and whether it is a GameFlex server or the app, the address it came
-from, and the first and last time. **From your current network** marks a connection that came from
-where you are reading the page: unlike the rest, the caller cannot make that up. If one of them is not yours, **Revoke the
-connections** regenerates your token: every connection is cut, your own devices included, which
-then need the new token.
+**Who plays here with your account:** **Settings › Profile › Federation › My account to a federated server** lists the
+connections created to your account, each with the last time it was used; an expired one says so in red. Open one to
+see its expiry, its sessions and who uses it — the name the server or device gives itself, the account that signed in
+with it, the address it came from, and **From your current network** for a connection that came from where you are
+reading the page (unlike the rest, the caller cannot make that up). There you can **Extend** it, copy its link and
+token, and under **Danger** **Regenerate the token** or **Revoke the connection**: only that connection is cut, the
+others carry on. Invitations nobody has used yet wait under **More › Pending connections**, where they can be revoked.
 
 ## What you should see
 
 - Their server appears in **Settings › Federation › Joined servers**, and in **Settings › Profile ›
-  Federation › Sign in at federated servers**.
+  Federation › Connection to federated servers**.
 - Their games show under their console, with their server's name.
 
 GameFlex keeps a copy of their list, and fetches it again when their list changes.
@@ -254,9 +258,9 @@ GameFlex keeps a copy of their list, and fetches it again when their list change
 
 - **Cut off a friend:** in **Settings › Federation › Delivered accesses**, open their access and
   choose **Revoke this access**. Their server immediately loses access to yours. An invitation not
-  used yet is revoked the same way, under **Pending delivered accesses**.
+  used yet is revoked the same way, under **Settings › Federation › More › Pending shares**.
 - **Stop a friend playing on your server:** in **Settings › Members**, open their account and turn off its consoles in
-  **Console access**, or delete the account. Their token stays theirs: they enable, disable and regenerate it themselves.
+  **Console access**, or delete the account. Their connections stay theirs: they extend, regenerate and revoke them themselves.
 - **Remove a friend's server:** open it in **Settings › Federation › Joined servers** and choose
   **Remove this server**. What you copied from it stays in your library.
 
@@ -295,11 +299,10 @@ answers, then the fittest for its size, then the fastest); another one can be ch
 | *This address did not answer* | The URL, and that their server is reachable from yours (HTTPS proxy, firewall). |
 | Their server refuses your token | The token was revoked or mistyped: ask for a new one. |
 | *This invitation was already used, has expired or was revoked* | Ask for a new one: an invitation works once, within 12 hours. |
-| *This invitation goes elsewhere* | A server invitation goes in **Join a server**, an account one in **Settings › Profile › Federation › Sign in at federated servers**. It was not used up: paste it in the right place. |
-| *The token of this account is disabled over there* | Sign in on their GameFlex and enable your token in **Settings › Profile › Federation › See my connection token**. The invitation was not used up. |
+| *This invitation goes elsewhere* | A server invitation goes in **Join a server**, an account one in **Settings › Profile › Federation › Connection to federated servers**. It was not used up: paste it in the right place. |
 | *No QR could be read in this image* | Choose a sharper image, or paste the link instead. |
 | *Too many refused invitations* | Wait a few minutes, then try again. |
-| **Play at <their server>** refuses your account token | It was disabled, expired or regenerated: enable it again, then copy it from **Settings › Profile › Federation › See my connection token** on their GameFlex. |
+| **Play at <their server>** refuses your connection | It expired, or was regenerated or revoked: on their GameFlex, extend it or copy its new token in **Settings › Profile › Federation › My account to a federated server**, or create a new connection. |
 | A game is listed but unavailable there | Your account on their server has no access to this console (*Not on your account* on the server's page): they can grant it in **Settings › Members**. |
 | A download into the library waits | Games download one at a time: it waits its turn in the queue, shown in **Live**. |
 | A download says the file already exists | You already have one: delete yours first to take theirs. |

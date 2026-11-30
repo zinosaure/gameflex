@@ -56,7 +56,11 @@ for line in open(table, encoding="utf-8"):
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as archive:
             for file in files:
                 archive.write(os.path.join(cores, console, file), file)
-            archive.writestr("component.json", json.dumps(component, indent=2) + "\n")
+            # UNE DATE FIXE, COMME CELLE DES CORRECTIFS : datée de l'heure de construction, chaque reconstruction donnait
+            # un autre zip pour les mêmes fichiers, donc une autre empreinte — et `publish`, qui ne redépose pas un paquet
+            # déjà publié, laissait l'index contredire le fichier servi (8 paquets sur 9 refusés à l'installation entre
+            # le 2026-11-23 et la 0.22.0).
+            archive.writestr(zipfile.ZipInfo("component.json", date_time=(2026, 1, 1, 0, 0, 0)), json.dumps(component, indent=2) + "\n")
         os.replace(partial, target)
         print(f"→ {name} ({os.path.getsize(target) >> 20} Mio)")
     else:
@@ -161,7 +165,24 @@ publish() {
     fi
     local id
     id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/release.json")
-    python3 -c 'import json,sys; [print(a["name"], a["id"]) for a in json.load(open(sys.argv[1])).get("assets", [])]' "$work/release.json" > "$work/assets"
+    python3 -c 'import json,sys; [print(a["name"], a["id"], (a.get("digest") or "").removeprefix("sha256:")) for a in json.load(open(sys.argv[1])).get("assets", [])]' "$work/release.json" > "$work/assets"
+    # UN PAQUET DÉJÀ PUBLIÉ GARDE SES OCTETS : l'index doit porter SON empreinte (celle que GitHub donne), sinon le kernel
+    # et le téléphone refusent de l'installer. Construire depuis les paquets publiés (les télécharger dans la sortie),
+    # ou changer la version de celui qui change.
+    local contradicted
+    contradicted=$(python3 -c '
+import json, sys
+published = {}
+for line in open(sys.argv[2]):
+    parts = line.split()
+    if len(parts) == 3:
+        published[parts[0]] = parts[2]
+for package in json.load(open(sys.argv[1]))["packages"]:
+    digest = published.get(package["file"])
+    if digest and digest != package["sha256"]:
+        print(package["file"])
+' "$out/components.json" "$work/assets")
+    [ -z "$contradicted" ] || fail "l'index contredit des paquets déjà publiés : $(echo $contradicted)"
     local name size
     for name in $(python3 -c 'import json,sys; [print(p["file"]) for p in json.load(open(sys.argv[1]))["packages"]]' "$out/components.json"); do
         [ -f "$out/$name" ] || fail "$name n'est pas dans $out : un index fait pour un /downloads ne se publie pas"

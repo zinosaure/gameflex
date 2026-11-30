@@ -1,0 +1,43 @@
+From d0f0ffa153ce5c28edad62326556f0f6b18cf982 Mon Sep 17 00:00:00 2001
+From: x <x@x>
+Date: Fri, 20 Nov 2026 07:17:33 +0000
+Subject: [PATCH] AstroHybrid Linux: libkernel loads kyty_gpu.so with
+ dlopen/dlsym
+
+---
+ core/libs/prx/libkernel/DirectMemory/Export.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/core/libs/prx/libkernel/DirectMemory/Export.cpp b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+index 8ac62570a5..d7083a728c 100644
+--- a/core/libs/prx/libkernel/DirectMemory/Export.cpp
++++ b/core/libs/prx/libkernel/DirectMemory/Export.cpp
+@@ -21,6 +21,7 @@
+ #include <windows.h>
+ #else
+ #include <cerrno>
++#include <dlfcn.h>
+ #include <fstream>
+ #include <sstream>
+ #include <sys/mman.h>
+@@ -245,7 +246,16 @@ Function KytyGpuExport(const char* nid) {
+     if (function == nullptr) throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.dll does not export ") + nid);
+     return reinterpret_cast<Function>(reinterpret_cast<void*>(function));
+ #else
+-    throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty is Windows only: ") + nid);
++    // Linux : kyty_gpu.so est déjà chargé par les bibliothèques de remplacement (libSceAgc.prx, ...) qui en dépendent ;
++    // dlopen par son nom rend ce même chargement. ASTROHYBRID_KYTY_GPU donne un autre chemin.
++    static void* const module = [] {
++        const char* path = std::getenv("ASTROHYBRID_KYTY_GPU");
++        return dlopen(path != nullptr && path[0] != '\0' ? path : "kyty_gpu.so", RTLD_NOW);
++    }();
++    if (module == nullptr) throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.so is not loadable: ") + dlerror());
++    void* const function = dlsym(module, nid);
++    if (function == nullptr) throw std::runtime_error(std::string("APS5_GPU_ENGINE=kyty: kyty_gpu.so does not export ") + nid);
++    return reinterpret_cast<Function>(function);
+ #endif
+ }
+ 
+-- 
+2.43.0
+

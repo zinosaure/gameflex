@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"gameflex/consoles"
 	"gameflex/emuparams"
 )
 
@@ -26,7 +27,16 @@ import (
 // ET CEUX DU MOTEUR DU JEU par-dessus (`engine`, chantier 36), puis LE CORRECTIF
 // DU JEU (`game`, chantier 43), de la bibliothèque ou d'un disque interne
 // (`patchDirs`) : emuparams.SettingsFor.
+//
+// UN PORT REND PAR NOTRE KYTY (chantier 89, moteur 0.2.0) : il prend les
+// paramètres du premier émulateur de sa console (KytyPS5 pour la PS5) et la
+// fiche de ce jeu (`patches/ps5/<titleId>/`), comme une partie de cette
+// console : la mémoire unique, les requêtes d'occlusion, le correctif de code
+// (`KYTY_GAME_PATCH`, que run-astrohybrid.sh applique au jeu relié).
 func emulatorParamsEnv(root string, patchDirs []string, consoleID, core, engine, game string) (string, bool) {
+	if _, ok := consoles.PortByCore(core); ok {
+		core = ""
+	}
 	name, ok := StreamexParams(consoleID, core)
 	ref := emuparams.Ref{ConsoleID: consoleID, Emulator: name}
 	if !ok || !emuparams.IsShipped(ref) {

@@ -6,14 +6,14 @@ import { GuideSection } from "../../../bricks/GuideSection.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { addResource } from "../../../libs/api.js";
 import { FormButton, Ruleset } from "../../../ui/Forms.jsx";
 import SettingsPage from "../../SettingsPage.jsx";
-import { emptyResource, KINDS, ResourceFields, resourceForm, resourceReady, sentValues } from "../../people/externalResources.jsx";
+import { emptyResource, KINDS, ResourceFields, resourceForm, resourceReady, sentValues } from "../../people/ExternalResources.jsx";
 import { EXTERNAL_GUIDES } from "../../Resources.jsx";
 
-// LE FORMULAIRE D'UN GENRE : celui de gameflex-federation (externalResources.jsx), anonyme ou avec un compte. Enregistrée,
+// LE FORMULAIRE D'UN GENRE : celui de gameflex-federation (ExternalResources.jsx), anonyme ou avec un compte. Enregistrée,
 // la ressource se lit en fond, et sa page s'ouvre.
 export default function AddExternalKind() {
     const { t } = useTranslation();

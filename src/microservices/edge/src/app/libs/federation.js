@@ -67,6 +67,13 @@ export async function federationSession(serverId) {
     return { ok: true, session: answer.data };
 }
 
+// L'ADRESSE PAR OÙ LA PAGE PARLE À UN SERVEUR FÉDÉRÉ (chantier 92) : la sienne ; mais quand sa session porte un CHEMIN
+// DE RELAIS (`via`, un serveur du réseau local que notre kernel relaie), notre propre adresse suivie de ce chemin — une
+// page publique qui appelait 192.168.x.x déclenchait la permission « réseau local » du navigateur (le porteur,
+// 2026-11-30). Un seul endroit sait la choisir : chaque partie, chaque canal et chaque fiche d'un serveur fédéré passent
+// par ici.
+export const peerOrigin = (server, session) => (session?.via ? `${window.location.origin}${session.via}` : server?.link || "");
+
 // IL FAUT D'ABORD S'AUTHENTIFIER CHEZ LUI : aucun jeton collé, ou un jeton qu'il refuse. Le bouton Jouer d'un jeu ou d'une
 // console de ce serveur dit alors « Connexion requise » et mène à la page du compte fédéré (le porteur, 2026-11-18 :
 // « actuellement le message d'erreur est "ce serveur ne répond pas" alors qu'il faut juste s'authentifier avant »).
@@ -163,7 +170,7 @@ export function forgetFederationToken(token) {
 export async function peerHost(server) {
     const opened = await federationSession(server.id);
 
-    return opened.ok ? { ok: true, host: { origin: server.link, token: opened.session.token } } : { ok: false, code: opened.code };
+    return opened.ok ? { ok: true, host: { origin: peerOrigin(server, opened.session), token: opened.session.token } } : { ok: false, code: opened.code };
 }
 
 // La session d'un serveur, suivie : `{session, code, loading}` (null : aucun serveur choisi).

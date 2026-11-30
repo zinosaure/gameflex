@@ -491,12 +491,11 @@ func (service *Service) OpenFederatedSession(token string, caller Caller) (strin
 }
 
 // Les refus d'une invitation (chantier 33) : inconnue, servie ou échue ; d'une
-// autre sorte ; le jeton de son compte éteint. Aucun des deux derniers ne la
-// consomme. ThrottledError : trop d'échecs depuis cette adresse.
+// autre sorte, qui ne la consomme pas. ThrottledError : trop d'échecs depuis
+// cette adresse.
 var (
-	ErrInvitationRefused  = api.ErrInvitationRefused
-	ErrInvitationKind     = api.ErrInvitationKind
-	ErrInvitationTokenOff = api.ErrInvitationTokenOff
+	ErrInvitationRefused = api.ErrInvitationRefused
+	ErrInvitationKind    = api.ErrInvitationKind
 )
 
 type (

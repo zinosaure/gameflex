@@ -5,7 +5,7 @@ import {
     subscribeControllerMappings,
 } from "../../../types/controller-mapping";
 import { debugTrace } from "../../../../libs/log-store";
-import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/gameInput.js";
+import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/game-input.js";
 
 // Unmapped keys are logged at most once per distinct key — holding a
 // movement key generates OS key-repeat events that would otherwise flood

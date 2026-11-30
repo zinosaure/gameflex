@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"gameflex/consoles/gpus"
 )
 
 // Machine — ce sur quoi tourne un serveur.
@@ -100,6 +102,12 @@ func readMachine(root string) Machine {
 		if vram, err := strconv.ParseInt(readTrimmed(filepath.Join(device, "mem_info_vram_total")), 10, 64); err == nil {
 			gpu.VRAMBytes = vram
 		}
+		// SON NOM DE MODÈLE (le porteur, 2026-11-30 : « la carte graphique n'affiche que AMD au lieu de AMD Radeon RX 6700
+		// XT ») : celui du pilote, sinon celui de la table d'AMD (gpus.AMDName) — la même lecture que sessionstatus.
+		gpu.Name = readTrimmed(filepath.Join(device, "product_name"))
+		if gpu.Name == "" && vendor == "AMD" {
+			gpu.Name = gpus.AMDName(readTrimmed(filepath.Join(device, "device")), readTrimmed(filepath.Join(device, "revision")))
+		}
 		machine.GPUs = append(machine.GPUs, gpu)
 	}
 
@@ -119,7 +127,7 @@ func readMachine(root string) Machine {
 				amd = i
 			}
 		}
-		if amd >= 0 {
+		if amd >= 0 && machine.GPUs[amd].Name == "" {
 			machine.GPUs[amd].Name = integrated
 		}
 	}

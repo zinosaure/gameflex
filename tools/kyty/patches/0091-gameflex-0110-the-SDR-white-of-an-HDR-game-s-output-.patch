@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:37:00 +0100
+Subject: [PATCH] gameflex 0110: the SDR white of an HDR game's output is 203
+ nits by default
+
+0105 set 100 nits after FF XVI's playable scene came out dark at 250; that darkness was the
+lighting fault 0106 fixed, and 100 nits wash its daylight out. 203 nits is the reference white
+of ITU-R BT.2408 for SDR content in an HDR signal. KYTY_HDR_SDR_WHITE still sets it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/graphics/presentation/window/swapchain.cpp | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/presentation/window/swapchain.cpp b/src/graphics/presentation/window/swapchain.cpp
+index 5b0e111b..9d7851c6 100644
+--- a/src/graphics/presentation/window/swapchain.cpp
++++ b/src/graphics/presentation/window/swapchain.cpp
+@@ -734,12 +734,13 @@ void Swapchain::DrawLayer(vk::CommandBuffer command, const Presenter::Layer& lay
+ 	write.pImageInfo      = &image;
+ 	command.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, m_overlay_layout, 0, 1, &write);
+ 	// The main bus ignores alpha.
+-	// KYTY_HDR_SDR_WHITE: the nits an HDR game's output shows as SDR white (100 by default). At 250,
+-	// FF XVI, the only game here sending HDR, came out at a fifth of full brightness on average.
++	// KYTY_HDR_SDR_WHITE: the nits an HDR game's output shows as SDR white, 203 by default (ITU-R
++	// BT.2408's reference white). 100 washed FF XVI out in daylight; its dark scene at 250 was the
++	// lighting fault 0106 fixed.
+ 	static const float sdr_white = [] {
+ 		const char* value = std::getenv("KYTY_HDR_SDR_WHITE");
+ 		const float nits  = value != nullptr ? std::strtof(value, nullptr) : 0.0f;
+-		return nits >= 10.0f && nits <= 10000.0f ? nits : 100.0f;
++		return nits >= 10.0f && nits <= 10000.0f ? nits : 203.0f;
+ 	}();
+ 	struct {
+ 		uint32_t flags;

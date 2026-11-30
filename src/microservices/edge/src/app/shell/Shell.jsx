@@ -7,7 +7,7 @@ import Shortcuts from "./Shortcuts.jsx";
 import { lastTabPath, tabById, TABS } from "../libs/tabs.js";
 import { BAR_EVENTS, focusHeader } from "../libs/input.js";
 import { ICON_BUTTON, useBarToggle } from "../libs/ui.js";
-import { useFederatedSessions } from "../libs/SessionPool.js";
+import { useFederatedSessions } from "../libs/session-pool.js";
 import { timeOf } from "../libs/format.js";
 
 // LA BARRE DU HAUT, la même sur chaque écran : les quatre onglets (L2 / R2), la

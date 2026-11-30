@@ -8,7 +8,7 @@ import { EmptyRow } from "../../bricks/EmptyRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { DesktopPage, useDesktopState } from "./shared.jsx";
+import { DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export const DISK_GUIDES = [["storage", "more-disks-of-games"]];
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -112,39 +113,60 @@ func TestInvitationOfAnotherKindIsNotConsumed(t *testing.T) {
 	}
 }
 
-// LE JETON D'UN COMPTE : son titulaire crée l'invitation quand le jeton est
-// actif, l'échange rend CE jeton ; éteint entre-temps, l'invitation attend.
-func TestAccountInvitationGivesTheAccountToken(t *testing.T) {
+// UNE INVITATION DE COMPTE (chantier 90) : son titulaire la crée avec un nom et une durée ; elle attend dans SES
+// connexions en attente (pas dans les partages de l'administrateur) ; l'échange fait naître la connexion.
+func TestAccountInvitationBecomesAConnection(t *testing.T) {
 	server := invitationServer(t)
-	if code, _ := createInvitation(t, server, invitee, `{"kind":"account"}`); code != http.StatusForbidden {
-		t.Fatalf("jeton désactivé : %d, attendu 403", code)
+	for _, body := range []string{`{"kind":"account"}`, `{"kind":"account","label":"Gamebox"}`, `{"kind":"account","duration":"1w"}`} {
+		if code, _ := createInvitation(t, server, invitee, body); code == http.StatusCreated {
+			t.Fatalf("%s : acceptée, attendu un refus", body)
+		}
 	}
 	if code, _ := createInvitation(t, server, invitee, `{"kind":"federation","label":"x"}`); code != http.StatusForbidden {
 		t.Fatalf("un joueur crée une invitation de fédération : %d", code)
 	}
 	federated := invitee
 	federated.Federated = true
-	ownerCall(server, server.handleUpdateMyAccountToken, "2", `{"enabled":true,"duration":"1w"}`)
-	if code, _ := createInvitation(t, server, federated, `{"kind":"account"}`); code != http.StatusForbidden {
+	if code, _ := createInvitation(t, server, federated, `{"kind":"account","label":"Gamebox","duration":"1w"}`); code != http.StatusForbidden {
 		t.Fatalf("une session ouverte par jeton crée une invitation : %d", code)
 	}
 
-	_, created := createInvitation(t, server, invitee, `{"kind":"account"}`)
-	if created.Label != "Marc" {
-		t.Fatalf("pour qui : %q", created.Label)
+	_, created := createInvitation(t, server, invitee, `{"kind":"account","label":"Gamebox","duration":"1w"}`)
+	if created.Label != "Gamebox" || created.Duration != "1w" {
+		t.Fatalf("l'invitation : %+v", created)
 	}
-	ownerCall(server, server.handleUpdateMyAccountToken, "2", `{"enabled":false}`)
-	if _, err := server.RedeemInvitation(created.Code, InvitationAccount, "", "a"); !errors.Is(err, ErrInvitationTokenOff) {
-		t.Fatalf("jeton éteint : %v", err)
+	mine := httptest.NewRecorder()
+	server.handleListMyInvitations(mine, httptest.NewRequest(http.MethodGet, "/", nil), invitee)
+	if !strings.Contains(mine.Body.String(), `"label":"Gamebox"`) {
+		t.Fatalf("mes connexions en attente : %s", mine.Body.String())
+	}
+	shared := adminCall(server, server.handleListInvitations, http.MethodGet, "", "")
+	if strings.Contains(shared.Body.String(), `"label":"Gamebox"`) {
+		t.Fatalf("une invitation de compte dans les partages de l'administrateur : %s", shared.Body.String())
 	}
 
-	ownerCall(server, server.handleUpdateMyAccountToken, "2", `{"enabled":true,"duration":"1d"}`)
 	redeemed, err := server.RedeemInvitation(created.Code, InvitationAccount, "", "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if redeemed.Token != tokenOf(t, server.db, 2) || redeemed.Identity != "marc" {
-		t.Fatalf("échange : %+v", redeemed)
+	var label string
+	if err := server.db.QueryRow(`SELECT label FROM account_tokens WHERE token = ? AND user_id = 2`, redeemed.Token).Scan(&label); err != nil || label != "Gamebox" || redeemed.Identity != "marc" {
+		t.Fatalf("échange : %+v, connexion %q (%v)", redeemed, label, err)
+	}
+
+	// La révoquer avant l'échange : à son titulaire, et à lui seul.
+	_, pending := createInvitation(t, server, invitee, `{"kind":"account","label":"Téléphone","duration":"1d"}`)
+	other := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodDelete, "/", nil)
+	request.SetPathValue("id", strconv.FormatInt(pending.ID, 10))
+	server.handleRevokeMyInvitation(other, request, inviter)
+	if other.Code != http.StatusNotFound {
+		t.Fatalf("un autre révoque mon invitation : %d", other.Code)
+	}
+	own := httptest.NewRecorder()
+	server.handleRevokeMyInvitation(own, request, invitee)
+	if own.Code != http.StatusNoContent {
+		t.Fatalf("révoquer la mienne : %d %s", own.Code, own.Body.String())
 	}
 }
 

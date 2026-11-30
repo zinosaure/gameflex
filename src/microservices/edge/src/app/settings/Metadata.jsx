@@ -19,7 +19,7 @@ import { Section } from "../bricks/Section.jsx";
 import { SubmitRow } from "../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { TextRow } from "../bricks/TextRow.jsx";
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import { fetchMetadataSettings, listMetadataServices, saveMetadataService, saveMetadataSettings } from "../libs/api.js";
 import { useData } from "../libs/data.jsx";
 import { counted } from "../libs/format.js";

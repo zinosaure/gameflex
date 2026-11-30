@@ -5,7 +5,7 @@ import { fromResource, hostRefusal, matchesQuery, useAuth, useData } from "../..
 import { listRoms, romSource } from "../../libs/api.js";
 import { useScreenInput } from "../../libs/input.js";
 import { goUp, rememberGame } from "../../libs/memory.js";
-import { federationSession, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
+import { federationSession, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
 import { federatedAccountPath } from "../../settings/profile/Federation.jsx";
 import { playPath, useLaunch } from "../../libs/play.js";
 import { fact, STATUS_VARIANT, statusOf } from "../../libs/format.js";
@@ -99,7 +99,8 @@ export default function Library({ tab }) {
     // Application n'ont ni jeux, ni interrupteur de source ici, et ne se lisent pas (le porteur, 2026-11-16 : « chaque
     // utilisateur choisit quel serveur fédéré il a envie de voir les jeux »). Le Catalogue et les Réglages, eux, montrent
     // toujours tout.
-    const { consoles, disks, shownServers: servers, serversRead, loadHere, ownSessions, capabilities } = useData();
+    // LES DISQUES CACHÉS, pareil (`shownDisks`, `shownHere` ; chantier 88).
+    const { consoles, shownDisks: disks, shownServers: servers, serversRead, loadHere, shownHere, ownSessions, capabilities } = useData();
     const { user, isAdmin } = useAuth();
     const console = consoles.find((entry) => entry.id === consoleId);
     const [query, setQuery] = useState(searchParams.get("q") || "");
@@ -109,7 +110,7 @@ export default function Library({ tab }) {
     // recharger, retrouve la même fiche, filtrée pareil.
     const hiddenSources = useMemo(() => hiddenOf(searchParams.get("nosource")), [searchParams]);
     const hiddenStatuses = useMemo(() => hiddenOf(searchParams.get("nostatus")), [searchParams]);
-    const [answer, setAnswer] = useState({ loading: true, roms: [] });
+    const [answer, setAnswer] = useState({ loading: true, result: { roms: [] } });
     // Les jeux de chaque serveur fédéré, par son identifiant : `{ loading, roms, refusal }`.
     const [peers, setPeers] = useState({});
     const [panel, setPanel] = useState(null);
@@ -171,7 +172,7 @@ export default function Library({ tab }) {
         setAnswer((previous) => ({ ...previous, loading: true }));
         loadHere(consoleId).then((result) => {
             if (!cancelled) {
-                setAnswer({ loading: false, roms: result.roms || [], failed: !result.ok });
+                setAnswer({ loading: false, result, failed: !result.ok });
             }
         });
 
@@ -210,12 +211,12 @@ export default function Library({ tab }) {
     const letter = searched.length === 1 ? letterOf(searched) : null;
     const games = useMemo(() => {
         // Un jeu qu'un ami tient d'une de ses ressources externes ne se joue pas chez lui : il n'est que dans le catalogue.
-        const roms = [...answer.roms, ...Object.values(peers).flatMap((read) => read.roms || [])]
+        const roms = [...shownHere(answer.result), ...Object.values(peers).flatMap((read) => read.roms || [])]
             .filter((rom) => !fromResource(rom) && !hiddenSources.includes(sourceOf(rom)) && !hiddenStatuses.includes(statusKey(rom)) && (letter || matchesQuery(rom, searched)));
         const grouped = groupGames(roms);
 
         return letter ? grouped.filter((game) => letterOf(game.sortKey) === letter) : grouped;
-    }, [answer.roms, peers, hiddenSources, hiddenStatuses, letter, searched]);
+    }, [answer.result, shownHere, peers, hiddenSources, hiddenStatuses, letter, searched]);
     // Le disque choisi de chaque jeu (par sa clé) ; le premier par défaut. Doublé
     // d'une référence, lue tout de suite par le pager (l'état n'arrive qu'au rendu suivant).
     const [chosenDiscs, setChosenDiscs] = useState({});
@@ -329,7 +330,7 @@ export default function Library({ tab }) {
 
                 return;
             }
-            host = { serverId: server.id, origin: server.link, token: opened.session.token, username: opened.session.username };
+            host = { serverId: server.id, origin: peerOrigin(server, opened.session), token: opened.session.token, username: opened.session.username };
         }
         const result = await launcher.start({
             host,

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
-import { loadGamepadMapping, subscribeGamepadMapping } from "../../../libs/gamepadMapping.js";
-import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, resolveVirtualButton, gamepadDeviceId, positionalButtonIndex } from "../../../libs/keyMapping.js";
-import { devicePads } from "../../../libs/gamepadPresence.js";
-import { isGameInputSuspended, isMenuHome } from "../../../libs/gameInput.js";
+import { loadGamepadMapping, subscribeGamepadMapping } from "../../../libs/gamepad-mapping.js";
+import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, resolveVirtualButton, gamepadDeviceId, positionalButtonIndex } from "../../../libs/key-mapping.js";
+import { devicePads } from "../../../libs/gamepad-presence.js";
+import { isGameInputSuspended, isMenuHome } from "../../../libs/game-input.js";
 import {
     RETRO_BUTTON_INDEX,
     RETRO_DIAGONAL_BUTTONS,
@@ -28,7 +28,7 @@ import {
 // pipeline (unlike the old client-side EmulatorJS/WASM version), so without
 // this a physical controller does nothing at all once connected.
 //
-// libs/gamepadMapping.js and libs/keyboardMapping.js (both unchanged by the
+// libs/gamepad-mapping.js and libs/keyboard-mapping.js (both unchanged by the
 // controller-visual refactor) still store/produce LOWERCASE, un-prefixed
 // libretro action names ("up"/"a"/"select"/...), matching their own
 // DEFAULT_MAPPING — a different case/naming convention than Controllers.
@@ -60,13 +60,13 @@ export function resolveVirtualBits(name) {
 // Resolves one physical input (a Gamepad API button index, or a
 // KeyboardEvent.code) to the libretro bit index sendButton needs — KeyMapping
 // (Phase 8, per physical device + virtual controller preset, see
-// engine/libs/keyMapping.js) is tried FIRST; a device with no saved
+// engine/libs/key-mapping.js) is tried FIRST; a device with no saved
 // KeyMapping entry for this input falls back to the older per-console
-// gamepadMapping.js/keyboardMapping.js default (oldMapping, oldNameToIndex),
+// gamepad-mapping.js/keyboard-mapping.js default (oldMapping, oldNameToIndex),
 // so a user who's never opened profile/GamepadParameters.jsx's "Mapping
 // manette" tab keeps today's zero-config behavior exactly as it was.
 // fallbackInput — the input as the fallback table knows it: a button by its
-// POSITION (keyMapping.js's positionalButtonIndex), where a KeyMapping row
+// POSITION (key-mapping.js's positionalButtonIndex), where a KeyMapping row
 // keeps the index the pad sends.
 export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameToIndex, fallbackInput = physicalInput) {
     const virtualName = resolveVirtualButton(keyMapping, physicalInput);
@@ -79,11 +79,11 @@ export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameTo
 }
 
 // Button INDEX -> libretro bit index comes from KeyMapping-first-then-
-// libs/gamepadMapping.js (see resolveBitIndex above) instead of a fixed
+// libs/gamepad-mapping.js (see resolveBitIndex above) instead of a fixed
 // table — read fresh into a ref on mount/change rather than on every tick,
 // since this loop already runs 60x/sec and a mapping change is rare.
 //
-// CHAQUE MANETTE DE L'APPAREIL À PART (chantier 84) : les manettes activées (gamepadPresence.js, devicePads), chacune
+// CHAQUE MANETTE DE L'APPAREIL À PART (chantier 84) : les manettes activées (gamepad-presence.js, devicePads), chacune
 // avec sa correspondance de touches (son identifiant), ses boutons tenus et ses sticks, et son numéro sur chaque appui
 // (`sendButton(bit, valeur, numéro)`). Chaque appui se signale (`onPadPress(numéro)`) : au premier d'une manette sans
 // siège, la page lui en demande un.

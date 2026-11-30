@@ -58,3 +58,42 @@ func TestTheSessionGetsTheEmulatorParams(t *testing.T) {
 		t.Fatalf("une console sans paramètres livrés : %q", entry)
 	}
 }
+
+// UN PORT REND PAR NOTRE KYTY (chantiers 89, 91) : la partie reçoit les paramètres de
+// KytyPS5, le premier émulateur de sa console, et la fiche de ce jeu, avec son
+// correctif de code.
+func TestAPortGetsTheKytyParamsOfItsConsoleAndTheGamePatch(t *testing.T) {
+	root, patches := t.TempDir(), t.TempDir()
+	fiche := filepath.Join(patches, "ps5", "PPSA10665")
+	if err := os.MkdirAll(fiche, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := `{"system": "KytyPS5", "values": {"coarseShading": false, "gamePatch": "{\"id\":\"PPSA10665\"}"}}`
+	if err := os.WriteFile(filepath.Join(fiche, "settings.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "AstroHybrid (streamex)", "", "PPSA10665")
+	if !ok {
+		t.Fatal("pas de paramètres pour une partie par le port")
+	}
+	var decoded emuparams.Settings
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(entry, "GAMEFLEX_EMULATOR_PARAMS=")), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Emulator != "kyty" || decoded.Game != "PPSA10665" {
+		t.Fatalf("les paramètres de KytyPS5 et la fiche du jeu attendus : %+v", decoded)
+	}
+	values := map[string]string{}
+	for _, entry := range decoded.Entries {
+		values[entry.Config] = entry.Value
+	}
+	if values["Environment > KYTY_GAME_PATCH"] != `{"id":"PPSA10665"}` || values["Environment > KYTY_COARSE_SHADING"] != "false" {
+		t.Fatalf("le correctif de code et l'ombrage de la fiche attendus : %v", values)
+	}
+
+	// Un cœur que la PS5 ne connaît pas n'emprunte rien.
+	if entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "Inconnu (streamex)", "", "PPSA10665"); ok {
+		t.Fatalf("un cœur inconnu de la PS5 : %q", entry)
+	}
+}

@@ -48,7 +48,7 @@ it, what it costs, and how it works.
 ### Settings found in several emulators
 
 - **Follow the stream** (Render resolution): the emulator draws at the resolution chosen for the
-  game. For RPCS3, whose games are usually 720p, 540p gives 75 % and 360p gives 50 %. For Eden,
+  game. For RPCS3, whose games are usually 720p, 540p gives 75 %. For Eden,
   Citron and Lichii, whose console draws 1080p docked and 720p handheld, 540p gives 0.5× and 720p
   gives 0.75×. For xemu, it is ×1 up to 720p and ×2 for 1080p.
 - **Adreno driver workaround (Turnip)** and **Adreno shader compiler (Turnip)**: these only act on

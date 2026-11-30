@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { listButtonPositioning, readToken } from "../../../libs/api.js";
-import { getHapticFeedback, useGamepadPreferences } from "../../libs/gamepadPreferences.js";
-import { DEFAULT_PAD_OPACITY, forgetPadOpacity, publishPadOpacity, usePadOpacity } from "./padOpacity.js";
+import { getHapticFeedback, useGamepadPreferences } from "../../libs/gamepad-preferences.js";
+import { DEFAULT_PAD_OPACITY, forgetPadOpacity, publishPadOpacity, usePadOpacity } from "./pad-opacity.js";
 import { logThrottled } from "../../../libs/log-store.js";
 import { CONTROLLER_PRESETS } from "../../controllers/presets.js";
 import TouchpadSurface from "./TouchpadSurface.jsx";
@@ -645,7 +645,7 @@ export default function ControllerLayout({
 	// back to (and stays on) the preset's own layout for a logged-out
 	// caller or a user who never saved a positioning for this preset — this
 	// is an opt-in override, not a required setup step, same pattern as
-	// KeyMapping (engine/libs/keyMapping.js). Skipped entirely when
+	// KeyMapping (engine/libs/key-mapping.js). Skipped entirely when
 	// layoutOverride is provided — the editor is the one deciding what's
 	// loaded/edited in that case.
 	useEffect(() => {
@@ -672,7 +672,7 @@ export default function ControllerLayout({
 				if (typeof defaultSlot.opacity === "number")
 					setFetchedOpacity(defaultSlot.opacity);
 			}
-			// Le menu d'une partie règle cette opacité-là (padOpacity.js) : ce qui a été lu, pour lui.
+			// Le menu d'une partie règle cette opacité-là (pad-opacity.js) : ce qui a été lu, pour lui.
 			publishPadOpacity({
 				name,
 				opacity: typeof defaultSlot?.opacity === "number" ? defaultSlot.opacity : opacity,

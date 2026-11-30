@@ -6,7 +6,7 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
-import { sortedKinds } from "../people/externalResources.jsx";
+import { sortedKinds } from "../people/ExternalResources.jsx";
 import { EXTERNAL_GUIDES } from "../Resources.jsx";
 
 // AJOUTER UNE RESSOURCE EXTERNE : un genre par ligne, par ordre alphabétique (la page « Plus » de gameflex-federation).

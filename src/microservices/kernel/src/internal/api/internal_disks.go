@@ -118,8 +118,6 @@ func (server *Server) diskNamed(w http.ResponseWriter, r *http.Request, name str
 type internalDiskView struct {
 	Name    string `json:"name"`
 	Present bool   `json:"present"`
-	// Enabled — l'administrateur ne l'a pas coupé (chantier 86).
-	Enabled bool `json:"enabled"`
 	// Consoles — le nombre de jeux par console, lu dans son catalogue.
 	Consoles map[string]int `json:"consoles"`
 	// ScannedAt — quand son catalogue a été construit.
@@ -129,14 +127,19 @@ type internalDiskView struct {
 // handleInternalDisks — GET /api/v1/retrogaming/disks : les disques internes,
 // dans l'ordre, avec leur état et leurs jeux par console. Ouvert à tous les
 // comptes, comme la liste des jeux : c'est le sélecteur de la page des jeux
-// qui s'en sert.
+// qui s'en sert. Branché ou non, relu à chaque lecture, comme sur le téléphone
+// (chantier 88) : aucune surveillance des montages.
 func (server *Server) handleInternalDisks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, server.diskViews(r.Context()))
+	views := []internalDiskView{}
+	for _, disk := range server.disks(r.Context()) {
+		views = append(views, server.diskView(disk))
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 // diskView — un disque, son état et ses jeux par console.
 func (server *Server) diskView(disk docker.InternalDisk) internalDiskView {
-	view := internalDiskView{Name: disk.Name, Present: disk.Present, Enabled: disk.Enabled, Consoles: map[string]int{}}
+	view := internalDiskView{Name: disk.Name, Present: disk.Present, Consoles: map[string]int{}}
 	if disk.Present {
 		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
 			view.Consoles[summary.ID] = summary.Count
@@ -209,7 +212,13 @@ func (server *Server) serveDiskRoms(w http.ResponseWriter, r *http.Request, name
 // Le listing ne se relit qu'au parcours : des jeux retirés de la bibliothèque
 // à la main y restent jusque-là. Comparés au disque, ils comptaient deux fois
 // (mesuré le 2026-10-22 : 21 566 jeux NES annoncés pour 10 783).
-func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]int) map[string]int {
+//
+// `hidden` — les disques que le compte a cachés (Réglages › Application) : ils
+// ne comptent pas. Un jeu aussi sur un disque montré compte quand même, une
+// fois ; c'est pourquoi la page ne les retire plus elle-même du total (*FF XVI*
+// sur deux disques, l'un caché : « Bibliothèque (1) » pour deux ports,
+// 2026-11-30).
+func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]int, hidden map[string]bool) map[string]int {
 	disks := server.presentDisks(ctx)
 	if len(disks) == 0 {
 		return local
@@ -223,6 +232,9 @@ func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]
 		}
 	}
 	for _, disk := range disks {
+		if hidden[disk.Name] {
+			continue
+		}
 		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
 			roms, err := retro_files.ListCatalog(disk.RomsDir(), summary.ID, "")
 			if err != nil {

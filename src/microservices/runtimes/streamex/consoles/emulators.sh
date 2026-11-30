@@ -75,7 +75,7 @@ emulator_file() {
         # l'émulateur : il reste dans l'image.
         ps4)    echo "shadps4-linux-sdl-0.20.0.zip" ;;
         # Kyty publie une archive ordinaire, pas une AppImage.
-        ps5)    echo "KytyPS5-2026-11-04-91c5820-Linux-x86_64.tar.gz" ;;
+        ps5)    echo "KytyPS5-2026-11-22-dfe0f3b-Linux-x86_64.tar.gz" ;;
         # Xenia publie une AppImage par commit, sous un nom SANS version :
         # celui rangé ici la porte, pour qu'une montée de version ne
         # retrouve pas l'ancienne sous le même nom.
@@ -115,7 +115,7 @@ emulator_consoles() {
 emulator_console() {
     case "$1" in
         switch-eden) echo "switch" ;;
-        ports-*) echo "ports" ;;
+        ports-astrohybrid) echo "ps5" ;;
         *) echo "$1" ;;
     esac
 }

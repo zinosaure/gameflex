@@ -7,7 +7,7 @@
 // « Plus ». SON MOT DE PASSE, IL LE CHOISIT (chantier 55) : l'administrateur reçoit un lien à lui envoyer, à la
 // création, puis « Nouveau lien » tant qu'il attend, « Réinitialiser le mot de passe » une fois qu'il a rejoint. Une ligne de la liste n'a pas de geste : elle ouvre la page (le porteur, 2026-11-13). SON JETON N'EST PLUS
 // ICI (le porteur, 2026-11-20 : « L'admin peut contrôler les accès aux consoles. C'est pour cette raison que ça ne sert à
-// rien l'accès au token ») : chacun active le sien dans Réglages › Profil › Fédération (profile/federation/Token.jsx). Root et son propre compte ne se gèrent pas ici : leurs pages s'ouvrent grisées, et disent
+// rien l'accès au token ») : chacun active le sien dans Réglages › Profil › Fédération (chantier 90 : ses connexions, profile/federation/Connections.jsx). Root et son propre compte ne se gèrent pas ici : leurs pages s'ouvrent grisées, et disent
 // pourquoi.
 
 import React, { useEffect, useRef, useState } from "react";
@@ -26,7 +26,7 @@ import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { atUsername, isAdministrator } from "../globals/accounts.js";
 import { fetchMfaPolicy, listUsers, setMfaPolicy } from "../libs/api.js";
 import { useAuth, useData } from "../libs/data.jsx";
-import { dateTime, day } from "../libs/format.js";
+import { counted, dateTime, day } from "../libs/format.js";
 import { toast } from "../shell/Shell.jsx";
 import SettingsPage, { NotFound, useQueryState, useSettingsNavigation } from "./SettingsPage.jsx";
 import { pill } from "../bricks/Pill.jsx";
@@ -47,14 +47,12 @@ export { day };
 // pages — un nouveau membre le choisira par son lien ; un membre l'a choisi tel jour, ou l'attend, avec son lien (jusqu'à
 // quand, créé par qui) ou sans lien valable.
 export const awaiting = (member) => !member.password_set_at;
-// Son jeton ouvre-t-il encore une session ici : activé, et pas échu.
-export const tokenLive = (token) => Boolean(token?.enabled && token.expires_at && new Date(token.expires_at) > new Date());
 
 // LA LIGNE D'UN MEMBRE (le porteur, 2026-11-20 : « @username • signup (in)completed • token (de)activated ») : son
 // identifiant, où en est son inscription, et si son jeton vaut.
 // « @identifiant • inscription en attente », sinon « @identifiant • jeton activé / désactivé » (un listing : « a • b »).
 export const memberSummary = (t, member) => [atUsername(member.username), awaiting(member) ? pill(t("members.passwordPending"), "warning")
-    : pill(t(tokenLive(member.token) ? "members.tokenOnShort" : "members.tokenOffShort"), tokenLive(member.token) ? "success" : "secondary")];
+    : member.connections ? pill(counted(t, "connections", member.connections), "success") : pill(t("members.noConnectionShort"), "secondary")];
 export const passwordState = (t, language, member) => {
     if (!member) {
         return t("members.passwordByLink");

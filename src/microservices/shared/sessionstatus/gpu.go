@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	gpunames "gameflex/consoles/gpus"
 )
 
 // GPU — une carte de l'hôte, telle que /sys/class/drm la décrit.
@@ -30,8 +32,9 @@ type GPU struct {
 	Render string
 	// VRAMBytes — sa mémoire vidéo, quand le pilote la dit (amdgpu).
 	VRAMBytes int64
-	// Name — son nom de modèle, quand le pilote le dit (`product_name` d'une
-	// carte amdgpu) ; vide sinon (gpuName complète).
+	// Name — son nom de modèle : celui que le pilote dit (`product_name` d'une
+	// carte amdgpu), sinon celui de la table d'AMD (gpus.AMDName, par sa puce et
+	// sa révision) ; vide sinon (gpuName complète).
 	Name string
 }
 
@@ -62,6 +65,9 @@ func GPUs(sysRoot string) []GPU {
 		}
 		gpu.VRAMBytes, _ = strconv.ParseInt(readTrimmed(filepath.Join(device, "mem_info_vram_total")), 10, 64)
 		gpu.Name = readTrimmed(filepath.Join(device, "product_name"))
+		if gpu.Name == "" && vendor == "AMD" {
+			gpu.Name = gpunames.AMDName(readTrimmed(filepath.Join(device, "device")), readTrimmed(filepath.Join(device, "revision")))
+		}
 		gpus = append(gpus, gpu)
 	}
 	sort.SliceStable(gpus, func(i, j int) bool { return gpus[i].PCI < gpus[j].PCI })

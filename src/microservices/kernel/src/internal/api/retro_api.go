@@ -97,7 +97,13 @@ func (server *Server) handleRetroConsoles(w http.ResponseWriter, r *http.Request
 	// LES DISQUES INTERNES COMPTENT AUSSI (chantier 23) : ils sont à cette
 	// machine, et une console dont les jeux ne sont plus que sur l'un d'eux
 	// doit rester dans le menu.
-	counts := server.mergedConsoleCounts(r.Context(), header.Sections[listing.Roms].Consoles)
+	// `hide` (répété) : les disques que ce compte a cachés — la bibliothèque
+	// ne montre pas leurs jeux, son « Bibliothèque (N) » ne les compte pas.
+	hidden := map[string]bool{}
+	for _, name := range r.URL.Query()["hide"] {
+		hidden[name] = true
+	}
+	counts := server.mergedConsoleCounts(r.Context(), header.Sections[listing.Roms].Consoles, hidden)
 	summaries := make([]retro_files.ConsoleSummary, 0, len(counts))
 	for id, count := range counts {
 		summaries = append(summaries, retro_files.ConsoleSummary{ID: id, Count: count})
@@ -159,10 +165,8 @@ func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
 			Reference: item.ID, Title: item.Name, Files: files, SizeBytes: item.Size, Folder: item.Dir,
 			Status: statusView(consoleID, statuses, item.ID), Engine: item.Engine,
 		}
-		// Un jeu des ports PC ne se joue qu'avec son port (RomEntry.Cores).
-		if consoleID == consoles.PortsID {
-			rom.Cores = retro_files.CatalogCores(server.retroRomsRoot(), item.ID)
-		}
+		// Les ports qui l'acceptent (RomEntry.Ports, chantier 91).
+		rom.Ports = retro_files.CatalogPorts(server.retroRomsRoot(), item.ID)
 		roms = append(roms, rom)
 	}
 	annotateRoms(consoleID, roms)
@@ -960,7 +964,6 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Post("/resources/{id}/rescan", adminOnly(server.handleRescanResource))
 		guarded.Post("/resources/{id}/storage/{section}", adminOnly(server.handleResourceStorageImport))
 		guarded.Post("/disks/{name}/rescan", adminOnly(server.handleInternalDiskRescan))
-		guarded.Put("/disks/{name}/enabled", adminOnly(server.handleInternalDiskEnabled))
 		// Ce qu'un disque apporte d'autre que des jeux (chantier 24) — ses
 		// cœurs, BIOS, paramètres et correctifs. L'importer dans le dossier
 		// est la commande `download` (facadeDownload, route `disk`), qui

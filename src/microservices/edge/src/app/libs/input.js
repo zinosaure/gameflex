@@ -36,7 +36,7 @@ import { padFamily, setInputKind } from "./glyphs.js";
 //   En direct (l'accueil) Start (9)               S
 //   le menu d'une partie  rétro : Home (16) ;      Échap
 //   (la page de jeu)      sinon L2 + R2 + Home
-//                         tenus 2 s (gameInput.js)
+//                         tenus 2 s (game-input.js)
 //
 // Ce que font A, B, X et Y selon l'écran :
 //   - les consoles : A ouvre la bibliothèque, où que soit la lumière (leurs réglages

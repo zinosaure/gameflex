@@ -13,7 +13,7 @@ import { Section } from "../../bricks/Section.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { isAdministrator } from "../../globals/accounts.js";
 import { createUser, deleteUser, newMemberLink, resetMember, resetMemberMfa, updateUser } from "../../libs/api.js";
 import { useAuth } from "../../libs/data.jsx";
@@ -21,7 +21,7 @@ import { counted, dateTime } from "../../libs/format.js";
 import { InvitationReveal, useMemberLink } from "../../screens/access/Invitation.jsx";
 import { Form, FormButton, formContext, Ruleset, shownProblem as shownProblemOf } from "../../ui/Forms.jsx";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
-import { awaiting, day, lockReason, memberName, MemberPending, MEMBERS, MEMBERS_GUIDES, passwordState, ROLE_ADMIN, ROLE_USER, tokenLive, useMember, withoutCode } from "../Members.jsx";
+import { awaiting, day, lockReason, memberName, MemberPending, MEMBERS, MEMBERS_GUIDES, passwordState, ROLE_ADMIN, ROLE_USER, useMember, withoutCode } from "../Members.jsx";
 import { CONSOLE_ICON } from "../../globals/icons.js";
 import { passwordAccepted, refusalText } from "../../libs/password.js";
 
@@ -222,16 +222,7 @@ export function MemberForm({ member: given, locked = null }) {
                         <InfoRow icon="bi-person-check" label={t("members.signup")}
                             value={awaiting(member) ? t("members.signupPending") : t("members.signupDoneOn", { at: day(member.password_set_at, i18n.language) })} />
                         <InfoRow icon="bi-box-arrow-in-right" label={t("members.lastLogin")} value={member.last_login ? dateTime(member.last_login, i18n.language) : t("members.tokenNever")} />
-                        {member.token && (
-                            <>
-                                <InfoRow icon="bi-key" label={t("members.tokenTitle")}
-                                    value={!member.token.enabled ? t("members.tokenDisabled") : tokenLive(member.token)
-                                        ? t("members.tokenUntil", { at: dateTime(member.token.expires_at, i18n.language) }) : t("members.tokenOver")} />
-                                <InfoRow icon="bi-box-arrow-in-right" label={t("members.tokenSessions")} value={counted(t, "sessions", member.token.use_count || 0)} />
-                                <InfoRow icon="bi-clock-history" label={t("members.tokenLastUsed")}
-                                    value={member.token.last_used_at ? dateTime(member.token.last_used_at, i18n.language) : t("members.tokenNever")} />
-                            </>
-                        )}
+                        <InfoRow icon="bi-plug" label={t("members.connectionsLabel")} value={counted(t, "connections", member.connections || 0)} />
                     </Rows>
                 </Section>
             )}

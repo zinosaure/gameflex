@@ -393,13 +393,47 @@ func sessionGPUDevices(wanted string) []container.DeviceMapping {
 	return devices
 }
 
+// portMounts — CE QU'UN PORT MONTE (chantiers 72, 89 et 91), à la place de ce que l'émulateur de sa console monte :
+//   - le dossier des jeux de sa console, en lecture seule, à sa place sous /opt/game : le port n'en lit que les données
+//     (AstroHybrid relie le jeu dans le dossier du joueur) ;
+//   - SON DOSSIER, par compte (`streamex/<console>/<port>`) : la construction du jeu, ses caches ;
+//   - LES SAUVEGARDES DE LA CONSOLE (`savedata`, celles de Kyty pour la PS5), en /opt/savedata : le joueur reprend la
+//     même partie à l'émulateur et au port (le porteur, 2026-11-30 : « Ça permettra de reprendre la même sauvegarde
+//     entre émulateur et portage ») ; run-astrohybrid.sh en fait le dossier de sauvegarde du jeu ;
+//   - LES SHADERS DE KYTY de la console (le porteur, 2026-11-29 : « faire en sorte que les shaders soient partagés entre
+//     kyty et ports ») : le dossier que la partie PS5 monte en `_PipelineCache`, nommés par l'identifiant du jeu
+//     (PPSA10665.shaders). Le cache ne dépend que des sources du recompilateur et des pipelines
+//     (KYTY_SHADER_STORE_STAMP), que la couche graphique ne touche pas : les deux parties se servent l'une l'autre.
+func portMounts(cfg config.Config, spec SpawnSpec, emulator streamexEmulator) []mount.Mount {
+	mounts := []mount.Mount{
+		{Type: mount.TypeBind, Source: spec.gamesDir(cfg, spec.Console), Target: "/opt/game", ReadOnly: true},
+		{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, emulator.params), Target: emulator.data},
+	}
+	if sessionRendersWithKyty(spec.Console) {
+		mounts = append(mounts,
+			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, "savedata"), Target: "/opt/savedata"},
+			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, "shaders"), Target: "/opt/shaders"},
+		)
+	}
+
+	return mounts
+}
+
+// sessionRendersWithKyty — une partie que notre Kyty rend : la PS5, par son émulateur ou par son port, rendu par sa
+// couche graphique (chantier 89, moteur 0.2.0). Sans la mémoire unique, FF XVI relié attendait 2 s par image un
+// drapeau qu'un shader écrit.
+func sessionRendersWithKyty(console string) bool {
+	return console == "ps5"
+}
+
 // sessionDmaHeapDevices — LE TAS DE MÉMOIRE DU NOYAU que la mémoire unique de
 // Kyty demande (`KYTY_UNIFIED_MEMORY`, chantier 41) : la mémoire du jeu y est
 // allouée pour que le GPU l'importe, ce que RADV refuse à la mémoire de Kyty
-// d'ordinaire. Donné à la PS5 seulement si la machine l'a (/sys/class/dma_heap,
-// que le conteneur du kernel voit, comme le GPU) : un périphérique absent de
-// l'hôte empêcherait le conteneur de démarrer. Sans lui, Kyty garde son ancien
-// modèle même si le paramètre est allumé.
+// d'ordinaire. Donné aux parties que Kyty rend (sessionRendersWithKyty)
+// seulement si la machine l'a (/sys/class/dma_heap, que le conteneur du kernel
+// voit, comme le GPU) : un périphérique absent de l'hôte empêcherait le
+// conteneur de démarrer. Sans lui, Kyty garde son ancien modèle même si le
+// paramètre est allumé.
 func sessionDmaHeapDevices(sysRoot string) []container.DeviceMapping {
 	if _, err := os.Stat(filepath.Join(sysRoot, "class", "dma_heap", "system")); err != nil {
 		return nil
@@ -475,12 +509,6 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 			installsDir(config.StorageDir, "ps4"),
 		)
 	}
-	if console == consoles.PortsID {
-		// Un dossier par port : deux ports ne rangent rien de la même façon.
-		for _, emulator := range streamexEmulators[consoles.PortsID] {
-			dirs = append(dirs, streamexSaveDir(config.SavesDir, username, consoles.PortsID, emulator.params))
-		}
-	}
 	if console == "ps5" {
 		// Kyty écrit dans son dossier de travail, pas sous ~/.local/share :
 		// "savedata" reçoit `_SaveData` (les sauvegardes de jeu), "shaders"
@@ -494,6 +522,12 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 			filepath.Join(base, "shaders"),
 			filepath.Join(base, "downloaddata"),
 		)
+		// Et le dossier de chaque port de la PS5 (chantier 91) : deux ports ne rangent rien de la même façon.
+		for _, port := range consoles.Ports() {
+			if emulator, ok := streamexEmulatorFor(port.From, port.Core); ok && port.From == console {
+				dirs = append(dirs, streamexSaveDir(config.SavesDir, username, console, emulator.params))
+			}
+		}
 	}
 
 	for _, dir := range dirs {
@@ -505,7 +539,8 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 }
 
 // sessionMemoryLimit — le plafond mémoire d'une session streamex (memory.max
-// du cgroup : rien n'est réservé). 12 Go, sauf la PS5 et la Switch 2 : 20 Go. Kyty tient toute
+// du cgroup : rien n'est réservé). 12 Go, sauf ce que Kyty rend (la PS5, et les ports depuis le
+// moteur 0.2.0, chantier 89 : sessionRendersWithKyty) et la Switch 2 : 20 Go. Kyty tient toute
 // la mémoire du jeu dans un seul bloc partagé, et un jeu PS5 en dispose de
 // 12,5 Go ; le conteneur porte en plus Kyty lui-même, la capture et
 // l'encodage de l'image, le son, et le cache des fichiers du jeu. Mesuré le
@@ -525,7 +560,7 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 // cgroup) — 6,8 Go de tas, 5,9 Go de mémoire partagée en mémoire vive et
 // 1,9 Go déjà poussés en swap, la partie coupée net au bout de 8 minutes.
 func sessionMemoryLimit(console string) int64 {
-	if console == "ps5" || console == "switch2" {
+	if sessionRendersWithKyty(console) || console == "switch2" {
 		return 20 * 1024 * 1024 * 1024
 	}
 	return 12 * 1024 * 1024 * 1024
@@ -559,6 +594,11 @@ func sessionImage(cfg config.Config, console, core string) string {
 		return cfg.PS4Image
 	}
 	if console == "ps5" {
+		// Le port de la PS5 a son image (chantier 91).
+		if emulator, ok := streamexEmulatorFor(console, core); ok && emulator.image == "streamex-ports-astrohybrid" {
+			return cfg.PortsAstroHybridImage
+		}
+
 		return cfg.PS5Image
 	}
 	if console == "wiiu" {
@@ -566,17 +606,6 @@ func sessionImage(cfg config.Config, console, core string) string {
 	}
 	if console == "xbox360" {
 		return cfg.Xbox360Image
-	}
-	if console == consoles.PortsID {
-		emulator, ok := streamexEmulatorFor(console, core)
-		if !ok {
-			return ""
-		}
-		if emulator.image == "streamex-ports-astrohybrid" {
-			return cfg.PortsAstroHybridImage
-		}
-
-		return ""
 	}
 	return cfg.SwitchImage
 }
@@ -711,10 +740,9 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	bitrate := streamDefaultBitrate
 	if spec.Console == "ps3" {
 		bitrate = streamPS3DefaultBitrate
-	} else if spec.Console == "xbox" || spec.Console == "xbox360" || spec.Console == "ps4" || spec.Console == "ps5" || spec.Console == consoles.PortsID {
+	} else if spec.Console == "xbox" || spec.Console == "xbox360" || spec.Console == "ps4" || spec.Console == "ps5" {
 		// La Xbox 360, la PS4 et la PS5 émulées partagent le débit par défaut
-		// de la Xbox : même famille de rendu 3D, même besoin. Les ports PC
-		// aussi : ils rendent en 720p ce que la console rendait en 240p.
+		// de la Xbox : même famille de rendu 3D, même besoin.
 		bitrate = streamXboxDefaultBitrate
 	}
 	if spec.Bitrate > 0 {
@@ -776,7 +804,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	// Les paramètres de l'émulateur, s'il en a (emulator_params.go, #347).
 	var patchDirs []string
 	for _, disk := range dockerClient.InternalDisks(ctx) {
-		// Un disque coupé ou débranché n'apporte rien (chantier 86).
+		// Un disque absent n'apporte rien.
 		if !disk.Present {
 			continue
 		}
@@ -1032,34 +1060,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		}
 	}
 
-	if spec.Console == consoles.PortsID {
-		emulator, _ := streamexEmulatorFor(consoles.PortsID, spec.Core)
-		port, _ := consoles.PortByCore(emulator.core)
-		// LE DOSSIER DE LA CONSOLE QUE LE PORT LIT, et lui seul : le jeu est
-		// une ROM de `roms/n64`, son chemin part de `roms/` (catalog.For), et
-		// il se monte donc à sa place sous /opt/game. Sur un disque interne,
-		// GamesHostDir est le `roms/` du disque.
-		romsHostDir := gamesHostDir(cfg.StorageHostDir, port.From)
-		if spec.GamesHostDir != "" {
-			romsHostDir = filepath.Join(spec.GamesHostDir, port.From)
-		}
-		mounts = []mount.Mount{
-			{
-				// Le jeu, en lecture seule : le port n'en lit que les données
-				// (AstroHybrid le relie dans le dossier du joueur).
-				Type:     mount.TypeBind,
-				Source:   romsHostDir,
-				Target:   filepath.Join("/opt/game", port.From),
-				ReadOnly: true,
-			},
-			{
-				// LE DOSSIER DU PORT, PAR COMPTE ET PAR PORT : sa
-				// configuration, ses sauvegardes et ses mods. Deux ports ne
-				// rangent rien de la même façon : chacun a le sien.
-				Type:   mount.TypeBind,
-				Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, "ports", emulator.params),
-				Target: emulator.data,
-			},
+	// UN PORT MONTE LES SIENS, à la place de ceux de l'émulateur de sa console (chantier 91, portMounts).
+	if emulator, ok := streamexEmulatorFor(spec.Console, spec.Core); ok {
+		if _, port := consoles.PortByCore(emulator.core); port {
+			mounts = portMounts(cfg, spec, emulator)
 		}
 	}
 
@@ -1153,7 +1157,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		}
 
 		devices := sessionGPUDevices(config.CurrentLive().GPU)
-		if spec.Console == "ps5" {
+		if sessionRendersWithKyty(spec.Console) {
 			devices = append(devices, sessionDmaHeapDevices("/sys")...)
 		}
 		// uinput virtual gamepad — Eden and Cemu feed their cemuhook

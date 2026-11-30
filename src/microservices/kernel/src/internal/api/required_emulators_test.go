@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gameflex/kernel/internal/docker"
+	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage/listing"
 )
 
@@ -190,20 +191,33 @@ func TestAStreamexPackageThatDoesNotMatchItsIndexInstallsNothing(t *testing.T) {
 	}
 }
 
+// kytyEntryOf — la ligne de KytyPS5 parmi les émulateurs de la PS5 (son port en est un autre, chantier 91).
+func kytyEntryOf(t *testing.T, server *Server) retro_files.CoreEntry {
+	t.Helper()
+	for _, entry := range server.streamexCoreEntries(context.Background(), "ps5") {
+		if entry.Name == "KytyPS5 (streamex)" {
+			return entry
+		}
+	}
+	t.Fatal("KytyPS5 n'est plus un émulateur de la PS5")
+
+	return retro_files.CoreEntry{}
+}
+
 // LA FICHE D'UN JEU GRISE L'ÉMULATEUR dont aucune version n'est là, et nomme
 // la version testée.
 func TestAGameSheetGreysAnEmulatorWithoutItsFile(t *testing.T) {
 	server, root := requiringKyty(t, "")
 	// Un paquet du téléphone, rangé au même endroit, n'en est pas une.
 	place(t, root, "kyty-2026-10-23+box64-d653d0ebe-forky-r1-x86_64.zip", time.Now())
-	entries := server.streamexCoreEntries(context.Background(), "ps5")
-	if len(entries) != 1 || entries[0].Installed || entries[0].File != kytyFile {
-		t.Fatalf("sans le fichier : %+v", entries)
+	kyty := kytyEntryOf(t, server)
+	if kyty.Installed || kyty.File != kytyFile {
+		t.Fatalf("sans le fichier : %+v", kyty)
 	}
 
 	place(t, root, kytyFile, time.Now())
-	if entries := server.streamexCoreEntries(context.Background(), "ps5"); len(entries) != 1 || !entries[0].Installed {
-		t.Fatalf("avec le fichier : %+v", entries)
+	if kyty := kytyEntryOf(t, server); !kyty.Installed {
+		t.Fatalf("avec le fichier : %+v", kyty)
 	}
 }
 
@@ -215,14 +229,13 @@ func TestTheLastEmulatorAddedIsTheOneUsed(t *testing.T) {
 	now := time.Now()
 	place(t, root, kytyFile, now.Add(-time.Hour))
 	place(t, root, "KytyPS5-2026-11-02-0abc123-Linux-x86_64.tar.gz", now)
-	if entries := server.streamexCoreEntries(context.Background(), "ps5"); len(entries) != 1 ||
-		entries[0].File != "KytyPS5-2026-11-02-0abc123-Linux-x86_64.tar.gz" {
-		t.Fatalf("la plus récente déposée : %+v", entries)
+	if kyty := kytyEntryOf(t, server); kyty.File != "KytyPS5-2026-11-02-0abc123-Linux-x86_64.tar.gz" {
+		t.Fatalf("la plus récente déposée : %+v", kyty)
 	}
 
 	place(t, root, kytyFile, now.Add(time.Hour))
-	if entries := server.streamexCoreEntries(context.Background(), "ps5"); entries[0].File != kytyFile {
-		t.Fatalf("la testée, redéposée : %+v", entries)
+	if kyty := kytyEntryOf(t, server); kyty.File != kytyFile {
+		t.Fatalf("la testée, redéposée : %+v", kyty)
 	}
 }
 

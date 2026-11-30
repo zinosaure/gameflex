@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 17:25:09 +0000
+Subject: [PATCH 23/24] hybrid: the environment settings of kyty_emulator
+ (occlusion queries, coarse shading, shader cache) apply to the bridge too,
+ through Config::ApplyEnvironment
+
+---
+ src/common/emulatorConfig.cpp | 13 +++++++++++++
+ src/common/emulatorConfig.h   |  3 +++
+ src/hybrid/kytyGpuBridge.cpp  |  2 ++
+ src/main.cpp                  | 15 ++-------------
+ 4 files changed, 20 insertions(+), 13 deletions(-)
+
+diff --git a/src/common/emulatorConfig.cpp b/src/common/emulatorConfig.cpp
+index f13149a5..f0f4cea9 100644
+--- a/src/common/emulatorConfig.cpp
++++ b/src/common/emulatorConfig.cpp
+@@ -4,7 +4,9 @@
+ #include "common/debugCounters.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <memory>
++#include <string_view>
+ 
+ namespace Config {
+ 
+@@ -32,6 +34,17 @@ void Load(const ConfigOptions& cfg) {
+ 	Common::DebugCounters::SetEnabled(cfg.perf_overlay_enabled || cfg.perf_log_seconds != 0);
+ }
+ 
++void ApplyEnvironment(ConfigOptions& options) {
++	const auto apply = [](const char* name, bool& field) {
++		if (const char* value = std::getenv(name); value != nullptr) {
++			field = std::string_view(value) != "0";
++		}
++	};
++	apply("KYTY_OCCLUSION_QUERIES", options.occlusion_queries_enabled);
++	apply("KYTY_COARSE_SHADING", options.coarse_shading_enabled);
++	apply("KYTY_SHADER_CACHE", options.shader_cache_enabled);
++}
++
+ uint32_t GetScreenWidth() {
+ 	return g_config->screen_width;
+ }
+diff --git a/src/common/emulatorConfig.h b/src/common/emulatorConfig.h
+index 6e24506e..9fad2bf9 100644
+--- a/src/common/emulatorConfig.h
++++ b/src/common/emulatorConfig.h
+@@ -119,6 +119,9 @@ struct ConfigOptions {
+ };
+ 
+ void Load(const ConfigOptions& cfg);
++// The settings a launcher passes as environment variables, 1 or 0 to disable: KYTY_OCCLUSION_QUERIES
++// (--occlusion-queries), KYTY_COARSE_SHADING (--coarse-shading), KYTY_SHADER_CACHE (--shader-cache).
++void ApplyEnvironment(ConfigOptions& options);
+ 
+ uint32_t GetScreenWidth();
+ uint32_t GetScreenHeight();
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index a53363c6..0c9e0beb 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -600,6 +600,8 @@ void RendererThread() {
+ 		options.screen_height = EnvironmentSize("KYTY_GPU_HEIGHT", options.screen_height);
+ 		options.present_mode  = PresentModeFromEnvironment();
+ 		options.vblank_frequency         = EnvironmentSize("KYTY_GPU_VBLANK_HZ", 60);
++		// The settings kyty_emulator takes from the environment (occlusion queries, shader cache...).
++		Config::ApplyEnvironment(options);
+ 		subsystems.Initialize<Config::Lifecycle>();
+ 		Config::Load(options);
+ 		subsystems.Initialize<Log::Lifecycle>();
+diff --git a/src/main.cpp b/src/main.cpp
+index 1b7d9457..7e1ca229 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -237,19 +237,8 @@ static constexpr Flag FLAGS[] = {
+ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_help) {
+ 	show_help = false;
+ 
+-	// KYTY_OCCLUSION_QUERIES=1 (0 to disable) sets --occlusion-queries from the environment, for
+-	// launchers that pass their settings as environment variables. The flag itself still works.
+-	if (const char* occlusion = std::getenv("KYTY_OCCLUSION_QUERIES"); occlusion != nullptr) {
+-		options.config.occlusion_queries_enabled = std::string_view(occlusion) != "0";
+-	}
+-	// KYTY_COARSE_SHADING=1 (0 to disable) sets --coarse-shading the same way.
+-	if (const char* coarse = std::getenv("KYTY_COARSE_SHADING"); coarse != nullptr) {
+-		options.config.coarse_shading_enabled = std::string_view(coarse) != "0";
+-	}
+-	// KYTY_SHADER_CACHE=1 (0 to disable) sets --shader-cache the same way.
+-	if (const char* shader_cache = std::getenv("KYTY_SHADER_CACHE"); shader_cache != nullptr) {
+-		options.config.shader_cache_enabled = std::string_view(shader_cache) != "0";
+-	}
++	// Settings from the environment, for launchers that pass them that way; the flags still work.
++	Config::ApplyEnvironment(options.config);
+ 
+ 	for (int i = 1; i < argc; i++) {
+ 		std::string arg = std::string(argv[i]);

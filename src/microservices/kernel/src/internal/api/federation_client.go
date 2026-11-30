@@ -130,7 +130,18 @@ func (server *Server) handleServerSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	writeJSON(w, http.StatusOK, session)
+	writeJSON(w, http.StatusOK, server.sessionWithVia(entry, member, session))
+}
+
+// relayedSession — une session chez un serveur fédéré, et le chemin de relais par lequel la page lui parle quand son
+// adresse est du réseau local (federation_via.go, chantier 92) ; absent sinon : la page lui parle directement.
+type relayedSession struct {
+	remote.Session
+	Via string `json:"via,omitempty"`
+}
+
+func (server *Server) sessionWithVia(entry registeredServer, member string, session remote.Session) relayedSession {
+	return relayedSession{Session: session, Via: server.viaPath(entry, member, session.ExpiresAt)}
 }
 
 // handleSetServerAccount — PUT /api/v1/servers/{id}/account {token},
@@ -214,7 +225,7 @@ func (server *Server) handleSetServerAccount(w http.ResponseWriter, r *http.Requ
 	}
 	server.peerSessions.Hold(entry.ID, member, token, session)
 
-	writeJSON(w, http.StatusOK, session)
+	writeJSON(w, http.StatusOK, server.sessionWithVia(entry, member, session))
 }
 
 // handleForgetServerAccount — DELETE /api/v1/servers/{id}/account : oublier le

@@ -1,0 +1,11 @@
+# Construction Linux d'AnyPS5 (+ correctifs d'AstroHybrid et les nôtres) — conteneur jetable, chantiers 72 et 89.
+# Les dépendances sont celles de son guide (docs/dev/BUILD.md) : GCC, les en-têtes X11, Wayland et EGL de SDL, et un
+# des sons de SDL (PipeWire, PulseAudio ou ALSA), sans lequel la configuration échoue. FFmpeg se télécharge à la
+# configuration (certificats).
+FROM debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential cmake ninja-build git python3 ca-certificates curl pkg-config xz-utils \
+    libx11-dev libxext-dev libxrandr-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libdecor-0-dev \
+    libpipewire-0.3-dev libpulse-dev libasound2-dev libudev-dev libvulkan-dev glslang-tools \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src

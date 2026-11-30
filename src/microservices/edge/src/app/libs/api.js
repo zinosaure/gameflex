@@ -10,7 +10,7 @@
 
 import i18n from "../i18n.js";
 import { capabilities } from "./capabilities.js";
-import { streamAuthToken, streamHostOrigin } from "./serverBase.js";
+import { streamAuthToken, streamHostOrigin } from "./server-base.js";
 
 const TOKEN_KEY = "gameflex-edge-token";
 const AUTH_LOST = "gameflex-edge:auth-lost";
@@ -106,13 +106,13 @@ const lose = async (status, used = readToken()) => {
     }
 };
 
-// Le jeton `used` refusé ailleurs (un canal du kernel, libs/kernelChannel.js) : la session ne se ferme que s'il est
+// Le jeton `used` refusé ailleurs (un canal du kernel, libs/kernel-channel.js) : la session ne se ferme que s'il est
 // encore le jeton courant — un canal resté sur celui d'avant un jeton neuf ne déconnecte pas l'appareil.
 export const loseAuth = (used = readToken()) => lose(401, used);
 
 // UN CANAL FERMÉ EN 1008, OU REFUSÉ À SA POIGNÉE DE MAIN (chantier 55) : la session est-elle finie ? `/auth/me` avec le
 // jeton courant le dit — un 401 la ferme (lose), sinon le canal se reconnecte. La règle du canal du kernel
-// (kernelChannel.js, `diagnose`), pour le canal de présence (subscribeInvites). Un seul examen à la fois, quel que soit
+// (kernel-channel.js, `diagnose`), pour le canal de présence (subscribeInvites). Un seul examen à la fois, quel que soit
 // le nombre de canaux fermés ensemble.
 let examining = null;
 
@@ -203,7 +203,7 @@ export const remoteTargetNow = () => remoteTarget;
 //   - LA PAGE (les Réglages, la bibliothèque, ce qui vit plus longtemps qu'une page) : la cible donnée par l'appelant
 //     (`{origin, token}`), sinon le serveur administré à distance (chantier 73), sinon le nôtre ;
 //   - LA PARTIE (`game`) : la cible donnée, sinon LE SERVEUR OÙ L'ON JOUE — la page de jeu d'une partie chez un serveur
-//     fédéré (setStreamBase, serverBase.js), avec notre jeton de là-bas —, sinon le nôtre.
+//     fédéré (setStreamBase, server-base.js), avec notre jeton de là-bas —, sinon le nôtre.
 // Rend `{origin, token}` d'un autre serveur, ou null pour le nôtre (un chemin relatif, notre jeton). Les clients du
 // moteur choisissaient chacun (`api()` de engine/api/*) : quatre copies d'une règle qui devait rester la même.
 export function targetOf(given = null, { game = false } = {}) {
@@ -359,12 +359,20 @@ export const logoutAllDevices = () => credential("/auth/logout/all", { method: "
 export const checkJoin = (code) => credential("/auth/join/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
 export const joinWithLink = (code, password) => credential(issued("/auth/join"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, password }) });
 
-// Mon jeton (chantier 20) : `{token: {enabled, expires_at, token, use_count, last_used_at}, consoles}`.
-export const fetchMyToken = () => credential("/auth/me/token");
-// MON JETON, ET MOI SEUL (le porteur, 2026-11-20 : « Le membre l'active lui-même ») : l'activer pour une durée, le
-// désactiver, le régénérer — sous ma session, jamais celle qu'il a ouverte ailleurs.
-export const updateMyToken = ({ enabled, duration = "" }) => credential("/auth/me/token", jsonBody("PATCH", { enabled, duration }));
-export const regenerateMyToken = () => credential("/auth/me/token/regenerate", { method: "POST" });
+// LES CONNEXIONS VERS MON COMPTE (chantier 90 : un jeton par connexion) — la liste `[{id, label, expires_at, use_count,
+// last_used_at}]`, sans les jetons ; une connexion avec son jeton et qui s'en sert (`connections`) ; en créer une par
+// jeton classique, la prolonger, la régénérer, la révoquer — sous ma session, jamais celle qu'elle a ouverte ailleurs.
+export const listMyConnections = () => credential("/auth/me/tokens");
+export const fetchMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`);
+export const createMyConnection = ({ label, duration }) => credential("/auth/me/tokens", jsonBody("POST", { label, duration }));
+export const extendMyConnection = (id, duration) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`, jsonBody("PATCH", { duration }));
+export const regenerateMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}/regenerate`, { method: "POST" });
+export const revokeMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+// Mes connexions en attente : les invitations de compte pas encore échangées ; en révoquer une.
+export const listMyPendingConnections = () => credential("/auth/me/invitations");
+export const revokeMyPendingConnection = (id) => credential(`/auth/me/invitations/${encodeURIComponent(id)}`, { method: "DELETE" });
+// MES COMPTES CHEZ LES SERVEURS FÉDÉRÉS : `[{server_id, created_at, last_used_at}]`, jamais les jetons.
+export const listMyFederatedAccounts = () => credential("/auth/me/federated-accounts");
 
 // MES FAVORIS (le porteur, 2026-11-16 ; le service des comptes, favorites.go) : ceux du compte connecté, sur tous ses
 // appareils — `items` : `[{id, console_id, reference, server_id, title, created_at}]`. Un jeu d'un serveur fédéré
@@ -380,6 +388,9 @@ export const removeFavorite = (consoleId, reference) => credential(`/auth/me/fav
 // (`PUT`), le rallumer (`DELETE`) : chacun s'enregistre à son changement, et suit le compte d'un appareil à l'autre.
 export const listHiddenServers = () => credential("/auth/me/hidden-servers");
 export const setServerHidden = (serverId, hidden) => credential(`/auth/me/hidden-servers/${encodeURIComponent(serverId)}`, { method: hidden ? "PUT" : "DELETE" });
+// LES DISQUES INTERNES DONT CE COMPTE NE VOIT PAS LES JEUX (chantier 88 ; hidden_disks.go), pareil : `items` : `[{name}]`.
+export const listHiddenDisks = () => credential("/auth/me/hidden-disks");
+export const setDiskHidden = (name, hidden) => credential(`/auth/me/hidden-disks/${encodeURIComponent(name)}`, { method: hidden ? "PUT" : "DELETE" });
 
 // LES MEMBRES (admin/api/users.js) : la liste paginée côté serveur (`search` : des groupes de
 // filtres en JSON ; `tokenEnabled` : ceux dont le jeton est activé, que le serveur joint à ses
@@ -437,15 +448,15 @@ export const updateCatalogTokenRelayed = (id, servers) => credential(`/catalog-t
 // Les consoles coupées pour tout le serveur (chantier 66) : couper ou rallumer une console.
 export const setConsoleSwitch = (id, enabled) => credential(`/console-switches/${encodeURIComponent(id)}`, jsonBody("PUT", { enabled }));
 export const revokeCatalogToken = (id) => credential(`/catalog-tokens/${id}`, { method: "DELETE" });
-export const createInvitation = ({ kind, label = "", scopes = [], remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations",
-    jsonBody("POST", kind === "account" ? { kind } : { kind, label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
+// Une invitation : de fédération (son nom, ses portées, ses droits à distance) ou de compte (le nom et la durée de la
+// connexion qu'elle fera naître, chantier 90).
+export const createInvitation = ({ kind, label = "", scopes = [], duration = "", remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations",
+    jsonBody("POST", kind === "account" ? { kind, label, duration } : { kind, label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
 export const listInvitations = () => credential("/token-invitations");
-// LE CODE D'APPAIRAGE (chantier 60) : ouvrir ou prolonger un mode découverte (`server`, `account`), le fermer ; créer un
-// code (rendu cette fois-là seulement), l'annuler. Son état revient par le sujet `pairing` (screens/access/Pairing.jsx).
-export const openPairing = (scope) => credential(`/token-invitations/pairing/${scope}/open`, { method: "POST" });
-export const closePairing = (scope) => credential(`/token-invitations/pairing/${scope}/close`, { method: "POST" });
-export const createPairingCode = ({ kind, label = "", scopes = [], remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations/pairing/codes",
-    jsonBody("POST", kind === "account" ? { kind } : { kind, label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
+// LE CODE D'APPAIRAGE (chantier 60) : créer un code (rendu cette fois-là seulement), qui ouvre son mode découverte, ou
+// l'annuler, qui le referme. Son état revient par le sujet `pairing` (screens/access/Pairing.jsx).
+export const createPairingCode = ({ kind, label = "", scopes = [], duration = "", remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations/pairing/codes",
+    jsonBody("POST", kind === "account" ? { kind, label, duration } : { kind, label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
 export const cancelPairingCode = (id) => credential(`/token-invitations/pairing/codes/${id}`, { method: "DELETE" });
 export const revokeInvitation = (id) => credential(`/token-invitations/${id}`, { method: "DELETE" });
 
@@ -590,8 +601,6 @@ export function listRoms(consoleId, { query = "", disk = null, server = null, re
 
 export const listDisks = () => kernel("/retrogaming/disks");
 export const rescanDisk = (name) => kernel(`/retrogaming/disks/${encodeURIComponent(name)}/rescan`, { method: "POST" });
-// Couper un disque, ou le réactiver (chantier 86) : coupé, GameFlex ne s'en sert plus, et on peut le débrancher.
-export const setDiskEnabled = (name, enabled) => kernel(`/retrogaming/disks/${encodeURIComponent(name)}/enabled`, jsonBody("PUT", { enabled }));
 
 // LES RESSOURCES EXTERNES (`#808`, kernel : resources_api.go) — Samba, WebDAV, kDrive, FTP, SFTP ; administrateur. Leur
 // liste vit aussi sur le sujet `resources` du centre de messages (Resources.jsx), qui la repousse à chaque parcours.
@@ -607,8 +616,9 @@ export const rescanResource = (id) => kernel(`/retrogaming/resources/${encodeURI
 // LE NOMBRE DE JEUX D'ICI PAR CONSOLE (`handleRetroConsoles`) : la bibliothèque et les
 // disques internes réunis, une même référence comptée une fois — ce que la bibliothèque
 // d'une console montre. Lu dans le listing de ce serveur et le catalogue gardé des disques,
-// sans parcours du disque. Une console sans jeu n'y figure pas : 0.
-export const listConsoleCounts = () => kernel("/retrogaming/consoles");
+// sans parcours du disque. Une console sans jeu n'y figure pas : 0. `hide` : les disques que le compte a cachés, qui
+// ne comptent pas — un jeu qu'ils partagent avec un disque montré compte une fois (le kernel seul le sait).
+export const listConsoleCounts = (hide = []) => kernel(`/retrogaming/consoles${hide.length ? `?${new URLSearchParams(hide.map((name) => ["hide", name]))}` : ""}`);
 
 // CE QUE LA FICHE D'UN JEU DE LA WEBAPP LIT (GameDetailPanel.jsx) : les cœurs
 // de la console (installés ou non), les BIOS présents, et le ticket qui ouvre

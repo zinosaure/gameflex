@@ -1,6 +1,6 @@
 // Route : /settings/logs/view/* — `*` : le chemin du journal, tel que le kernel le nomme (`q`, `nolevel`, `page` dans
 // l'adresse).
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";

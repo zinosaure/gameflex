@@ -1,5 +1,5 @@
 // Route : /settings/consoles/<console>/appearance — son nom, son fabricant, ses fonds.
-import { useFeedback } from "../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";

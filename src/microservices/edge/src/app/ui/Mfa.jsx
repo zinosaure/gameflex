@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { copyTextToClipboard, qrImage } from "../libs/share-link.js";
 import { CopyField } from "../bricks/CopyField.jsx";
 import { Rows } from "../bricks/Rows.jsx";
-import { useConfirm } from "../bricks/useConfirm.jsx";
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useConfirm } from "../bricks/use-confirm.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import { FormButton, FormButtons } from "./Forms.jsx";
 
 // LA DOUBLE AUTHENTIFICATION, SES DEUX MOMENTS À MONTRER (chantier 80, `#809`), les mêmes à la connexion

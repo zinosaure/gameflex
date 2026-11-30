@@ -30,11 +30,12 @@ import (
 )
 
 type accountEntry struct {
-	ID        int64             `json:"id"`
-	Username  string            `json:"username"`
-	RoleLevel int               `json:"role_level"`
-	Consoles  []string          `json:"consoles"`
-	Token     accountTokenState `json:"token"`
+	ID        int64    `json:"id"`
+	Username  string   `json:"username"`
+	RoleLevel int      `json:"role_level"`
+	Consoles  []string `json:"consoles"`
+	// Tokens — ses connexions (chantier 90) : une session fédérée vaut tant que la sienne y est et n'est pas échue.
+	Tokens []accountTokenState `json:"tokens"`
 	// SessionGeneration — la génération des sessions du compte (chantier 55) :
 	// le kernel refuse un jeton d'une génération plus ancienne, et ferme en 1008
 	// les canaux qu'il avait ouverts avec lui.
@@ -95,12 +96,10 @@ func (deleted *deletedAccounts) recent(now time.Time) []string {
 	return names
 }
 
-// accountTokenState — ce que le kernel doit savoir du jeton pour couper les
-// sessions qu'il a ouvertes : sa génération (régénéré, elle change), s'il est
-// actif, et son échéance (UTC, RFC 3339).
+// accountTokenState — ce que le kernel doit savoir d'une connexion pour couper les sessions qu'elle a ouvertes : sa
+// génération (régénérée, elle change ; révoquée, elle disparaît de la liste) et son échéance (UTC, RFC 3339).
 type accountTokenState struct {
 	Generation string `json:"generation"`
-	Enabled    bool   `json:"enabled"`
 	ExpiresAt  string `json:"expires_at,omitempty"`
 }
 
@@ -142,11 +141,10 @@ func (hub *accountsHub) publish(payload []byte) {
 	}
 }
 
-// accountsSnapshot — la liste des comptes, telle que le kernel la reçoit.
+// accountsSnapshot — la liste des comptes, telle que le kernel la reçoit, chacun avec ses connexions (chantier 90).
 func (server *Server) accountsSnapshot() ([]byte, error) {
 	rows, err := server.db.Query(
-		`SELECT u.id, u.username, u.role_level, u.consoles, t.token, t.enabled, t.expires_at, u.session_generation, u.games_generation
-		 FROM users u LEFT JOIN account_tokens t ON t.user_id = u.id ORDER BY u.id`,
+		`SELECT id, username, role_level, consoles, session_generation, games_generation FROM users ORDER BY id`,
 	)
 	if err != nil {
 		return nil, err
@@ -154,28 +152,50 @@ func (server *Server) accountsSnapshot() ([]byte, error) {
 	defer rows.Close()
 
 	accounts := []accountEntry{}
+	byID := map[int64]int{}
 	for rows.Next() {
 		var (
-			entry     accountEntry
-			stored    string
-			token     sql.NullString
-			enabled   sql.NullInt64
-			expiresAt sql.NullString
+			entry  accountEntry
+			stored string
 		)
-		if err := rows.Scan(&entry.ID, &entry.Username, &entry.RoleLevel, &stored, &token, &enabled, &expiresAt, &entry.SessionGeneration, &entry.GamesGeneration); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.Username, &entry.RoleLevel, &stored, &entry.SessionGeneration, &entry.GamesGeneration); err != nil {
 			return nil, err
 		}
 		entry.Consoles = effectiveGrants(entry.RoleLevel, stored)
-		if token.Valid && len(token.String) >= 8 {
-			entry.Token.Generation = token.String[:8]
-		}
-		entry.Token.Enabled = enabled.Valid && enabled.Int64 == 1
-		if until, dated := parseStoredTime(expiresAt); dated {
-			entry.Token.ExpiresAt = until.UTC().Format("2006-01-02T15:04:05Z07:00")
-		}
+		entry.Tokens = []accountTokenState{}
+		byID[entry.ID] = len(accounts)
 		accounts = append(accounts, entry)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	tokens, err := server.db.Query(`SELECT user_id, token, expires_at FROM account_tokens ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer tokens.Close()
+	for tokens.Next() {
+		var (
+			userID    int64
+			token     string
+			expiresAt sql.NullString
+		)
+		if err := tokens.Scan(&userID, &token, &expiresAt); err != nil {
+			return nil, err
+		}
+		index, known := byID[userID]
+		if !known || len(token) < 8 {
+			continue
+		}
+		state := accountTokenState{Generation: token[:8]}
+		if until, dated := parseStoredTime(expiresAt); dated {
+			state.ExpiresAt = until.UTC().Format("2006-01-02T15:04:05Z07:00")
+		}
+		accounts[index].Tokens = append(accounts[index].Tokens, state)
+	}
+	if err := tokens.Err(); err != nil {
 		return nil, err
 	}
 

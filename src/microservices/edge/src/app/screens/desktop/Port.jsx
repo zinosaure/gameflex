@@ -1,7 +1,7 @@
 // Route : /desktop/port — le port du serveur GameFlex de ce PC ; le changer redémarre le serveur.
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { SettingForm, useDesktopState } from "./shared.jsx";
+import { SettingForm, useDesktopState } from "./Shared.jsx";
 
 export default function Port() {
     const { t } = useTranslation();

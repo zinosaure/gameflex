@@ -1,4 +1,4 @@
-import { getRumbleEnabled, getRumbleStrength } from "./gamepadPreferences.js";
+import { getRumbleEnabled, getRumbleStrength } from "./gamepad-preferences.js";
 
 // LE MOTEUR DE VIBRATION — un seul, pour les trois plateformes.
 //

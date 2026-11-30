@@ -1,0 +1,11 @@
+# Construction Linux de notre Kyty (KytyPS5 officiel, tools/kyty/patches, puis kyty-gameflex/) — conteneur jetable,
+# chantier 89. Debian trixie, Clang et lld comme tools/kyty/build.sh et la CI de Kyty, ses dépendances, et Python pour
+# les générateurs de la couche graphique.
+FROM debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential clang lld git ca-certificates cmake ninja-build pkg-config glslang-tools python3 nasm \
+    libasound2-dev libdbus-1-dev libgl1-mesa-dev libpulse-dev libudev-dev libwayland-dev wayland-protocols \
+    libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev \
+    libxtst-dev libvulkan-dev libdecor-0-dev zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /w

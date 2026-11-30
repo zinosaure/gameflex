@@ -11,7 +11,7 @@ import {
 	getCachedKeyMapping,
 	loadKeyMapping,
 	subscribeKeyMapping,
-} from "../../../libs/keyMapping.js";
+} from "../../../libs/key-mapping.js";
 import { saveControllerMappings, getDefaultControllerMappings } from "../../../types/controller-mapping.js";
 import { markActivity } from "../../shared/activity-store.js";
 // v1 (chantier-3): the client-side input priority gate is gone. It existed

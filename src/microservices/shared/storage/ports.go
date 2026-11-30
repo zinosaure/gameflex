@@ -8,11 +8,12 @@ import (
 	"gameflex/consoles"
 )
 
-// QUEL PORT JOUE CE JEU ? (chantiers 40, 72)
+// QUEL PORT JOUE CE JEU ? (chantiers 40, 72, 91)
 //
-// Les jeux de la console `ports` sont rangés chez leur console d'origine
-// (`roms/ps5`) : un port les reconnaît à leur identifiant et à leur version
-// (consoles.Port.Titles). Un fichier n'est jamais un jeu de `ports` : la
+// Un port est un cœur de la console du jeu (consoles/ports.go) : il reconnaît
+// les jeux-dossiers qu'il accepte à leur identifiant et à leur version
+// (consoles.Port.Titles). Le préréglage d'un jeu ne propose un port que s'il
+// l'accepte (grisé sinon). Un fichier n'est jamais joué par un port : la
 // reconnaissance d'une ROM par sa taille et son SHA-1 servait les ports rétro,
 // retirés le 2026-11-23 (le porteur : pas de jeux rétro).
 

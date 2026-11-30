@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 17:14:14 +0000
+Subject: [PATCH 20/24] hybrid: the bridge on official KytyPS5 (AgcDriver,
+ without the U59 shader optimization setting and timer lifecycle)
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 29 ++++++++---------------------
+ 1 file changed, 8 insertions(+), 21 deletions(-)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 49e967e6..3fc72473 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -411,7 +411,7 @@ int KYTY_SYSV_ABI BridgeAgcDriverAddEqEvent(int64_t equeue, int id, void* udata)
+ 	}
+ 	std::lock_guard lock(g_proxy_mutex);
+ 	if (g_proxy_eop.insert(id).second &&
+-	    Libs::Graphics::Gen5Driver::AgcDriverAddEqEvent(g_proxy, id, nullptr) != 0) {
++	    Libs::Graphics::AgcDriver::AgcDriverAddEqEvent(g_proxy, id, nullptr) != 0) {
+ 		Log(2, "sceAgcDriverAddEqEvent: Kyty refused the proxy registration for id %d", id);
+ 	}
+ 	return added;
+@@ -578,17 +578,6 @@ Config::PresentMode PresentModeFromEnvironment() {
+ 	return Config::PresentMode::Immediate;
+ }
+ 
+-Config::ShaderOptimizationType ShaderOptimizationFromEnvironment() {
+-	const char* text = std::getenv("KYTY_GPU_SHADER_OPTIMIZATION");
+-	if (text != nullptr && std::strcmp(text, "None") == 0) {
+-		return Config::ShaderOptimizationType::None;
+-	}
+-	if (text != nullptr && std::strcmp(text, "Size") == 0) {
+-		return Config::ShaderOptimizationType::Size;
+-	}
+-	return Config::ShaderOptimizationType::Performance;
+-}
+-
+ void RendererThread() {
+ 	Common::InitializeThreads();
+ 	{
+@@ -597,12 +586,10 @@ void RendererThread() {
+ 		options.screen_width  = EnvironmentSize("KYTY_GPU_WIDTH", options.screen_width);
+ 		options.screen_height = EnvironmentSize("KYTY_GPU_HEIGHT", options.screen_height);
+ 		options.present_mode  = PresentModeFromEnvironment();
+-		options.shader_optimization_type = ShaderOptimizationFromEnvironment();
+ 		options.vblank_frequency         = EnvironmentSize("KYTY_GPU_VBLANK_HZ", 60);
+ 		subsystems.Initialize<Config::Lifecycle>();
+ 		Config::Load(options);
+ 		subsystems.Initialize<Log::Lifecycle>();
+-		subsystems.Initialize<Loader::Timer::Lifecycle>();
+ 		subsystems.Initialize<Libs::LibKernel::PthreadLifecycle>();
+ 		subsystems.Initialize<Profiler::Lifecycle>();
+ 		subsystems.Initialize<Libs::LibKernel::Memory::Lifecycle>();
+@@ -734,24 +721,24 @@ int ApiInvalidateMemory(uint64_t base, uint64_t size) {
+ 	return KYTY_GPU_E_NOT_IMPLEMENTED;
+ }
+ 
+-static_assert(sizeof(KytyGpuPacket) == sizeof(Libs::Graphics::Gen5Driver::Packet));
+-static_assert(offsetof(KytyGpuPacket, dw_num) == offsetof(Libs::Graphics::Gen5Driver::Packet, dw_num));
+-static_assert(offsetof(KytyGpuPacket, flags) == offsetof(Libs::Graphics::Gen5Driver::Packet, flags));
++static_assert(sizeof(KytyGpuPacket) == sizeof(Libs::Graphics::AgcDriver::Packet));
++static_assert(offsetof(KytyGpuPacket, dw_num) == offsetof(Libs::Graphics::AgcDriver::Packet, dw_num));
++static_assert(offsetof(KytyGpuPacket, flags) == offsetof(Libs::Graphics::AgcDriver::Packet, flags));
+ 
+ int ApiSubmitDcb(const KytyGpuPacket* packet) {
+ 	if (g_state.load() != State::Graphics) {
+ 		return KYTY_GPU_E_STATE;
+ 	}
+-	return Libs::Graphics::Gen5Driver::AgcDriverSubmitDcb(
+-	    reinterpret_cast<const Libs::Graphics::Gen5Driver::Packet*>(packet));
++	return Libs::Graphics::AgcDriver::AgcDriverSubmitDcb(
++	    reinterpret_cast<const Libs::Graphics::AgcDriver::Packet*>(packet));
+ }
+ 
+ int ApiSubmitAcb(uint32_t queue, const KytyGpuPacket* packet) {
+ 	if (g_state.load() != State::Graphics) {
+ 		return KYTY_GPU_E_STATE;
+ 	}
+-	return Libs::Graphics::Gen5Driver::AgcDriverSubmitAcb(
+-	    queue, reinterpret_cast<const Libs::Graphics::Gen5Driver::Packet*>(packet));
++	return Libs::Graphics::AgcDriver::AgcDriverSubmitAcb(
++	    queue, reinterpret_cast<const Libs::Graphics::AgcDriver::Packet*>(packet));
+ }
+ 
+ uint32_t ApiNidCount() {

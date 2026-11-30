@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <x@x>
+Date: Fri, 20 Nov 2026 07:25:00 +0000
+Subject: [PATCH 18/24] AstroHybrid Linux: dladdr takes the fault address as a
+ pointer
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 5f2bdcc0..5ad4f4c2 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -590,7 +590,7 @@ bool BridgeGuestAccessFault(const Common::HostException::ExceptionInfo& info) {
+ 			return dladdr(reinterpret_cast<void*>(getauxval(AT_ENTRY)), &entry) != 0 ? entry.dli_fbase : nullptr;
+ 		}();
+ 		Dl_info where {};
+-		guest_code = game != nullptr && dladdr(info.exception_address, &where) != 0 && where.dli_fbase == game;
++		guest_code = game != nullptr && dladdr(reinterpret_cast<const void*>(info.exception_address), &where) != 0 && where.dli_fbase == game;
+ #endif
+ 	}
+ 	const GuestLoad::FaultScope guest_load(guest_code ? info.native_context : nullptr);

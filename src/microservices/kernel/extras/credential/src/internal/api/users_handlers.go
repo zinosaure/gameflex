@@ -271,12 +271,13 @@ func (server *Server) handleListUsers(w http.ResponseWriter, r *http.Request, pr
 	}
 
 	// token_enabled=1 depuis le 2026-11-14 (chantier 53, P11) : le filtre des
-	// membres du launcher propose « jeton activé ». Le jeton vit dans sa table
+	// membres du launcher propose « avec une connexion active » (une connexion
+	// pas échue, chantier 90). Les connexions vivent dans leur table
 	// (account_tokens.go) : il se joint ici, au serveur, pour la même raison que
 	// le rôle — la liste est paginée, et le compteur doit dire le total filtré.
 	// Les groupes de `search` se combinent en OU : ils restent entre parenthèses.
 	if r.URL.Query().Get("token_enabled") == "1" {
-		tokenClause := "id IN (SELECT user_id FROM account_tokens WHERE enabled = 1)"
+		tokenClause := "id IN (SELECT user_id FROM account_tokens WHERE expires_at > '" + time.Now().UTC().Format(time.RFC3339) + "')"
 		if where != "" {
 			where = "(" + where + ") AND " + tokenClause
 		} else {
@@ -316,9 +317,7 @@ func (server *Server) handleListUsers(w http.ResponseWriter, r *http.Request, pr
 	}
 	rows.Close()
 	for index := range users {
-		if token, err := server.accountToken(users[index].ID, false); err == nil {
-			users[index].Token = &token
-		}
+		users[index].Connections = server.liveAccountTokens(users[index].ID)
 		users[index].Invitation = server.memberLink(users[index].ID)
 	}
 	respondItems(w, http.StatusOK, users, newPagination(count, page, itemsPerPage))
@@ -343,9 +342,7 @@ func (server *Server) handleFetchUser(w http.ResponseWriter, r *http.Request, pr
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
-	if token, err := server.accountToken(user.ID, false); err == nil {
-		user.Token = &token
-	}
+	user.Connections = server.liveAccountTokens(user.ID)
 	user.Invitation = server.memberLink(user.ID)
 	respondItem(w, http.StatusOK, user)
 }
@@ -612,6 +609,8 @@ func (server *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, p
 		"favorites",
 		// Les serveurs fédérés qu'il a éteints (hidden_servers.go).
 		"hidden_servers",
+		// Les disques internes qu'il a cachés (hidden_disks.go).
+		"hidden_disks",
 		// Sa double authentification (mfa.go).
 		"user_mfa",
 	}
@@ -695,9 +694,7 @@ func (server *Server) fetchUserResponse(userID int64) userResponse {
 // remplace sa ligne sur place, et ne doit pas lui faire perdre son jeton.
 func (server *Server) memberResponse(userID int64) userResponse {
 	user := server.fetchUserResponse(userID)
-	if token, err := server.accountToken(userID, false); err == nil {
-		user.Token = &token
-	}
+	user.Connections = server.liveAccountTokens(userID)
 	user.Invitation = server.memberLink(userID)
 
 	return user

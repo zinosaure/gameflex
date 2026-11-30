@@ -8,9 +8,9 @@ import { SaveSection } from "../../../bricks/SaveSection.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SelectRow } from "../../../bricks/SelectRow.jsx";
 import { SwitchRow } from "../../../bricks/SwitchRow.jsx";
-import { useDevicePads } from "../../../engine/libs/gamepadPresence.js";
-import { getPadPreferences, setPadEnabled, setPadOrder } from "../../../engine/libs/gamepadPreferences.js";
-import { gamepadDeviceId } from "../../../libs/keyMapping.js";
+import { useDevicePads } from "../../../engine/libs/gamepad-presence.js";
+import { getPadPreferences, setPadEnabled, setPadOrder } from "../../../engine/libs/gamepad-preferences.js";
+import { gamepadDeviceId } from "../../../libs/key-mapping.js";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../SettingsPage.jsx";
 import { CONNECTED } from "../Connected.jsx";
 

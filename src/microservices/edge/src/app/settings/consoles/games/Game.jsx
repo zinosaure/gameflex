@@ -1,5 +1,5 @@
 // Route : /settings/consoles/<console>/games/<source>/game?ref= — un jeu : d'ici, d'un serveur fédéré, d'une ressource.
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -13,7 +13,7 @@ import NavRow from "../../../bricks/NavRow.jsx";
 import { RadioRow } from "../../../bricks/RadioRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useConfirm } from "../../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { copyFederatedSheet, deleteRom, gamePatch } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
 import { downloadOutcome, followDownload, queuedNotice, runDownload, useDownloads } from "../../../libs/downloads.js";

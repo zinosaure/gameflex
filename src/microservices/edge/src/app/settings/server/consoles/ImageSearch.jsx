@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { useImage } from "../../../libs/images.js";
@@ -9,7 +9,7 @@ import NavRow from "../../../bricks/NavRow.jsx";
 import { Note } from "../../../bricks/Note.jsx";
 import { PlaceholderRow } from "../../../bricks/PlaceholderRow.jsx";
 import { Thumb } from "../../../bricks/Thumb.jsx";
-import { useConfirm } from "../../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { useDebounced } from "../../../libs/ui.js";
 import { fact } from "../../../libs/format.js";
 

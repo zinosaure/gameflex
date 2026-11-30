@@ -29,7 +29,11 @@ set -euo pipefail
 
 UPSTREAM=https://github.com/KytyPS5/KytyPS5.git
 # Le commit officiel sur lequel les patchs s'appliquent (celui de KYTY_RELEASE) ; à avancer avec eux (README.md).
+# Le serveur : de nouveau le main de l'éditeur du 2026-11-22 (KYTY_RELEASE KytyPS5-2026-11-22-dfe0f3b) depuis le
+# 2026-11-29 : le rebasage sur celui du 26 cassait Astro Bot et ne corrigeait pas le son (journal 886). Le téléphone
+# a la même base (BASE_PHONE).
 BASE=a0b083c85293d55a48b4f8774285415c29d78c8b
+BASE_PHONE=a0b083c85293d55a48b4f8774285415c29d78c8b
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -40,6 +44,8 @@ CONTAINER=${KYTY_BUILD_CONTAINER:-gameflex-kyty-build}
 SRC=/src COMPACT=ON PATCHES=$HERE/patches-phone WHAT=téléphone
 if [ "$SERVER" = 1 ]; then
     SRC=/src-server COMPACT=OFF PATCHES=$HERE/patches WHAT=serveur
+else
+    BASE=$BASE_PHONE
 fi
 TAG=$(sed -n 's/^ARG KYTY_RELEASE=//p' "$ROOT/src/microservices/runtimes/streamex/consoles/ps5/Dockerfile")
 JOBS=${JOBS:-$(( $(nproc) > 4 ? $(nproc) - 4 : 2 ))}

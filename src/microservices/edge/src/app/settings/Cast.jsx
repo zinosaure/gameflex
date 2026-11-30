@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import { useTranslation } from "react-i18next";
 
 import { CopyField } from "../bricks/CopyField.jsx";

@@ -7,7 +7,7 @@ import { useRetroPhysicalGamepadInput } from "./use-retrogaming-physical-gamepad
 import { useRetroKeyboardInput } from "./use-retrogaming-keyboard-input.js";
 import { useRetrogamingStreamingConnection } from "./use-retrogaming-streaming-connection.js";
 import { triggerRumble } from "../../../libs/rumble.js";
-import { gamepadOfSeat } from "../../../libs/gamepadPresence.js";
+import { gamepadOfSeat } from "../../../libs/gamepad-presence.js";
 import { CONTROLLER_PRESETS } from "../../../controllers/presets.js";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
 import { markActivity } from "../../shared/activity-store.js";

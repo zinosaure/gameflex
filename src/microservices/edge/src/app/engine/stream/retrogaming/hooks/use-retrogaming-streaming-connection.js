@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef } from "react";
 import { useGatewayWebrtcConnection } from "../../shared/hooks/use-gateway-webrtc-connection.js";
 import { useManagedWebSocket } from "../../shared/hooks/use-managed-websocket.js";
 import { useRetrogamingSaveStates } from "./use-retrogaming-save-states.js";
-import { streamAuthToken, wsUrl } from "../../../../libs/serverBase.js";
-import { withPad } from "../../../libs/gamepadPresence.js";
+import { streamAuthToken, wsUrl } from "../../../../libs/server-base.js";
+import { withPad } from "../../../libs/gamepad-presence.js";
 
 // Connects to the Go backend's server-side libretro emulation, streamed
 // over WebRTC — signaling here is a single WebSocket carrying

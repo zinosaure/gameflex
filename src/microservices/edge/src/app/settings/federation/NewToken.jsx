@@ -7,50 +7,51 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../bricks/useFeedback.jsx";
-import { createCatalogToken, createInvitation } from "../../libs/api.js";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
+import { cancelPairingCode, createCatalogToken, createInvitation, createPairingCode } from "../../libs/api.js";
 import { invitationLink, InvitationReveal, useShareOrigin } from "../../screens/access/Invitation.jsx";
+import { PairingReveal, usePairing } from "../../screens/access/Pairing.jsx";
+import { toast } from "../../shell/Shell.jsx";
 import { Form, FormButton, formContext } from "../../ui/Forms.jsx";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../profile/Federation.jsx";
-import { ACCESSES, AccessName, RemoteRightsRows, scopesFor, useLevels } from "../Federation.jsx";
+import { ACCESSES, AccessForWhoSection, RemoteRightsSection, scopesFor, useLevels } from "../Federation.jsx";
 
-// CRÉER UN ACCÈS : comment le partager — « Partager par » : « Jeton classique » (le lien et un jeton montré une seule
-// fois, qui restent sur la page jusqu'à « J'ai copié ») ou « QR code » (une invitation, le chemin proposé) ; un choix
-// segmenté comme celui de Remote Play › Ajouter une console, en tête du formulaire (le porteur, 2026-11-20 ; il remplace
-// l'interrupteur « Plutôt le lien et le jeton »). Puis pour qui, et ses droits à distance (RemoteRightsRows), coupés par
-// défaut. UN bouton, dont le libellé suit le choix (« Créer l'invitation », « Créer le jeton ») : il dit ce qu'on obtiendra.
+// CRÉER UN ACCÈS, PAR L'UNE DES TROIS MÉTHODES (le porteur, 2026-11-30 : « dans créer un nouvel accès il faut avoir les
+// liens vers les 3 options (comme dans Rejoindre un serveur) : code appairage, QR code ou jeton classique ») — le même
+// choix segmenté que « Rejoindre un serveur », dans le même ordre. LE CODE D'APPAIRAGE EST PROPOSÉ D'ABORD (« c'est le
+// plus facile ») ; il ouvre lui-même le mode découverte du serveur, cinq minutes ou jusqu'à ce qu'il serve (« pas besoin
+// d'avoir le switch mode découverte »). Puis les deux groupes communs aux trois méthodes, « Pour qui ? » et « Droits à
+// distance » (Federation.jsx) ; UN bouton, dont le libellé dit ce qu'on obtiendra (« Créer le code », « Créer
+// l'invitation », « Créer le jeton »).
+//
+// Ce qu'on obtient prend la page : le code et son attente (PairingReveal ; servi, retour à la liste des accès), l'invitation
+// (InvitationReveal), ou le lien et le jeton montrés une seule fois, jusqu'à « J'ai copié ».
 export default function NewToken() {
     const { t } = useTranslation();
     const feedback = useFeedback();
     const levels = useLevels();
     const origin = useShareOrigin();
+    const pairing = usePairing();
     const { back } = useSettingsNavigation();
-    const [values, setValues] = useState({ label: "", providers: false, remoteAdmin: false, relayAllowed: false, share: "qr" });
+    const [values, setValues] = useState({ label: "", providers: false, remoteAdmin: false, relayAllowed: false, share: "code" });
     const [pending, setPending] = useState(false);
     const [created, setCreated] = useState(null);
     const [invited, setInvited] = useState(null);
+    const [code, setCode] = useState(null);
     const form = formContext(values, setValues);
+    const set = (patch) => setValues((previous) => ({ ...previous, ...patch }));
     const label = (values.label || "").trim();
-    const scopes = () => scopesFor(values);
+    const ready = Boolean(label);
     const done = () => back(ACCESSES);
+    const rights = { scopes: scopesFor(values), remoteAdmin: values.remoteAdmin, relayAllowed: values.relayAllowed };
 
-    const invite = async () => {
-        setPending(true);
-        const answer = await createInvitation({ kind: "federation", label, scopes: scopes(), remoteAdmin: values.remoteAdmin, relayAllowed: values.relayAllowed });
-        setPending(false);
-
-        if (!answer.ok || !answer.item) {
-            feedback.failed(answer.detail || t("settings.actionFailed"));
-
-            return;
-        }
-        setInvited(answer.item);
-    };
-
+    // Chaque méthode, sa demande et ce qu'elle montre ensuite.
     const create = async () => {
         setPending(true);
-        const answer = await createCatalogToken(label, scopes(), values.remoteAdmin, values.relayAllowed);
+        const answer = values.share === "code" ? await createPairingCode({ kind: "federation", label, ...rights })
+            : values.share === "qr" ? await createInvitation({ kind: "federation", label, ...rights })
+                : await createCatalogToken(label, rights.scopes, rights.remoteAdmin, rights.relayAllowed);
         setPending(false);
 
         if (!answer.ok || !answer.item) {
@@ -58,12 +59,18 @@ export default function NewToken() {
 
             return;
         }
-        setCreated(answer.item);
+        ({ code: setCode, qr: setInvited, token: setCreated })[values.share](answer.item);
     };
 
     return (
         <SettingsPage title={t("fed.newAccess")} parent={ACCESSES} levels={levels} guides={FEDERATION_GUIDES}>
-            {invited ? (
+            {code ? (
+                <PairingReveal created={code} pairing={pairing} onCancel={() => cancelPairingCode(code.id)} onDone={(text) => {
+                    toast(text);
+                    setCode(null);
+                    done();
+                }} />
+            ) : invited ? (
                 <InvitationReveal link={invitationLink(origin, invited.code)} expiresAt={invited.expires_at} title={t("invitations.federationTitle", { label: invited.label })} onDone={done} />
             ) : created ? (
                 <>
@@ -85,27 +92,21 @@ export default function NewToken() {
                 <Form props={{ onSubmit: (event) => {
                     event.preventDefault();
 
-                    if (label && !pending) {
-                        (values.share === "token" ? create : invite)();
+                    if (ready && !pending) {
+                        create();
                     }
                 } }}>
-                    <Section title={t("fed.accessTitle")} help={t("fed.accessHelp")} sense="add">
+                    <Section title={t("fed.joinMethodTitle")} help={t("fed.shareMethodHelp")} sense="modify">
                         <Rows>
-                            {/* JETON CLASSIQUE OU QR CODE (le porteur, 2026-11-20 : « remplacer le switch par un bouton radio group
-                                comme dans remote play/add console ») — le QR code, l'invitation, reste le chemin proposé. */}
-                            <ChoiceRow id="fd-share" label={t("fed.shareAs")} help={t("fed.shareAsHelp")} value={values.share}
-                                options={[["token", t("fed.shareToken")], ["qr", t("fed.shareQr")]]} onChange={(share) => setValues((previous) => ({ ...previous, share }))} />
-                            <AccessName form={form} />
+                            <ChoiceRow id="fd-share" label={t("fed.shareAs")} help={t("fed.shareAsHelp")} value={values.share} onChange={(share) => set({ share })}
+                                options={[["code", t("pairing.code")], ["qr", t("fed.shareQr")], ["token", t("fed.shareToken")]]} />
                         </Rows>
                     </Section>
-                    <Section title={t("fed.remoteRights")} help={t("fed.remoteRightsHelp")} sense="modify">
-                        <Rows>
-                            <RemoteRightsRows values={values} set={(patch) => setValues((previous) => ({ ...previous, ...patch }))} />
-                            <SubmitRow>
-                                <FormButton id="fd-create" label={t(values.share === "token" ? "fed.createToken" : "invitations.create")} isReplaced={Boolean(label)} pending={pending} />
-                            </SubmitRow>
-                        </Rows>
-                    </Section>
+                    <AccessForWhoSection form={form} />
+                    <RemoteRightsSection values={values} set={set}>
+                        <FormButton id="fd-create" label={t({ code: "pairing.create", qr: "invitations.create", token: "fed.createToken" }[values.share])}
+                            isReplaced={Boolean(label)} pending={pending} />
+                    </RemoteRightsSection>
                 </Form>
             )}
         </SettingsPage>

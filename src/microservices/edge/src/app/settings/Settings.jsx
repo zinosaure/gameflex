@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { can, DataProvider, useAuth, useData } from "../libs/data.jsx";
 import { returnToAppHome, setRemoteTarget } from "../libs/api.js";
-import { adminThere, REMOTE_PAGES, RemoteAdminContext } from "../libs/remoteAdmin.js";
+import { adminThere, REMOTE_PAGES, RemoteAdminContext } from "../libs/remote-admin.js";
 import { COFFEE_URL, openExternal } from "../libs/links.js";
 import { toast } from "../shell/Shell.jsx";
 import SettingsPage, { useSettingsNavigation } from "./SettingsPage.jsx";

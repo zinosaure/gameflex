@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 14:35:42 +0000
+Subject: [PATCH 15/24] AstroHybrid: the bridge forwards
+ sceVideoOutDeleteFlipEvent to the host, as sceAgcDriverDeleteEqEvent
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 69bfc710..c29f1e60 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -434,6 +434,16 @@ int KYTY_SYSV_ABI BridgeVideoOutAddFlipEvent(int64_t equeue, int handle, void* u
+ 	return added;
+ }
+ 
++// The Kyty proxy keeps its flip registration, as for EOP ids: the host no longer has the game's event, so it drops the
++// flips it would have delivered to that queue.
++int KYTY_SYSV_ABI BridgeVideoOutDeleteFlipEvent(int64_t equeue, int handle) {
++	if (g_host.delete_gpu_event == nullptr) {
++		Log(2, "sceVideoOutDeleteFlipEvent: the host registered no delete_gpu_event callback");
++		return SceVideoOutErrorInvalidEventQueue;
++	}
++	return g_host.delete_gpu_event(g_host.user, equeue, KYTY_GPU_EVENT_FLIP, handle);
++}
++
+ void* BridgeFunction(const char* name) {
+ 	if (std::strcmp(name, "BridgeAgcDriverAddEqEvent") == 0) {
+ 		return reinterpret_cast<void*>(&BridgeAgcDriverAddEqEvent);
+@@ -444,6 +454,9 @@ void* BridgeFunction(const char* name) {
+ 	if (std::strcmp(name, "BridgeVideoOutAddFlipEvent") == 0) {
+ 		return reinterpret_cast<void*>(&BridgeVideoOutAddFlipEvent);
+ 	}
++	if (std::strcmp(name, "BridgeVideoOutDeleteFlipEvent") == 0) {
++		return reinterpret_cast<void*>(&BridgeVideoOutDeleteFlipEvent);
++	}
+ 	return nullptr;
+ }
+ 

@@ -5,7 +5,7 @@ import { GuideSection } from "../../bricks/GuideSection.jsx";
 import { Listing } from "../../bricks/Listing.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { useDevicePads } from "../../engine/libs/gamepadPresence.js";
+import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
 import { fact } from "../../libs/format.js";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 

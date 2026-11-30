@@ -14,7 +14,7 @@ func TestStreamSize(t *testing.T) {
 		{"540P", 960, 540, true},
 		{" 720p ", 1280, 720, true},
 		{"1080p", 1920, 1080, true},
-		{"360p", 640, 360, true}, // revenu le 2026-11-06 (#636)
+		{"360p", 0, 0, false}, // retiré le 2026-11-30
 		{"480p", 0, 0, false}, // retiré le 2026-09-20
 		{"", 0, 0, false},
 	}
@@ -32,7 +32,7 @@ func TestStreamSize(t *testing.T) {
 // cadence absente ou hors des bornes prend 60. Avant, ils rendaient « rien », et chaque appelant mettait
 // le sien (720p à 60, la taille d'époque à 60).
 func TestStreamDefaultIs720pAt60(t *testing.T) {
-	for label, want := range map[string]string{"": "720p", "480p": "720p", "4k": "720p", " 540P ": "540p", "360p": "360p", "1080p": "1080p", "1440p": "1440p"} {
+	for label, want := range map[string]string{"": "720p", "480p": "720p", "4k": "720p", " 540P ": "540p", "360p": "720p", "1080p": "1080p", "1440p": "1440p"} {
 		if got := StreamResolution(label); got != want {
 			t.Errorf("StreamResolution(%q) = %q ; attendu %q", label, got, want)
 		}
@@ -135,4 +135,3 @@ func TestRemotePlayStaysWithinTheConsoleModes(t *testing.T) {
 		}
 	}
 }
-

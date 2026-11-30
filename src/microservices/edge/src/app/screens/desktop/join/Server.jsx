@@ -8,8 +8,8 @@ import { InfoRow } from "../../../bricks/InfoRow.jsx";
 import NavRow from "../../../bricks/NavRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useFeedback } from "../../../bricks/useFeedback.jsx";
-import { call, DesktopPage, useDesktopState, useJoin } from "../shared.jsx";
+import { useFeedback } from "../../../bricks/use-feedback.jsx";
+import { call, DesktopPage, useDesktopState, useJoin } from "../Shared.jsx";
 
 export default function JoinedServer() {
     const { t } = useTranslation();

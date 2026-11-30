@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logThrottled } from "../../../../libs/log-store.js";
 import { useGatewayWebrtcConnection } from "../../shared/hooks/use-gateway-webrtc-connection.js";
-import { absoluteApiUrl } from "../../../../libs/serverBase.js";
+import { absoluteApiUrl } from "../../../../libs/server-base.js";
 import { useManagedWebSocket } from "../../shared/hooks/use-managed-websocket.js";
 
 const PING_INTERVAL_MS = 1000;

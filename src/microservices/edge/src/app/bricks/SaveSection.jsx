@@ -5,7 +5,7 @@ import { Listing, useListSearch } from "./Listing.jsx";
 import { Rows } from "./Rows.jsx";
 import { Section } from "./Section.jsx";
 import { SubmitRow } from "./SubmitRow.jsx";
-import { useFeedback } from "./useFeedback.jsx";
+import { useFeedback } from "./use-feedback.jsx";
 
 // UNE SECTION QUI S'ENREGISTRE PAR SON BOUTON (chantier 81 ; le porteur, 2026-11-25 : « Faudra rajouter des boutons pour
 // tous les formulaires qui n'en ont pas » ; « Avec bouton ça permet de savoir si il y a un problème ou pas pendant la

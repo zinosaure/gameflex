@@ -7,13 +7,13 @@ import { SessionStream } from "../../engine/stream/shared/SessionStream.jsx";
 import { readToken, romSource } from "../../libs/api.js";
 import { isOwnSession, useAuth, useData } from "../../libs/data.jsx";
 import { useDownloadNotices } from "../../libs/downloads.js";
-import { federatedHostOf, parseFederatedId } from "../../libs/federatedHost.js";
+import { federatedHostOf, parseFederatedId } from "../../libs/federated-host.js";
 import { counted, fact, formatDuration } from "../../libs/format.js";
 import { probeGameImage } from "../../libs/images.js";
 import { focusElement, useScreenInput } from "../../libs/input.js";
 import { playPath, stopSession } from "../../libs/play.js";
-import { useFederatedSessions } from "../../libs/SessionPool.js";
-import { useNames } from "../../libs/displayNames.js";
+import { useFederatedSessions } from "../../libs/session-pool.js";
+import { useNames } from "../../libs/display-names.js";
 import { gameScreenPath, rememberTab } from "../../libs/tabs.js";
 import { MUTED, SQUARE_ICON_BUTTON, useButton } from "../../libs/ui.js";
 import { hash, randomFrom, splitTitle } from "../../libs/visuals.js";
@@ -27,7 +27,7 @@ import { RecentNotices, RequestRow } from "../../bricks/RecentNotices.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SplitRow } from "../../bricks/SplitRow.jsx";
-import { useConfirm } from "../../bricks/useConfirm.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { helpLines } from "../../globals/subtitles.jsx";
 import { favoriteKey } from "../../libs/favorites.js";
 import { GameBanner, GameCover } from "../library/HeroArt.jsx";
@@ -414,7 +414,7 @@ const shuffled = (list, random) => {
     return copy;
 };
 
-async function pickShowcase(seed, consoles, loadHere, onFound) {
+async function pickShowcase(seed, consoles, loadHere, shownHere, onFound) {
     const random = randomFrom(hash(seed));
     const games = [];
 
@@ -422,7 +422,8 @@ async function pickShowcase(seed, consoles, loadHere, onFound) {
         if (games.length >= SHOWCASE_SIZE) {
             break;
         }
-        const { roms = [] } = await loadHere(entry.id);
+        // Les jeux de la bibliothèque : sans ceux d'un disque caché (shownHere, chantier 88).
+        const roms = shownHere(await loadHere(entry.id));
         const firsts = roms.filter((item) => (item.disc || 1) === 1).sort((a, b) => (a.reference < b.reference ? -1 : a.reference > b.reference ? 1 : 0));
 
         for (const rom of pickSome(firsts, SHOWCASE_TRIES, random)) {
@@ -440,7 +441,7 @@ async function pickShowcase(seed, consoles, loadHere, onFound) {
 }
 
 function useShowcase(enabled) {
-    const { consoles, countOf, loadHere } = useData();
+    const { consoles, countOf, loadHere, shownHere } = useData();
     const [state, setState] = useState({ games: [], done: false });
     const today = new Date();
     const eligible = (consoles || []).filter((entry) => (entry.method === "retrogaming" || entry.method === "streamex") && countOf(entry.id) > 0)
@@ -459,7 +460,7 @@ function useShowcase(enabled) {
         }
         let cancelled = false;
         setState({ games: [], done: false });
-        pickShowcase(seed, eligible, loadHere, (games) => !cancelled && setState({ games, done: false })).then((games) => {
+        pickShowcase(seed, eligible, loadHere, shownHere, (games) => !cancelled && setState({ games, done: false })).then((games) => {
             showcases.set(seed, { games, done: true });
 
             if (!cancelled) {

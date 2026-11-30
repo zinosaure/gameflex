@@ -154,15 +154,21 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /api/v1/console-switches", server.withUser(server.handleListConsoleSwitches))
 	server.mux.HandleFunc("PUT /api/v1/console-switches/{id}", server.withUser(server.withAdmin(server.handleSetConsoleSwitch)))
 
-	// LE JETON D'UN COMPTE (chantier 20) — pour JOUER ici depuis un autre
-	// serveur, à la place d'un identifiant et d'un mot de passe. L'administrateur
-	// l'active pour une durée, le désactive, le régénère ; son propriétaire le
-	// lit dans son profil (pas dans /auth/me, ouverte aux autres origines). Le
-	// kernel l'échange contre une session, par le plan interne : jamais un
-	// navigateur.
-	server.mux.HandleFunc("GET /api/v1/auth/me/token", server.withUser(server.handleMyAccountToken))
-	server.mux.HandleFunc("PATCH /api/v1/auth/me/token", server.withUser(server.handleUpdateMyAccountToken))
-	server.mux.HandleFunc("POST /api/v1/auth/me/token/regenerate", server.withUser(server.handleRegenerateMyAccountToken))
+	// LES CONNEXIONS VERS MON COMPTE (chantier 90, account_tokens.go) — pour JOUER ici depuis un autre serveur ou un
+	// appareil : une par geste de son propriétaire (jeton classique, invitation, code d'appairage), chacune prolongée,
+	// régénérée ou révoquée seule ; ses invitations en attente. Lues dans le profil (pas dans /auth/me, ouverte aux autres
+	// origines). Le kernel échange un jeton contre une session par le plan interne : jamais un navigateur.
+	server.mux.HandleFunc("GET /api/v1/auth/me/tokens", server.withUser(server.handleListMyAccountTokens))
+	server.mux.HandleFunc("POST /api/v1/auth/me/tokens", server.withUser(server.handleCreateMyAccountToken))
+	server.mux.HandleFunc("GET /api/v1/auth/me/tokens/{id}", server.withUser(server.handleMyAccountToken))
+	server.mux.HandleFunc("PATCH /api/v1/auth/me/tokens/{id}", server.withUser(server.handleExtendMyAccountToken))
+	server.mux.HandleFunc("DELETE /api/v1/auth/me/tokens/{id}", server.withUser(server.handleRevokeMyAccountToken))
+	server.mux.HandleFunc("POST /api/v1/auth/me/tokens/{id}/regenerate", server.withUser(server.handleRegenerateMyAccountToken))
+	server.mux.HandleFunc("GET /api/v1/auth/me/invitations", server.withUser(server.handleListMyInvitations))
+	server.mux.HandleFunc("DELETE /api/v1/auth/me/invitations/{id}", server.withUser(server.handleRevokeMyInvitation))
+	// MES COMPTES CHEZ LES SERVEURS FÉDÉRÉS (federated_accounts.go) : chez qui je suis connecté, et quand je m'en suis
+	// servi la dernière fois — jamais les jetons.
+	server.mux.HandleFunc("GET /api/v1/auth/me/federated-accounts", server.withUser(server.handleListMyFederatedAccounts))
 	// MES FAVORIS (favorites.go ; le porteur, 2026-11-16) : ceux du compte connecté, sur tous ses appareils.
 	server.mux.HandleFunc("GET /api/v1/auth/me/favorites", server.withUser(server.handleListFavorites))
 	server.mux.HandleFunc("POST /api/v1/auth/me/favorites", server.withUser(server.handleAddFavorite))
@@ -171,6 +177,10 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /api/v1/auth/me/hidden-servers", server.withUser(server.handleListHiddenServers))
 	server.mux.HandleFunc("PUT /api/v1/auth/me/hidden-servers/{id}", server.withUser(server.handleHideServer))
 	server.mux.HandleFunc("DELETE /api/v1/auth/me/hidden-servers/{id}", server.withUser(server.handleShowServer))
+	// LES DISQUES INTERNES DONT CE COMPTE NE VOIT PAS LES JEUX (hidden_disks.go ; chantier 88).
+	server.mux.HandleFunc("GET /api/v1/auth/me/hidden-disks", server.withUser(server.handleListHiddenDisks))
+	server.mux.HandleFunc("PUT /api/v1/auth/me/hidden-disks/{name}", server.withUser(server.handleHideDisk))
+	server.mux.HandleFunc("DELETE /api/v1/auth/me/hidden-disks/{name}", server.withUser(server.handleShowDisk))
 	server.mux.HandleFunc("POST /internal/federation/session", server.handleFederationSession)
 
 	// LES INVITATIONS (chantier 33) : un code à usage unique, valable 12
@@ -180,13 +190,9 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /api/v1/token-invitations", server.withUser(server.handleCreateInvitation))
 	server.mux.HandleFunc("GET /api/v1/token-invitations", server.withUser(server.withAdmin(server.handleListInvitations)))
 	server.mux.HandleFunc("DELETE /api/v1/token-invitations/{id}", server.withUser(server.withAdmin(server.handleRevokeInvitation)))
-	// LE CODE D'APPAIRAGE (chantier 60, pairing.go) : deux modes découverte de
-	// cinq minutes — le serveur, à l'administrateur ; le compte, à chacun pour le
-	// sien —, et un code de six chiffres, valable deux minutes, une fois.
-	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/server/open", server.withUser(server.withAdmin(server.handleOpenServerPairing)))
-	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/server/close", server.withUser(server.withAdmin(server.handleCloseServerPairing)))
-	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/account/open", server.withUser(server.handleOpenAccountPairing))
-	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/account/close", server.withUser(server.handleCloseAccountPairing))
+	// LE CODE D'APPAIRAGE (chantier 60, pairing.go) : six chiffres, valables cinq minutes ou jusqu'à ce qu'ils servent ;
+	// le créer ouvre son mode découverte (le serveur, à l'administrateur ; le compte, à chacun pour le sien), l'annuler
+	// ou l'échanger le referme.
 	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/codes", server.withUser(server.handleCreatePairingCode))
 	server.mux.HandleFunc("DELETE /api/v1/token-invitations/pairing/codes/{id}", server.withUser(server.handleCancelPairingCode))
 	server.mux.HandleFunc("POST /internal/federation/redeem", server.handleRedeemInvitation)

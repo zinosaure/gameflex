@@ -1,5 +1,5 @@
 // Route : /settings/logout — se déconnecter : cet appareil, ou mes autres appareils, ou tous.
-import { useFeedback } from "../bricks/useFeedback.jsx";
+import { useFeedback } from "../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { logoutAllDevices, logoutOtherDevices } from "../libs/api.js";
@@ -8,7 +8,7 @@ import SettingsPage, { usePageText } from "./SettingsPage.jsx";
 import NavRow from "../bricks/NavRow.jsx";
 import { Rows } from "../bricks/Rows.jsx";
 import { Section } from "../bricks/Section.jsx";
-import { useConfirm } from "../bricks/useConfirm.jsx";
+import { useConfirm } from "../bricks/use-confirm.jsx";
 import { GuideSection } from "../bricks/GuideSection.jsx";
 
 // ─── La fin de la liste ─────────────────────────────────────────────────────

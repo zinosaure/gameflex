@@ -1,8 +1,10 @@
 # KytyPS5 construit par GameFlex
 
 **Le dépôt officiel plus nos patchs** : [`KytyPS5/KytyPS5`](https://github.com/KytyPS5/KytyPS5) au commit de
-base (`BASE` dans `build.sh` : `a0b083c`, le `main` du 2026-11-22, soit `KytyPS5-2026-11-22-dfe0f3b` plus un commit ;
-rebasé le 2026-11-23 depuis `91c5820`, chantier 78 : [rapport](../../docs/reports/2026-11-23-kyty-rebasage/README.md)), plus nos
+base (`BASE` dans `build.sh` : `61db2f8`, le `main` du 2026-11-26, soit `KytyPS5-2026-11-26-b3d8c04` plus un commit ;
+rebasé le 2026-11-28 depuis `a0b083c`, voir « Le rebasage du 2026-11-28 » plus bas ; avant, le 2026-11-23 depuis
+`91c5820`, chantier 78 : [rapport](../../docs/reports/2026-11-23-kyty-rebasage/README.md)). Le téléphone garde
+`a0b083c` (`BASE_PHONE`) tant que sa branche n'est pas rebasée. Plus nos
 patchs : `patches/` pour le serveur (un patch par commit, décrits ci-dessous par leur numéro ou leur titre),
 `patches-phone/gameflex-phone.patch` pour le téléphone (un seul patch : sa branche reçoit celle du serveur par fusion,
 une série ne s'y rejoue pas). `tools/kyty/build.sh` clone le dépôt officiel à ce commit et applique les patchs.
@@ -88,7 +90,7 @@ seule une page inaccessible le reste. Et un défaut d'exécution sur une page li
 relu comme une lecture : il n'est pas du suivi, Kyty le laisse à ses autres gestionnaires. La
 trace dit aussi les compteurs de la page (`read watchers`, `write watchers`).
 
-**0007 — les lectures formatées d'un tampon choisi par le GPU, de toute largeur** (`#431`,
+*(0007 est retiré au rebasage du 2026-11-28 : l'éditeur lit ces enregistrements par sa table affine.)* **0007 — les lectures formatées d'un tampon choisi par le GPU, de toute largeur** (`#431`,
 2026-10-24). *Final Fantasy VII Rebirth* (PPSA08668) s'arrêtait à 38 s, avant sa première image :
 « shader resource tracking: … buffer descriptor is not a valid runtime value; GPU-selected access
 requires a scalar, raw 8/16-bit, raw DWORD x1/x2/x3/x4, or formatted X load ». L'instruction est
@@ -670,6 +672,134 @@ ni blocage du GPU : *Wukong* 42,0 images/s en régime établi (40,2 avant), *Cla
 écran-titre passé deux fois, *Astro Bot* (carte des galaxies) 38,8 (37,0 avant). Construction propre (`build/` vidé :
 0103 change la taille de `g_events`, le cas d'ODR de 0098). L'ancien binaire est gardé hors du dépôt ; téléphone pas
 encore fusionné.
+
+**0104 — une projection AMM automatique garde les pages déjà projetées ; un retrait AMM s'applique en retard**
+(2026-11-28, journal 880, `#523` ; commit `gameflex 0104` : `kernel/memory.cpp`). *FF XVI* plantait trois à quatre
+minutes après « Commencer », toujours sur un en-tête de son tas, lu ou écrit juste avant une limite de page
+(`BackgroundJobExecutor00`, `ResourceThread0x`). Les sondes du [rapport](../../docs/reports/2026-11-28-ff16-nouvelle-partie/README.md)
+ont montré deux choses : le jeu projette ses tampons voisins arrondis à 64 Kio, si bien que deux voisins partagent la page
+de leur jonction (445 fois dans l'ouverture), et Kyty la remplaçait à la seconde projection ; puis ses tâches de fond
+lisent et écrivent dans des blocs plusieurs minutes après que le jeu a retiré leur mémoire (sur la console, elles ont fini
+depuis longtemps ; ici, une image émulée en dure plusieurs). Désormais :
+- `MapAutomaticMemory` ne projette que les trous de sa plage : une page déjà projetée garde sa mémoire et son contenu ;
+- un retrait (`UnmapAmmMemory`) enlève les projections automatiques qu'il contient entièrement, garde les pages d'une
+  projection qu'il ne fait qu'atteindre, et ne s'applique que `KYTY_AMM_UNMAP_DELAY` secondes plus tard (900 par défaut ;
+  deux minutes ne suffisaient pas), ou plus tôt, le plus ancien d'abord, quand la mémoire automatique manque ; ce que le
+  jeu projette de nouveau entre-temps reste.
+
+Au banc, *FF XVI* (nouvelle partie, mémoire unique) : 14 minutes sans plantage ni blocage du GPU — l'ouverture, le combat
+des Primordiaux, puis Clive dans la grotte, qui répond aux commandes, à 13-14 images/s. Garder toute la mémoire retirée
+(un essai) menait aussi plus loin, mais épuisait la mémoire automatique (12,2 Gio) à 571 s.
+
+**0105 — le blanc SDR d'une sortie HDR vaut 100 nits, `KYTY_HDR_SDR_WHITE`** (2026-11-28, journal 880 ; commit
+`gameflex 0105` : `shaders/gpu_video_out_overlay.frag`, `gpu_video_out_hdr10_to_sdr.inc`, `window/swapchain.cpp`).
+Kyty montrait une sortie PQ sur un écran SDR avec 250 nits pour blanc : *FF XVI*, le seul jeu d'ici à sortir en HDR, y
+était à un cinquième de la pleine luminosité (sa grotte jouable : 21/255 en moyenne). Le blanc est une constante poussée
+au shader de sortie, 100 nits par défaut (31/255 au même endroit), réglable par `KYTY_HDR_SDR_WHITE` (10 à 10 000). Les
+jeux qui sortent en SDR ne passent pas par cette conversion.
+
+**0104 et 0105 livrés sur la dev le 2026-11-28** (journal 880) ; l'ancien binaire est gardé dans `cores/ps5/` sous le
+nom `…-dfe0f3b-avant-0104` (un nom que l'image ne prend jamais). Téléphone pas encore fusionné.
+
+**Le rebasage du 2026-11-28** (journal 882, [rapport](../../docs/reports/2026-11-28-ff16-nouvelle-partie/README.md#le-son-et-le-rebasage-sur-kyty-du-26-novembre)) :
+nos commits rejoués sur `61db2f8`, 98 commits de l'éditeur plus loin (son `AudioOut2` et `ngs2` refaits, traducteur de
+shaders, cache de résolutions). **Le grésillement de *FF XVI* disparaît** : un défaut toutes les 256 échantillons
+(5,33 ms), mesuré 0,318 avant et 0,002 après dans le son pris au banc, au même endroit de la sauvegarde du porteur ;
+le porteur le confirme en partie. Sur 88 commits, **83 restent** :
+- **partis** : **0007** (l'éditeur lit maintenant les enregistrements choisis par le GPU par sa table affine ; notre
+  lecture D16 indirecte détournait ce chemin et cassait son test `TestGpuSelectedBufferRecords`), **0038** (il crée le
+  tas d'images avant le cache de pipelines, `832d6dac`), **0081**, **0082**, **0083** (son `ResolveCache`, `f38053e4`,
+  garde la dernière cible de couleur et de profondeur et réutilise chaque image d'un dessin à l'autre) ;
+- **fusionnés à la main** : 0021 (1 000 morceaux sans métadonnées PlayGo, son test réécrit), 0024, 0026
+  (`ReadGuestMemory` de l'éditeur après nos écritures GPU attendues), 0037 (son `AppendCommandRecord`), 0045, 0066,
+  0068, 0071, 0086, 0087, 0088, 0092, 0095, 0100, 0103, et 0104 (le cas PRT de l'éditeur, les pages données mappées
+  sans remplacer sa réservation ; et un refus qui manquait : une projection automatique sur de la mémoire de pool
+  échoue toute, comme avant) ;
+- **0085 gardé tel quel** : l'éditeur a refait `V_MOVRELS` en recherche binaire sur M0, qui sélectionne toujours parmi
+  tous les registres ; notre tableau local reste (*Astro Bot* 12 → 16 images/s) ;
+- **0097 sur la règle de l'éditeur** (`cc817b66`) : un point de suspension se libère dès que le processeur de commandes
+  l'a exécuté ; `KYTY_SUSPEND_POINTS_AHEAD` compte maintenant les points d'avance sur lui, plus sur la fin du GPU.
+
+Tests sans GPU : tous passent, sauf `VectorAddcWritesPerLaneCarryOut` du recompilateur (déjà en échec, chantier 78),
+`kernel_file_system_tests` (il lui faut une sortie Vulkan) et `vdecsw_tests` (`!output.valid`, qu'aucun de nos patchs ne
+touche). Banc de démarrage (200 s, `p2run.sh`) : *FF7 Remake* identique à chaque capture, *KH3*, *Tekken 8*,
+*Clair Obscur*, *Neptunia* tiennent comme l'ancienne version. **Livré sur la dev le 2026-11-28** sous
+`kyty_emulator-gameflex-KytyPS5-2026-11-26-b3d8c04`, à côté de l'archive officielle ; celui du 22 reste. Pas encore vus :
+*Astro Bot* avec ses correctifs, *FF VII Rebirth* (le jeu de 0007).
+
+**0106 — une écriture de tampon formaté dont une image se recharge reçoit d'abord l'image** (2026-11-29, journal 883,
+`#523` ; commit `gameflex 0106` : `cache/bufferCache.cpp`, `cache/textureCache.cpp/.h`). *FF XVI* écrit des texels
+isolés dans une image de son éclairage, produite par le GPU, par un `BUFFER_STORE_FORMAT_XY` dont il calcule lui-même
+l'adresse tuilée (un texel par case, là où un classement lit 32 ; shader `0x67d6ccecf9d80328`). Kyty ne recopiait une
+image dans la mémoire que sous un tampon formaté **lu** : sous cette écriture, la mémoire gardait son ancien contenu, puis
+`InvalidateMemoryFromGPU` prenait le tampon pour le contenu de l'image et la rechargeait. Toute la scène passait au noir
+sous une trame de points éclairés, un par carré de 16x16 pixels de la sortie en 1080 (son canyon ensoleillé avait l'air
+d'une grotte sombre). Une écriture de tampon formaté recopie maintenant l'image dans la mémoire d'abord, quand l'image
+va s'en recharger (même début, pas une écriture parasite au sens d'`IsAliasedBufferWrite`) : `ReloadsFromBufferWrite`,
+dans les trois chemins d'`ObtainBuffer` (mémoire unifiée, tampon externe, cache). Trouvé en sautant des shaders en
+pleine partie, par moitiés, jusqu'au seul fautif ([rapport](../../docs/reports/2026-11-28-ff16-nouvelle-partie/README.md#la-trame-de-points--une-image-rechargée-sans-son-contenu)).
+La « grotte à 21/255 » qui a fondé le blanc de 0105 était ce défaut ; 100 nits donnent une image naturelle dans le canyon.
+
+Tests GPU de l'éditeur : son banc Vulkan exige `robustStorageBufferAccessSizeAlignment` ≤ 1 ; le pilote AMD (RADV, RX 6700
+XT) annonce 4, ils avortent tous ici avec ou sans 0106.
+
+**Les régressions du rebasage, vues en partie par le porteur le 2026-11-29** (journal 885) : *Spider-Man 2*,
+*Wolverine* et *FF VII Rebirth* s'arrêtaient à leur premier shader de lecture D16 choisie par le GPU, *Astro Bot*
+perdait le GPU pendant son intro, *FF XVI* s'arrêtait sur `S_GETPC_B64`. Mon retrait de 0007 était une erreur :
+l'éditeur lit les formatées 32 bits de toute largeur, pas les D16.
+
+**0107 — les lectures formatées D16 d'un tampon choisi par le GPU** (2026-11-29, journal 885 ; commit `gameflex 0107` :
+`ir/ShaderIR.h`, `backend/spirv/spirvEmitterMemory.cpp`). La part de 0007 que l'éditeur n'a pas reprise : une lecture
+`BUFFER_LOAD_FORMAT_D16_*` convertit autant de composantes que son opcode en nomme et en range deux par mot, comme
+`LoadFormattedPrepared` ; que le format soit entier se décide à l'exécution (le descripteur vient du GPU). *FF VII
+Rebirth* va de nouveau jusqu'à son écran titre (30 images/s).
+
+**0108 — `S_GETPC_B64` dans l'étage arrière d'un programme fusionné** (2026-11-29, journal 885 ; commit `gameflex 0108` :
+`ShaderRecompiler.cpp`, `decode/ShaderDecoder.h`, `translate/Control.cpp`, `Translate.cpp`, `Translator.h`, `shader.cpp`).
+Un programme avant/arrière (`kGsFront`) s'arrêtait sur `S_GETPC_B64` dans son étage arrière (*FF XVI*, après ses
+premières scènes) : ses données relatives au PC sont à l'adresse du shader arrière, pas à la suite de l'avant. Le décodage
+garde où commence l'arrière et l'écart entre les deux codes ; la traduction décale `S_GETPC_B64` de cet écart, et l'écart
+entre dans le hachage du programme.
+
+**0109 — les attentes de confiance (0072) seulement avec `KYTY_TRUSTED_WAITS=1`** (2026-11-29, journal 885 ; commit
+`gameflex 0109` : `guest_gpu/graphicsRun.cpp`). Sur la base du 26 novembre, *Astro Bot* perdait le GPU pendant l'intro
+« PlayStation Studios » (une file de calcul en délai dépassé, `ErrorDeviceLost` à 84 s) dès que les attentes de confiance
+mettaient leur barrière et leur copie de drapeau dans le flux — avec ou sans pari raté, et avec les retraits AMM immédiats
+(ce n'est pas 0104). Sans elles, l'intro et l'écran titre à 30 images/s. Elles restent là pour mesurer ; à reprendre sur
+la nouvelle base (son ordonnancement, les soumissions en gang de RADV).
+
+**0110 — le blanc SDR d'une sortie HDR vaut 203 nits par défaut** (2026-11-29, journal 885 ; commit `gameflex 0110` :
+`window/swapchain.cpp`). 0105 avait choisi 100 nits sur la « grotte » sombre de *FF XVI* — c'était le défaut que 0106 a
+corrigé —, et 100 nits délavent son plein jour (vu par le porteur). 203 nits est le blanc de référence de l'UIT-R
+BT.2408 pour une image SDR dans un signal HDR. La fiche le règle : « Luminosité des jeux HDR » (`hdrSdrWhite`, de 100 à
+300 nits, livrée dans `emuparams/shipped/ps5/kyty.json`).
+
+**Le son de *FF XVI* n'était pas corrigé** (journal 885). La mesure « après » du rebasage (0,002) avait été prise ailleurs
+dans le jeu : au même endroit, la base du 22 et celle du 26 grésillent pareil (0,31 à 187,5 Hz). Le signal le montre :
+chaque bloc de 256 échantillons est lisse, mais commence par un saut (56 fois la variation moyenne). Le jeu mixe avec son
+moteur à lui (SEAD, fils `SeadUpdate`) et sort par `sceAudioOut`, que Kyty passe à SDL bloc après bloc sans en perdre :
+les blocs que le jeu produit ne se suivent pas, comme s'il se croyait en retard sur l'horloge audio. À instruire.
+
+**0107 à 0110 livrés sur la dev le 2026-11-29** (journal 885), sous le même nom (`…-KytyPS5-2026-11-26-b3d8c04`).
+Au banc, réglages des parties du porteur : *FF VII Rebirth* à son écran titre, *Astro Bot* 150 s sans perte du GPU, *FF XVI*
+600 s sans arrêt ; *Spider-Man 2* et *Wolverine* s'arrêtent encore (une autre écriture, voir le reste-à-faire).
+
+**Retour à la base du 22 novembre (2026-11-29, journal 886).** Le porteur, en partie : *Astro Bot* « plus lente et
+même que l'intro est toute cassée ». Au banc, l'ancienne base (notre branche `gameflex-2026-11-22`, reconstruite) joue
+l'intro en continu à 57 images/s ; la nouvelle la fait clignoter d'images noires à 43-46 images/s — avec ou sans 0106,
+avec ou sans le cache de résolutions de l'éditeur (`f38053e4`). Le rebasage n'avait apporté rien de vérifié (le son
+de *FF XVI* grésille pareil) : le porteur, « s'arrêter de rebaser et ne prendre que le code intéressant ». La branche
+`gameflex` est de nouveau l'ancienne base, plus **0106, 0108, 0110 et 0111** reportés (0107 et 0109 n'y servent pas :
+0007 y est, et les attentes de confiance y marchent). La nouvelle reste dans le clone, `gameflex-2026-11-26`.
+`build.sh` : `BASE` revient à `a0b083c`. Au banc, réglages et sauvegardes du porteur : intro d'*Astro Bot* continue à
+57 images/s, *FF VII Rebirth* jusqu'au choix de la difficulté (60), *Wukong* 200 s (33), *FF XVI* 260 s sans trame ;
+*Spider-Man 2* et *Wolverine* s'arrêtent toujours sur leur écriture. Livré sur la dev : l'archive officielle
+`KytyPS5-2026-11-22-dfe0f3b` (SHA-256 `59a466ac…`, retéléchargée) et notre `kyty_emulator-gameflex-KytyPS5-2026-11-22-dfe0f3b` ;
+celles du 26 sont retirées.
+
+**0111 — une page compte jusqu'à 65 535 surveillants** (2026-11-29, journal 886 ; commit `gameflex 0111` :
+`host_gpu/pageManager.cpp`). *FF VII Rebirth* s'arrêtait en entrant dans sa vidéo d'introduction sur « PageManager fatal:
+write-watcher overflow » : plus de 255 images du cache surveillent une même page. Les compteurs par page passent à 16 bits.
 
 **Livrée sur la dev le 2026-11-09** (journal 489, décision du porteur) : la fourche à `3230d774` (0007 à 0069) est le Kyty du serveur de dev, sous le nom attendu (`cores/ps5/kyty_emulator-gameflex-KytyPS5-2026-11-04-91c5820`) ; l'ancienne construction de ce nom (patchs jusqu'à 0058) est gardée sur Gamebox en `…-91c5820-p58`. La release ne change pas. La première partie de chaque compte recompile ses shaders : l'en-tête du cache porte la révision de Kyty ([rapport](../../docs/reports/2026-11-09-astro-bot-la-qualite-d-image/README.md), §8). **Plus vrai depuis 0091** (2026-11-10) : seule une version qui change les shaders ou les pipelines recompile.
 

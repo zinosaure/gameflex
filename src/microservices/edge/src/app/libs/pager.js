@@ -34,7 +34,7 @@ export function useVerticalPager({ count, onTarget, onSettle, dragEnabled = true
         setHost(element);
     }, []);
     const slides = useRef(new Map());
-    const state = useRef({ pos: 0, target: 0, v: 0, raf: 0, last: 0, drag: null, swallow: false, wheelAt: 0 });
+    const state = useRef({ pos: 0, target: 0, v: 0, raf: 0, last: 0, drag: null, swallow: false, wheelAt: 0, wheelSum: 0, wheelDone: false });
     const [range, setRange] = useState([0, 0]);
     const [target, setTarget] = useState(0);
     const last = Math.max(0, count - 1);
@@ -265,17 +265,30 @@ export function useVerticalPager({ count, onTarget, onSettle, dragEnabled = true
             }, 60);
         };
         // UNE PAGE PAR GESTE : un pavé tactile envoie des dizaines d'événements
-        // (et son inertie) ; on ne compte qu'un geste après un silence.
+        // (et son inertie) ; un silence sépare deux gestes. Le geste tourne la
+        // page dès que ses pas CUMULÉS suffisent : un pavé commence par des pas
+        // d'un ou deux pixels, et seul le premier événement comptait — le geste
+        // entier était perdu, l'écran ne défilait pas (le porteur, 2026-11-30).
         const wheel = (event) => {
             if (!options.current.dragEnabled) {
                 return;
             }
+            const current = state.current;
             const now = performance.now();
-            const quiet = now - state.current.wheelAt > WHEEL_QUIET_MS;
-            state.current.wheelAt = now;
 
-            if (quiet && Math.abs(event.deltaY) >= 4 && step(event.deltaY > 0 ? 1 : -1)) {
-                playSound("move");
+            if (now - current.wheelAt > WHEEL_QUIET_MS) {
+                current.wheelSum = 0;
+                current.wheelDone = false;
+            }
+            current.wheelAt = now;
+            current.wheelSum += event.deltaY;
+
+            if (!current.wheelDone && Math.abs(current.wheelSum) >= 4) {
+                current.wheelDone = true;
+
+                if (step(current.wheelSum > 0 ? 1 : -1)) {
+                    playSound("move");
+                }
             }
         };
         const swallowClick = (event) => {

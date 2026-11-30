@@ -43,7 +43,7 @@ export function usePortraitViewport() {
  * partie tourne »). Il ne s'applique qu'à un écran resté debout (rotationSurfaceStyle).
  *
  * @param {string} requested   "auto" | "landscape" | "landscape-reverse" | "portrait-half" —
- *        la préférence de l'appareil (libs/screenOrientation.js)
+ *        la préférence de l'appareil (libs/screen-orientation.js)
  * @param {object} options
  * @param {boolean} options.enabled   faux sur une machine qu'on ne tourne pas
  * @returns {null|"cw"|"ccw"} le sens de la rotation de REPLI d'un paysage choisi — null quand il n'y a rien à

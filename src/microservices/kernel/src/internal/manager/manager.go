@@ -65,14 +65,13 @@ type Session struct {
 // — la page lance une console récente par le TITRE du jeu —, dérivée comme la
 // bibliothèque la dérive (storage.RomID de « console/entrée », l'entrée étant
 // le nom sur le disque sous le dossier de la console : un fichier, ou le
-// dossier d'un jeu-dossier). Aucune pour les ports natifs, dont les ROM
-// vivent chez leur console d'origine.
+// dossier d'un jeu-dossier).
 func launchReference(console, gameIdentifier string, game catalog.Game) string {
 	if identifier := strings.TrimSpace(gameIdentifier); storage.IsRomID(identifier) {
 		return identifier
 	}
 	entry := strings.SplitN(filepath.ToSlash(game.RelPath), "/", 2)[0]
-	if console == consoles.PortsID || entry == "" {
+	if entry == "" {
 		return ""
 	}
 
@@ -331,15 +330,13 @@ func (manager *Manager) Launch(
 		}
 	}
 
-	// LE PORT, C'EST LA ROM QUI LE CHOISIT (chantier 40) : un port ne joue
-	// qu'une version d'un jeu, et la fiche n'a pas à le demander.
-	if console == consoles.PortsID {
-		from, _, _ := strings.Cut(filepath.ToSlash(game.RelPath), "/")
-		port, ok := storage.PortOf(from, gamePath)
-		if !ok {
-			return nil, ErrGameNotFound
+	// UN PORT NE JOUE QUE LES JEUX QU'IL ACCEPTE (chantier 91) : choisi dans le préréglage (« … - ports »), il
+	// doit reconnaître cette copie, à son identifiant et à sa version — sinon le dire, plutôt que de lancer un port
+	// qui ne la lira pas.
+	if wanted, isPort := consoles.PortByCore(settings.Core); isPort {
+		if port, ok := storage.PortOf(console, gamePath); !ok || port.Core != wanted.Core {
+			return nil, unplayableError(fmt.Sprintf("« %s » n'accepte pas cette copie de « %s »", wanted.Core, gameIdentifier))
 		}
-		settings.Core = port.Core
 	}
 
 	// Stop the player's previous session BEFORE spawning the new one so the
@@ -459,11 +456,6 @@ func (manager *Manager) InternalDisks(ctx context.Context) []docker.InternalDisk
 	return manager.dockerHandler.InternalDisks(ctx)
 }
 
-// SessionsUsingDisk — les jeux des parties en cours qui montent un dossier du disque (chantier 86).
-func (manager *Manager) SessionsUsingDisk(ctx context.Context, disk docker.InternalDisk) ([]string, error) {
-	return manager.dockerHandler.SessionsUsing(ctx, disk)
-}
-
 // resolveOnDisks — un jeu streamex cherché sur les disques internes présents,
 // dans l'ordre de leur nom. Rend le jeu et le dossier de la console sur
 // l'hôte, à monter sur /opt/game.
@@ -482,14 +474,7 @@ func (manager *Manager) resolveOnDisks(ctx context.Context, console, identifier 
 		manager.diskCatalogsMu.Unlock()
 
 		if game, err := diskCatalog.Resolve(identifier); err == nil {
-			// Un jeu des ports PC vit chez la console qu'il lit : son chemin
-			// part de `roms/`, et c'est de là que docker.go monte le dossier.
-			gamesHostDir := filepath.Join(disk.RomsHostDir(), console)
-			if console == consoles.PortsID {
-				gamesHostDir = disk.RomsHostDir()
-			}
-
-			return game, gamesHostDir, diskCatalog.Path(game), nil
+			return game, filepath.Join(disk.RomsHostDir(), console), diskCatalog.Path(game), nil
 		}
 	}
 

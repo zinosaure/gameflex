@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 // LE MENU D'UNE PARTIE, À LA MANETTE ET SANS BARRE (#408, #409 — le porteur,
-// 2026-10-19). Le geste de la manette qui l'ouvre : libs/gameInput.js
+// 2026-10-19). Le geste de la manette qui l'ouvre : libs/game-input.js
 // (menuGestureOf), suivi par libs/play.js (useMenuHotkey).
 
 // LE BOUTON ROND D'UN ÉCRAN DE JEU — celui du menu, et la croix qui annule un

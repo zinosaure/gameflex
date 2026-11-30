@@ -9,7 +9,7 @@ import { InfoRow } from "../../bricks/InfoRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { call, DesktopPage, useDesktopState } from "./shared.jsx";
+import { call, DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Update() {
     const { state } = useDesktopState();

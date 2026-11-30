@@ -42,7 +42,7 @@ export const useMemberLink = () => {
 // l'application, qui a son propre partage), Partager ouvre le partage du système, Terminé la referme. Ces trois gestes
 // n'agissent sur aucun champ : des LIGNES, pas des boutons (le porteur, 2026-11-13 : « Les boutons orphelins […] ne
 // doivent pas être des boutons mais des liens »). `canShare` faux : pas de Partager — l'invitation de MON compte
-// (MyInvitation ; le porteur, 2026-11-14 : « dans create my QR, il faut retirer le lien "share" c'est trop risqué »), ni
+// (une connexion vers mon compte ; le porteur, 2026-11-14 : « dans create my QR, il faut retirer le lien "share" c'est trop risqué »), ni
 // celle d'un membre (le lien de son compte, chantier 55). `help` et `validity` : ce que dit l'invitation d'un membre à la
 // place de celle d'un serveur — comment elle sert, et combien de temps elle vaut (une clé, qui reçoit `at`).
 export function InvitationReveal({ link, expiresAt, title, onDone, canShare = true, help = null, validity = null }) {
@@ -183,35 +183,3 @@ export function InvitationField({ id, value, onChange, label, help, children = n
     );
 }
 
-// MON QR (Profile.jsx de la webapp, MyInvitation ; 04-jeton des modèles) : plutôt que de recopier mon jeton,
-// une invitation de MON compte, que l'autre serveur échange contre lui — seulement quand mon jeton est actif. Son geste
-// est une ligne de « Plus » (le porteur, 2026-11-14 : « "create my QR" doit passer dans more »), grisée tant que le jeton
-// n'est pas actif, la raison en sous-titre ; le tourniquet à son bord droit le temps de la création. `children` : une
-// fonction qui reçoit cette ligne et rend la page (Réglages › Jeton la pose dans son « Plus »). L'invitation créée prend
-// la page entière jusqu'à Terminé, comme dans 05-jeton-mon-qr : son groupe « Plus » est alors le seul de la page — sans
-// Partager (« trop risqué »).
-export function MyInvitation({ live, children }) {
-    const { t } = useTranslation();
-    const origin = useShareOrigin();
-    const [invited, setInvited] = useState(null);
-    const [pending, setPending] = useState(false);
-
-    if (invited) {
-        return <InvitationReveal link={invitationLink(origin, invited.code)} expiresAt={invited.expires_at} title={t("invitations.accountTitle")} canShare={false} onDone={() => setInvited(null)} />;
-    }
-
-    return children(
-        <NavRow id="iv-my-qr" icon="bi-qr-code" label={t("invitations.myQRCreate")} help={live ? t("invitations.accountHelp") : t("invitations.myQRNeedsToken")}
-            pending={pending} disabled={!live} opens="action" onOpen={async () => {
-                setPending(true);
-                const answer = await createInvitation({ kind: "account" });
-                setPending(false);
-
-                if (answer.ok && answer.item) {
-                    setInvited(answer.item);
-                } else {
-                    toast(answer.detail || t("settings.actionFailed"));
-                }
-            }} />,
-    );
-}

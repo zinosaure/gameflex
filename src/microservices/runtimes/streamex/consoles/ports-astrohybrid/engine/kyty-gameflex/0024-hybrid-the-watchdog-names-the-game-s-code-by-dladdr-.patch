@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Sun, 29 Nov 2026 17:41:37 +0000
+Subject: [PATCH 24/24] hybrid: the watchdog names the game's code by dladdr,
+ Kyty's loader having loaded nothing (it stopped the game while building that
+ loader from the watchdog thread)
+
+---
+ src/hybrid/kytyGpuBridge.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 0c9e0beb..2cf1a71e 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include "common/abi.h"
+ #include "common/emulatorConfig.h"
++#include "common/gameflexWatchdog.h"
+ #include "common/file.h"
+ #include "common/hostException.h"
+ #include "graphics/host_gpu/pageManager.h"
+@@ -591,6 +592,23 @@ Config::PresentMode PresentModeFromEnvironment() {
+ 	return Config::PresentMode::Immediate;
+ }
+ 
++// The watchdog names the game's code a thread waits from. kyty_emulator asks its loader (VideoOutInit), which loads
++// nothing here: the game and its modules are loaded by the host, through the dynamic linker, so dladdr names them.
++std::string DescribeHostAddress(uint64_t address) {
++	char text[320];
++#ifndef _WIN32
++	Dl_info info {};
++	if (dladdr(reinterpret_cast<void*>(address), &info) != 0 && info.dli_fname != nullptr && info.dli_fbase != nullptr) {
++		const char* slash = std::strrchr(info.dli_fname, '/');
++		std::snprintf(text, sizeof(text), "%s+%#llx", slash != nullptr ? slash + 1 : info.dli_fname,
++		              static_cast<unsigned long long>(address - reinterpret_cast<uint64_t>(info.dli_fbase)));
++		return text;
++	}
++#endif
++	std::snprintf(text, sizeof(text), "%#llx", static_cast<unsigned long long>(address));
++	return text;
++}
++
+ void RendererThread() {
+ 	Common::InitializeThreads();
+ 	{
+@@ -618,6 +636,7 @@ void RendererThread() {
+ 		subsystems.Initialize<Libs::LibKernel::Memory::Lifecycle>();
+ 		subsystems.Initialize<Libs::Controller::Lifecycle>();
+ 		subsystems.Initialize<Libs::Graphics::Lifecycle>();
++		Common::GameFlex::g_describe_address = DescribeHostAddress;
+ 		{
+ 			std::lock_guard lock(g_renderer_mutex);
+ 			g_renderer_result = 0;

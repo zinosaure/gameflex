@@ -1,5 +1,5 @@
 import { gameKernel, readToken } from "../../../../libs/api.js";
-import { kernelRequest, kernelTarget } from "../../../../libs/kernelChannel.js";
+import { kernelRequest, kernelTarget } from "../../../../libs/kernel-channel.js";
 // LES APPELS DE LA PARTIE, CHEZ LE SERVEUR OÙ L'ON JOUE (`gameKernel`, libs/api.js — chantier 85) : la réponse du
 // kernel, `{ok, status, data, errorMessage}`. Ils passaient par libs/api-client.js, un client de plus, retiré.
 

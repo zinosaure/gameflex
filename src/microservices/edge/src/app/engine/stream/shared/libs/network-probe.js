@@ -1,4 +1,4 @@
-import { apiUrl } from "../../../../libs/serverBase.js";
+import { apiUrl } from "../../../../libs/server-base.js";
 
 const PING_ATTEMPTS = 3;
 const PROBE_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2MB, matches backend default
@@ -77,11 +77,9 @@ function suggestPreset(latencyMs, throughputKbps) {
     if (throughputKbps >= 6000) {
         return { resolution: "540p", frameRate: "60" };
     }
-    if (throughputKbps >= 3000) {
-        return { resolution: "540p", frameRate: "30" };
-    }
-    // Le bas de l'échelle : 360p à 30, revenu le 2026-11-06 (#636).
-    return { resolution: "360p", frameRate: "30" };
+
+    // Le bas de l'échelle : 540p à 30 (le porteur, 2026-11-30 : « on ne fait plus de 360p »).
+    return { resolution: "540p", frameRate: "30" };
 }
 
 /**
@@ -128,9 +126,9 @@ const AUTO_BITRATE_MAX = 15000;
 // qu'un 1080p, et un rendu riche (la PS4 rend en 1080p, réduit à la fenêtre) les remplissait — mesuré : 15,0 Mbps reçus en
 // 960×540, des secondes à 18 Mbps, quand le palier 540p d'une partie en 1080p en reçoit 3,7. 15 000 kbps restent le
 // plafond du 1080p ; en dessous, au rapport des surfaces, la règle des paliers (`consoles.StreamTiers`) : 720p 6 700,
-// 540p 3 800, 360p 1 700. Le même 540p reçoit ainsi le même débit, lancé tel quel ou choisi comme palier.
+// 540p 3 800. Le même 540p reçoit ainsi le même débit, lancé tel quel ou choisi comme palier.
 const AUTO_BITRATE_REFERENCE_HEIGHT = 1080;
-const STREAM_HEIGHTS = { "360p": 360, "540p": 540, "720p": 720, "1080p": 1080, "1440p": 1440 };
+const STREAM_HEIGHTS = { "540p": 540, "720p": 720, "1080p": 1080, "1440p": 1440 };
 
 // Le plafond d'« Auto » pour une résolution (« 540p ») ; une résolution inconnue garde celui du 1080p.
 export function autoBitrateCeilingOf(resolution) {

@@ -12,8 +12,9 @@ package api
 //
 //   - federation : un jeton de catalogue, créé à l'échange avec le nom et les
 //     portées choisis à l'invitation — le lien entre deux serveurs ;
-//   - account : le jeton du compte qui l'a créée, pour jouer ici depuis là-bas
-//     (account_tokens.go), tant qu'un administrateur le laisse actif.
+//   - account : une connexion neuve vers le compte qui l'a créée, pour jouer ici
+//     depuis là-bas (account_tokens.go), sous le nom et pour la durée choisis à
+//     l'invitation (chantier 90).
 //
 // Le jeton durable ne passe donc jamais par une messagerie. Une invitation
 // servie ou échue ne vaut plus rien ; si quelqu'un d'autre la prend le
@@ -39,7 +40,7 @@ import (
 const (
 	// InvitationFederation — devient un jeton de catalogue à l'échange.
 	InvitationFederation = "federation"
-	// InvitationAccount — rend le jeton du compte qui l'a créée.
+	// InvitationAccount — devient une connexion vers le compte qui l'a créée.
 	InvitationAccount = "account"
 
 	// invitationLifetime — « On peut mettre la durée de 12 heure. Si après ça
@@ -55,9 +56,6 @@ var (
 	// ErrInvitationKind — une invitation de l'autre sorte : rien n'est
 	// consommé, elle se colle ailleurs.
 	ErrInvitationKind = errors.New("invitation of another kind")
-	// ErrInvitationTokenOff — le jeton du compte n'est pas actif (ou échu) :
-	// rien n'est consommé, l'administrateur peut le rallumer.
-	ErrInvitationTokenOff = errors.New("account token disabled")
 )
 
 // ThrottledError — trop d'échecs depuis cette adresse : attendre Wait.
@@ -66,10 +64,12 @@ type ThrottledError struct{ Wait time.Duration }
 func (e ThrottledError) Error() string { return "too many failed invitations" }
 
 type invitationResponse struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Label     string `json:"label"`
-	Scopes    string `json:"scopes,omitempty"`
+	ID     int64  `json:"id"`
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	Scopes string `json:"scopes,omitempty"`
+	// Duration — la durée de la connexion qu'une invitation de compte fera naître (chantier 90).
+	Duration  string `json:"duration,omitempty"`
 	ExpiresAt string `json:"expires_at"`
 	CreatedAt any    `json:"created_at"`
 	// Code n'est rempli qu'à la création : la base n'en a que l'empreinte.
@@ -106,33 +106,34 @@ type accessRights struct {
 }
 
 // insertInvitation — une ligne, et le code qui ne sortira qu'une fois.
-func (server *Server) insertInvitation(kind, label, scopes string, rights accessRights, userID any, by int64) (invitationResponse, error) {
+func (server *Server) insertInvitation(kind, label, scopes, duration string, rights accessRights, userID any, by int64) (invitationResponse, error) {
 	server.purgeInvitations()
 	code := config.RandomToken(invitationCodeBytes)
 	expiresAt := time.Now().Add(invitationLifetime).UTC().Format(time.RFC3339)
 	result, err := server.db.Exec(
-		`INSERT INTO invitations (kind, code_hash, label, scopes, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		kind, hashToken(code), label, scopes, rights.RemoteAdmin, rights.RelayAllowed, userID, expiresAt, now(), by,
+		`INSERT INTO invitations (kind, code_hash, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		kind, hashToken(code), label, scopes, duration, rights.RemoteAdmin, rights.RelayAllowed, userID, expiresAt, now(), by,
 	)
 	if err != nil {
 		return invitationResponse{}, err
 	}
 	id, _ := result.LastInsertId()
 
-	return invitationResponse{ID: id, Kind: kind, Label: label, Scopes: scopes, ExpiresAt: expiresAt, Code: code}, nil
+	return invitationResponse{ID: id, Kind: kind, Label: label, Scopes: scopes, Duration: duration, ExpiresAt: expiresAt, Code: code}, nil
 }
 
-// handleCreateInvitation — POST /api/v1/token-invitations {kind, label, scopes}.
+// handleCreateInvitation — POST /api/v1/token-invitations {kind, label, scopes, duration}.
 //
 // federation : un administrateur, avec ce que demande un jeton de catalogue
-// (un nom, des portées). account : le titulaire, pour son propre jeton, quand
-// un administrateur l'a activé — la règle du jeton ne change pas.
+// (un nom, des portées). account : le titulaire, pour une connexion vers son
+// compte — son nom et sa durée (chantier 90).
 func (server *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
 		Kind         string   `json:"kind"`
 		Label        string   `json:"label"`
 		Scopes       []string `json:"scopes"`
+		Duration     string   `json:"duration"`
 		RemoteAdmin  bool     `json:"remote_admin"`
 		RelayAllowed bool     `json:"relay_allowed"`
 	}
@@ -165,7 +166,7 @@ func (server *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Requ
 			}})
 			return
 		}
-		created, err := server.insertInvitation(InvitationFederation, label, scopes, accessRights{RemoteAdmin: body.RemoteAdmin, RelayAllowed: body.RelayAllowed}, nil, principal.ID)
+		created, err := server.insertInvitation(InvitationFederation, label, scopes, "", accessRights{RemoteAdmin: body.RemoteAdmin, RelayAllowed: body.RelayAllowed}, nil, principal.ID)
 		if err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
@@ -173,23 +174,10 @@ func (server *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Requ
 		respondItem(w, http.StatusCreated, created)
 
 	case InvitationAccount:
-		if refuseFederated(w, principal) {
+		if refuseFederated(w, principal) || !validConnection(w, body.Label, body.Duration) {
 			return
 		}
-		token, err := server.accountToken(principal.ID, false)
-		if err != nil {
-			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-			return
-		}
-		if !token.Enabled {
-			respondErrorCode(w, http.StatusForbidden, "token_not_enabled", "Your token is not enabled: ask an administrator.")
-			return
-		}
-		label := principal.DisplayName
-		if label == "" {
-			label = principal.Username
-		}
-		created, err := server.insertInvitation(InvitationAccount, label, "", accessRights{}, principal.ID, principal.ID)
+		created, err := server.insertInvitation(InvitationAccount, trimmedTo(body.Label, accountTokenLabelMax), "", body.Duration, accessRights{}, principal.ID, principal.ID)
 		if err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
@@ -201,16 +189,27 @@ func (server *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// handleListInvitations — GET /api/v1/token-invitations : les invitations en
-// attente, des deux sortes — pour qui, jusqu'à quand. Jamais le code.
+// handleListInvitations — GET /api/v1/token-invitations : les partages en attente de ce serveur — pour qui, jusqu'à
+// quand. Jamais le code. Ceux d'un compte (`account`) sont à son titulaire, dans son profil (handleListMyInvitations,
+// chantier 90) ; les liens des comptes (member_links.go) et les codes d'appairage (pairing.go : ils vivent deux minutes,
+// et leur fenêtre est le seul endroit où on les voit) n'en sont pas.
 func (server *Server) handleListInvitations(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	server.respondInvitations(w, `kind = ?`, InvitationFederation)
+}
+
+// handleListMyInvitations — GET /api/v1/auth/me/invitations : mes connexions en attente — les invitations de compte que
+// j'ai créées et que personne n'a encore échangées (chantier 90).
+func (server *Server) handleListMyInvitations(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	if refuseFederated(w, principal) {
+		return
+	}
+	server.respondInvitations(w, `kind = ? AND user_id = ?`, InvitationAccount, principal.ID)
+}
+
+// respondInvitations — les invitations en attente choisies par `where`, la plus récente d'abord. Jamais le code.
+func (server *Server) respondInvitations(w http.ResponseWriter, where string, args ...any) {
 	server.purgeInvitations()
-	// Ses deux sortes : les liens des comptes (member_links.go) ne sont pas des
-	// invitations de fédération. Ni les codes d'appairage (pairing.go) : ils
-	// vivent deux minutes, et leur fenêtre est le seul endroit où on les voit.
-	rows, err := server.db.Query(
-		`SELECT id, kind, label, scopes, expires_at, created_at FROM invitations WHERE kind IN (?, ?) AND pairing = 0 ORDER BY id DESC`,
-		InvitationFederation, InvitationAccount)
+	rows, err := server.db.Query(`SELECT id, kind, label, scopes, duration, expires_at, created_at FROM invitations WHERE `+where+` AND pairing = 0 ORDER BY id DESC`, args...)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
@@ -221,7 +220,7 @@ func (server *Server) handleListInvitations(w http.ResponseWriter, r *http.Reque
 	for rows.Next() {
 		var item invitationResponse
 		var createdAt sql.NullString
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Label, &item.Scopes, &item.ExpiresAt, &createdAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Label, &item.Scopes, &item.Duration, &item.ExpiresAt, &createdAt); err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
 		}
@@ -231,9 +230,22 @@ func (server *Server) handleListInvitations(w http.ResponseWriter, r *http.Reque
 	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
 }
 
-// handleRevokeInvitation — DELETE /api/v1/token-invitations/{id}.
+// handleRevokeInvitation — DELETE /api/v1/token-invitations/{id} : un partage en attente de ce serveur.
 func (server *Server) handleRevokeInvitation(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	result, err := server.db.Exec(`DELETE FROM invitations WHERE id = ? AND kind IN (?, ?) AND pairing = 0`, r.PathValue("id"), InvitationFederation, InvitationAccount)
+	server.revokeInvitation(w, `id = ? AND kind = ?`, r.PathValue("id"), InvitationFederation)
+}
+
+// handleRevokeMyInvitation — DELETE /api/v1/auth/me/invitations/{id} : une de mes connexions en attente.
+func (server *Server) handleRevokeMyInvitation(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	if refuseFederated(w, principal) {
+		return
+	}
+	server.revokeInvitation(w, `id = ? AND kind = ? AND user_id = ?`, r.PathValue("id"), InvitationAccount, principal.ID)
+}
+
+// revokeInvitation — supprimer l'invitation en attente choisie par `where` ; 404 si elle n'y est pas.
+func (server *Server) revokeInvitation(w http.ResponseWriter, where string, args ...any) {
+	result, err := server.db.Exec(`DELETE FROM invitations WHERE `+where+` AND pairing = 0`, args...)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
@@ -275,8 +287,6 @@ func (server *Server) handleRedeemInvitation(w http.ResponseWriter, r *http.Requ
 		respondErrorCode(w, http.StatusUnauthorized, "invitationRefused", "This invitation was already used, has expired or does not exist.")
 	case errors.Is(err, ErrInvitationKind):
 		respondErrorCode(w, http.StatusConflict, "invitationWrongKind", "This invitation is of another kind.")
-	case errors.Is(err, ErrInvitationTokenOff):
-		respondErrorCode(w, http.StatusForbidden, "invitationTokenOff", "The token of this account is not enabled.")
 	case err != nil:
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 	default:
@@ -324,15 +334,15 @@ func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeem
 		return refuse(ErrInvitationRefused)
 	}
 	var (
-		id                                   int64
-		storedKind, label, scopes, expiresAt string
-		userID, createdBy                    sql.NullInt64
-		rights                               accessRights
+		id                                             int64
+		storedKind, label, scopes, duration, expiresAt string
+		userID, createdBy                              sql.NullInt64
+		rights                                         accessRights
 	)
 	err := server.db.QueryRow(
-		`SELECT id, kind, label, scopes, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND pairing = 0`,
+		`SELECT id, kind, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND pairing = 0`,
 		hashToken(code),
-	).Scan(&id, &storedKind, &label, &scopes, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
+	).Scan(&id, &storedKind, &label, &scopes, &duration, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refuse(ErrInvitationRefused)
 	}
@@ -347,20 +357,6 @@ func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeem
 		return Redeemed{}, ErrInvitationKind
 	}
 
-	var (
-		account      TokenAccount
-		accountToken string
-	)
-	if kind == InvitationAccount {
-		account, accountToken, err = server.validAccount(`t.user_id = ?`, userID.Int64)
-		if errors.Is(err, ErrTokenRefused) {
-			return Redeemed{}, ErrInvitationTokenOff
-		}
-		if err != nil {
-			return Redeemed{}, err
-		}
-	}
-
 	result, err := server.db.Exec(`DELETE FROM invitations WHERE id = ?`, id)
 	if err != nil {
 		return Redeemed{}, err
@@ -371,17 +367,25 @@ func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeem
 	}
 	server.logins.succeed(limiterKey, address)
 
-	return server.deliverInvitation(kind, label, scopes, rights, createdBy, account, accountToken, address)
+	return server.deliverInvitation(kind, label, scopes, duration, rights, createdBy, userID.Int64, address)
 }
 
-// deliverInvitation — ce qu'une invitation consommée rend : le jeton du compte,
-// ou un jeton de catalogue né maintenant, sous le nom et les portées choisis à
-// sa création. Commun au lien et au code d'appairage.
-func (server *Server) deliverInvitation(kind, label, scopes string, rights accessRights, createdBy sql.NullInt64, account TokenAccount, accountToken, address string) (Redeemed, error) {
+// deliverInvitation — ce qu'une invitation consommée rend : une connexion neuve vers le compte qui l'a créée (chantier
+// 90), ou un jeton de catalogue né maintenant, sous le nom et les portées choisis à sa création. Commun au lien et au
+// code d'appairage.
+func (server *Server) deliverInvitation(kind, label, scopes, duration string, rights accessRights, createdBy sql.NullInt64, userID int64, address string) (Redeemed, error) {
 	if kind == InvitationAccount {
-		slog.Info("invitation redeemed", "kind", kind, "account", account.Username, "from", address)
+		var username, displayName string
+		if err := server.db.QueryRow(`SELECT username, display_name FROM users WHERE id = ?`, userID).Scan(&username, &displayName); err != nil {
+			return Redeemed{}, fmt.Errorf("the account of the invitation: %w", err)
+		}
+		created, err := server.createAccountToken(userID, label, duration)
+		if err != nil {
+			return Redeemed{}, fmt.Errorf("create the connection: %w", err)
+		}
+		slog.Info("invitation redeemed", "kind", kind, "account", username, "connection", created.Label, "from", address)
 
-		return Redeemed{Kind: kind, Token: accountToken, Identity: account.Username, DisplayName: account.DisplayName}, nil
+		return Redeemed{Kind: kind, Token: created.Token, Identity: username, DisplayName: displayName}, nil
 	}
 
 	secret := config.RandomToken(32)
