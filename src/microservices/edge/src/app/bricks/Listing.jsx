@@ -61,10 +61,12 @@ export function useListSearch(items, textOf) {
 // accolé à la recherche, dans son input-group, ouvre le panneau latéral (SidePanel, l'offcanvas du launcher) qui les
 // tient — un formulaire, sans traits ; ses groupes de filtres (`filters` : `[{ key, title, help?, rows }]`, FilterGroups)
 // y ont chacun leur section, sous leur titre ; le panneau s'appelle « Filtres », partout. La pastille du bouton dit combien
-// sont posés (`filterCount`) : un bouton enfoncé ne change pas de couleur (libs/ui.js). Ils s'appliquent à mesure, et chaque page les garde dans son adresse. À la manette, la lumière entre dans le panneau sur
-// son premier filtre, B le referme et la rend au bouton ; au doigt, son fond le referme. Le panneau n'est pas une page :
-// un filtre posé sur la liste.
-export function Listing({ items, render, loading = false, search = "", onSearch = null, placeholder = "", found = null, empty = null, noMatch = undefined, filters = null, filterCount = 0, head = null, pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null }) {
+// sont posés (`filterCount`) : un bouton enfoncé ne change pas de couleur (libs/ui.js). Ils s'appliquent à mesure, et
+// chaque page les garde dans son adresse. À la manette, la lumière entre dans le panneau sur son premier filtre, B le
+// referme et la rend au bouton ; au doigt, son fond le referme. Le panneau n'est pas une page : un filtre posé sur la
+// liste.
+export function Listing({ items, render, loading = false, search = "", onSearch = null, placeholder = "", found = null, empty = null, noMatch = undefined, filters = null, filterCount = 0, head = null,
+    pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null }) {
     const { t } = useTranslation();
     const [ownPage, setOwnPage] = useState(1);
     const pager = useRef(null);
@@ -177,7 +179,8 @@ export function Listing({ items, render, loading = false, search = "", onSearch 
                                     {filterCount > 0 && <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger">{filterCount}</span>}
                                 </button>
                             )}
-                            {onSearch && <Form.SearchText name="q" context={searchForm} props={{ placeholder, autoComplete: "off", "data-nav": true, "data-key": searchKey, "aria-label": placeholder }} />}
+                            {onSearch && <Form.SearchText name="q" context={searchForm}
+                                props={{ placeholder, autoComplete: "off", "data-nav": true, "data-key": searchKey, "aria-label": placeholder }} />}
                         </div>
                         {note && <Note className="mt-2">{note}</Note>}
                     </BlockRow>

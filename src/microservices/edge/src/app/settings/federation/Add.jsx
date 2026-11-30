@@ -78,7 +78,8 @@ export default function AddServer() {
 
             return;
         }
-        const answer = await addServerRegistry({ link: found.link, serverToken: found.serverToken, hostname: (values.name || "").trim() || found.seen.hostname || found.link, identity: found.seen.identity || "" });
+        const answer = await addServerRegistry({ link: found.link, serverToken: found.serverToken, hostname: (values.name || "").trim() || found.seen.hostname || found.link,
+            identity: found.seen.identity || "" });
 
         if (!answer.ok) {
             setPending(false);
@@ -152,7 +153,8 @@ export default function AddServer() {
                 ) : values.mode === "invitation" ? (
                     <>
                         <Section title={t("invitations.detailTitle")} help={t("fed.invitationDetailHelp")} sense="info">
-                            <InvitationField id="fd-invitation" label={t("invitations.fieldLabel")} help={t("invitations.serverFieldHelp")} value={values.invitation} onChange={(invitation) => set({ invitation })} />
+                            <InvitationField id="fd-invitation" label={t("invitations.fieldLabel")} help={t("invitations.serverFieldHelp")} value={values.invitation}
+                                onChange={(invitation) => set({ invitation })} />
                         </Section>
                         <Section title={t("fed.serverTitle")} help={t("fed.serverCheckHelp")} sense="info">
                             <Rows>

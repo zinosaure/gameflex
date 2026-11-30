@@ -62,7 +62,8 @@ import { TextRow } from "../../bricks/TextRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { hiddenOf, toggleHidden } from "../../globals/filters.js";
-import { backupStates, backupStreamexSaves, deleteSaveSlot, deleteStreamexSave, fetchStateFile, fetchStreamexSave, listRoms, listSaveNotes, listSaveSlots, listSaveSources, listStreamexSaves, listUserStates, restoreStates, restoreStreamexSaves, uploadStateFile, uploadStreamexSave } from "../../libs/api.js";
+import { backupStates, backupStreamexSaves, deleteSaveSlot, deleteStreamexSave, fetchStateFile, fetchStreamexSave, listRoms, listSaveNotes, listSaveSlots, listSaveSources, listStreamexSaves,
+    listUserStates, restoreStates, restoreStreamexSaves, uploadStateFile, uploadStreamexSave } from "../../libs/api.js";
 import { useData } from "../../libs/data.jsx";
 import { peerHost, peerOrigin, useFederationSession } from "../../libs/federation.js";
 import { counted, dateTime, fact, formatSize, originOf } from "../../libs/format.js";
@@ -506,12 +507,14 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
     // Envoyer vers… sans serveur fédéré : grisé, et pourquoi.
     const rows = {
         principal: [
-            <NavRow key="backup" id={`${id}-backup`} icon="bi-archive" label={t("saves.backup")} help={t("saves.backupHelp")} disabled={busy} pending={running === "backup"} opens="confirm" onOpen={askBackup} />,
+            <NavRow key="backup" id={`${id}-backup`} icon="bi-archive" label={t("saves.backup")} help={t("saves.backupHelp")} disabled={busy} pending={running === "backup"} opens="confirm"
+                onOpen={askBackup} />,
             <NavRow key="send" id={`${id}-send`} icon="bi-send" label={t("saves.send")} help={t(peers.length ? "saves.sendRowHelp" : "saves.sendNoServer")}
                 disabled={busy || !peers.length} pending={running === "send"} opens="action" onOpen={() => toggle("send")} />,
         ],
         copy: [
-            <NavRow key="restore" id={`${id}-restore-ask`} icon="bi-arrow-counterclockwise" label={t("saves.restore")} help={t("saves.restoreHelp")} disabled={busy} pending={running === "restore"} opens="confirm"
+            <NavRow key="restore" id={`${id}-restore-ask`} icon="bi-arrow-counterclockwise" label={t("saves.restore")} help={t("saves.restoreHelp")} disabled={busy} pending={running === "restore"}
+                opens="confirm"
                 onOpen={() => confirm({ title: t("saves.restore"), message: t("saves.restoreConfirm", { title: label }), onConfirm: restore })} />,
             notePath && (
                 <NavRow key="note" id={`${id}-note`} icon="bi-pencil" label={t(note ? "saves.noteEdit" : "saves.noteWrite")} help={t("saves.noteRowHelp")} disabled={busy}
@@ -520,7 +523,8 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
         ].filter(Boolean),
         peer: [
             transfer ? <DownloadRow key="download" entry={transfer} id={`${id}-download`} label={t("saves.download")} onCancel={() => stopTransfer.current?.()} />
-                : <NavRow key="download" id={`${id}-download`} icon="bi-download" label={t("saves.download")} help={t("saves.downloadHelp", { name: where.server?.name })} disabled={busy} opens="action" onOpen={download} />,
+                : <NavRow key="download" id={`${id}-download`} icon="bi-download" label={t("saves.download")} help={t("saves.downloadHelp", { name: where.server?.name })} disabled={busy}
+                    opens="action" onOpen={download} />,
         ],
     }[where.kind] || [];
     const gameRow = game && where.kind !== "peer" && gameConsole && (
@@ -703,7 +707,8 @@ export default function Saves() {
         <SettingsPage title={t("settings.items.mySaves.label")} parent={PROFILE}>
             <Section title={t("saves.inUseTitle")} help={t("saves.inUseHelp")} sense="play">
                 <Rows>
-                    <NavRow id={`svs-${PRINCIPAL}`} icon="bi-pc-display" label={t("saves.principal")} help={t("saves.principalHelp")} value={fact(t("facts.games"), counted(t, "games", counts[""] ?? null))} onOpen={opener(PRINCIPAL)} />
+                    <NavRow id={`svs-${PRINCIPAL}`} icon="bi-pc-display" label={t("saves.principal")} help={t("saves.principalHelp")}
+                        value={fact(t("facts.games"), counted(t, "games", counts[""] ?? null))} onOpen={opener(PRINCIPAL)} />
                 </Rows>
             </Section>
             {/* UN SEUL LISTING PAR PAGE (le porteur, 2026-11-25 : « pas plus d'un listing par route ») : les sauvegardes copiées
@@ -711,7 +716,8 @@ export default function Saves() {
             <Section title={t("saves.copiedTitle")} help={t("saves.copiedAndServersHelp")} sense="modify">
                 <Listing items={places.found} loading={copies.loading} page={read("page")} onPage={(page) => update({ page })}
                     search={places.search} onSearch={(q) => { places.onSearch(q); update({ page: null }); }} placeholder={t("saves.searchPlace")} searchKey="svs-search"
-                    head={<NavRow id="svs-copy-local" icon="bi-archive" label={t("saves.backups")} value={fact(t("facts.games"), counted(t, "games", counts.local ?? null))} onOpen={opener("copy-local")} />}
+                    head={<NavRow id="svs-copy-local" icon="bi-archive" label={t("saves.backups")} value={fact(t("facts.games"), counted(t, "games", counts.local ?? null))}
+                        onOpen={opener("copy-local")} />}
                     render={(place) => (place.peer ? (
                         <NavRow key={`server-${place.peer.id}`} id={`svs-server-${place.peer.id}`} icon="bi-arrow-left-right" label={place.peer.name}
                             value={t("saves.kindServer")} onOpen={opener(`server-${place.peer.id}`)} />
@@ -832,14 +838,16 @@ export function SaveConsoleGames({ consoleId, where, games }) {
     const shown = (games || []).filter((game) => (!needle || `${streamexName(game, t)} ${game.id}`.toLowerCase().includes(needle)) && !hidden.includes(sourceOf(game)));
 
     return (
-        <Listing items={shown} overall={(games || []).length} loading={games === null || notes === null} search={read("q")} onSearch={(q) => update({ q, gamesPage: null })} placeholder={t("saves.search")} searchKey="sx-search"
+        <Listing items={shown} overall={(games || []).length} loading={games === null || notes === null} search={read("q")} onSearch={(q) => update({ q, gamesPage: null })}
+            placeholder={t("saves.search")} searchKey="sx-search"
             found={t("saves.found", { count: shown.length })} empty={t("saves.empty")} page={read("gamesPage")} onPage={(page) => update({ gamesPage: page })}
             filterCount={hidden.length} filters={[switchGroup({
                 key: "sources", title: t("library.sourcesTitle"), id: "sx-src", choices: sources, hidden,
                 onChange: (value, on) => update({ nosource: toggleHidden(hidden, value, on), gamesPage: null })
             })]}
             render={(game) => (
-                <NavRow key={game.id} id={`sx-${game.id}`} icon="bi-shield-check" label={streamexName(game, t)} help={streamexHelp(game, notes?.[noteKey(gameNoteItem(consoleId, game.id))], t, i18n.language)}
+                <NavRow key={game.id} id={`sx-${game.id}`} icon="bi-shield-check" label={streamexName(game, t)}
+                    help={streamexHelp(game, notes?.[noteKey(gameNoteItem(consoleId, game.id))], t, i18n.language)}
                     onOpen={() => open(pathOf(`game/${encodeURIComponent(game.id)}`), `sx-${game.id}`)} />
             )} />
     );

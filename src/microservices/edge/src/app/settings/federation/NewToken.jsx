@@ -6,7 +6,6 @@ import { CopyField } from "../../bricks/CopyField.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { cancelPairingCode, createCatalogToken, createInvitation, createPairingCode } from "../../libs/api.js";
 import { invitationLink, InvitationReveal, useShareOrigin } from "../../screens/access/Invitation.jsx";

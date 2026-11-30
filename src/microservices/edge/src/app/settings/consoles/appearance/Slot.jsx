@@ -33,7 +33,7 @@ export default function Slot() {
                     <Section title={t("details")} sense="info">
                         <Rows>
                             <InfoRow icon="bi-collection" label={t("appearance.slotLabel")} value={t("appearance.slotOf", { slot })} />
-                            <InfoRow icon="bi-file-earmark-image" label={t("consoles.paramsFileLabel")} value={name} mono />
+                            <InfoRow icon="bi-file-earmark-image" label={t("consoles.paramsFileLabel")} value={name} />
                             {read.server && <InfoRow icon="bi-arrow-left-right" label={t("game.origin")} value={read.serverName} />}
                         </Rows>
                     </Section>

@@ -52,8 +52,8 @@ export default function External() {
             <Section title={t("details")} help={t("resources.external.detailsHelp")} sense="info">
                 <Rows>
                     <InfoRow icon={kind.icon} label={t("fedService.fields.kind")} value={t(`fedService.kinds.${resource.kind}.label`)} />
-                    <InfoRow icon="bi-link-45deg" label={t(`fedService.kinds.${resource.kind}.address`)} value={resource.address} mono />
-                    {resource.folder && <InfoRow icon="bi-folder" label={t("fedService.fields.folder")} value={resource.folder} mono />}
+                    <InfoRow icon="bi-link-45deg" label={t(`fedService.kinds.${resource.kind}.address`)} value={resource.address} />
+                    {resource.folder && <InfoRow icon="bi-folder" label={t("fedService.fields.folder")} value={resource.folder} />}
                     <InfoRow icon="bi-activity" label={t("resources.external.statusTitle")}
                         value={<span className={`badge rounded-pill text-bg-${STATUS_BADGE[status.key]}`}>{t(`resources.external.status.${status.key}`)}</span>} help={status.reason} />
                     <InfoRow icon="bi-clock-history" label={t("fedService.connections.lastScan")} value={when(state.scannedAt, i18n.language)} />

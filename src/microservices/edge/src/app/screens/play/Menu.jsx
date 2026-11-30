@@ -78,7 +78,8 @@ const GROUP_SENSES = { game: "play", sound: "modify", picture: "modify", pad: "m
 // Les sous-panneaux, par leur nom dans la pile de la page (PlayShell.jsx : `panels`).
 const SUBPANELS = ["states", "disk", "cheats", "invite", "keyboard", "video", "link", "qr"];
 
-export function PlayMenu({ session, user, input, isWatching, switchesStore, sessionSend, players, roster, departed, notifications, loan, context, panels, openPanel, closePanel, closeMenu, onQuit, watchOnly = false, hostName = "", voice = null, seats = { pads: [], waiting: [] } }) {
+export function PlayMenu({ session, user, input, isWatching, switchesStore, sessionSend, players, roster, departed, notifications, loan, context, panels, openPanel, closePanel, closeMenu, onQuit,
+    watchOnly = false, hostName = "", voice = null, seats = { pads: [], waiting: [] } }) {
     const { t } = useTranslation();
     const switches = useSyncExternalStore(switchesStore.subscribe, switchesStore.getSnapshot);
     // Les réglages de la manette de CET APPAREIL : leur seule source, celle de Réglages › Manettes (#758).
@@ -209,11 +210,13 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // l'emprunteur la rend à qui l'a prêtée ; un joueur libère sa place ; le propriétaire ne rend pas la sienne.
     const myPlace = players.find((player) => player.username === self)?.slot;
     const giveBackTile = loan.canReturn
-        ? { id: "pm-give-back", icon: "bi-arrow-return-left", tone: "green", label: t("play.handover.return"), value: t("play.giveBack.toOwner", { name: nameOf(roster.owner || session.owner) }), onClick: () => act(() => sessionSend({ type: "returnslot" })) }
+        ? { id: "pm-give-back", icon: "bi-arrow-return-left", tone: "green", label: t("play.handover.return"), value: t("play.giveBack.toOwner", { name: nameOf(roster.owner || session.owner) }),
+            onClick: () => act(() => sessionSend({ type: "returnslot" })) }
         : !isWatching && !watchOnly
             ? isOwner
                 ? { id: "pm-give-back", icon: "bi-arrow-return-left", tone: "slate", label: t("play.handover.return"), value: t("play.giveBack.owner"), disabled: true }
-                : { id: "pm-give-back", icon: "bi-arrow-return-left", tone: "green", label: t("play.handover.return"), value: t("play.giveBack.place", { slot: myPlace ?? "?", max: padsMax || "?" }), onClick: () => act(() => sessionSend({ type: "releaseslot" })) }
+                : { id: "pm-give-back", icon: "bi-arrow-return-left", tone: "green", label: t("play.handover.return"), value: t("play.giveBack.place", { slot: myPlace ?? "?", max: padsMax || "?" }),
+                    onClick: () => act(() => sessionSend({ type: "releaseslot" })) }
             : null;
     const padTile = watchingHere
         ? mineElsewhere
@@ -222,14 +225,17 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                 ? { id: "pm-take", icon: "bi-controller", tone: "green", label: t("play.takeSlot", { slot: firstFree, max: padsMax }), value: t("play.joinTile"), primary: true, onClick: take }
                 : { id: "pm-take", icon: "bi-controller", tone: "slate", label: t("play.noPad"), value: t("play.noPadTile"), disabled: true }
         : loan.canReclaim
-            ? { id: "pm-reclaim-tile", icon: "bi-arrow-counterclockwise", tone: "green", label: t("play.handover.reclaim"), value: t("play.giveBack.lentTo", { name: nameOf(loan.lentTo) }), primary: true, onClick: () => act(() => sessionSend({ type: "reclaimslot" })) }
+            ? { id: "pm-reclaim-tile", icon: "bi-arrow-counterclockwise", tone: "green", label: t("play.handover.reclaim"), value: t("play.giveBack.lentTo", { name: nameOf(loan.lentTo) }),
+                primary: true, onClick: () => act(() => sessionSend({ type: "reclaimslot" })) }
             : releases
-                ? { id: "pm-release", icon: "bi-box-arrow-right", tone: "green", label: t("play.release"), value: t("play.releaseTile"), onClick: () => act(() => sessionSend({ type: "releaseslot" })) }
+                ? { id: "pm-release", icon: "bi-box-arrow-right", tone: "green", label: t("play.release"), value: t("play.releaseTile"),
+                    onClick: () => act(() => sessionSend({ type: "releaseslot" })) }
                 : giveBackTile;
     // LES TUILES : reprendre la partie, et prendre ou récupérer la manette (le porteur, 2026-11-23). La manette à l'écran,
     // le son du jeu et le plein écran sont des interrupteurs de leur section (Manette, Son, Vidéo).
     const tiles = [
-        { id: "pm-resume", icon: "bi-play-fill", tone: "indigo", label: t("play.menu.resume"), value: playTime ? fact(t("play.info.duration"), playTime) : t("play.menu.resumeTile"), primary: true, onClick: closeMenu },
+        { id: "pm-resume", icon: "bi-play-fill", tone: "indigo", label: t("play.menu.resume"), value: playTime ? fact(t("play.info.duration"), playTime) : t("play.menu.resumeTile"), primary: true,
+            onClick: closeMenu },
         padTile,
     ];
     // LES MESURES À L'ÉCRAN : les statistiques et la vue discrète s'excluent — un choix à trois cases le dit.
@@ -240,8 +246,10 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // l'avance rapides sont partis à l'écran (PlayShell.jsx), là où l'on voit ce qu'ils font.
     const game = [
         playing && emulates && extra.saves && <NavRow key="states" id="pm-states" icon="bi-floppy" label={t("play.states.title")} help={t("play.states.tile")} onOpen={() => openPanel("states")} />,
-        playing && emulates && disks.count > 1 && <NavRow key="disk" id="pm-disk" icon="bi-disc" label={t("play.disk.title")} help={t("play.disk.help")} value={t("play.disk.number", { number: disks.current + 1 })} onOpen={() => openPanel("disk")} />,
-        playing && emulates && extra.cheats?.cheatsSupported && <NavRow key="cheats" id="pm-cheats" icon="bi-braces" label={t("play.cheats.title")} help={t("play.cheats.help")} onOpen={() => openPanel("cheats")} />,
+        playing && emulates && disks.count > 1 && <NavRow key="disk" id="pm-disk" icon="bi-disc" label={t("play.disk.title")} help={t("play.disk.help")}
+            value={t("play.disk.number", { number: disks.current + 1 })} onOpen={() => openPanel("disk")} />,
+        playing && emulates && extra.cheats?.cheatsSupported && <NavRow key="cheats" id="pm-cheats" icon="bi-braces" label={t("play.cheats.title")} help={t("play.cheats.help")}
+            onOpen={() => openPanel("cheats")} />,
     ].filter(Boolean);
     // LA MANETTE : seulement ce que touche le pouce de CET appareil, dont les sticks invisibles, la même ligne que dans
     // Réglages › Manettes.
@@ -253,15 +261,19 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // switch de la vibration, en dernier dans la section ») ; le 2026-11-23 elle venait en premier.
     const padHidden = !switches.isControllerVisible;
     const pad = [
-        !isWatching && <SwitchRow key="pad" id="pm-pad" label={t("play.pad.label")} texts="shownF" help={t("play.pad.help")} checked={Boolean(switches.isControllerVisible)} onChange={then((on) => set({ isControllerVisible: on }))} />,
-        !isWatching && <SwitchRow key="haptic" id="pm-haptic" label={t("play.haptic.label")} texts="enabled" help={t("play.haptic.help")} checked={device.hapticFeedback} disabled={padHidden} onChange={then(setHapticFeedback)} />,
+        !isWatching && <SwitchRow key="pad" id="pm-pad" label={t("play.pad.label")} texts="shownF" help={t("play.pad.help")} checked={Boolean(switches.isControllerVisible)}
+            onChange={then((on) => set({ isControllerVisible: on }))} />,
+        !isWatching && <SwitchRow key="haptic" id="pm-haptic" label={t("play.haptic.label")} texts="enabled" help={t("play.haptic.help")} checked={device.hapticFeedback} disabled={padHidden}
+            onChange={then(setHapticFeedback)} />,
         !isWatching && <InvisibleSticksRow key="invisible-sticks" id="pm-invisible-sticks" disabled={padHidden} onChange={then(setInvisibleSticks)} />,
-        !isWatching && session.consoleId === "ps1" && <SwitchRow key="dualshock" id="pm-dualshock" label={t("play.dualShock.label")} help={t("play.dualShock.help")} checked={switches.isDualShockController} onChange={then((on) => set({ isDualShockController: on }))} />,
+        !isWatching && session.consoleId === "ps1" && <SwitchRow key="dualshock" id="pm-dualshock" label={t("play.dualShock.label")} help={t("play.dualShock.help")}
+            checked={switches.isDualShockController} onChange={then((on) => set({ isDualShockController: on }))} />,
         !watchOnly && <SwitchRow key="rumble" id="pm-rumble" label={t("play.rumble.label")} texts="enabled" help={t("play.rumble.help")} checked={device.rumble} onChange={then(setRumbleEnabled)} />,
         // L'OPACITÉ (#758) : celle de « Modifier la disposition », pour la disposition en jeu ; la manette la suit aussitôt.
         !isWatching && (padOpacity.name || padOpacity.lastName) && <PadOpacityRow key="opacity" id="pm-pad-opacity" value={padOpacity.opacity ?? DEFAULT_PAD_OPACITY} onChange={setPadOpacity} />,
         // LE CLAVIER, déclaré par la plateforme (#420) : streamex seul tape dans son émulateur.
-        !isWatching && extra.keyboard && <NavRow key="keyboard" id="pm-keyboard" icon="bi-keyboard" label={t("play.keyboard.title")} help={t("play.keyboard.help")} onOpen={() => openPanel("keyboard")} />,
+        !isWatching && extra.keyboard && <NavRow key="keyboard" id="pm-keyboard" icon="bi-keyboard" label={t("play.keyboard.title")} help={t("play.keyboard.help")}
+            onOpen={() => openPanel("keyboard")} />,
     ].filter(Boolean);
     // LES JOUEURS (chantier 68 ; le porteur, 2026-11-19) : une ligne par manette de la console — son joueur (connecté, et
     // depuis quand), un joueur parti (« déconnecté », 30 s, PlayShell.jsx), le propriétaire absent (sa place l'attend ; le
@@ -288,16 +300,20 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                     onConfirm: () => act(() => sessionSend({ type: "releaseslot", pad: entry.number })) })} />
         );
     });
-    const playerRows = !watchOnly ? playersRows({ players, roster, departed, consoleMax: consoleMaxPlayers, now, self, t, nameOf, canAsk, freeSlots, ask, askForPad, join: () => act(() => sessionSend({ type: "requestslot" })) }) : [];
+    const playerRows = !watchOnly ? playersRows({ players, roster, departed, consoleMax: consoleMaxPlayers, now, self, t, nameOf, canAsk, freeSlots, ask, askForPad,
+        join: () => act(() => sessionSend({ type: "requestslot" })) }) : [];
     // À PLUSIEURS : ce qui concerne d'autres personnes — la manette qui passe de main en main, puis le partage.
     const together = [
         // PRENDRE LA MANETTE : tout le monde arrive en spectateur, le propriétaire aussi ; c'est le geste qui démarre
         // une partie, et le retour après un rechargement. Les autres rejoignent par une place libre de la section Joueurs.
-        loan.canReclaim && <NavRow key="reclaim" id="pm-reclaim" icon="bi-arrow-counterclockwise" label={t("play.handover.reclaim")} help={t("play.handover.reclaimHelp")} opens="action" onOpen={() => act(() => sessionSend({ type: "reclaimslot" }))} />,
-        loan.canReturn && <NavRow key="return" id="pm-return" icon="bi-arrow-return-left" label={t("play.handover.return")} help={t("play.handover.returnHelp")} opens="action" onOpen={() => act(() => sessionSend({ type: "returnslot" }))} />,
+        loan.canReclaim && <NavRow key="reclaim" id="pm-reclaim" icon="bi-arrow-counterclockwise" label={t("play.handover.reclaim")} help={t("play.handover.reclaimHelp")} opens="action"
+            onOpen={() => act(() => sessionSend({ type: "reclaimslot" }))} />,
+        loan.canReturn && <NavRow key="return" id="pm-return" icon="bi-arrow-return-left" label={t("play.handover.return")} help={t("play.handover.returnHelp")} opens="action"
+            onOpen={() => act(() => sessionSend({ type: "returnslot" }))} />,
         // LE PARTAGE, dès que quelqu'un peut rejoindre : sans adresse sur le réseau, le lien pointerait vers le
         // localhost de qui le reçoit (`canInvite`). Copier OU envoyer, jamais les deux.
-        canInvite() && invitesAccounts && !watchOnly && <NavRow key="invite" id="pm-invite" icon="bi-person-plus" label={t("play.invite.title")} help={t("play.invite.help")} onOpen={() => openPanel("invite")} />,
+        canInvite() && invitesAccounts && !watchOnly && <NavRow key="invite" id="pm-invite" icon="bi-person-plus" label={t("play.invite.title")} help={t("play.invite.help")}
+            onOpen={() => openPanel("invite")} />,
         canInvite() && (canShareLink()
             ? <NavRow key="send" id="pm-send" icon="bi-send" label={t("play.share.send")} help={t("play.share.sendHelp")} opens="action" onOpen={sendLink} />
             : <NavRow key="copy" id="pm-copy" icon="bi-link-45deg" label={t("play.share.copy")} help={t("play.share.copyHelp")} opens="action" onOpen={copyLink} />),
@@ -324,7 +340,8 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // LE SON (le porteur, 2026-11-23 : « rajouter dans la section son, le son du jeu. C'est un switch qui n'est pas
     // grisé ») : le son du jeu, puis la voix.
     const sound = [
-        can("pageAudio") && <SwitchRow key="sound" id="pm-sound" label={t("play.sound.label")} texts="open" help={t("play.sound.help")} checked={Boolean(switches.isSoundEnabled)} onChange={then((on) => set({ isSoundEnabled: on }))} />,
+        can("pageAudio") && <SwitchRow key="sound" id="pm-sound" label={t("play.sound.label")} texts="open" help={t("play.sound.help")} checked={Boolean(switches.isSoundEnabled)}
+            onChange={then((on) => set({ isSoundEnabled: on }))} />,
         ...voiceRows,
     ].filter(Boolean);
     const picture = [
@@ -333,11 +350,13 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
         <NavRow key="video" id="pm-video" icon="bi-badge-hd" label={t("play.video.title")} help={t("play.video.short")} value={videoChoiceLabel(t, switches)} onOpen={() => openPanel("video")} />,
         // LE PLEIN ÉCRAN (le porteur, 2026-11-23 : « dans la section vidéo, rajoute le switch Fullscreen ») ; sans objet dans
         // l'application, déjà en plein écran : l'hôte le dit (`fullscreen`).
-        can("fullscreen") && <SwitchRow key="fullscreen" id="pm-fullscreen" label={t("play.fullscreen.label")} texts="fullscreen" help={t("play.fullscreen.help")} checked={Boolean(switches.isFullscreen)} onChange={then((on) => set({ isFullscreen: on }))} />,
+        can("fullscreen") && <SwitchRow key="fullscreen" id="pm-fullscreen" label={t("play.fullscreen.label")} texts="fullscreen" help={t("play.fullscreen.help")}
+            checked={Boolean(switches.isFullscreen)} onChange={then((on) => set({ isFullscreen: on }))} />,
         // L'ORIENTATION DE L'ÉCRAN (#758) : les lignes de Réglages › Application, le même réglage ; choisie ici, elle vaut
         // tout de suite, la partie continue. Le spectateur sans compte ne l'a pas (son menu est au strict minimum).
         !watchOnly && offersOrientation(turnsTheApp) && <OrientationRows key="orientation" idPrefix="pm" turnsTheApp={turnsTheApp} onFailed={setTurnFailed} onApplied={closeMenu} />,
-        can("castToTv") && !watchOnly && switches.castApplicationId && <SwitchRow key="cast" id="pm-cast" label={t("play.cast.label")} help={t("play.cast.help")} checked={switches.isChromeCasting} onChange={then((on) => set({ isChromeCasting: on }))} />,
+        can("castToTv") && !watchOnly && switches.castApplicationId && <SwitchRow key="cast" id="pm-cast" label={t("play.cast.label")} help={t("play.cast.help")} checked={switches.isChromeCasting}
+            onChange={then((on) => set({ isChromeCasting: on }))} />,
         !watchOnly && <ChoiceRow key="measures" id="pm-measures" label={t("play.stats.label")} help={t("play.stats.help")} value={measures}
             options={[["none", t("play.stats.none")], ["compact", t("play.stats.compact")], ["panel", t("play.stats.panel")]]}
             onChange={then((next) => set({ isResourceMonitoringVisible: next === "panel", isCompactStatsVisible: next === "compact" }))} />,
@@ -389,9 +408,11 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                 {group("leave", t("play.menu.leave"), [
                     playing && emulates && extra.reset && (
                         <NavRow key="reset" id="pm-reset" icon="bi-arrow-counterclockwise" label={t("play.reset.title")} help={t("play.reset.help")} opens="confirm"
-                            onOpen={() => ask({ title: t("play.reset.confirmTitle"), message: t("play.reset.confirmMessage"), confirm: t("play.reset.confirm"), danger: true, onConfirm: () => act(() => extra.reset()) })} />
+                            onOpen={() => ask({ title: t("play.reset.confirmTitle"), message: t("play.reset.confirmMessage"), confirm: t("play.reset.confirm"), danger: true,
+                                onConfirm: () => act(() => extra.reset()) })} />
                     ),
-                    <NavRow key="quit" id="pm-quit" icon="bi-box-arrow-left" label={t("play.menu.quit")} help={t(isWatching ? "play.menu.quitHelpWatching" : "play.menu.quitHelp")} opens="confirm" onOpen={onQuit} />,
+                    <NavRow key="quit" id="pm-quit" icon="bi-box-arrow-left" label={t("play.menu.quit")} help={t(isWatching ? "play.menu.quitHelpWatching" : "play.menu.quitHelp")} opens="confirm"
+                        onOpen={onQuit} />,
                 ].filter(Boolean))}
             </SidePanel>
 
@@ -490,7 +511,8 @@ function SaveStates({ session, saves, context, onClose, onDone }) {
                     {slots === null ? <Note className="mt-0">{t("play.loading")}</Note> : (
                         <Rows>
                             {Array.from({ length: 10 }, (_, slot) => (
-                                <NavRow key={slot} id={`ps-slot-${slot}`} label={nameOf(slot)} help={info(slot)?.exists && info(slot).timestamp ? fact(t("facts.date"), when(info(slot))) : when(info(slot))} onOpen={() => setOpen(slot)}
+                                <NavRow key={slot} id={`ps-slot-${slot}`} label={nameOf(slot)}
+                                    help={info(slot)?.exists && info(slot).timestamp ? fact(t("facts.date"), when(info(slot))) : when(info(slot))} onOpen={() => setOpen(slot)}
                                     lead={<SlotThumbnail session={session} slot={slot} info={info(slot)} />} />
                             ))}
                         </Rows>
@@ -559,7 +581,8 @@ function SlotThumbnail({ session, slot, info }) {
 
     return (
         <span className="thumb ratio ratio-4x3 flex-shrink-0 rounded overflow-hidden bg-body-tertiary">
-            {url ? <img src={url} alt="" className="object-fit-cover" /> : <span className="d-flex align-items-center justify-content-center text-body-tertiary"><i className="bi bi-camera"></i></span>}
+            {url ? <img src={url} alt=""
+                className="object-fit-cover" /> : <span className="d-flex align-items-center justify-content-center text-body-tertiary"><i className="bi bi-camera"></i></span>}
         </span>
     );
 }
@@ -585,7 +608,8 @@ function DiskPanel({ disks, change, context, onChange, onClose, onDone }) {
             <Section title={t("play.disk.listTitle")} sense="modify">
                 <Rows>
                     <RadioRow id="pd-disk" help={t("play.disk.help")} value={disks.current} onChange={choose}
-                        options={Array.from({ length: disks.count }, (_, index) => ({ value: index, icon: "bi-disc", label: t("play.disk.number", { number: index + 1 }), help: index === disks.current ? t("play.disk.inserted") : null }))} />
+                        options={Array.from({ length: disks.count },
+                            (_, index) => ({ value: index, icon: "bi-disc", label: t("play.disk.number", { number: index + 1 }), help: index === disks.current ? t("play.disk.inserted") : null }))} />
                 </Rows>
             </Section>
         </SidePanel>
@@ -649,7 +673,8 @@ function CheatsPanel({ cheats, context, onClose, onDone }) {
                         <Rows>
                             {entries.map((entry, index) => (
                                 <NavRow key={index} id={`pt-cheat-${index}`} icon={entry.enabled ? "bi-magic" : "bi-slash-circle"} label={entry.description || entry.code}
-                                    help={[entry.description ? fact(t("play.cheats.code"), entry.code) : null, fact(t("facts.state"), t(entry.enabled ? "settings.switchOn" : "settings.switchOff"))]} onOpen={() => setOpen(index)} />
+                                    help={[entry.description ? fact(t("play.cheats.code"), entry.code) : null, fact(t("facts.state"), t(entry.enabled ? "settings.switchOn" : "settings.switchOff"))]}
+                                        onOpen={() => setOpen(index)} />
                             ))}
                         </Rows>
                     ) : <EmptyState icon="bi-braces" text={t("play.cheats.none")} />}
@@ -685,9 +710,11 @@ function CheatPanel({ entry: cheat, pending, onClose, onSave, onToggle, onDelete
             <Form props={{ onSubmit: save }}>
                 <Section title={t("play.cheats.code")} sense="modify">
                     <Rows>
-                        <TextRow id="pc-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={formContext(values, setValues)} props={{ rows: 3, className: "font-monospace" }} />
+                        <TextRow id="pc-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={formContext(values, setValues)}
+                            props={{ rows: 3, className: "font-monospace" }} />
                         <SubmitRow>
-                            <FormButton id="pc-save" label={t("play.cheats.update")} isReplaced={(values["pc-code"] || "").trim() !== cheat.code} pending={pending} disabled={!(values["pc-code"] || "").trim()} />
+                            <FormButton id="pc-save" label={t("play.cheats.update")} isReplaced={(values["pc-code"] || "").trim() !== cheat.code} pending={pending}
+                                disabled={!(values["pc-code"] || "").trim()} />
                         </SubmitRow>
                     </Rows>
                 </Section>
@@ -730,7 +757,8 @@ function playersRows({ players, roster, departed, consoleMax, now, self, t, name
 
         if (askable) {
             rows.push(<NavRow key={slot} id={`pm-player-${slot}`} icon={icon} label={name} help={help} opens="confirm"
-                onOpen={() => ask({ title: t("play.players.askTitle"), message: t("play.players.askMessage", { name }), confirm: t("play.players.ask"), onConfirm: () => askForPad(held.username, slot) })} />);
+                onOpen={() => ask({ title: t("play.players.askTitle"), message: t("play.players.askMessage", { name }), confirm: t("play.players.ask"),
+                    onConfirm: () => askForPad(held.username, slot) })} />);
         } else if (joinable) {
             // Une place libre : « > » (le porteur, 2026-11-19 : « "?" quand c'est déjà pris par un joueur, et ">" quand
             // c'est un free slot ») ; elle se confirme quand même.
@@ -803,7 +831,8 @@ function InvitePanel({ session, self, ask, context, onClose }) {
             <Section title={t("members.listTitle")} help={t("play.invite.help")} sense="modify">
             {members === null ? <Note className="mt-0">{t("play.loading")}</Note> : visible.length ? (
                 <Rows>
-                    {visible.map((member) => <NavRow key={member.username} id={`pi-${member.username}`} lead={<Avatar name={member.display_name || member.username} />} label={member.display_name || member.username} help={member.username} opens="confirm" onOpen={() => invite(member)} />)}
+                    {visible.map((member) => <NavRow key={member.username} id={`pi-${member.username}`} lead={<Avatar name={member.display_name || member.username} />}
+                        label={member.display_name || member.username} help={member.username} opens="confirm" onOpen={() => invite(member)} />)}
                 </Rows>
             ) : <EmptyState icon="bi-people" text={t("play.invite.none")} />}
             </Section>
@@ -937,7 +966,8 @@ function QuitChoice({ retro, remote, store }) {
             <Rows>
                 <SelectRow id="pq-choice" label={t("play.quit.what")} help={t(`play.quit.help.${choice}`)} value={choice} onChange={(next) => store.setValues({ onQuit: next })}
                     options={quitChoices(retro, remote).map((name) => ({ value: name, label: t(`play.quit.choice.${name}`) }))} />
-                {retro && <SwitchRow id="pq-save" label={t("play.quit.save")} help={t("play.quit.saveHelp")} checked={Boolean(values.saveStateOnQuit)} onChange={(on) => store.setValues({ saveStateOnQuit: on })} />}
+                {retro && <SwitchRow id="pq-save" label={t("play.quit.save")} help={t("play.quit.saveHelp")} checked={Boolean(values.saveStateOnQuit)}
+                    onChange={(on) => store.setValues({ saveStateOnQuit: on })} />}
             </Rows>
         </div>
     );

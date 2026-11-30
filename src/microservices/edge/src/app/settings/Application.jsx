@@ -191,10 +191,13 @@ export function ApplicationPage() {
                 }}>
                 {(values, set) => (
                     <>
-                        <SwitchRow id="ap-sounds" label={t("settings.items.sounds.label")} texts="enabled" help={t("settings.soundsHelp")} checked={values.sounds} onChange={(on) => set({ sounds: on })} />
-                        {can(capabilities, "fullscreen") && <SwitchRow id="ap-fullscreen" label={t("settings.items.fullscreen.label")} texts="fullscreen" help={t("settings.fullscreenHelp")} checked={values.fullscreen} onChange={(on) => set({ fullscreen: on })} />}
+                        <SwitchRow id="ap-sounds" label={t("settings.items.sounds.label")} texts="enabled" help={t("settings.soundsHelp")} checked={values.sounds}
+                            onChange={(on) => set({ sounds: on })} />
+                        {can(capabilities, "fullscreen") && <SwitchRow id="ap-fullscreen" label={t("settings.items.fullscreen.label")} texts="fullscreen" help={t("settings.fullscreenHelp")}
+                            checked={values.fullscreen} onChange={(on) => set({ fullscreen: on })} />}
                         <SwitchRow id="ap-show-empty" label={t("settings.showEmpty")} help={t("settings.showEmptyHelp")} checked={values.showEmpty} onChange={(on) => set({ showEmpty: on })} />
-                        {notifies && push.device !== null && <SwitchRow id="ap-push" label={t("settings.items.push.label")} texts="enabled" help={push.blocked ? t("settings.pushBlocked") : t("settings.items.push.help")}
+                        {notifies && push.device !== null && <SwitchRow id="ap-push" label={t("settings.items.push.label")} texts="enabled"
+                            help={push.blocked ? t("settings.pushBlocked") : t("settings.items.push.help")}
                             checked={values.push} disabled={push.blocked} onChange={(on) => set({ push: on })} />}
                     </>
                 )}
@@ -210,7 +213,8 @@ export function ApplicationPage() {
                 }}>
                 {(values, set) => (
                     <>
-                        <SelectRow id="ap-language" label={t("settings.items.language.label")} help={t("settings.items.language.help")} value={values.language} onChange={(language) => set({ language })}
+                        <SelectRow id="ap-language" label={t("settings.items.language.label")} help={t("settings.items.language.help")} value={values.language}
+                            onChange={(language) => set({ language })}
                             options={["fr", "en"].map((language) => ({ value: language, label: t(`settings.languages.${language}`) }))} />
                         {offersOrientation(turnsTheApp) && <OrientationRows idPrefix="ap" turnsTheApp={turnsTheApp} value={values} onChange={set} />}
                     </>

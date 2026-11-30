@@ -14,17 +14,16 @@ import { useSenseTone } from "../globals/sections.js";
 // déjà, c'est juste la disposition qui change ») : sa pastille, son libellé, et SA VALEUR SOUS LE LIBELLÉ, à gauche, sur
 // toute la largeur qui reste — une valeur longue (un chemin, une adresse, l'éditeur d'un jeu) passe à la ligne sans rien
 // pousser, un badge (« Jouable ») ou des touches (les raccourcis) s'y rangent de même. Aucun geste. Une seule disposition :
-// aucune page ne remet la valeur au bord droit. `mono` : la valeur en chasse fixe, plus petite (un chemin, un fichier,
-// l'heure d'une ligne de journal). `help` : ce que la ligne désigne, sous sa valeur, plus petit, comme l'aide d'une NavRow — un service de métadonnées sans compte,
+// aucune page ne remet la valeur au bord droit. `help` : ce que la ligne désigne, sous sa valeur, plus petit, comme l'aide d'une NavRow — un service de métadonnées sans compte,
 // qui n'a pas de page à ouvrir (chantier 53, P10), un statut et qui l'a posé.
-// `mono` : sans effet — une valeur a la police de toutes les autres (le porteur, 2026-11-25 : « le font pour le texte
+// Une valeur a la police de toutes les autres, chemins compris (le porteur, 2026-11-25 : « le font pour le texte
 // "fichier" est différent ») ; un chemin se coupe où il faut (text-break).
 // `pill` : la couleur de ses pastilles (Pill : success, danger, info…) — un état (actif, installé, manquant).
 // UNE VALEUR EST UNE PASTILLE (le porteur, 2026-11-25 : « Les sous-titres avec valeur n'est pas en pastille. Ça doit être
 // pareille pour tous les sous-titres qui sont des valeurs (donnée dynamique) ») : chaque valeur (un tableau en donne
 // plusieurs, sur une ligne) a sa pastille, primary puis secondary par défaut (Pill). Une phrase (plus de 40 caractères : une raison, une
 // explication) ou un élément déjà composé (un badge, des touches) garde sa forme. `pill={false}` : du texte, exprès.
-export function InfoRow({ icon = null, tone = null, lead = null, label, value: given, help = null, mono = false, pill = DEFAULT_PILL, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey }) {
+export function InfoRow({ icon = null, tone = null, lead = null, label, value: given, help = null, pill = DEFAULT_PILL, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey }) {
     tone = useSenseTone(tone);
     const listed = useInListing();
     const items = linesOf(given).map((item) => (isFact(item) ? item.value : item));

@@ -146,8 +146,10 @@ export function StatsPanel({ stats, session }) {
                 {inApp && (
                     <>
                         <Section title={t("play.stats.sections.phone")} first />
-                        <Line label={t("play.stats.phoneTemperature")}>{finite(stats?.device?.temperatureCelsius) != null ? `${Math.round(stats.device.temperatureCelsius)} °C${delta(stats.device, "temperatureCelsius", degrees)}` : "—"}</Line>
-                        <Line label={t("play.stats.phoneBattery")}>{finite(stats?.device?.batteryPercent) != null ? `${Math.round(stats.device.batteryPercent)} %${delta(stats.device, "batteryPercent", percent)}` : "—"}</Line>
+                        <Line label={t("play.stats.phoneTemperature")}>{finite(stats?.device?.temperatureCelsius) != null ? `${Math.round(stats.device.temperatureCelsius)} °C${delta(stats.device,
+                            "temperatureCelsius", degrees)}` : "—"}</Line>
+                        <Line label={t("play.stats.phoneBattery")}>{finite(stats?.device?.batteryPercent) != null ? `${Math.round(stats.device.batteryPercent)} %${delta(stats.device, "batteryPercent",
+                            percent)}` : "—"}</Line>
                     </>
                 )}
                 <Section title={t("play.stats.sections.session")} first={!inApp} />
@@ -170,13 +172,16 @@ export function StatsPanel({ stats, session }) {
                 <Line label={t("play.stats.cpuEmulator")}>{finite(stats?.cpuPercent) != null ? `${Math.round(stats.cpuPercent)} %${delta(stats, "cpuPercent", percent)}` : "—"}</Line>
                 <Line label={t("play.stats.ram")}>{emulatorMemory ? emulatorMemory.used + emulatorMemory.suffix : "—"}</Line>
                 <Line label={t("play.stats.containerRam")}>{containerMemory ? containerMemory.used + containerMemory.suffix : "—"}</Line>
-                <Line label={t("play.stats.diskRead")}>{finite(stats?.diskReadBytesPerSec) != null ? `${(stats.diskReadBytesPerSec / 1024 ** 2).toFixed(stats.diskReadBytesPerSec < 10 * 1024 ** 2 ? 1 : 0)} Mo/s` : "—"}</Line>
+                <Line label={t("play.stats.diskRead")}>
+                    {finite(stats?.diskReadBytesPerSec) != null ? `${(stats.diskReadBytesPerSec / 1024 ** 2).toFixed(stats.diskReadBytesPerSec < 10 * 1024 ** 2 ? 1 : 0)} Mo/s` : "—"}
+                </Line>
 
                 <Section title={t("play.stats.sections.host")} />
                 <Line label={t("play.stats.host")}>{describeResources(stats?.host, t) || "—"}</Line>
                 {machinePower && (
                     <>
-                        <Line label={t("play.stats.temperature")}>{finite(stats?.temperatureCelsius) != null ? `${Math.round(stats.temperatureCelsius)} °C${delta(stats, "temperatureCelsius", degrees)}` : "—"}</Line>
+                        <Line label={t("play.stats.temperature")}>{finite(stats?.temperatureCelsius) != null ? `${Math.round(stats.temperatureCelsius)} °C${delta(stats, "temperatureCelsius",
+                            degrees)}` : "—"}</Line>
                         <Line label={t("play.stats.battery")}>{finite(stats?.batteryPercent) != null ? `${Math.round(stats.batteryPercent)} %${delta(stats, "batteryPercent", percent)}` : "—"}</Line>
                     </>
                 )}

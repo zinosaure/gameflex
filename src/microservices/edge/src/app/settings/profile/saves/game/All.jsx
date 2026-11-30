@@ -13,7 +13,8 @@ import { Section } from "../../../../bricks/Section.jsx";
 import { dateTime, fact } from "../../../../libs/format.js";
 import { slotName, StateThumbnail } from "../../../../screens/library/GameSettings.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../../SettingsPage.jsx";
-import { isBackups, noteKey, NoteSection, PlaceBody, SaveActions, SAVES_GUIDES, slotNoteItem, useBackupNotes, useConsoleName, useGameSlots, useGameTitle, usePlace, useSaveSources, withNote } from "../../Saves.jsx";
+import { isBackups, noteKey, NoteSection, PlaceBody, SaveActions, SAVES_GUIDES, slotNoteItem, useBackupNotes, useConsoleName, useGameSlots, useGameTitle, usePlace, useSaveSources,
+    withNote } from "../../Saves.jsx";
 
 export default function Slots() {
     const { t, i18n } = useTranslation();
@@ -50,7 +51,8 @@ export default function Slots() {
                 <Section title={t("details")} help={t("saves.detailsHelp")} sense="info">
                     <GameFacts complete={false} facts={{ console: consoleName, date: dateTime(chosen[0].timestamp, i18n.language) }}>
                         <InfoRow label={t("facts.slot")} value={slotName(chosen[0].slot, t)}
-                            lead={<StateThumbnail consoleId={consoleId} reference={reference} slot={chosen[0].slot} source={place.where.source} host={place.where.host} version={chosen[0].timestamp} />} />
+                            lead={<StateThumbnail consoleId={consoleId} reference={reference} slot={chosen[0].slot} source={place.where.source} host={place.where.host}
+                                version={chosen[0].timestamp} />} />
                     </GameFacts>
                 </Section>
             )}

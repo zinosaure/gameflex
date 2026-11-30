@@ -65,7 +65,8 @@ export default function ExternalEdit() {
                 <form onSubmit={save}>
                     <Rows>
                         <ResourceFields kind={resource.kind} form={form} values={values} setValues={setValues} editing />
-                        <SubmitRow><FormButton id="rx-save" label={t("fedService.save")} isReplaced={changed && resourceReady(values, resource.kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))} pending={pending} /></SubmitRow>
+                        <SubmitRow><FormButton id="rx-save" label={t("fedService.save")} isReplaced={changed && resourceReady(values, resource.kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))}
+                            pending={pending} /></SubmitRow>
                     </Rows>
                 </form>
             </Section>

@@ -572,7 +572,10 @@ function Slide({ plat, device }) {
                 {plat.kind === "console" && plat.console.experimental && <p className="pnote small mt-2 mb-0">{t("console.experimentalNote")}</p>}
                 {device && (
                     <div className="pline">
-                        <span><span className={`${STATUS_DOT} ${busy ? "bg-danger" : device.status === "awake" ? "bg-success" : device.status === "standby" ? "bg-warning" : "bg-secondary"}`}></span>{busy ? t("rp.status.busy") : t(`rp.status.${device.status}`, { defaultValue: device.status || "" })}</span>
+                        <span>
+                            <span className={`${STATUS_DOT} ${busy ? "bg-danger" : device.status === "awake" ? "bg-success" : device.status === "standby" ? "bg-warning" : "bg-secondary"}`}></span>
+                            {busy ? t("rp.status.busy") : t(`rp.status.${device.status}`, { defaultValue: device.status || "" })}
+                        </span>
                     </div>
                 )}
             </div>

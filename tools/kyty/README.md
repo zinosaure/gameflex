@@ -801,6 +801,17 @@ celles du 26 sont retirées.
 `host_gpu/pageManager.cpp`). *FF VII Rebirth* s'arrêtait en entrant dans sa vidéo d'introduction sur « PageManager fatal:
 write-watcher overflow » : plus de 255 images du cache surveillent une même page. Les compteurs par page passent à 16 bits.
 
+**0112 — la roue de compilation quitte l'image** (2026-11-30, journal 913, chantier 50 P3 ; commit `gameflex 0112` :
+`presentation/systemOverlay.cpp/.h`, `window/swapchain.cpp`). Le porteur : « il faillait le mettre aussi sur kytyPS5 ».
+La page de GameFlex dessine une seule roue pour toutes les consoles ; Kyty ne fait plus que le dire :
+`NotifyShaderCompiled()` écrit, pour chaque shader ou pipeline compilé, `[GameFlex] shaders: N` sur sa sortie standard
+(N compilés dans la rafale en cours, que 1,5 s de silence ferme), vidée aussitôt — streamex la lit (`shaderprogress`,
+règle `kyty`). La roue de 0058 part (`DrawCompileSpinner`, `CompileToastActive`, son bit de révision), avec
+`KYTY_SHADER_TOAST`, et la reprise de l'image quatre fois par seconde pendant un blocage, qui ne servait qu'à la faire
+tourner ; l'avis des mesh shaders (0046) reste passif. Au banc, *KH3* cache vide : 141 lignes, horodatées au fil des
+compilations (de 10,0 à 34,0 s), plus rien dans le coin de l'image où l'ancien binaire montrait « 141 », 60 images/s
+comme avant. L'ancien binaire (0111) est sur Gamebox, `…-dfe0f3b-p92`.
+
 **Livrée sur la dev le 2026-11-09** (journal 489, décision du porteur) : la fourche à `3230d774` (0007 à 0069) est le Kyty du serveur de dev, sous le nom attendu (`cores/ps5/kyty_emulator-gameflex-KytyPS5-2026-11-04-91c5820`) ; l'ancienne construction de ce nom (patchs jusqu'à 0058) est gardée sur Gamebox en `…-91c5820-p58`. La release ne change pas. La première partie de chaque compte recompile ses shaders : l'en-tête du cache porte la révision de Kyty ([rapport](../../docs/reports/2026-11-09-astro-bot-la-qualite-d-image/README.md), §8). **Plus vrai depuis 0091** (2026-11-10) : seule une version qui change les shaders ou les pipelines recompile.
 
 0026 à 0045 sont éprouvés sur le serveur, et au banc par le chemin du téléphone : le téléphone n'a pas le tas dma-buf (0001 coupe la mémoire unique).

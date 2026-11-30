@@ -127,13 +127,17 @@ export function useStreamexStreamingConnection({
 			const viewer = screenRef?.current?.viewerId
 				? { viewerId: screenRef.current.viewerId }
 				: null;
-			if (cancelled) return;
+			if (cancelled) {
+				return;
+			}
 
 			const wsUrl = new URL(socketUrl);
 			wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
 			// The viewer is how the child finds this tab's seat in the queue:
 			// a hand-over changes the seat, never this socket.
-			if (viewer?.viewerId) wsUrl.searchParams.set("viewerId", viewer.viewerId);
+			if (viewer?.viewerId) {
+				wsUrl.searchParams.set("viewerId", viewer.viewerId);
+			}
 
 			const sendJSON = (message) => {
 				wsRef.current?.send(JSON.stringify(message));
@@ -206,7 +210,9 @@ export function useStreamexStreamingConnection({
 	}, [socketUrl, retryNonce]);
 
 	useEffect(() => {
-		if (!connectionError) return;
+		if (!connectionError) {
+			return;
+		}
 		onConnectionError?.();
 		const retry = setTimeout(() => {
 			setConnectionError(false);
@@ -241,7 +247,9 @@ export function useStreamexStreamingConnection({
 	const sendMessage = useCallback(
 		(payload, { ordered = false } = {}) => {
 			// A KEY only leaves a tab that drives a pad.
-			if (!drivesPadRef.current) return;
+			if (!drivesPadRef.current) {
+				return;
+			}
 			// DEUX CHEMINS, ET LE SECOND EST UN REPLI — pas une alternative
 			// qu'on abandonne au premier échec.
 			//

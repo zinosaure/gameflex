@@ -200,7 +200,8 @@ export function MetadataKeysForm({ service, status, onSaved }) {
             <Section title={t("settings.metadataKeys")} help={t(`settings.metadata.${service.key}.help`)} sense="modify">
                 <Rows>
                     {service.fields.map(([name, secret]) => (
-                        <TextRow key={name} id={name} context={form} kind={secret ? "password" : "text"} label={t(`settings.metadata.${service.key}.${name}`)} help={t(`settings.metadata.${service.key}.${name}Help`)}
+                        <TextRow key={name} id={name} context={form} kind={secret ? "password" : "text"} label={t(`settings.metadata.${service.key}.${name}`)}
+                            help={t(`settings.metadata.${service.key}.${name}Help`)}
                             props={{ autoComplete: secret ? "new-password" : "off", placeholder: stored.includes(name) ? t("settings.stored") : "", "data-key": `md-${name}` }} />
                     ))}
                     <SubmitRow>

@@ -56,7 +56,8 @@ export default function PlayLaunch({ label, steps = [], failure = null, backdrop
                                     de fermer une session, une partie déjà en cours) n'est pas une panne à signaler. Ni
                                     quand les signalements sont éteints (Réglages › Journaux : la capacité `reports`). */}
                                 {failure.step && can(capabilities, "reports") && (
-                                    <button type="button" className={`${button("warning")} mb-2`} data-nav data-key="pl-report" disabled={report === "sending" || report === "sent"} onClick={sendReport}>
+                                    <button type="button" className={`${button("warning")} mb-2`} data-nav data-key="pl-report" disabled={report === "sending" || report === "sent"}
+                                        onClick={sendReport}>
                                         {t(report === "sent" ? "play.reported" : report === "failed" ? "play.reportFailed" : "play.report")}
                                     </button>
                                 )}

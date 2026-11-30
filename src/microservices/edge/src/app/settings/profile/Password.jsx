@@ -53,9 +53,12 @@ export default function Password() {
             } }}>
                 <Section title={t("settings.passwordFormTitle")} help={t("settings.passwordFormHelp")} sense="modify">
                     <Rows>
-                        <TextRow id="current" kind="password" label={t("settings.currentPassword")} help={t("settings.currentPasswordHelp")} context={form} props={{ autoComplete: "current-password", "data-key": "pw-current" }} />
-                        <TextRow id="next" kind="new-password" label={t("settings.newPassword")} help={t("settings.newPasswordHelp")} context={form} props={{ autoComplete: "new-password", "data-key": "pw-next" }} />
-                        <TextRow id="confirm" kind="password" label={t("settings.confirmPassword")} help={t("settings.confirmPasswordHelp")} context={form} props={{ autoComplete: "new-password", "data-key": "pw-confirm" }} />
+                        <TextRow id="current" kind="password" label={t("settings.currentPassword")} help={t("settings.currentPasswordHelp")} context={form}
+                            props={{ autoComplete: "current-password", "data-key": "pw-current" }} />
+                        <TextRow id="next" kind="new-password" label={t("settings.newPassword")} help={t("settings.newPasswordHelp")} context={form}
+                            props={{ autoComplete: "new-password", "data-key": "pw-next" }} />
+                        <TextRow id="confirm" kind="password" label={t("settings.confirmPassword")} help={t("settings.confirmPasswordHelp")} context={form}
+                            props={{ autoComplete: "new-password", "data-key": "pw-confirm" }} />
                         <SubmitRow>
                             <FormButton id="sc-password" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={!ready} />
                         </SubmitRow>

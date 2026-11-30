@@ -38,7 +38,9 @@ function getDefaultGamepadMapping() {
 export function loadGamepadMapping(consoleId) {
     try {
         const raw = localStorage.getItem(storageKey(consoleId));
-        if (!raw) return getDefaultGamepadMapping();
+        if (!raw) {
+            return getDefaultGamepadMapping();
+        }
         return { ...getDefaultGamepadMapping(), ...JSON.parse(raw) };
     } catch {
         return getDefaultGamepadMapping();
@@ -50,7 +52,9 @@ export function loadGamepadMapping(consoleId) {
 // the session it's actually attached to.
 export function subscribeGamepadMapping(consoleId, callback) {
     const handler = (event) => {
-        if (event.detail?.consoleId !== consoleId) return;
+        if (event.detail?.consoleId !== consoleId) {
+            return;
+        }
         callback(event.detail?.mapping || loadGamepadMapping(consoleId));
     };
     window.addEventListener(CHANGE_EVENT, handler);

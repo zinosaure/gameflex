@@ -21,7 +21,8 @@ export function AddressRow({ id, portId, label, help = null, context, schemes, s
                     <Form.Text name={id} context={context} props={{ "data-nav": true, "data-key": id, autoComplete: "off", autoCapitalize: "off", spellCheck: false, "aria-label": label }} />
                 </div>
                 <div className="flex-shrink-0 gf-port">
-                    <Form.Text name={portId} context={context} props={{ "data-nav": true, "data-key": portId, inputMode: "numeric", autoComplete: "off", placeholder: portPlaceholder, "aria-label": portLabel }} />
+                    <Form.Text name={portId} context={context}
+                        props={{ "data-nav": true, "data-key": portId, inputMode: "numeric", autoComplete: "off", placeholder: portPlaceholder, "aria-label": portLabel }} />
                 </div>
             </div>
         </StackRow>

@@ -7,7 +7,7 @@
 #
 # PLUS DE FOURCHE depuis le 2026-11-18 (chantier 63 ; le porteur : « on travaille que par des patchs
 # […] Ce que je ne veux pas c'est d'avoir des repos avec le code source des émulateurs »). Le code se
-# change dans le clone de travail (/home/gixi/Github/shadPS4, branche `gameflex`), puis la série se
+# change dans le clone de travail (~/Github/shadPS4, `SHADPS4_CLONE`, branche `gameflex`), puis la série se
 # réexporte : tools/emulator-patches.sh export shadps4 (README.md).
 #
 # Le binaire remplace celui de l'AppImage de la version du serveur (consoles/ps4/Dockerfile,

@@ -36,7 +36,8 @@ const noop = () => {};
 
 // Une section : son titre (en minuscules, sans icône, la direction C), la couleur de son sens sur ses lignes.
 function Sense({ sense, title, help = null, admin = false, children }) {
-    return <Section title={title} help={help} badge={admin ? <AdminMark label="Administrateur" /> : null}><Rows>{React.Children.map(children, (row) => row && React.cloneElement(row, { tone: SENSES[sense] }))}</Rows></Section>;
+    return <Section title={title} help={help}
+        badge={admin ? <AdminMark label="Administrateur" /> : null}><Rows>{React.Children.map(children, (row) => row && React.cloneElement(row, { tone: SENSES[sense] }))}</Rows></Section>;
 }
 
 // UN ÉLÉMENT DE LISTING : la vraie ligne (NavRow) — ses états (`checked`, `disabled`, `obsolete`) et son action au bord
@@ -105,10 +106,13 @@ function Rules() {
                     <NavRow id={`r-s-${sense}`} icon="bi-circle" label={`Une ligne « ${title.toLowerCase()} »`} help={`${sense} • ${SENSES[sense]}`} onOpen={noop} />
                 </Sense>
             ))}
-            <Section title="Les dernières notifications" help="Les dix dernières à l'accueil, les cinq dernières dans le menu d'une partie ; une notification finie part au bout d'une minute et demie.">
+            <Section title="Les dernières notifications"
+                help="Les dix dernières à l'accueil, les cinq dernières dans le menu d'une partie ; une notification finie part au bout d'une minute et demie.">
                 <RecentNotices limit={10} notices={[
-                    { key: "a", changedAt: 4, endedAt: null, row: <RequestRow id="r-n-request" label="Gixi vous invite à regarder sa partie" help="Jeu : Astro Bot" acceptLabel="Regarder" onIgnore={noop} onAccept={noop} /> },
-                    { key: "b", changedAt: 3, endedAt: null, row: <DownloadRow entry={{ id: "mock", downloadId: "mock", state: "running", phase: "download", received: 3 * 2 ** 30, total: 8 * 2 ** 30 }} id="r-n-download" label="Final Fantasy VII Rebirth" /> },
+                    { key: "a", changedAt: 4, endedAt: null,
+                        row: <RequestRow id="r-n-request" label="Gixi vous invite à regarder sa partie" help="Jeu : Astro Bot" acceptLabel="Regarder" onIgnore={noop} onAccept={noop} /> },
+                    { key: "b", changedAt: 3, endedAt: null, row: <DownloadRow entry={{ id: "mock", downloadId: "mock", state: "running", phase: "download", received: 3 * 2 ** 30,
+                        total: 8 * 2 ** 30 }} id="r-n-download" label="Final Fantasy VII Rebirth" /> },
                     { key: "c", changedAt: 2, endedAt: Date.now(), row: <InfoRow icon="bi-download" label="Hogwarts Legacy" value="Terminé" pill="success" /> },
                     { key: "d", changedAt: 1, endedAt: Date.now(), row: <InfoRow icon="bi-controller" label="Demande de manette" value={["Claude", "refusée"]} pill="secondary" /> },
                 ]} />
@@ -116,7 +120,8 @@ function Rules() {
             <Section title="Deux boutons, côte à côte" help="Jamais l'un sur l'autre : 25/75, 50/50 ou 75/25, la couleur dit la gravité.">
                 <Rows>
                     <div className="list-group-item gf-row d-block">
-                        <div className="gf-form-button border-top pt-3 d-grid"><button type="button" className="btn btn-primary">Enregistrer — un formulaire : un seul bouton, toute la ligne</button></div>
+                        <div className="gf-form-button border-top pt-3 d-grid"><button type="button"
+                            className="btn btn-primary">Enregistrer — un formulaire : un seul bouton, toute la ligne</button></div>
                         <Buttons split="50/50" left={["Modifier", "warning"]} right={["Supprimer", "danger"]} />
                         <Buttons split="75/25" left={["Ajouter une console", "primary"]} right={["Aide", "info"]} />
                     </div>
@@ -313,7 +318,8 @@ const reason = helpOrReason;
 // Un interrupteur de Skeleton, dans sa ligne, à droite comme ceux d'aujourd'hui (`reverse`).
 // Sa paire de textes est la sienne (`texts` : Oui/Non par défaut, Activé/Désactivé, ou une autre paire).
 function SwitchLine({ name, context, label, help, texts = ["Oui", "Non"] }) {
-    return <div className="list-group-item gf-row d-block"><Form.SkeletonSwitch name={name} context={context} label={label} helpText={reason(context, name, help)} reverse variant="md" onText={texts[0]} offText={texts[1]} /></div>;
+    return <div className="list-group-item gf-row d-block"><Form.SkeletonSwitch name={name} context={context} label={label} helpText={reason(context, name, help)} reverse variant="md"
+        onText={texts[0]} offText={texts[1]} /></div>;
 }
 
 // Le formulaire de son profil (/settings/profile/account) : l'identifiant ne change pas (désactivé, pas caché), le nom

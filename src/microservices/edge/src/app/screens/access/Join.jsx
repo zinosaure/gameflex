@@ -143,10 +143,13 @@ export default function Join({ code }) {
                             <p className="small text-body-secondary mb-0">{t("join.signedInAs", { name: user.display_name || user.username, username: link.username })}</p>
                         )}
                         <input type="text" className="visually-hidden" name="username" autoComplete="username" value={link.username} readOnly tabIndex={-1} aria-hidden="true" />
-                        <NewPassword name="password" context={form} props={{ "data-nav": true, "data-key": "join-password", autoComplete: "new-password", placeholder: t("join.password"), "aria-label": t("join.password") }} />
-                        <Form.Password name="confirm" context={form} props={{ "data-nav": true, "data-key": "join-confirm", autoComplete: "new-password", placeholder: t("join.confirm"), "aria-label": t("join.confirm") }} />
+                        <NewPassword name="password" context={form}
+                            props={{ "data-nav": true, "data-key": "join-password", autoComplete: "new-password", placeholder: t("join.password"), "aria-label": t("join.password") }} />
+                        <Form.Password name="confirm" context={form}
+                            props={{ "data-nav": true, "data-key": "join-confirm", autoComplete: "new-password", placeholder: t("join.confirm"), "aria-label": t("join.confirm") }} />
                         {refusal && <p className="small text-danger mb-0" role="alert">{refusal}</p>}
-                        <FormButton id="join-submit" label={t(reset ? "join.resetSubmit" : "join.submit")} isReplaced={Boolean(values.password || values.confirm)} pending={pending} disabled={!ready} />
+                        <FormButton id="join-submit" label={t(reset ? "join.resetSubmit" : "join.submit")} isReplaced={Boolean(values.password || values.confirm)} pending={pending}
+                            disabled={!ready} />
                     </>
                 )}
             </form>

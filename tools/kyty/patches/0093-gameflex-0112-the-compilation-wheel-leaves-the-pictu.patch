@@ -1,0 +1,233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 09:45:18 +0100
+Subject: [PATCH] gameflex 0112: the compilation wheel leaves the picture
+
+GameFlex's page draws one compilation wheel for every console (chantier 50, P3). Kyty now only says it:
+one line per compiled shader or pipeline on the standard output, "[GameFlex] shaders: N" (N in the
+current burst, which ends after 1.5 s of silence), flushed at once. Its own spinner, drawn in the
+picture, goes: it was in the video stream, followed the output size, froze with the game, and kept
+presenting the last image four times a second during a stall. KYTY_SHADER_TOAST goes with it. The mesh
+shader notice stays passive.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/graphics/presentation/systemOverlay.cpp   | 86 ++++++-------------
+ src/graphics/presentation/systemOverlay.h     |  4 +-
+ .../presentation/window/swapchain.cpp         | 22 ++---
+ 3 files changed, 31 insertions(+), 81 deletions(-)
+
+diff --git a/src/graphics/presentation/systemOverlay.cpp b/src/graphics/presentation/systemOverlay.cpp
+index 2bbfd40f..74855730 100644
+--- a/src/graphics/presentation/systemOverlay.cpp
++++ b/src/graphics/presentation/systemOverlay.cpp
+@@ -30,6 +30,7 @@
+ #include <cstdlib>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstring>
+ #include <deque>
+ #include <fmt/format.h>
+@@ -249,9 +250,11 @@ std::mutex                     g_trophy_notification_mutex;
+ std::deque<TrophyNotification> g_trophy_notifications;
+ std::atomic<bool>              g_trophy_notification_active {false};
+ // The compilation toast: compiles since it appeared, and when the last one was noted.
+-constexpr auto                       COMPILE_TOAST_LINGER = std::chrono::milliseconds {1500};
+-std::atomic<uint32_t>                g_compile_count {0};
+-std::atomic<Clock::duration::rep>    g_compile_last {0};
++// GameFlex: a burst of compilations ends after this much silence; the next compilation starts a new one.
++constexpr auto                       COMPILE_BURST_SILENCE = std::chrono::milliseconds {1500};
++std::mutex                           g_compile_mutex;
++uint32_t                             g_compile_burst = 0;
++Clock::time_point                    g_compile_last {};
+ // The notice of a GPU without mesh shaders: when the first of their draws was dropped.
+ constexpr auto                       MESH_NOTICE_LINGER = std::chrono::seconds {20};
+ std::atomic<Clock::duration::rep>    g_mesh_dropped_at {0};
+@@ -711,15 +714,6 @@ void ShutdownSystemOverlayInput() {
+ 	g_input_window = nullptr;
+ }
+ 
+-static bool CompileToastActive() noexcept {
+-	const auto count = g_compile_count.load(std::memory_order_relaxed);
+-	if (count == 0) {
+-		return false;
+-	}
+-	const Clock::duration last {g_compile_last.load(std::memory_order_relaxed)};
+-	return Clock::now().time_since_epoch() - last < COMPILE_TOAST_LINGER;
+-}
+-
+ static bool MeshNoticeActive() noexcept {
+ 	const Clock::duration dropped {g_mesh_dropped_at.load(std::memory_order_relaxed)};
+ 	return dropped.count() != 0 && Clock::now().time_since_epoch() - dropped < MESH_NOTICE_LINGER;
+@@ -732,20 +726,17 @@ SystemOverlayVisualState GetSystemOverlayVisualState() noexcept {
+ 	const bool trophy_active = g_trophy_notification_active.load(std::memory_order_acquire);
+ 	const bool splash        = g_splash_active.load(std::memory_order_acquire);
+ 	const auto cursor        = GetHostInputTouchPadVisualState();
+-	const bool compiling     = CompileToastActive();
+ 	const bool mesh_notice   = MeshNoticeActive();
+-	// GameFlex: the compilation spinner and the mesh shader notice are passive. Active, they made the
+-	// present thread show the last image again at every vblank the game left free, and every new
+-	// shader changed the revision: a game at 30 images/s was presented up to 60 times a second
+-	// (Astro Bot counted 43, Clair Obscur 25.7 for 9 real images), twice the work for the GPU and the
+-	// X screen while shaders compile. They appear and go with the revision, and ride on the game's
+-	// frames in between.
++	// GameFlex: the mesh shader notice is passive. Active, it would make the present thread show the
++	// last image again at every vblank the game left free (the compilation spinner did, before it left
++	// the picture: a game at 30 images/s was presented up to 60 times a second). It appears and goes
++	// with the revision, and rides on the game's frames in between.
+ 	return {core.active || dialog.active || system.active || trophy_active || splash ||
+ 	            cursor.enabled,
+ 	        core.revision + dialog.revision + system.revision + (trophy_active ? 1u : 0u) +
+-	            (splash ? 2u : 0u) + (compiling ? 4u : 0u) + (mesh_notice ? 8u : 0u) +
++	            (splash ? 2u : 0u) + (mesh_notice ? 8u : 0u) +
+ 	            static_cast<decltype(core.revision)>(cursor.revision) + PerformanceOverlayRevision(),
+-	        compiling || mesh_notice};
++	        mesh_notice};
+ }
+ 
+ bool ProcessSystemOverlayInput(const SDL_Event& event) {
+@@ -876,15 +867,17 @@ bool ProcessSystemOverlayInput(const SDL_Event& event) {
+ 	}
+ }
+ 
++// GameFlex: the compilation wheel is drawn by GameFlex's page, the same for every console (chantier 50,
++// P3), from one line per compilation on the standard output: "[GameFlex] shaders: N", N compiled in the
++// current burst, flushed at once — a buffered line reaches the page after the burst. Drawn in the picture
++// it was in the video stream, followed the output size, and froze with the game.
+ void NotifyShaderCompiled() noexcept {
+-	static const bool enabled = [] {
+-		const char* toast = std::getenv("KYTY_SHADER_TOAST");
+-		return toast == nullptr || std::string_view(toast) != "0";
+-	}();
+-	if (enabled) {
+-		g_compile_last.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+-		g_compile_count.fetch_add(1, std::memory_order_relaxed);
+-	}
++	std::scoped_lock lock(g_compile_mutex);
++	const auto       now = Clock::now();
++	g_compile_burst      = now - g_compile_last < COMPILE_BURST_SILENCE ? g_compile_burst + 1 : 1;
++	g_compile_last       = now;
++	std::printf("[GameFlex] shaders: %u\n", g_compile_burst);
++	std::fflush(stdout);
+ }
+ 
+ void NotifyMeshDrawsDropped() noexcept {
+@@ -1769,7 +1762,7 @@ struct SystemOverlay::Impl {
+ 	}
+ 
+ 	// What the player would otherwise take for a bug: the first moments of a GPU without mesh
+-	// shaders, and while shaders compile (the game may stutter, or miss an effect for a moment).
++	// shaders. While shaders compile, GameFlex's page draws its wheel (NotifyShaderCompiled).
+ 	// Console language 2 is French; the emulator's other strings have no entry for these.
+ 	void DrawCornerNotices(vk::Extent2D frame_extent) {
+ 		const bool french = Config::GetConsoleLanguage() == 2;
+@@ -1779,37 +1772,6 @@ struct SystemOverlay::Impl {
+ 			                        : "No mesh shaders on this GPU: objects are missing",
+ 			                 frame_extent, row++);
+ 		}
+-		if (!CompileToastActive()) {
+-			g_compile_count.store(0, std::memory_order_relaxed);
+-			return;
+-		}
+-		DrawCompileSpinner(frame_extent);
+-	}
+-
+-	// GameFlex: while shaders compile, a small spinner in the top-left corner with the number of
+-	// shaders compiled inside — less of the screen than a line of text (the owner, 2026-11-08). The
+-	// performance overlay is in the top-right corner. The arc turns with time: it moves on each
+-	// frame the game presents, and four times a second when the game is stalled (swapchain.cpp).
+-	void DrawCompileSpinner(vk::Extent2D frame_extent) {
+-		const float scale  = std::clamp(std::min(static_cast<float>(frame_extent.width) / 1920.0f,
+-		                                         static_cast<float>(frame_extent.height) / 1080.0f),
+-		                                0.65f, 1.25f);
+-		const float radius = 24.0f * scale;
+-		const float ring   = 3.0f * scale;
+-		const ImVec2 center {24.0f * scale + radius, 24.0f * scale + radius};
+-		auto*        draw = ImGui::GetForegroundDrawList();
+-		draw->AddCircleFilled(center, radius, IM_COL32(24, 26, 32, 200), 48);
+-		draw->AddCircle(center, radius - ring, IM_COL32(255, 255, 255, 48), 48, ring);
+-		const float seconds = std::chrono::duration<float>(Clock::now().time_since_epoch()).count();
+-		const float start   = std::fmod(seconds * 5.0f, 2.0f * IM_PI);
+-		draw->PathArcTo(center, radius - ring, start, start + 1.2f * IM_PI, 32);
+-		draw->PathStroke(IM_COL32(255, 255, 255, 230), ImDrawFlags_None, ring);
+-		const auto  text = std::to_string(g_compile_count.load(std::memory_order_relaxed));
+-		const float size = (text.size() <= 2 ? 19.0f : text.size() == 3 ? 16.0f : 13.0f) * scale;
+-		const auto  extent =
+-		    ImGui::GetFont()->CalcTextSizeA(size, std::numeric_limits<float>::max(), 0.0f, text.c_str());
+-		draw->AddText(nullptr, size, {center.x - extent.x * 0.5f, center.y - extent.y * 0.5f},
+-		              IM_COL32(255, 255, 255, 255), text.c_str());
+ 	}
+ 
+ 	void DrawTrophyNotification(vk::Extent2D frame_extent, Clock::time_point now, float min_top) {
+@@ -1949,7 +1911,7 @@ struct SystemOverlay::Impl {
+ 		if (!has_overlay && !g_trophy_notification_active.load(std::memory_order_acquire) &&
+ 		    !g_splash_active.load(std::memory_order_acquire) &&
+ 		    !GetHostInputTouchPadVisualState().enabled && !PerformanceOverlayEnabled() &&
+-		    !CompileToastActive() && !MeshNoticeActive()) {
++		    !MeshNoticeActive()) {
+ 			return false;
+ 		}
+ 		const auto prepared_session = snapshot.session;
+diff --git a/src/graphics/presentation/systemOverlay.h b/src/graphics/presentation/systemOverlay.h
+index ccbd4409..8c7f73e9 100644
+--- a/src/graphics/presentation/systemOverlay.h
++++ b/src/graphics/presentation/systemOverlay.h
+@@ -32,8 +32,8 @@ void                     InitializeSystemOverlayInput(SDL_Window* window);
+ void                     ShutdownSystemOverlayInput();
+ bool                     ProcessSystemOverlayInput(const SDL_Event& event);
+ SystemOverlayVisualState GetSystemOverlayVisualState() noexcept;
+-// A shader or pipeline has just been compiled: shows the compilation spinner for a moment. From any
+-// thread. KYTY_SHADER_TOAST=0 turns it off.
++// A shader or pipeline has just been compiled: writes "[GameFlex] shaders: N" on the standard output
++// (N in the current burst), from which GameFlex's page draws its compilation wheel. From any thread.
+ void                     NotifyShaderCompiled() noexcept;
+ // The first draw this GPU cannot do has been dropped: says for a moment that objects are missing.
+ void                     NotifyMeshDrawsDropped() noexcept;
+diff --git a/src/graphics/presentation/window/swapchain.cpp b/src/graphics/presentation/window/swapchain.cpp
+index 9d7851c6..8f17530e 100644
+--- a/src/graphics/presentation/window/swapchain.cpp
++++ b/src/graphics/presentation/window/swapchain.cpp
+@@ -339,8 +339,6 @@ struct Presenter::Impl {
+ 	Common::Mutex         present_mutex;
+ 	std::array<Layer, 2>  layers {};
+ 	std::atomic<uint64_t> presented_overlay_revision {0};
+-	// GameFlex: when the last present happened (steady clock, ms), for a passive overlay element.
+-	std::atomic<int64_t> last_present_ms {0};
+ };
+ 
+ vk::SurfaceFormatKHR Swapchain::SelectFormat() {
+@@ -1024,17 +1022,11 @@ bool Presenter::IsHdrSupported() const noexcept {
+ 
+ bool Presenter::NeedsSystemOverlayRefresh() const noexcept {
+ 	const auto visual = GetSystemOverlayVisualState();
+-	if (visual.active ||
+-	    visual.revision != m_impl->presented_overlay_revision.load(std::memory_order_acquire)) {
+-		return true;
+-	}
+-	// GameFlex: a passive element (the compilation spinner) rides on the game's frames; when the game
+-	// has presented nothing for a quarter of a second (a stall while shaders compile), it is shown
+-	// again four times a second so that it still turns.
+-	const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+-	                     std::chrono::steady_clock::now().time_since_epoch())
+-	                     .count();
+-	return visual.passive && now - m_impl->last_present_ms.load(std::memory_order_relaxed) >= 250;
++	// GameFlex: a passive element (the mesh shader notice) rides on the game's frames: it is shown again
++	// only when it appears or goes (its revision). The compilation spinner, which had to keep turning
++	// through a stall, left the picture (chantier 50, P3).
++	return visual.active ||
++	       visual.revision != m_impl->presented_overlay_revision.load(std::memory_order_acquire);
+ }
+ 
+ RenderContext& Presenter::Renderer() const noexcept {
+@@ -1126,10 +1118,6 @@ void Presenter::Impl::Present() {
+ 		}
+ 
+ 		presented_overlay_revision.store(overlay_visual.revision, std::memory_order_release);
+-		last_present_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+-		                          std::chrono::steady_clock::now().time_since_epoch())
+-		                          .count(),
+-		                      std::memory_order_relaxed);
+ 		window.loop.presented_frames.fetch_add(1, std::memory_order_relaxed);
+ 		return;
+ 	}

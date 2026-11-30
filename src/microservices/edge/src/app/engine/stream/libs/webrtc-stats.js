@@ -25,15 +25,21 @@ export function scanWebRTCReport(report) {
             inboundBytes += bytes;
             if (entry.kind === "video") {
                 videoInboundBytes += bytes;
-                if (typeof entry.frameWidth === "number") frameWidth = entry.frameWidth;
-                if (typeof entry.frameHeight === "number")
+                if (typeof entry.frameWidth === "number") {
+                    frameWidth = entry.frameWidth;
+                }
+                if (typeof entry.frameHeight === "number") {
                     frameHeight = entry.frameHeight;
-                if (typeof entry.framesDecoded === "number")
+                }
+                if (typeof entry.framesDecoded === "number") {
                     framesDecoded = entry.framesDecoded;
-                if (typeof entry.packetsLost === "number")
+                }
+                if (typeof entry.packetsLost === "number") {
                     videoPacketsLost = entry.packetsLost;
-                if (typeof entry.jitter === "number")
+                }
+                if (typeof entry.jitter === "number") {
                     videoJitterMs = entry.jitter * 1000;
+                }
             }
         }
         if (
@@ -71,7 +77,9 @@ export function scanWebRTCReport(report) {
 // nextCounters); null when the elapsed window is not positive.
 export function rateDeltas(previous, now, harvested) {
     const elapsedSeconds = (now - previous.timestamp) / 1000;
-    if (elapsedSeconds <= 0) return null;
+    if (elapsedSeconds <= 0) {
+        return null;
+    }
 
     const downloadKbps = Math.max(
         0,
@@ -99,7 +107,9 @@ export function rateDeltas(previous, now, harvested) {
             harvested.framesDecoded - previous.framesDecoded,
         );
         fps = framesDiff / elapsedSeconds;
-        if (!Number.isFinite(fps) || fps < 0) fps = null;
+        if (!Number.isFinite(fps) || fps < 0) {
+            fps = null;
+        }
     }
 
     return { downloadKbps, uploadKbps, videoBitrateKbps, fps };

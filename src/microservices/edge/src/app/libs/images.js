@@ -130,7 +130,11 @@ export function forgetGameImages(consoleId, reference) {
 }
 // `server` : le serveur fédéré qui prête le fond d'une console qui n'a aucune image ici (sa liste le nomme, `#740`) —
 // le kernel relaie l'image de chez lui.
-export const consoleBackgroundPath = (consoleId, name, width, server = null) => versioned(`/api/v1/retrogaming/consoles/${encodeURIComponent(consoleId)}/backgrounds/${encodeURIComponent(name)}?w=${width}${server ? `&server=${encodeURIComponent(server)}` : ""}`, `band:${consoleId}`);
+export const consoleBackgroundPath = (consoleId, name, width, server = null) => {
+    const peer = server ? `&server=${encodeURIComponent(server)}` : "";
+
+    return versioned(`/api/v1/retrogaming/consoles/${encodeURIComponent(consoleId)}/backgrounds/${encodeURIComponent(name)}?w=${width}${peer}`, `band:${consoleId}`);
+};
 // Un emplacement du fond d'une console changé : ses images se relisent (et la bande relit sa liste, ConsoleVisual.jsx).
 export const forgetConsoleBackgrounds = (consoleId) => bump(`band:${consoleId}`);
 

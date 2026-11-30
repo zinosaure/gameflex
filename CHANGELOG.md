@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-11-30
+
+### Fixed
+
+- **The Android app's Join a server field** gives a generic example address, no longer one of our own network.
+
+## [0.22.1] - 2026-11-30
+
+### Changed
+
+- **The shader compilation wheel** is 40 % smaller, and PlayStation 5 games show it too: KytyPS5 no longer draws its
+  own in the picture, so it is out of the video stream and keeps turning while a game is stalled.
+
+### Fixed
+
+- **A patch from the official source** was readable by GameFlex only: its folder and files now belong to the library's
+  owner, readable like the other patches.
+
 ## [0.22.0] - 2026-11-30
 
 ### Added

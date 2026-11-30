@@ -70,19 +70,6 @@
         }
       }
     },
-    "shaderToast": {
-      "type": "switch",
-      "label": "Shader compilation notice",
-      "description": "Shows a notice in a corner of the screen while shaders compile, with how many have been compiled so far.",
-      "config": "Environment > KYTY_SHADER_TOAST",
-      "value": true,
-      "translations": {
-        "fr": {
-          "label": "Avis de compilation des shaders",
-          "description": "Affiche un avis dans un coin de l'écran pendant la compilation des shaders, avec le nombre déjà compilé."
-        }
-      }
-    },
     "unifiedMemory": {
       "type": "switch",
       "label": "Unified memory (experimental)",

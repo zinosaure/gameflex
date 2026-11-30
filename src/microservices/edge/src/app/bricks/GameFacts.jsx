@@ -56,7 +56,7 @@ export function GameFacts({ facts = {}, metadata = null, refusal = null, sources
                 <InfoRow icon="bi-collection" label={t("gameAdmin.fields.series")} value={dash(metadata?.series || facts.series)} />
                 <InfoRow icon="bi-people" label={t("game.players")} value={Number(metadata?.players || facts.players) > 0 ? counted(t, "players", metadata?.players || facts.players) : dash(null)} />
                 <InfoRow icon="bi-upc" label={t("gameAdmin.fields.gameId")} value={dash(facts.gameId || metadata?.gameId)} />
-                <InfoRow icon="bi-folder2" label={t("resources.filePath")} value={facts.path} mono />
+                <InfoRow icon="bi-folder2" label={t("resources.filePath")} value={facts.path} />
                 <InfoRow icon="bi-boxes" label={t("gear.engine")} value={facts.engine} />
                 <InfoRow icon="bi-clock-history" label={t("facts.date")} value={facts.date} />
                 <InfoRow icon="bi-hdd" label={t("game.size")} value={dash(formatSize(facts.sizeBytes))} />

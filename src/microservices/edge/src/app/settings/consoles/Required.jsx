@@ -25,7 +25,8 @@ import { consolePath, inService, loadSection, useEmulated } from "../Consoles.js
 
 // Une source de « Le récupérer », sa clé (celle du registre des téléchargements) et son nom.
 const sourceKey = (source) => (source.source === "official" ? "official" : `server:${source.serverId}`);
-const sourceLabel = (source, item, t) => (source.source === "official" ? t(item.package ? "consoles.sourceStreamex" : "consoles.sourceOfficial") : source.name || t("consoles.serverNamed", { id: source.serverId }));
+const sourceLabel = (source, item,
+    t) => (source.source === "official" ? t(item.package ? "consoles.sourceStreamex" : "consoles.sourceOfficial") : source.name || t("consoles.serverNamed", { id: source.serverId }));
 // La raison d'une source qui ne l'a pas : injoignable, notre jeton refusé, ou elle ne l'a pas.
 export const reasonOf = (reason, t) => t(reason === "unreachable" ? "consoles.sourceUnreachable" : reason === "denied" ? "consoles.sourceDenied" : "consoles.sourceLacks");
 const hostOf = (address) => {
@@ -219,7 +220,8 @@ export function RequiredPage({ section }) {
                     <Section title={t("details")} sense="info">
                         <Rows>
                             <InfoRow icon={item.installed ? "bi-check2-circle" : "bi-x-circle"} label={t("games.status")} value={facts} />
-                            {section === "cores" && <InfoRow icon={phone ? "bi-phone" : "bi-pc-display"} label={t("resources.typeLabel")} value={t(phone ? "consoles.packagePhone" : "consoles.packageServer")} />}
+                            {section === "cores" && <InfoRow icon={phone ? "bi-phone" : "bi-pc-display"} label={t("resources.typeLabel")}
+                                value={t(phone ? "consoles.packagePhone" : "consoles.packageServer")} />}
                             {item.installed && <InfoRow icon="bi-tag" label={t("consoles.version")} value={item.version} />}
                             {item.installed && <InfoRow icon="bi-hdd" label={t("game.size")} value={formatMegabytes(item.sizeBytes)} />}
                         </Rows>

@@ -134,7 +134,7 @@ export function optimizeVideoForLowLatency(video) {
                                 `⚡ Zero-buffer optimization: ${(bufferAhead * 1000).toFixed(0)}ms -> 10ms`
                             );
                         }
-                    } catch (e) {
+                    } catch {
                         // Ignore seek errors (possibly due to buffer being too small)
                     }
                 }
@@ -163,7 +163,9 @@ function reorderCandidatesForLan(lines) {
     let collectingCandidates = false;
 
     const flushBuffer = () => {
-        if (candidateBuffer.length === 0) return;
+        if (candidateBuffer.length === 0) {
+            return;
+        }
         candidateBuffer = candidateBuffer.sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
         optimizedLines.push(...candidateBuffer);
         candidateBuffer = [];
@@ -246,9 +248,15 @@ function isPrivateAddress(address) {
     }
 
     // IPv4
-    if (address.startsWith("10.")) return true;
-    if (address.startsWith("192.168.")) return true;
-    if (address.startsWith("169.254.")) return true;
+    if (address.startsWith("10.")) {
+        return true;
+    }
+    if (address.startsWith("192.168.")) {
+        return true;
+    }
+    if (address.startsWith("169.254.")) {
+        return true;
+    }
 
     if (address.startsWith("172.")) {
         const second = parseInt(address.split(".")[1], 10);

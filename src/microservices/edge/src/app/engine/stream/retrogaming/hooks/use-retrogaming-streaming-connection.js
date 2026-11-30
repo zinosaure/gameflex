@@ -296,7 +296,9 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 						}, delay);
 					},
 					onMessage: async (msg) => {
-						if (handleSaveStatesMessage(msg)) return;
+						if (handleSaveStatesMessage(msg)) {
+							return;
+						}
 
 						switch (msg.type) {
 							case "progress": {
@@ -423,7 +425,9 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 	// controller already only fires on real press/release events.
 	// `pad` — la manette de l'appareil (chantier 84) : son numéro voyage devant l'appui (withPad).
 	const sendButton = useCallback((buttonId, value, pad = 1) => {
-		if (buttonId === undefined) return;
+		if (buttonId === undefined) {
+			return;
+		}
 		screenRef.current?.sendMessage(withPad(pad, JSON.stringify([{ button: buttonId, value }])));
 	}, [screenRef]);
 

@@ -208,7 +208,8 @@ export function MemberForm({ member: given, locked = null }) {
                         <TextRow id="password" kind={givesPassword ? "new-password" : "password"} label={t("members.password")} help={t("members.passwordHelp")} context={form}
                             props={{ autoComplete: "new-password", "data-key": "mb-password" }} />
                         <SubmitRow>
-                            <FormButton id="mb-save" label={t(editing ? "settings.save" : "members.createSubmit")} isReplaced={Boolean(changed)} pending={pending} disabled={Boolean(locked) || Boolean(invalid)} />
+                            <FormButton id="mb-save" label={t(editing ? "settings.save" : "members.createSubmit")} isReplaced={Boolean(changed)} pending={pending}
+                                disabled={Boolean(locked) || Boolean(invalid)} />
                         </SubmitRow>
                     </Rows>
                 </Section>

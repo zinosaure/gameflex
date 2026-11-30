@@ -72,7 +72,9 @@ export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameTo
     const virtualName = resolveVirtualButton(keyMapping, physicalInput);
     if (virtualName !== undefined) {
         const bitIndex = RETRO_BUTTON_INDEX[virtualName];
-        if (bitIndex !== undefined) return bitIndex;
+        if (bitIndex !== undefined) {
+            return bitIndex;
+        }
     }
     const oldName = oldMapping[fallbackInput];
     return oldName !== undefined ? oldNameToIndex[oldName] : undefined;
@@ -99,7 +101,9 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
     }, [consoleId]);
 
     useEffect(() => {
-        if (!enabled) return;
+        if (!enabled) {
+            return;
+        }
         let raf;
         // Par manette (son numéro) : ses bits tenus, ses sticks.
         const states = new Map();
@@ -123,7 +127,9 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
             // raccourci du menu (L2 tenu) n'est pas au jeu non plus.
             const suspended = isGameInputSuspended();
             for (const { gamepad: pad, number } of devicePads()) {
-                if (!number) continue;
+                if (!number) {
+                    continue;
+                }
                 const state = states.get(number) || { pressed: {}, stick: [0, 0], right: [0, 0] };
                 states.set(number, state);
                 const keyMapping = keyMappingOf(gamepadDeviceId(pad));
@@ -133,26 +139,38 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
                 // individual bindings — same semantics as the keyboard hook.
                 const held = new Set();
                 pad.buttons.forEach((button, index) => {
-                    if (button.pressed && !suspended && !isMenuHome(pad, index, "retrogaming")) held.add(String(index));
+                    if (button.pressed && !suspended && !isMenuHome(pad, index, "retrogaming")) {
+                        held.add(String(index));
+                    }
                 });
                 const desired = new Set();
                 const chordCovered = new Set();
                 for (const input of Object.keys(keyMapping)) {
-                    if (!input.includes("+")) continue;
+                    if (!input.includes("+")) {
+                        continue;
+                    }
                     const codes = input.split("+");
-                    if (!codes.every((code) => held.has(code))) continue;
+                    if (!codes.every((code) => held.has(code))) {
+                        continue;
+                    }
                     for (const bit of resolveVirtualBits(keyMapping[input])) {
                         desired.add(bit);
                     }
-                    for (const code of codes) chordCovered.add(code);
+                    for (const code of codes) {
+                        chordCovered.add(code);
+                    }
                 }
                 for (const code of held) {
-                    if (chordCovered.has(code)) continue;
+                    if (chordCovered.has(code)) {
+                        continue;
+                    }
                     const bitIndex = resolveBitIndex(
                         code, keyMapping, mappingRef.current, RETRO_PHYSICAL_BUTTON_INDEX,
                         String(positionalButtonIndex(pad.id, Number(code))),
                     );
-                    if (bitIndex !== undefined) desired.add(bitIndex);
+                    if (bitIndex !== undefined) {
+                        desired.add(bitIndex);
+                    }
                 }
                 for (const bit of desired) {
                     if (!state.pressed[bit]) {

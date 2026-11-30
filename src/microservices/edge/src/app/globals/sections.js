@@ -13,6 +13,11 @@ export const SENSES = {
     play: "green", // jouer, ouvrir, télécharger (success)
 };
 
-// La couleur de la section où se trouve une ligne : la sienne quand elle n'en donne pas.
+// La couleur de la section où se trouve une ligne : la sienne quand elle n'en donne pas. Le contexte se lit toujours :
+// derrière un `||`, un hook sauté quand la ligne donne sa couleur changerait l'ordre des hooks d'un rendu à l'autre.
 export const SenseTone = createContext(null);
-export const useSenseTone = (given) => given || useContext(SenseTone) || "slate";
+export const useSenseTone = (given) => {
+    const sense = useContext(SenseTone);
+
+    return given || sense || "slate";
+};

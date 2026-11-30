@@ -17,7 +17,8 @@ export default function Image() {
     const known = IMAGE_KINDS.includes(kind);
 
     return (
-        <SettingsPage title={known ? t(`gameAdmin.meta.kinds.${kind}`) : kind} parent={gamePagePath(consoleId, slug, reference, "appearance")} levels={levels} guides={[["consoles"], ["library", "browse-the-catalog-and-keep-favorites"]]}>
+        <SettingsPage title={known ? t(`gameAdmin.meta.kinds.${kind}`) : kind} parent={gamePagePath(consoleId, slug, reference, "appearance")} levels={levels}
+            guides={[["consoles"], ["library", "browse-the-catalog-and-keep-favorites"]]}>
             {known && isLocal(source) && game !== null ? (
                 <GameImage consoleId={consoleId} reference={reference} game={gameSourceOf(source)} kind={kind}
                     onReplace={() => open(gamePagePath(consoleId, slug, reference, "image-search", { kind }), "ap-replace", { game })} />

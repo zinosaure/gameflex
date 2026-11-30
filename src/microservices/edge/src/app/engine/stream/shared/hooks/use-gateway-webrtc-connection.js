@@ -37,7 +37,9 @@ export function useGatewayWebrtcConnection({ screenRef, t, intentionalDisconnect
 	// same as both hooks did individually before.
 	useEffect(() => {
 		screenRef?.current?.setStatsMonitoring(isStatsEnabled);
-		if (!isStatsEnabled) setConnectionStats(null);
+		if (!isStatsEnabled) {
+			setConnectionStats(null);
+		}
 	}, [isStatsEnabled, screenRef]);
 
 	const handleConnectionStateChange = useCallback(

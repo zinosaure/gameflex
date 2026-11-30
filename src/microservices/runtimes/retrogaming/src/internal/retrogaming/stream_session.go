@@ -1,7 +1,7 @@
 // Server-side emulation via Libretro cores (.so), streamed to the browser
 // over WebRTC — replaces the EmulatorJS (client-side WASM) approach. Ported
 // from the standalone webrtcso prototype (see
-// /home/gixi/Github/retroremoteplay-migration/webrtcso) into this server's
+// the retroremoteplay-migration repository, webrtcso/) into this server's
 // existing retrogaming package, reusing its ROM-scanning conventions
 // (ConsoleSummary/RomEntry from scanner.go, resolved by catalog.go's
 // ResolveCatalogRom) instead of duplicating a second ROM-listing API.

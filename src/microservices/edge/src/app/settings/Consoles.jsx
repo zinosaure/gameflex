@@ -88,7 +88,8 @@ export const ordered = (rows, section, inUse) => [...rows].sort((a, b) => Number
     || Number(b.installed) - Number(a.installed) || Number(a.package === "phone") - Number(b.package === "phone") || byName(a, b));
 
 // UNE LIGNE NE DIT QUE « installé ou non · version · taille en MB » (le porteur, 2026-11-13).
-export const rowFacts = (item, t) => [pill(t(item.installed ? "consoles.installed" : "consoles.missing"), item.installed ? "success" : "danger"), item.installed ? fact(t("consoles.version"), item.version) : null];
+export const rowFacts = (item,
+    t) => [pill(t(item.installed ? "consoles.installed" : "consoles.missing"), item.installed ? "success" : "danger"), item.installed ? fact(t("consoles.version"), item.version) : null];
 
 // « Paramètres d'Eden », « Paramètres de Citron » : l'élision du français, par le contexte d'i18next. Le fichier d'un
 // émulateur appelle `system` l'émulateur (« Eden ») et `name` sa console.
@@ -262,7 +263,8 @@ export function ConsoleList({ countOf, onOpen }) {
                             <SwitchRow id="cs-filter-empty" label={t("settings.showEmpty")} checked={showEmpty} onChange={(on) => update({ noempty: on ? null : "1", page: null })} />
                         ),
                     },
-                    switchGroup({ key: "states", title: t("games.status"), id: "cs-filter", hidden: hiddenStates, onChange: (state, on) => update({ nostate: toggleHidden(hiddenStates, state, on), page: null }),
+                    switchGroup({ key: "states", title: t("games.status"), id: "cs-filter", hidden: hiddenStates,
+                        onChange: (state, on) => update({ nostate: toggleHidden(hiddenStates, state, on), page: null }),
                         choices: [{ value: "enabled", label: t("consoles.filterEnabled") }, { value: "disabled", label: t("consoles.filterDisabled") }] }),
                 ]}
                 render={(entry) => (

@@ -131,14 +131,18 @@ function PlaceButton({
 	};
 	// Le relâchement du doigt qui tient le stick flottant : le stick revient à sa place, à zéro.
 	const releaseFloating = (e) => {
-		if (floatRef.current?.id !== e.pointerId) return;
+		if (floatRef.current?.id !== e.pointerId) {
+			return;
+		}
 		floatRef.current = null;
 		setDragging(false);
 		setOffset({ x: 0, y: 0 });
 		setAnchor(null);
 		callback.onmove?.(0, 0);
 		callback.onmouseup?.();
-		if (getHapticFeedback()) navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+		if (getHapticFeedback()) {
+			navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+		}
 	};
 
 	// Position drag (editable mode) — resolves the new x/y as a fraction of
@@ -146,7 +150,9 @@ function PlaceButton({
 	// already use), clamped to stay inside it.
 	const updatePositionFromEvent = (e) => {
 		const zone = e.currentTarget.parentElement;
-		if (!zone) return;
+		if (!zone) {
+			return;
+		}
 		const rect = zone.getBoundingClientRect();
 		const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
 		const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
@@ -162,7 +168,9 @@ function PlaceButton({
 		onPointerDown: (e) => {
 			e.preventDefault();
 			e.stopPropagation();
-			if (floatRef.current) return;
+			if (floatRef.current) {
+				return;
+			}
 			try {
 				e.currentTarget.setPointerCapture?.(e.pointerId);
 			} catch {
@@ -174,11 +182,15 @@ function PlaceButton({
 			setOffset({ x: 0, y: 0 });
 			setDragging(true);
 			callback.onmousedown?.();
-			if (getHapticFeedback()) navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+			if (getHapticFeedback()) {
+				navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+			}
 		},
 		onPointerMove: (e) => {
 			const held = floatRef.current;
-			if (held?.id !== e.pointerId) return;
+			if (held?.id !== e.pointerId) {
+				return;
+			}
 			e.preventDefault();
 			deflect(e.clientX - held.x, e.clientY - held.y);
 		},
@@ -219,7 +231,9 @@ function PlaceButton({
 			onClick={(e) => {
 				e.stopPropagation();
 				e.preventDefault();
-				if (!editable) callback.onclick?.();
+				if (!editable) {
+					callback.onclick?.();
+				}
 			}}
 			onPointerDown={(e) => {
 				if (editable) {
@@ -241,18 +255,24 @@ function PlaceButton({
 				// never see the next ones). No capture here: the event bubbles.
 			}}
 			onPointerMove={(e) => {
-				if (!editable || !dragging) return;
+				if (!editable || !dragging) {
+					return;
+				}
 				e.preventDefault();
 				updatePositionFromEvent(e);
 			}}
 			onPointerUp={(e) => {
-				if (!editable) return; // the container swipe layer released it
+				if (!editable) { // the container swipe layer released it
+					return;
+				}
 				e.stopPropagation();
 				e.preventDefault();
 				setDragging(false);
 			}}
 			onPointerCancel={() => {
-				if (editable) setDragging(false);
+				if (editable) {
+					setDragging(false);
+				}
 			}}
 			{...floatHandlers}
 		>
@@ -615,7 +635,9 @@ export default function ControllerLayout({
 	const [stripWidth, setStripWidth] = useState(0);
 	useEffect(() => {
 		const strip = stripRef.current;
-		if (!strip || typeof ResizeObserver === "undefined") return undefined;
+		if (!strip || typeof ResizeObserver === "undefined") {
+			return undefined;
+		}
 		const observer = new ResizeObserver(([entry]) => setStripWidth(entry.contentRect.width));
 		observer.observe(strip);
 		return () => observer.disconnect();
@@ -649,15 +671,21 @@ export default function ControllerLayout({
 	// layoutOverride is provided — the editor is the one deciding what's
 	// loaded/edited in that case.
 	useEffect(() => {
-		if (layoutOverride) return undefined;
+		if (layoutOverride) {
+			return undefined;
+		}
 		setInternalLayout(CONTROLLER_PRESETS[name].buttons);
 		setFetchedOpacity(null);
-		if (!token) return undefined;
+		if (!token) {
+			return undefined;
+		}
 		let cancelled = false;
 		// LA DISPOSITION SE LIT CHEZ NOUS, avec notre jeton (libs/api.js, chantier 85) : là où Réglages › Manettes l'écrit,
 		// même dans une partie chez un serveur fédéré (elle y partait avec le jeton de l'hôte, sur notre adresse : un 401).
 		listButtonPositioning(name).then((result) => {
-			if (cancelled) return;
+			if (cancelled) {
+				return;
+			}
 			// LA DISPOSITION NE SE LIT PAS (un invité sans compte, le serveur injoignable) : la manette garde celle par défaut,
 			// et l'opacité se règle quand même depuis le menu, pour cette page seulement (rien ne s'enregistre ; le porteur,
 			// 2026-11-17 : « dans mobileapp je ne vois pas […] l'opacité des boutons »).
@@ -669,8 +697,9 @@ export default function ControllerLayout({
 			const defaultSlot = (result.items || []).find((s) => s.is_default);
 			if (defaultSlot) {
 				setInternalLayout(mergeSavedLayout(CONTROLLER_PRESETS[name].buttons, defaultSlot.layout));
-				if (typeof defaultSlot.opacity === "number")
+				if (typeof defaultSlot.opacity === "number") {
 					setFetchedOpacity(defaultSlot.opacity);
+				}
 			}
 			// Le menu d'une partie règle cette opacité-là (pad-opacity.js) : ce qui a été lu, pour lui.
 			publishPadOpacity({
@@ -718,7 +747,9 @@ export default function ControllerLayout({
 		if (!group) {
 			onLayoutChange?.(
 				layout.map((b) => {
-					if (b.name !== buttonName) return b;
+					if (b.name !== buttonName) {
+						return b;
+					}
 					return isLandscape ? { ...b, xl: { ...b.xl, x, y } } : { ...b, x, y };
 				}),
 			);
@@ -745,7 +776,9 @@ export default function ControllerLayout({
 
 		onLayoutChange?.(
 			layout.map((b) => {
-				if (b.group !== group) return b;
+				if (b.group !== group) {
+					return b;
+				}
 				const at = positionOf(b);
 				// Rounded for the same reason the panel rounds: a dragged
 				// group is a chain of deltas, and the drift compounds.
@@ -795,7 +828,9 @@ export default function ControllerLayout({
 	};
 	const releaseSwipePointer = (pointerId) => {
 		const pressedName = swipeRef.current[pointerId];
-		if (!pressedName) return;
+		if (!pressedName) {
+			return;
+		}
 		delete swipeRef.current[pointerId];
 		syncPressedNames();
 		callbacks[pressedName]?.onmouseup?.();
@@ -822,17 +857,23 @@ export default function ControllerLayout({
 		}
 
 		press();
-		if (getHapticFeedback()) navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+		if (getHapticFeedback()) {
+			navigator.vibrate?.(DEFAULT_VIBERATION_DURATION);
+		}
 	};
 	const buttonNameAtPoint = (clientX, clientY) => {
 		const hit = document
 			.elementFromPoint(clientX, clientY)
 			?.closest?.("[data-btn-name]");
-		if (!hit || hit.dataset.btnAnalog === "true") return null;
+		if (!hit || hit.dataset.btnAnalog === "true") {
+			return null;
+		}
 		return hit.dataset.btnName;
 	};
 	const handleSwipePointerDown = (e) => {
-		if (editable) return;
+		if (editable) {
+			return;
+		}
 		// LE BOUTON QUE CHROME A CHOISI, quand le point exact n'en touche aucun : sur un écran tactile, il
 		// rapproche un doigt posé à côté d'un bouton de ce bouton (l'ajustement du toucher), et l'appui
 		// arrive à lui. Le seul point exact le perdait — sous le stick flottant (#754), le doigt ne
@@ -855,9 +896,13 @@ export default function ControllerLayout({
 		pressSwipePointer(e.pointerId, buttonName);
 	};
 	const handleSwipePointerMove = (e) => {
-		if (editable) return;
+		if (editable) {
+			return;
+		}
 		const pressedName = swipeRef.current[e.pointerId];
-		if (!pressedName) return;
+		if (!pressedName) {
+			return;
+		}
 		const buttonName = buttonNameAtPoint(e.clientX, e.clientY);
 		if (buttonName && buttonName !== pressedName) {
 			releaseSwipePointer(e.pointerId);
@@ -865,7 +910,9 @@ export default function ControllerLayout({
 		}
 	};
 	const handleSwipePointerEnd = (e) => {
-		if (editable) return;
+		if (editable) {
+			return;
+		}
 		releaseSwipePointer(e.pointerId);
 	};
 	const height = PAD_HEIGHT;

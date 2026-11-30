@@ -9,6 +9,7 @@
 // CUSTOM_NAMESPACE must match cast-receiver.html's own constant exactly —
 // Cast's custom message channel is namespaced per string, a mismatch just
 // silently never delivers anything.
+/* global cast, chrome */
 const CUSTOM_NAMESPACE = "urn:x-cast:com.gameflex.session";
 
 // LES ERREURS DU CAST SE TRADUISENT (la page de la partie, la page de cast) : un code, jamais un texte écrit ici —
@@ -47,8 +48,12 @@ let sdkLoadPromise = null;
 // which short-circuited past the script injection entirely and left
 // `cast` undefined at the getCastContext call site ("cast is not defined").
 function loadCastSdk() {
-    if (window.cast?.framework?.CastContext) return Promise.resolve();
-    if (sdkLoadPromise) return sdkLoadPromise;
+    if (window.cast?.framework?.CastContext) {
+        return Promise.resolve();
+    }
+    if (sdkLoadPromise) {
+        return sdkLoadPromise;
+    }
 
     if (!window.chrome) {
         return Promise.reject(castError("unavailable"));
@@ -133,12 +138,16 @@ async function requestCastSession(applicationId) {
 // message never arrived, with zero error surfaced anywhere).
 async function sendSessionIdToReceiver(sessionId) {
     const session = cast.framework.CastContext.getInstance().getCurrentSession();
-    if (!session) throw castError("failed");
+    if (!session) {
+        throw castError("failed");
+    }
     await session.sendMessage(CUSTOM_NAMESPACE, { sessionId });
 }
 
 function currentWebSession() {
-    if (!window.cast?.framework) return null;
+    if (!window.cast?.framework) {
+        return null;
+    }
     return cast.framework.CastContext.getInstance().getCurrentSession();
 }
 

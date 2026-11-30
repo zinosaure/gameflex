@@ -110,7 +110,9 @@ function EmulatorForm({ initial }) {
     const readOnlyNames = new Set(emulator.presets.filter((item) => !item.override).map((item) => String(item.name).trim().toLowerCase()));
     const textParams = emulator.params.filter((param) => param.type === "text");
     const anyTextInvalid = textParams.some((param) => textInvalid(values[param.id]));
-    const presetNameProblem = !saveAs.on ? "" : !saveAs.name.trim() ? t("consoles.paramsPresetNameInvalid") : readOnlyNames.has(saveAs.name.trim().toLowerCase()) ? t("consoles.paramsPresetNameReadOnly") : "";
+    const presetNameProblem = !saveAs.on ? ""
+        : !saveAs.name.trim() ? t("consoles.paramsPresetNameInvalid")
+            : readOnlyNames.has(saveAs.name.trim().toLowerCase()) ? t("consoles.paramsPresetNameReadOnly") : "";
 
     const apply = (answer) => {
         const next = inLanguage(answer.data, language);
@@ -203,17 +205,20 @@ function EmulatorForm({ initial }) {
     const unavailable = (source, label) => [{ value: `${source.key}/`, label, attributes: { disabled: true } }];
     const presetOptions = [
         { value: "", label: t("consoles.paramsPresetNone") },
-        { label: t("consoles.presetsHere"), options: emulator.presets.length ? emulator.presets.map((item) => ({ value: item.id, label: item.error ? `${item.name} — ${t("consoles.presetBroken")}` : item.name }))
+        { label: t("consoles.presetsHere"),
+            options: emulator.presets.length ? emulator.presets.map((item) => ({ value: item.id, label: item.error ? `${item.name} — ${t("consoles.presetBroken")}` : item.name }))
             : [{ value: "here/", label: t("consoles.presetsNone"), attributes: { disabled: true } }] },
         ...lent.map((source) => ({
             label: source.name,
             options: source.items === undefined ? unavailable(source, t("settings.loading"))
                 : source.items === null ? unavailable(source, reasonOf("unreachable", t))
                     : !source.items.length ? unavailable(source, t("consoles.presetsLendsNothing"))
-                        : source.items.map((item) => ({ value: lentId(source, item), label: item.error ? `${lentName(item, t)} — ${reasonOf(item.error, t)}` : lentName(item, t), attributes: item.error ? { disabled: true } : undefined })),
+                        : source.items.map((item) => ({ value: lentId(source, item), label: item.error ? `${lentName(item, t)} — ${reasonOf(item.error, t)}` : lentName(item, t),
+                            attributes: item.error ? { disabled: true } : undefined })),
         })),
     ];
-    const presetHelp = borrowed ? t("consoles.paramsPresetLentHelp", { source: borrowed.source.name }) : selected && !selected.override ? t("consoles.paramsPresetReadOnly") : t("consoles.paramsPresetHelp");
+    const presetHelp = borrowed ? t("consoles.paramsPresetLentHelp",
+        { source: borrowed.source.name }) : selected && !selected.override ? t("consoles.paramsPresetReadOnly") : t("consoles.paramsPresetHelp");
 
     return (
         <Form props={{ onSubmit: (event) => {
@@ -237,10 +242,11 @@ function EmulatorForm({ initial }) {
                     alerts »). */}
                 {(emulator.file || emulator.error || !emulator.exists) && (
                     <Rows className={intro ? "mt-3" : ""}>
-                        {emulator.file && <InfoRow icon="bi-file-earmark-code" label={t("consoles.paramsFileLabel")} value={emulator.file} mono />}
+                        {emulator.file && <InfoRow icon="bi-file-earmark-code" label={t("consoles.paramsFileLabel")} value={emulator.file} />}
                         {emulator.error && <InfoRow icon="bi-exclamation-triangle" label={t("consoles.paramsFileState")} value={t("consoles.paramsFileUnreadable")} pill="danger"
                             help={t("consoles.paramsBroken", { error: emulator.error })} />}
-                        {!emulator.exists && <InfoRow icon="bi-file-earmark" label={t("consoles.paramsFileState")} value={t("consoles.paramsFileAbsent")} pill="danger" help={t("consoles.paramsMissing")} />}
+                        {!emulator.exists && <InfoRow icon="bi-file-earmark" label={t("consoles.paramsFileState")} value={t("consoles.paramsFileAbsent")} pill="danger"
+                            help={t("consoles.paramsMissing")} />}
                     </Rows>
                 )}
                 <Rows className={intro || emulator.file || emulator.error || !emulator.exists ? "mt-3" : ""}>
@@ -260,9 +266,11 @@ function EmulatorForm({ initial }) {
                     <Rows>
                         {engines.map((setting) => (
                             <React.Fragment key={setting.engine}>
-                                <SelectRow id={`pm-engine-${setting.engine}`} label={setting.name || setting.engine} value={setting.preset || ""} onChange={(chosen) => setEngine(setting.engine, { preset: chosen })}
+                                <SelectRow id={`pm-engine-${setting.engine}`} label={setting.name || setting.engine} value={setting.preset || ""}
+                                    onChange={(chosen) => setEngine(setting.engine, { preset: chosen })}
                                     help={setting.error ? t("consoles.paramsEngineBroken", { error: setting.error }) : t("consoles.paramsEngineHelp")}
-                                    options={[{ value: "", label: t("consoles.paramsEngineNone") }, ...emulator.presets.filter((item) => !item.error).map((item) => ({ value: item.id, label: item.name }))]} />
+                                    options={[{ value: "", label: t("consoles.paramsEngineNone") },
+                                        ...emulator.presets.filter((item) => !item.error).map((item) => ({ value: item.id, label: item.name }))]} />
                                 <SwitchRow id={`pm-engine-on-${setting.engine}`} label={t("consoles.paramsEngineEnabled")} help={fact(t("gear.engine"), setting.name || setting.engine)}
                                     checked={Boolean(setting.enabled)} onChange={(on) => setEngine(setting.engine, { enabled: on })} />
                             </React.Fragment>
@@ -316,7 +324,6 @@ export default function Params() {
         return () => {
             cancelled = true;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [consoleId, emulatorId]);
 
     return (

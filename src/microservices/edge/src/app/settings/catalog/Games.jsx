@@ -325,7 +325,8 @@ export default function Catalog() {
     return (
         <SettingsPage title={t("settings.items.catalogGames.label")} parent="/settings">
             <Section title={t("library.gamesTitle")} sense="info">
-                <Listing items={shown} overall={games.length} loading={!games.length && pending} search={search} onSearch={(q) => update({ q, page: null })} placeholder={t("games.search")} searchKey="cg-search"
+                <Listing items={shown} overall={games.length} loading={!games.length && pending} search={search} onSearch={(q) => update({ q, page: null })} placeholder={t("games.search")}
+                    searchKey="cg-search"
                     page={read("page")} onPage={(page) => update({ page })}
                     found={t(pending ? "catalog.foundReading" : "catalog.found", { count: shown.length })}
                     empty={t(games.length ? "catalog.noneMatching" : "catalog.none")}
@@ -338,7 +339,8 @@ export default function Catalog() {
                         },
                         switchGroup({ key: "sources", title: t("library.sourcesTitle"), id: "cf-src", choices: sources, hidden: hiddenSources, onChange: toggle("nosource", hiddenSources) }),
                         statusGroup({ t, id: "cf-st", hidden: hiddenStatuses, onChange: toggle("nostatus", hiddenStatuses) }),
-                        sizeGroup({ t, id: "cf", minSize, onMinSize: (value) => update({ minSize: value, page: null }), heaviest, onHeaviest: (on) => update({ sort: on ? "size" : null, page: null }) }),
+                        sizeGroup({ t, id: "cf", minSize, onMinSize: (value) => update({ minSize: value, page: null }), heaviest,
+                            onHeaviest: (on) => update({ sort: on ? "size" : null, page: null }) }),
                         switchGroup({ key: "consoles", title: t("catalog.filters.consoles"), id: "cf-console", hidden: hiddenConsoles, onChange: toggle("noconsole", hiddenConsoles),
                             choices: consoleChoices.map((entry) => ({ value: entry.id, label: entry.name })) }),
                     ]}

@@ -59,8 +59,10 @@ export default function Login() {
             <form className="d-flex flex-column gap-3" onSubmit={submit}>
                 <h1 className="mb-0 fw-bold">GameFlex</h1>
                 <p className="text-body-secondary mb-2">{t("login.help")}</p>
-                <Form.Text name="username" context={form} props={{ "data-nav": true, "data-key": "login-user", autoComplete: "username", placeholder: t("login.username"), "aria-label": t("login.username") }} />
-                <Form.Password name="password" context={form} props={{ "data-nav": true, "data-key": "login-password", autoComplete: "current-password", placeholder: t("login.password"), "aria-label": t("login.password") }} />
+                <Form.Text name="username" context={form}
+                    props={{ "data-nav": true, "data-key": "login-user", autoComplete: "username", placeholder: t("login.username"), "aria-label": t("login.username") }} />
+                <Form.Password name="password" context={form}
+                    props={{ "data-nav": true, "data-key": "login-password", autoComplete: "current-password", placeholder: t("login.password"), "aria-label": t("login.password") }} />
                 {/* Le refus, en une ligne de la couleur d'une erreur, sans encadré (plus d'alerte, le porteur, 2026-11-16). */}
                 {error && <p className="small text-danger mb-0" role="alert">{error}</p>}
                 <FormButton id="login-submit" label={t("login.submit")} isReplaced={Boolean(username || password)} pending={pending} disabled={!username || !password} />

@@ -115,12 +115,16 @@ export function getCachedKeyMapping(physicalDeviceId, controllerName) {
 function setCachedKeyMapping(physicalDeviceId, controllerName, mapping) {
     const key = cacheKey(physicalDeviceId, controllerName);
     cache.set(key, mapping);
-    for (const fn of listeners.get(key) || []) fn(mapping);
+    for (const fn of listeners.get(key) || []) {
+        fn(mapping);
+    }
 }
 
 export function subscribeKeyMapping(physicalDeviceId, controllerName, callback) {
     const key = cacheKey(physicalDeviceId, controllerName);
-    if (!listeners.has(key)) listeners.set(key, new Set());
+    if (!listeners.has(key)) {
+        listeners.set(key, new Set());
+    }
     listeners.get(key).add(callback);
     return () => listeners.get(key)?.delete(callback);
 }

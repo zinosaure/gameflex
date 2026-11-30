@@ -70,20 +70,21 @@ function LogLines({ log }) {
         <>
             <Section title={t("details")} help={t("logs.detailsHelp")} sense="info">
                 <Rows>
-                    <InfoRow icon="bi-file-earmark-text" label={t("resources.filePath")} value={log.path} mono />
+                    <InfoRow icon="bi-file-earmark-text" label={t("resources.filePath")} value={log.path} />
                 </Rows>
             </Section>
             <Section title={t("logs.lastLines")} help={t("logs.lastLinesHelp")} sense="modify">
                 {/* Un journal illisible : la raison en ligne atténuée, plus en alerte (le porteur, 2026-11-16). */}
                 {failed ? <Note className="mt-0">{failed}</Note> : (
-                    <Listing items={filtered} overall={(entries || []).length} loading={entries === null} search={read("q")} onSearch={(q) => update({ q, page: 1 })} placeholder={t("logs.searchLine")} pageSize={25}
+                    <Listing items={filtered} overall={(entries || []).length} loading={entries === null} search={read("q")} onSearch={(q) => update({ q, page: 1 })} placeholder={t("logs.searchLine")}
+                        pageSize={25}
                         placeholderRow={() => <PlaceholderRow lead={null} chevron={false} />}
                         page={Number(read("page")) || 1} onPage={(page) => update({ page })} found={t("logs.linesFound", { count: filtered.length })} empty={t("logs.noLine")}
                         filterCount={hiddenLevels.length} filters={[switchGroup({ key: "levels", title: t("logs.filterLevel"), id: "lg-filter-level", hidden: hiddenLevels,
                             onChange: (value, on) => update({ nolevel: toggleHidden(hiddenLevels, value, on), page: 1 }),
                             choices: present.map((value) => ({ value, label: value === RAW_LEVEL ? t("logs.rawLine") : t(`logs.level.${value.toLowerCase()}`, { defaultValue: value }) })) })]}
                         render={(entry, index) => (
-                            <InfoRow key={`${entry.time || entry.clock || ""}-${index}`} mono
+                            <InfoRow key={`${entry.time || entry.clock || ""}-${index}`}
                                 label={<span className="small fw-normal text-break">{[entry.message || entry.raw, entry.details].filter(Boolean).join(" — ")}</span>}
                                 value={[fact(t("facts.time"), entry.clock), fact(t("facts.level"), entry.level || t("logs.rawLine"))]} />
                         )} />

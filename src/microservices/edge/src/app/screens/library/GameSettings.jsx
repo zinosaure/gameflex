@@ -113,7 +113,8 @@ export const streamOf = (key) => {
 };
 
 // Le résumé d'un flux, sur sa tuile : « 720p · 60 FPS · Auto ».
-export const streamSummaryOf = (stream, t) => [fact(t("gear.resolution"), stream.resolution), fact(t("facts.fps"), counted(t, "fps", stream.frameRate)), fact(t("gear.bitrate"), streamLabel("bitrate", stream.bitrate))];
+export const streamSummaryOf = (stream,
+    t) => [fact(t("gear.resolution"), stream.resolution), fact(t("facts.fps"), counted(t, "fps", stream.frameRate)), fact(t("gear.bitrate"), streamLabel("bitrate", stream.bitrate))];
 
 // LES CHAMPS DU FLUX — chacun en choix segmenté jusqu'à quatre choix, en sélecteur au-delà (bricks/). Des lignes de
 // `Rows`, que StreamPanel complète de son bouton.
@@ -542,7 +543,8 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
     const discLabel = pickDisc ? t("library.discOf", { name: discName(game.discs[disc], disc), count: game.discs.length }) : "";
     const tiles = [
         // Sa tuile dit l'essentiel : l'émulateur, et le disque quand il y en a plusieurs.
-        { id: "gt-preset", icon: "bi-sliders", tone: "indigo", label: t("gear.preset"), value: [fact(t("gear.emulator"), cores.labelOf(cores.selected) || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)], onClick: () => setSub("preset") },
+        { id: "gt-preset", icon: "bi-sliders", tone: "indigo", label: t("gear.preset"),
+            value: [fact(t("gear.emulator"), cores.labelOf(cores.selected) || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)], onClick: () => setSub("preset") },
         { id: "gt-stream", icon: "bi-broadcast", tone: "sky", label: t("gear.streamTile"), value: streamSummaryOf(stream, t), onClick: () => setSub("stream") },
     ];
     const presetFirst = pickDisc ? "g-disc" : cores.names.length ? "g-core" : pickBios ? "g-bios" : "p-close";
@@ -620,12 +622,14 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                                 {cores.names.length > 0 && (
                                     <SelectRow id="g-core" label={t("gear.emulator")} help={t(cores.hasPorts ? "gear.emulatorPortsHelp" : "gear.emulatorHelp")} value={cores.selected}
                                         onChange={(value) => change({ core: value })}
-                                        options={cores.names.map((name) => ({ value: name, label: cores.labelOf(name), attributes: { disabled: !cores.accepts(name) || (!rom.peer && !cores.installed(name)) } }))} />
+                                        options={cores.names.map((name) => ({ value: name, label: cores.labelOf(name),
+                                            attributes: { disabled: !cores.accepts(name) || (!rom.peer && !cores.installed(name)) } }))} />
                                 )}
                                 {/* Les BIOS absents restent listés, grisés, comme dans la webapp. */}
                                 {pickBios && (
                                     <SelectRow id="g-bios" label={t("gear.bios")} help={t("gear.biosHelp")} value={bios.selected} onChange={(value) => change({ bios: value })}
-                                        options={[{ value: "", label: bios.fallback ? t("gear.biosDefaultNamed", { name: bios.fallback }) : t("gear.biosDefault") }, ...bios.names.map((name) => ({ value: name, label: name, attributes: { disabled: !bios.isPresent(name) } }))]} />
+                                        options={[{ value: "", label: bios.fallback ? t("gear.biosDefaultNamed", { name: bios.fallback }) : t("gear.biosDefault") },
+                                            ...bios.names.map((name) => ({ value: name, label: name, attributes: { disabled: !bios.isPresent(name) } }))]} />
                                 )}
                             </Rows>
                         )}
@@ -653,9 +657,14 @@ export function ContinuePanel({ console, rom, states, onChoose, onClose }) {
             <Section title={t("continue.whereTitle")} help={t("continue.whereHelp")} sense="play">
             <Rows>
                 <NavRow id="cs-start" label={t("continue.start")} help={t("continue.startHelp")} opens="action" onOpen={() => onChoose(null)}
-                    lead={<span className="thumb ratio ratio-4x3 rounded overflow-hidden bg-body-secondary flex-shrink-0"><span className="d-flex align-items-center justify-content-center"><i className="bi bi-play-fill"></i></span></span>} />
+                    lead={(
+                        <span className="thumb ratio ratio-4x3 rounded overflow-hidden bg-body-secondary flex-shrink-0">
+                            <span className="d-flex align-items-center justify-content-center"><i className="bi bi-play-fill"></i></span>
+                        </span>
+                    )} />
                 {states.map((state) => (
-                    <NavRow key={state.slot} id={`cs-${state.slot}`} label={slotName(state.slot, t)} help={fact(t("facts.date"), dateTime(state.timestamp, i18n.language, ""))} opens="action" onOpen={() => onChoose(state.slot)}
+                    <NavRow key={state.slot} id={`cs-${state.slot}`} label={slotName(state.slot, t)} help={fact(t("facts.date"), dateTime(state.timestamp, i18n.language, ""))} opens="action"
+                        onOpen={() => onChoose(state.slot)}
                         lead={<StateThumbnail consoleId={console.id} reference={rom.reference} slot={state.slot} />} />
                 ))}
             </Rows>

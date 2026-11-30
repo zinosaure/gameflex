@@ -146,6 +146,11 @@ publish() {
     local out=$1
     [ -f "$out/components.json" ] || fail "pas d'index dans $out : build d'abord"
     [ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN doit être dans l'environnement"
+    # LE CONTRÔLE DES FUITES (tools/publicdist/leaks.py, qui ne vit que dans le dépôt privé) : aucun paquet ne part sans
+    # lui — ni code fermé, ni chaîne privée, ni jeton.
+    if [ -f "$ROOT/tools/publicdist/leaks.py" ]; then
+        python3 -I "$ROOT/tools/publicdist/leaks.py" assets "$out" || fail "fuite dans les paquets : rien n'est publié"
+    fi
     local work headers
     work=$(mktemp -d)
     trap 'rm -rf "$work"' RETURN

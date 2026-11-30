@@ -12,5 +12,6 @@ export function InvisibleSticksRow({ id, disabled = false, checked = null, onCha
     const { t } = useTranslation();
     const { invisibleSticks } = useGamepadPreferences();
 
-    return <SwitchRow id={id} label={t("gamepads.invisibleSticks")} help={t("gamepads.invisibleSticksHelp")} checked={checked ?? invisibleSticks} disabled={disabled} onChange={onChange || setInvisibleSticks} />;
+    return <SwitchRow id={id} label={t("gamepads.invisibleSticks")} help={t("gamepads.invisibleSticksHelp")} checked={checked ?? invisibleSticks} disabled={disabled}
+        onChange={onChange || setInvisibleSticks} />;
 }

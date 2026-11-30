@@ -113,12 +113,14 @@ function LocalGame({ consoleId, slug, source, game }) {
         <>
             <GameImages consoleId={consoleId} reference={game.reference} game={gameSource} />
             <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info">
-                <GameFacts facts={{ console: console?.name, origin: disk || t("consoles.sourceHere"), status: statusOf(game) || "untested", gameId: patch?.gameId, sizeBytes: game.sizeBytes }} metadata={metadata} />
+                <GameFacts facts={{ console: console?.name, origin: disk || t("consoles.sourceHere"), status: statusOf(game) || "untested", gameId: patch?.gameId, sizeBytes: game.sizeBytes }}
+                    metadata={metadata} />
             </Section>
             <Section title={t("gameAdmin.sections.appearance")} help={t("gameAdmin.sections.appearanceHelp")} sense="modify">
                 <Rows>
                     <NavRow id="gm-patch" icon="bi-bandaid" label={t("gameAdmin.patch")} help={t(missingId ? "gameAdmin.noGameId" : "gameAdmin.patchHelp")}
-                        value={patch?.gameId ? t(patch.installed ? "consoles.installed" : "consoles.missing") : null} valueTone={patch?.installed ? "success" : "danger"} disabled={missingId} onOpen={page("patch", "gm-patch")} />
+                        value={patch?.gameId ? t(patch.installed ? "consoles.installed" : "consoles.missing") : null} valueTone={patch?.installed ? "success" : "danger"} disabled={missingId}
+                            onOpen={page("patch", "gm-patch")} />
                     <NavRow id="gm-appearance" icon="bi-palette" label={t("consoles.appearance")} help={t("gameAdmin.appearanceHelp")} onOpen={page("appearance", "gm-appearance")} />
                     <NavRow id="gm-infos" icon="bi-pencil" label={t("gameAdmin.fixInfos")} help={t("gameAdmin.fixInfosHelp")} onOpen={page("infos", "gm-infos")} />
                 </Rows>
@@ -228,7 +230,8 @@ function PeerGame({ consoleId, source, from, game, reload }) {
         <>
             <GameImages consoleId={consoleId} reference={game.reference} game={gameSource} />
             <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info">
-                <GameFacts facts={{ console: console?.name, here: game.here, origin: from, sizeBytes: game.sizeBytes }} metadata={metadata} refusal={failure !== null ? sheetRefusalOf(failure, from, t) : null} />
+                <GameFacts facts={{ console: console?.name, here: game.here, origin: from, sizeBytes: game.sizeBytes }} metadata={metadata}
+                    refusal={failure !== null ? sheetRefusalOf(failure, from, t) : null} />
             </Section>
             {sources.length > 1 && (
                 <Section title={t("gameAdmin.sourcesTitle")} help={t("gameAdmin.sourcesHelp")} sense="modify">
@@ -237,7 +240,8 @@ function PeerGame({ consoleId, source, from, game, reload }) {
                             value: option.id,
                             icon: SOURCE_ICONS[option.kind] || "bi-hdd-network",
                             label: option.name,
-                            help: [fact(t("facts.type"), t(`gameAdmin.sourceKinds.${option.kind}`, { defaultValue: option.kind })), fact(t("game.size"), option.sizeBytes ? formatSize(option.sizeBytes) : ""),
+                            help: [fact(t("facts.type"), t(`gameAdmin.sourceKinds.${option.kind}`, { defaultValue: option.kind })),
+                                fact(t("game.size"), option.sizeBytes ? formatSize(option.sizeBytes) : ""),
                             option.unavailable ? t("gameAdmin.sourceUnavailable") : option.pinned ? t("gameAdmin.sourcePinned") : index === 0 ? t("gameAdmin.sourceBest") : ""],
                         }))} />
                     </Rows>

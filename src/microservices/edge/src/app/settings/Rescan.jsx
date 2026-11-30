@@ -45,7 +45,8 @@ export function RescanPage() {
     return (
         <SettingsPage title={t("settings.items.rescan.label")}>
             <Section title={t("settings.listingTitle")}
-                help={updatedAt === undefined ? t("settings.loading") : updatedAt ? t("settings.listingFrom", { at: dateTime(updatedAt, i18n.language, "") }) : t("settings.listingNever")} sense="info">
+                help={updatedAt === undefined ? t("settings.loading") : updatedAt ? t("settings.listingFrom", { at: dateTime(updatedAt, i18n.language, "") }) : t("settings.listingNever")}
+                    sense="info">
                 <Rows>
                     <NavRow id="sc-rescan" icon="bi-arrow-repeat" label={t("settings.rescanAll")} help={t("settings.rescanAllHelp")} pending={pending} opens="action"
                         onOpen={rescan} />

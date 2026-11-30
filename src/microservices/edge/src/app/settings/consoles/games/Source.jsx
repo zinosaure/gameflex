@@ -66,7 +66,8 @@ export default function Source() {
                             placeholder={t("gameAdmin.search")} found={t("gameAdmin.found", { count: games.length })} empty={t(minSize ? "gameAdmin.noneHeavier" : "gameAdmin.none", { size: minSize })}
                             filterCount={(minSize ? 1 : 0) + (heaviest ? 1 : 0) + hiddenStatuses.length} filters={[
                                 statusGroup({ t, id: "gs-status", hidden: hiddenStatuses, onChange: (status, on) => update({ nostatus: toggleHidden(hiddenStatuses, status, on), page: null }) }),
-                                sizeGroup({ t, id: "gs", minSize, onMinSize: (value) => update({ minSize: value, page: null }), heaviest, onHeaviest: (on) => update({ sort: on ? "size" : null, page: null }) }),
+                                sizeGroup({ t, id: "gs", minSize, onMinSize: (value) => update({ minSize: value, page: null }), heaviest,
+                                    onHeaviest: (on) => update({ sort: on ? "size" : null, page: null }) }),
                             ]}
                             placeholderRow={() => <PlaceholderRow lead="cover" />}
                             render={(game) => {
@@ -76,7 +77,8 @@ export default function Source() {
                                 return (
                                     <NavRow key={game.reference} id={key} icon="bi-disc" label={game.title} checked={peer && game.here}
                                         lead={<GameCover consoleId={consoleId} reference={game.reference} game={gameSourceOf(source)} />}
-                                        help={[pill(t(`status.${statusOf(game) || "untested"}`), STATUS_PILL[statusOf(game) || "untested"]), downloadState(downloading, t) || fact(t("game.size"), formatSize(game.sizeBytes))]}
+                                        help={[pill(t(`status.${statusOf(game) || "untested"}`), STATUS_PILL[statusOf(game) || "untested"]),
+                                            downloadState(downloading, t) || fact(t("game.size"), formatSize(game.sizeBytes))]}
                                         onOpen={() => open(gamePagePath(consoleId, slug, game.reference), key, { game })} />
                                 );
                             }} />

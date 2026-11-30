@@ -7,7 +7,9 @@
  * Includes real mobile devices and Chrome DevTools device emulator.
  */
 export function isMobileDevice() {
-    if (typeof window === "undefined") return false;
+    if (typeof window === "undefined") {
+        return false;
+    }
 
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
@@ -48,7 +50,9 @@ export function isMobileDevice() {
  * Includes real tablets and Chrome DevTools tablet emulator.
  */
 export function isTabletDevice() {
-    if (typeof window === "undefined") return false;
+    if (typeof window === "undefined") {
+        return false;
+    }
 
     const viewportWidth = window.innerWidth;
 
@@ -104,7 +108,9 @@ export async function exitFullscreen() {
  * Detect if the document is currently in fullscreen.
  */
 export function isFullscreen() {
-    if (typeof document === "undefined") return false;
+    if (typeof document === "undefined") {
+        return false;
+    }
 
     return !!(
         document.fullscreenElement ||
@@ -118,6 +124,8 @@ export function isFullscreen() {
  * Detect if the device is in portrait orientation.
  */
 export function isPortrait() {
-    if (typeof window === "undefined") return false;
+    if (typeof window === "undefined") {
+        return false;
+    }
     return window.innerHeight > window.innerWidth;
 }

@@ -90,7 +90,8 @@ function LogWriting() {
                                 <SwitchRow key={level} id={`lg-level-${level}`} label={t(`logs.level.${level}`)} texts="enabled" checked={values.levels.includes(level)} disabled={!settings.kernel}
                                     onChange={(on) => set({ levels: LEVELS.filter((other) => (other === level ? on : values.levels.includes(other))) })} />
                             ))}
-                            <SwitchRow id="lg-http" label={t("logs.http")} texts="enabled" help={t("logs.httpHelp")} checked={values.http} disabled={!settings.kernel} onChange={(http) => set({ http })} />
+                            <SwitchRow id="lg-http" label={t("logs.http")} texts="enabled" help={t("logs.httpHelp")} checked={values.http} disabled={!settings.kernel}
+                                onChange={(http) => set({ http })} />
                         </>
                     )}
                 </SaveSection>

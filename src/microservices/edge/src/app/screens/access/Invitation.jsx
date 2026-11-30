@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createInvitation, invitationQR, readInvitationImage } from "../../libs/api.js";
+import { invitationQR, readInvitationImage } from "../../libs/api.js";
 import { can, useData } from "../../libs/data.jsx";
 import { toast } from "../../shell/Shell.jsx";
 import { Ruleset } from "../../ui/Forms.jsx";

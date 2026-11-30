@@ -19,6 +19,7 @@ export function GameImages({ consoleId, reference, game = {} }) {
     // Un jeu sans adresse d'image (une ressource externe) n'en attend pas : « Aucune image », pas une attente sans fin.
     const images = KINDS.map((kind) => {
         const path = consoleId && reference ? gamePath(consoleId, reference, kind, WIDTH, game) : null;
+        // eslint-disable-next-line react-hooks/rules-of-hooks -- KINDS est une constante : autant de lectures, dans le même ordre
         const image = useImage(path);
 
         return { kind, url: path ? (image ? image.url : image) : null };

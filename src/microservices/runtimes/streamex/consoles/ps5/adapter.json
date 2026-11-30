@@ -1,5 +1,6 @@
 {
   "window_name": "Kyty",
+  "shader_progress": "kyty",
   "games": {
     "dir": "/opt/game",
     "rules": [

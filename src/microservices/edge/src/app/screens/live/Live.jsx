@@ -129,7 +129,8 @@ function SessionVisual({ session, title, live, host = null }) {
             <GameBanner consoleId={session.consoleId} reference={reference} source={romSource(session)} title={title} />
             {live && (!federated || streamHost) && (
                 <div className={`live-video position-absolute top-0 start-0 w-100 h-100 rounded-4 overflow-hidden ${picture ? "bg-black" : ""}`}>
-                    <SessionStream sessionId={federated ? federated.id : streamId} host={streamHost} t={t} maxAttempts={null} showOverlay={false} fillHeight muted quality="lowest" preview gatewayProps={gatewayProps} />
+                    <SessionStream sessionId={federated ? federated.id : streamId} host={streamHost} t={t} maxAttempts={null} showOverlay={false} fillHeight muted quality="lowest" preview
+                        gatewayProps={gatewayProps} />
                 </div>
             )}
         </div>
@@ -280,7 +281,8 @@ function SessionCard({ session, own = false, consoleName, nameOf: localName, liv
                 </>
             )}
             {isAdmin && !federated && !own && (
-                <button type="button" className={`${SQUARE_ICON_BUTTON} ${button("danger")} ms-auto`} data-nav data-key={key("stop")} disabled={stopping} aria-label={t("live.stop")} title={t("live.stop")} onClick={askStop}>
+                <button type="button" className={`${SQUARE_ICON_BUTTON} ${button("danger")} ms-auto`} data-nav data-key={key("stop")} disabled={stopping} aria-label={t("live.stop")}
+                    title={t("live.stop")} onClick={askStop}>
                     {stopping ? <span className="spinner-border spinner-border-sm" role="status"></span> : <i className="bi bi-power"></i>}
                 </button>
             )}
@@ -291,7 +293,8 @@ function SessionCard({ session, own = false, consoleName, nameOf: localName, liv
         <LiveCard visual={<SessionVisual session={session} title={title} live={live} host={host} />} badge={t("live.badge")} title={title} actions={actions}>
             {/* Une information par ligne, comme le sous-titre d'une ligne (helpLines, bricks/). */}
             <div className={MUTED}>
-                {helpLines([fact(t("catalog.console"), consoleName), fact(t("facts.owner"), owner), fact(t("game.players"), players), fact(t("play.info.duration"), formatDuration(session.startedAt, now)), fact(t("game.origin"), session.source)])}
+                {helpLines([fact(t("catalog.console"), consoleName), fact(t("facts.owner"), owner), fact(t("game.players"), players),
+                    fact(t("play.info.duration"), formatDuration(session.startedAt, now)), fact(t("game.origin"), session.source)])}
             </div>
         </LiveCard>
     );
@@ -488,7 +491,8 @@ function ShowcaseCard({ game, index }) {
 
     return (
         <LiveCard visual={<GameBanner consoleId={game.console.id} reference={game.rom.reference} source={romSource(game.rom)} title={title} />} title={title}
-            actions={<button type="button" className={button("main")} data-nav data-key={`lv-game-${index}`} onClick={() => navigate(gameScreenPath(game.console, game.rom.reference))}>{t("live.openGame")}</button>}>
+            actions={<button type="button" className={button("main")} data-nav data-key={`lv-game-${index}`}
+                onClick={() => navigate(gameScreenPath(game.console, game.rom.reference))}>{t("live.openGame")}</button>}>
             <div className={MUTED}>{game.console.name}</div>
         </LiveCard>
     );
@@ -530,7 +534,8 @@ function FavoritesSection() {
                         const state = stateOf(item);
                         const key = favoriteKey(item.consoleId, item.reference);
 
-                        return <FavoriteRow key={key} id={`lv-fav-${key}`} item={item} state={state} onOpen={() => navigate(state?.game ? gameScreenPath(state.console, item.reference) : favoritePath(item))} />;
+                        return <FavoriteRow key={key} id={`lv-fav-${key}`} item={item} state={state}
+                            onOpen={() => navigate(state?.game ? gameScreenPath(state.console, item.reference) : favoritePath(item))} />;
                     }} />
             )}
         </Section>
@@ -554,7 +559,8 @@ export default function Live() {
     const navigate = useNavigate();
     const stepRef = useRef(null);
     const showcase = useShowcase(sessions.length === 0);
-    const owners = [...new Set(hereSessions.flatMap((session) => [session.owner, ...(session.connectionPool || []).map((entry) => entry.username)]).filter((name) => name && name !== "anonymous"))].sort().join(",");
+    const owners = [...new Set(hereSessions.flatMap((session) => [session.owner,
+        ...(session.connectionPool || []).map((entry) => entry.username)]).filter((name) => name && name !== "anonymous"))].sort().join(",");
 
     useEffect(() => {
         rememberTab("live");
@@ -668,7 +674,8 @@ export default function Live() {
                         <Section title={t("live.others")} help={sessions.length === 0 && showcase.games.length > 0 ? t("live.showcaseHelp") : null}>
                             {sessions.length > 0 ? (
                                 <LiveCarousel items={sessions.map((session) => ({ key: session.id, session }))} stepRef={stepRef}
-                                    render={(item, index, active) => <SessionCard session={item.session} own={ownSessions.includes(item.session)} consoleName={consoleName(item.session)} nameOf={nameOf} live={active} />} />
+                                    render={(item, index, active) => <SessionCard session={item.session} own={ownSessions.includes(item.session)} consoleName={consoleName(item.session)}
+                                        nameOf={nameOf} live={active} />} />
                             ) : showcase.games.length > 0 ? (
                                 <LiveCarousel items={showcase.games} auto stepRef={stepRef} render={(game, index) => <ShowcaseCard game={game} index={index} />} />
                             ) : <IntroCard />}

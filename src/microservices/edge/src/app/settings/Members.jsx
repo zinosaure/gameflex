@@ -5,10 +5,12 @@
 // mot de passe, dans un seul groupe), puis « Plus » : ses consoles (…/<id>/consoles) et ses sauvegardes
 // (…/<id>/saves) — et le supprimer, dans « Danger » ; on en crée un (/settings/members/new), en bas de la liste, dans
 // « Plus ». SON MOT DE PASSE, IL LE CHOISIT (chantier 55) : l'administrateur reçoit un lien à lui envoyer, à la
-// création, puis « Nouveau lien » tant qu'il attend, « Réinitialiser le mot de passe » une fois qu'il a rejoint. Une ligne de la liste n'a pas de geste : elle ouvre la page (le porteur, 2026-11-13). SON JETON N'EST PLUS
-// ICI (le porteur, 2026-11-20 : « L'admin peut contrôler les accès aux consoles. C'est pour cette raison que ça ne sert à
-// rien l'accès au token ») : chacun active le sien dans Réglages › Profil › Fédération (chantier 90 : ses connexions, profile/federation/Connections.jsx). Root et son propre compte ne se gèrent pas ici : leurs pages s'ouvrent grisées, et disent
-// pourquoi.
+// création, puis « Nouveau lien » tant qu'il attend, « Réinitialiser le mot de passe » une fois qu'il a rejoint. Une
+// ligne de la liste n'a pas de geste : elle ouvre la page (le porteur, 2026-11-13). SON JETON N'EST PLUS ICI (le porteur,
+// 2026-11-20 : « L'admin peut contrôler les accès aux consoles. C'est pour cette raison que ça ne sert à rien l'accès au
+// token ») : chacun gère ses connexions dans Réglages › Profil › Fédération (chantier 90,
+// profile/federation/Connections.jsx). Root et son propre compte ne se gèrent pas ici : leurs pages s'ouvrent grisées, et
+// disent pourquoi.
 
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -82,7 +84,8 @@ export const grantsToForm = (grants, streamexIds, remoteplayIds) => {
         remoteplay: all ? remoteplayIds : remoteplayIds.filter((id) => granted.includes(id)),
     };
 };
-export const formToGrants = (values, streamexIds, remoteplayIds) => (values.retro && streamexIds.every((id) => values.streamex.includes(id)) && remoteplayIds.every((id) => values.remoteplay.includes(id))
+export const formToGrants = (values, streamexIds,
+    remoteplayIds) => (values.retro && streamexIds.every((id) => values.streamex.includes(id)) && remoteplayIds.every((id) => values.remoteplay.includes(id))
     ? [GRANT_ALL]
     : [...(values.retro ? [GRANT_RETRO] : []), ...streamexIds.filter((id) => values.streamex.includes(id)), ...remoteplayIds.filter((id) => values.remoteplay.includes(id))]);
 

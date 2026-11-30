@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNames } from "../../../libs/display-names.js";
 import { useTranslation } from "react-i18next";
-import { dropMetadataSource, fetchGameStatus, fetchMetadataSource, metadataCandidates, putManualImage, removeGameStatus, reportGameStatus, saveManualMetadata, searchGameImages } from "../../../libs/api.js";
+import { dropMetadataSource, fetchGameStatus, fetchMetadataSource, metadataCandidates, putManualImage, removeGameStatus, reportGameStatus, saveManualMetadata,
+    searchGameImages } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
 import { dateTime, fact, GAME_STATUSES, STATUS_TONE } from "../../../libs/format.js";
 import { forgetGameImages, gamePath, useImage } from "../../../libs/images.js";
@@ -154,7 +155,8 @@ function KindPreview({ image }) {
 
     return (
         <div className="ratio ratio-4x3 rounded-4 overflow-hidden bg-body-secondary">
-            {image ? <img className="object-fit-contain" src={image.url} alt="" /> : <span className="d-flex align-items-center justify-content-center small text-body-tertiary">{image === null ? t("appearance.noImage") : ""}</span>}
+            {image ? <img className="object-fit-contain" src={image.url}
+                alt="" /> : <span className="d-flex align-items-center justify-content-center small text-body-tertiary">{image === null ? t("appearance.noImage") : ""}</span>}
         </div>
     );
 }
@@ -279,7 +281,8 @@ function WrongGame({ consoleId, reference, game, service, name, help = null }) {
 
             return;
         }
-        (viaForm ? (answer.data?.error ? feedback.warning : feedback.success) : toast)(answer.data?.error ? t("gameAdmin.meta.fetchError", { error: answer.data.error }) : t(externalId ? "gameAdmin.meta.pinned" : "gameAdmin.meta.refetched", { name: answer.data?.name || "" }));
+        (viaForm ? (answer.data?.error ? feedback.warning : feedback.success) : toast)(answer.data?.error ? t("gameAdmin.meta.fetchError",
+            { error: answer.data.error }) : t(externalId ? "gameAdmin.meta.pinned" : "gameAdmin.meta.refetched", { name: answer.data?.name || "" }));
         setItems(null);
         reread(consoleId, reference, game);
     };
@@ -301,7 +304,8 @@ function WrongGame({ consoleId, reference, game, service, name, help = null }) {
                 <SubmitRow>
                     {/* Chez un serveur fédéré, rien n'est automatique : sans candidat choisi, la copie prend le même jeu (son
                         identifiant, puis son titre). */}
-                    <FormButton id={`mw-refetch-${service}`} type="button" kind="other" isReplaced label={t(peer ? "gameAdmin.meta.serverCopyBest" : "gameAdmin.meta.searchAgain")} pending={busy} onClick={() => fetchFrom("", true)} />
+                    <FormButton id={`mw-refetch-${service}`} type="button" kind="other" isReplaced label={t(peer ? "gameAdmin.meta.serverCopyBest" : "gameAdmin.meta.searchAgain")} pending={busy}
+                        onClick={() => fetchFrom("", true)} />
                 </SubmitRow>
             </Rows>
             {/* LE REFUS D'UN SERVICE, une ligne sans encadré (le porteur, 2026-11-16 : « retirer les alerts ») — comme les refus
@@ -487,7 +491,8 @@ function GameTextForm({ consoleId, reference, game = {}, fallbackTitle }) {
                         const source = [].concat(sources[field] || []).join(", ");
                         const help = [source ? t("gameAdmin.from", { source }) : current ? null : t("gameAdmin.meta.noSource"), list && t("gameAdmin.meta.listHelp")];
                         const touched = field === "releaseDate" ? RELEASE_FIELDS.some((name) => name in drafts) : Boolean(drafts[field]);
-                        const eraser = <IconAddon id={`mm-clear-${field}`} icon="bi-eraser" label={t("gameAdmin.meta.clear")} disabled={pending || (!current && !touched)} onClick={() => save({ [field]: list ? [] : "" })} />;
+                        const eraser = <IconAddon id={`mm-clear-${field}`} icon="bi-eraser" label={t("gameAdmin.meta.clear")} disabled={pending || (!current && !touched)}
+                            onClick={() => save({ [field]: list ? [] : "" })} />;
 
                         if (field === "releaseDate") {
                             return <ReleaseDateRows key={field} context={textForm} help={help} bounds={releaseBounds(consoles, saved)} addon={eraser} />;

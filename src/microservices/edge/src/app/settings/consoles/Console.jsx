@@ -56,7 +56,8 @@ export default function Console() {
         setBios(undefined);
         loadSection("cores", consoleId).then(keep(setCores));
         loadSection("bios", consoleId).then(keep(setBios));
-        listEmulatorParams().then((answer) => keep(setParams)(answer.ok ? (answer.data?.emulators || []).filter((emulator) => emulator.consoleId === consoleId).sort((a, b) => String(a.system).localeCompare(String(b.system))) : []));
+        listEmulatorParams().then((answer) => keep(setParams)(answer.ok ? (answer.data?.emulators || []).filter((emulator) => emulator.consoleId === consoleId).sort((a,
+            b) => String(a.system).localeCompare(String(b.system))) : []));
 
         return () => {
             cancelled = true;
@@ -85,7 +86,8 @@ export default function Console() {
                             <NavRow id="cs-cores" icon="bi-cpu" label={t("consoles.emulators")} value={serverCores ? counted(t, "emulators", serverCores.length) : null}
                                 help={onPhone ? t("consoles.emulatorsNotHere") : t("consoles.emulatorsRowHelp")} onOpen={() => open(`${consolePath(consoleId)}/cores`, "cs-cores")} />
                             {streamex && <NavRow id="cs-mobile-cores" icon="bi-phone" label={t("consoles.mobileEmulators")} value={phoneCores ? counted(t, "emulators", phoneCores.length) : null}
-                                help={!onPhone ? t("consoles.mobileEmulatorsNotHere") : t("consoles.mobileEmulatorsRowHelp")} onOpen={() => open(`${consolePath(consoleId)}/mobile-cores`, "cs-mobile-cores")} />}
+                                help={!onPhone ? t("consoles.mobileEmulatorsNotHere") : t("consoles.mobileEmulatorsRowHelp")}
+                                    onOpen={() => open(`${consolePath(consoleId)}/mobile-cores`, "cs-mobile-cores")} />}
                             <NavRow id="cs-bios" icon="bi-fingerprint" label={t("consoles.bios")} value={bios ? counted(t, "files", bios.length) : null}
                                 help={bios && !bios.length ? t("consoles.noBios") : t("consoles.biosRowHelp")} onOpen={() => open(`${consolePath(consoleId)}/bios`, "cs-bios")} />
                         </Rows>

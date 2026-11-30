@@ -34,7 +34,7 @@ export default function JoinedServer() {
         <DesktopPage title={server.name} parent="/desktop/join" guides={guides}>
             <Section title={t("desktop.details")} help={t("desktop.joinedServerHelp")} sense="info">
                 <Rows>
-                    <InfoRow icon="bi-link-45deg" label={t("desktop.address")} value={server.origin} mono />
+                    <InfoRow icon="bi-link-45deg" label={t("desktop.address")} value={server.origin} />
                 </Rows>
             </Section>
             <Section title={t("desktop.more")} help={t("desktop.joinedMoreHelp")} sense="play">

@@ -43,7 +43,9 @@ export function useRetroKeyboardInput(enabled, sendButton, consoleId, token) {
     }, [keyboardId, controllerName, token]);
 
     useEffect(() => {
-        if (!enabled) return;
+        if (!enabled) {
+            return;
+        }
         const pressed = new Set();
         const sent = new Set();
 
@@ -79,18 +81,24 @@ export function useRetroKeyboardInput(enabled, sendButton, consoleId, token) {
                     for (const bit of resolveVirtualBits(keyMappingRef.current[input])) {
                         desired.add(bit);
                     }
-                    for (const code of codes) chordCovered.add(code);
+                    for (const code of codes) {
+                        chordCovered.add(code);
+                    }
                 }
             }
             for (const code of pressed) {
-                if (chordCovered.has(code)) continue;
+                if (chordCovered.has(code)) {
+                    continue;
+                }
                 const bitIndex = resolveBitIndex(
                     code,
                     keyMappingRef.current,
                     mappingRef.current,
                     RETRO_PHYSICAL_BUTTON_INDEX,
                 );
-                if (bitIndex !== undefined) desired.add(bitIndex);
+                if (bitIndex !== undefined) {
+                    desired.add(bitIndex);
+                }
             }
             for (const bit of desired) {
                 if (!sent.has(bit)) {
@@ -111,16 +119,26 @@ export function useRetroKeyboardInput(enabled, sendButton, consoleId, token) {
             // clavier de Skeleton en émet pour naviguer dans l'interface
             // (sans `code`, sans relâchement). Et le menu ouvert, les flèches
             // et Entrée sont à lui (#407, #408).
-            if (!e.isTrusted || isGameInputSuspended()) return;
-            if (isEditable(document.activeElement)) return;
-            if (pressed.has(e.code)) return;
-            if (!codeMatters(e.code)) return;
+            if (!e.isTrusted || isGameInputSuspended()) {
+                return;
+            }
+            if (isEditable(document.activeElement)) {
+                return;
+            }
+            if (pressed.has(e.code)) {
+                return;
+            }
+            if (!codeMatters(e.code)) {
+                return;
+            }
             e.preventDefault();
             pressed.add(e.code);
             refresh();
         };
         const handleKeyUp = (e) => {
-            if (!pressed.has(e.code)) return;
+            if (!pressed.has(e.code)) {
+                return;
+            }
             e.preventDefault();
             pressed.delete(e.code);
             refresh();

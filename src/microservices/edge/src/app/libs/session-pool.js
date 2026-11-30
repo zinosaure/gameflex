@@ -28,13 +28,19 @@ export function SessionPoolProvider({ children }) {
     const poolUsernames = useMemo(() => {
         const usernames = new Set();
         for (const s of sessions) {
-            if (s.owner) usernames.add(s.owner);
-            for (const p of (s.connectionPool || []).map((e) => e.username).filter(Boolean)) usernames.add(p);
+            if (s.owner) {
+                usernames.add(s.owner);
+            }
+            for (const p of (s.connectionPool || []).map((e) => e.username).filter(Boolean)) {
+                usernames.add(p);
+            }
             // …and whoever holds a pad. Since chantier-4 the players come from
             // the CHILD's own state, mirrored into padSlots — they are not
             // necessarily in connectionPool, which is the v1 view.
             for (const holder of Object.values(s.padSlots || {})) {
-                if (typeof holder === "string" && holder) usernames.add(holder);
+                if (typeof holder === "string" && holder) {
+                    usernames.add(holder);
+                }
             }
         }
         return [...usernames];
@@ -322,7 +328,9 @@ export function useResolvedSession(sessionId, { host = null, waitingOn = null } 
     const [isRequestTimeout, setRequestTimeout] = useState(false);
 
     useEffect(() => {
-        if (liveSession) setSession(liveSession);
+        if (liveSession) {
+            setSession(liveSession);
+        }
     }, [liveSession]);
 
     // PAS DE SONDAGE : LE CANAL POUSSE DÉJÀ.

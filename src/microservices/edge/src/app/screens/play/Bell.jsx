@@ -123,7 +123,8 @@ export function Bell({ visible, onOpen }) {
 
     return (
         <button type="button" className="play-round position-absolute" data-key="pw-bell" aria-label={t("play.notifications.title")} title={t("play.notifications.title")}
-            style={{ ...ROUND_BUTTON_LOOK, top: "calc(12px + env(safe-area-inset-top, 0px))", right: "max(12px, env(safe-area-inset-right))", zIndex: 1003, opacity: 0.5, width: BELL_SIZE, height: BELL_SIZE, fontSize: "calc(1.4rem * 0.65)", background: undefined, border: undefined }}
+            style={{ ...ROUND_BUTTON_LOOK, top: "calc(12px + env(safe-area-inset-top, 0px))", right: "max(12px, env(safe-area-inset-right))", zIndex: 1003, opacity: 0.5, width: BELL_SIZE,
+                height: BELL_SIZE, fontSize: "calc(1.4rem * 0.65)", background: undefined, border: undefined }}
             onClick={onOpen}>
             <i className="bi bi-bell-fill"></i>
         </button>

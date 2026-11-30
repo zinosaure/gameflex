@@ -120,7 +120,8 @@ export function useLaunch() {
         const progress = {
             onProgress: (message, frame) => {
                 if (frame?.launchId) {
-                    update((current) => (current.backdrop ? {} : { backdrop: { launch: { streamId: frame.launchId, host: host ? { origin: host.origin, token: host.token } : null, username: (host ? host.username : tokenUsername()) || null } } }));
+                    update((current) => (current.backdrop ? {} : { backdrop: { launch: { streamId: frame.launchId, host: host ? { origin: host.origin, token: host.token } : null,
+                        username: (host ? host.username : tokenUsername()) || null } } }));
                 }
                 if (!message) {
                     return;

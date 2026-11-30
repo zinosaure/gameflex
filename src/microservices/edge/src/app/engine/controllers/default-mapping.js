@@ -139,11 +139,15 @@ export function positionalButtonIndex(padId, index) {
 // number their face buttons by Nintendo label (see NINTENDO_LABELLED_PADS).
 export function defaultMappingForController(controllerName, padId = "") {
     const raw = DEFAULT_MAPPING_BY_CONTROLLER[controllerName];
-    if (!raw) return null;
+    if (!raw) {
+        return null;
+    }
     const swap = hasNintendoLabels(padId) ? NINTENDO_FACE_SWAP : {};
     const mapping = {};
     for (const [index, name] of Object.entries(raw)) {
-        if (name) mapping[swap[index] ?? index] = name;
+        if (name) {
+            mapping[swap[index] ?? index] = name;
+        }
     }
     return mapping;
 }

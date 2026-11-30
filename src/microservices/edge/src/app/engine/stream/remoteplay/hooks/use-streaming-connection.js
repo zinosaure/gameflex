@@ -1809,10 +1809,12 @@ export function useStreamingConnection({
 						!report.isRemote &&
 						report.kind === "video"
 					) {
-						if (typeof report.packetsLost === "number")
+						if (typeof report.packetsLost === "number") {
 							packetsLost = report.packetsLost;
-						if (typeof report.packetsReceived === "number")
+						}
+						if (typeof report.packetsReceived === "number") {
 							packetsReceived = report.packetsReceived;
+						}
 					}
 				});
 				if (packetsLost === null || packetsReceived === null) {

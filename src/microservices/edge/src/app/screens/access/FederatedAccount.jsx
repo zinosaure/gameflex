@@ -86,7 +86,8 @@ export function FederatedTokenForm({ server, refused = false }) {
                         </Rows>
                     ) : (
                         <Rows>
-                            <TextRow id="token" kind="password" label={t("federation.tokenLabel")} help={t("federation.tokenWhere", { server: server.name })} context={form} props={{ "data-key": "fa-field" }} />
+                            <TextRow id="token" kind="password" label={t("federation.tokenLabel")} help={t("federation.tokenWhere", { server: server.name })} context={form}
+                                props={{ "data-key": "fa-field" }} />
                             <SubmitRow>
                                 <FormButton id="fa-use" label={t("federation.tokenUse")} isReplaced={Boolean(pasted)} pending={pending} />
                             </SubmitRow>
@@ -107,7 +108,8 @@ export function FederatedAccount({ server, account }) {
     const { t } = useTranslation();
 
     return (
-        <Section title={t("federation.playingAtTitle", { server: server.name })} help={t("federation.playingAtHelp", { name: account.displayName || account.username, server: server.name })} sense="info">
+        <Section title={t("federation.playingAtTitle", { server: server.name })} help={t("federation.playingAtHelp", { name: account.displayName || account.username, server: server.name })}
+            sense="info">
             <Rows>
                 <DangerRow id="fa-forget" icon="bi-key" label={t("federation.tokenForget")} question={t("federation.tokenForgetConfirm", { server: server.name })}
                     onConfirm={() => forgetFederationAccount(server.id)} />

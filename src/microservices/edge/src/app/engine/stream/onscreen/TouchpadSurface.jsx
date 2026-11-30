@@ -110,7 +110,9 @@ export default function TouchpadSurface({ button, callback, isLandscape = false,
 			moved: false,
 		});
 		setTouched(true);
-		if (getHapticFeedback()) navigator.vibrate?.(DEFAULT_VIBRATION_DURATION);
+		if (getHapticFeedback()) {
+			navigator.vibrate?.(DEFAULT_VIBRATION_DURATION);
+		}
 		callbackRef.current.ontouch?.(finger, true, at.x, at.y);
 	};
 

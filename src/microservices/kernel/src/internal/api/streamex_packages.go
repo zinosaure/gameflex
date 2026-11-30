@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -354,6 +355,12 @@ func expandPatchFromPackage(archivePath, prefix, target string) (int64, error) {
 		return 0, err
 	}
 	defer os.RemoveAll(staging)
+	// UN CORRECTIF EST UNE DONNÉE DE LA BIBLIOTHÈQUE (vu sur la release le 2026-11-30) : le dossier de déballage naît en
+	// 0700 et le paquet écrit ses entrées en 0600 (le zipfile de Python, quand rien ne dit le mode) — le correctif rangé
+	// n'était lisible que par root. Le dossier en 0755, chaque fichier en 0644, comme les autres de patches/.
+	if err := os.Chmod(staging, 0o755); err != nil {
+		return 0, err
+	}
 	var written int64
 	for _, entry := range reader.File {
 		if !strings.HasPrefix(entry.Name, prefix) || strings.HasSuffix(entry.Name, "/") {
@@ -371,6 +378,9 @@ func expandPatchFromPackage(archivePath, prefix, target string) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
+		if err := os.Chmod(destination, 0o644); err != nil {
+			return 0, err
+		}
 		written += n
 	}
 	if written == 0 {
@@ -379,7 +389,14 @@ func expandPatchFromPackage(archivePath, prefix, target string) (int64, error) {
 	if err := os.Rename(staging, target); err != nil {
 		return 0, err
 	}
-	storage.AdoptParentOwner(target)
+	// Tout son contenu prend le propriétaire de la bibliothèque, du dossier vers ses fichiers : chacun celui de son parent.
+	_ = filepath.WalkDir(target, func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr == nil {
+			storage.AdoptParentOwner(path)
+		}
+
+		return nil
+	})
 
 	return written, nil
 }

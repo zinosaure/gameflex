@@ -66,16 +66,32 @@ const INTRO_HELD_SAY_MS = 6000;
 // la plus décisive est donc posée d'abord. « live » : plus rien d'attendu côté page — l'image manque
 // seule, et c'est elle qu'on dit attendre.
 export function sessionPhase({ ended, gameExited, authorityOpen, authorityAnswered, claiming, platformConnected, videoSilent, stalling }) {
-    if (ended && gameExited) return "gameExited";
-    if (ended) return "ending";
-    if (!authorityOpen) return "connecting";
-    if (!authorityAnswered) return "joining";
-    if (claiming) return "waitingControl";
-    if (!platformConnected) return "waitingVideo";
+    if (ended && gameExited) {
+        return "gameExited";
+    }
+    if (ended) {
+        return "ending";
+    }
+    if (!authorityOpen) {
+        return "connecting";
+    }
+    if (!authorityAnswered) {
+        return "joining";
+    }
+    if (claiming) {
+        return "waitingControl";
+    }
+    if (!platformConnected) {
+        return "waitingVideo";
+    }
     // AVANT « stalling » : une source arrêtée et un flux qui peine se ressemblent à l'écran, et un seul
     // vaut qu'on l'attende.
-    if (videoSilent) return "sourceGone";
-    if (stalling) return "stalling";
+    if (videoSilent) {
+        return "sourceGone";
+    }
+    if (stalling) {
+        return "stalling";
+    }
 
     return "live";
 }
@@ -97,10 +113,13 @@ function useStreamingInput({ screenRef, session, context, t, options = {} }) {
     switch (session.platform) {
         case "device":
         case "retrogaming":
+            // eslint-disable-next-line react-hooks/rules-of-hooks -- une partie, une plateforme : PlayShell est remonté par partie (key={session.id})
             return useRetrogamingInput({ screenRef, session, context, t, options: { isWatching, childSlot, onConnectionError, onProgress, onPadPress } });
         case "streamex":
+            // eslint-disable-next-line react-hooks/rules-of-hooks -- une partie, une plateforme : PlayShell est remonté par partie (key={session.id})
             return useStreamexInput({ screenRef, session, t, options: { isWatching, drivesPad, onPadPress } });
         default:
+            // eslint-disable-next-line react-hooks/rules-of-hooks -- une partie, une plateforme : PlayShell est remonté par partie (key={session.id})
             return useRemotePlayInput({ screenRef, session, context, t, options: {} });
     }
 }
@@ -139,7 +158,8 @@ function stopForEveryone(session, token) {
 // child, qui distribue les manettes) ni les entrées de la plateforme, elle ne se présente pas à la passerelle sous un
 // nom, et son menu se réduit à l'information, au son, au plein écran, au lien pour regarder, à la vidéo et à Quitter.
 // `hostName` : le serveur fédéré qui la tient, pour le dire.
-export default function PlayShell({ user, token, session, notices, setTerminateReason, onTerminate, reportPlaying, reportIdle, onWatchingChange, leaveRef, wantsPlay, onPlayIntentSent, launchSteps = [], launchId = null, watchOnly = false, hostName = "" }) {
+export default function PlayShell({ user, token, session, notices, setTerminateReason, onTerminate, reportPlaying, reportIdle, onWatchingChange, leaveRef, wantsPlay, onPlayIntentSent,
+    launchSteps = [], launchId = null, watchOnly = false, hostName = "" }) {
     const { t } = useTranslation();
     const button = useButton();
     // Ce que le moteur attend de Skeleton (`context.toast.open`), servi par les avis de la page (Play.jsx).
@@ -343,7 +363,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         setChildWaiting(message.you?.waiting ?? []);
         setPadSeats(message.you?.pads ?? []);
         setChildLoan({ canReclaim: message.you?.canReclaim === true, canReturn: message.you?.canReturn === true, lentTo: message.lentTo || "", otherTabs: message.you?.otherTabs || 0 });
-        const players = (message.players ?? []).map((player) => ({ username: player.username, role: player.isOwner ? "owner" : "player", slot: player.slotId, pad: player.pad || 1, lentTo: player.lentTo || "", joinedAt: player.joinedAt || null }));
+        const players = (message.players ?? []).map((player) => ({ username: player.username, role: player.isOwner ? "owner" : "player", slot: player.slotId, pad: player.pad || 1,
+            lentTo: player.lentTo || "", joinedAt: player.joinedAt || null }));
         const maxPlayers = message.maxPlayers || 0;
         setBroadcastPlayers(players);
         setBroadcastWatchers(message.watchers ?? []);
@@ -387,7 +408,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             for (const username of presents) {
                 if (!before.has(username) && username !== user?.username) {
                     const slot = players.find((player) => player.username === username)?.slot;
-                    notify({ title: t("play.notifications.joined"), subtitle: (nameOf) => (slot ? [nameOf(username), fact(t("facts.place"), t("play.players.place", { slot, max: maxPlayers }))] : nameOf(username)) });
+                    notify({ title: t("play.notifications.joined"),
+                        subtitle: (nameOf) => (slot ? [nameOf(username), fact(t("facts.place"), t("play.players.place", { slot, max: maxPlayers }))] : nameOf(username)) });
                 }
             }
             for (const username of before) {
@@ -721,7 +743,6 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         if (drivesPad) {
             switchesStore.setValues({ isControllerVisible: !hasPhysicalGamepad });
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [drivesPad, hasPhysicalGamepad, switchesStore]);
 
     // LA DEMANDE DE MANETTE adressée à celui qui la tient : le propriétaire PRÊTE (#274), un invité DONNE. Plus de fenêtre
@@ -1216,7 +1237,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                         {!isWatching && !drivesPad && childLoan.canReclaim && (
                             <div className="p-3 text-center small">
                                 <p style={overlayTextStyle}>{t("play.handover.lentNotice", { name: nameOf(childLoan.lentTo) })}</p>
-                                <button type="button" className={button("main")} data-nav data-key="pw-reclaim" onClick={() => sessionSend({ type: "reclaimslot" })}>{t("play.handover.reclaim")}</button>
+                                <button type="button" className={button("main")} data-nav data-key="pw-reclaim"
+                                    onClick={() => sessionSend({ type: "reclaimslot" })}>{t("play.handover.reclaim")}</button>
                             </div>
                         )}
                         {isWatching && !drivesPad && !launchShown && (
@@ -1287,10 +1309,13 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                 {/* LA CHALEUR ET LA BATTERIE DE L'APPAREIL QU'ON TIENT, à gauche du bouton du menu, dans l'application
                     seulement (un navigateur n'en a pas) ; elles s'effacent et reviennent avec lui. */}
                 {isHandheld && !menuSlide.held && (statsResult?.device?.temperatureCelsius != null || statsResult?.device?.batteryPercent != null) && (
-                    <div className="position-absolute d-flex gap-2 pe-none" style={{ bottom: menuButtonStyle.bottom, right: `calc(${menuButtonStyle.right} + 3.5rem)`, zIndex: 1003, opacity: menuButtonVisible ? 1 : 0, transition: "opacity 300ms ease" }}>
+                    <div className="position-absolute d-flex gap-2 pe-none" style={{ bottom: menuButtonStyle.bottom, right: `calc(${menuButtonStyle.right} + 3.5rem)`, zIndex: 1003,
+                        opacity: menuButtonVisible ? 1 : 0, transition: "opacity 300ms ease" }}>
                         {[
                             { value: statsResult.device.temperatureCelsius, unit: "°", icon: "bi-thermometer-half", label: "play.stats.temperature" },
-                            { value: statsResult.device.batteryPercent, unit: "%", icon: statsResult.device.batteryPercent >= 80 ? "bi-battery-full" : statsResult.device.batteryPercent >= 30 ? "bi-battery-half" : "bi-battery", label: "play.stats.battery" },
+                            { value: statsResult.device.batteryPercent, unit: "%",
+                                icon: statsResult.device.batteryPercent >= 80 ? "bi-battery-full" : statsResult.device.batteryPercent >= 30 ? "bi-battery-half" : "bi-battery",
+                                label: "play.stats.battery" },
                         ].filter(({ value }) => typeof value === "number" && Number.isFinite(value)).map(({ value, unit, icon, label }) => (
                             <div key={label} className="play-power" title={t(label)} aria-label={`${t(label)} ${Math.round(value)}${unit}`}>
                                 <i className={`bi ${icon}`}></i>
@@ -1303,7 +1328,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                 {/* L'APPUI LONG SE VOIT (le porteur, 2026-11-13) : un anneau à la place du bouton du menu, qui se
                     remplit en trois secondes et s'efface si l'on lâche avant — sans lui, on lâche trop tôt. */}
                 {menuHold > 0 && (
-                    <div className="play-hold position-absolute pe-none" role="progressbar" aria-label={t("play.menu.hold")} aria-valuenow={Math.round(menuHold * 100)} aria-valuemin={0} aria-valuemax={100}
+                    <div className="play-hold position-absolute pe-none" role="progressbar" aria-label={t("play.menu.hold")} aria-valuenow={Math.round(menuHold * 100)} aria-valuemin={0}
+                        aria-valuemax={100}
                         style={{ bottom: menuButtonStyle.bottom, right: menuButtonStyle.right, "--hold": menuHold }}>
                         <svg viewBox="0 0 36 36" aria-hidden="true"><circle className="track" cx="18" cy="18" r="16" /><circle className="fill" cx="18" cy="18" r="16" pathLength="100" /></svg>
                         <i className="bi bi-list"></i>

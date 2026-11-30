@@ -660,7 +660,8 @@ export const resetConsoleBackgroundSlot = (consoleId, slot) => kernel(`${backgro
 export const listUserStates = (source = "", host = null) => kernel(`/retrogaming/savestate/user${source ? `?source=${encodeURIComponent(source)}` : ""}`, {}, host);
 export const saveRAMOf = (consoleId, reference) => kernel(`/retrogaming/savestate/sram?consoleId=${encodeURIComponent(consoleId)}&reference=${encodeURIComponent(reference)}`);
 export const listStreamexSaves = (source = "", host = null) => kernel(`/saves/streamex${source ? `?source=${encodeURIComponent(source)}` : ""}`, {}, host);
-export const stateThumbnailPath = (consoleId, reference, slot, source = "") => `/api/v1/retrogaming/savestate/screenshot?${new URLSearchParams({ consoleId, reference, slot, ...(source ? { source } : {}) })}`;
+export const stateThumbnailPath = (consoleId, reference, slot,
+    source = "") => `/api/v1/retrogaming/savestate/screenshot?${new URLSearchParams({ consoleId, reference, slot, ...(source ? { source } : {}) })}`;
 
 // MES SAUVEGARDES PAR SOURCE (chantier 38, SavedStates.jsx de la webapp) : le principal, que les
 // parties jouent ; des copies (`local` : les backups ; une par serveur fédéré) ; et celles d'un
@@ -671,7 +672,8 @@ const postJson = (body) => ({ method: "POST", headers: { "Content-Type": "applic
 
 export const listSaveSources = () => kernel("/saves/sources");
 export const listSaveSlots = (consoleId, reference, source = "", host = null) => kernel(`/retrogaming/savestate/slots?${withSource({ consoleId, reference }, source)}`, {}, host);
-export const deleteSaveSlot = (consoleId, reference, slot, source = "", host = null) => kernel(`/retrogaming/savestate?${withSource({ consoleId, reference, slot }, source)}`, { method: "DELETE" }, host);
+export const deleteSaveSlot = (consoleId, reference, slot, source = "",
+    host = null) => kernel(`/retrogaming/savestate?${withSource({ consoleId, reference, slot }, source)}`, { method: "DELETE" }, host);
 export const deleteGameSaves = (consoleId, reference, source = "") => kernel(`/retrogaming/savestate/game?${withSource({ consoleId, reference }, source)}`, { method: "DELETE" });
 // Un backup emporte sa note (`note`, facultative : pourquoi on le fait), posée à côté de chaque sauvegarde copiée.
 export const backupStates = (items, note = "") => kernel("/saves/states/backup", postJson({ items, note }));
@@ -722,8 +724,10 @@ export async function fetchBytes(path, host = null, { onProgress = null, signal 
 }
 
 // La vignette d'une sauvegarde d'état, ici ou chez `host` ; `version` (sa date) change l'adresse quand elle change.
-export const fetchStateScreenshot = (consoleId, reference, slot, version = "", host = null) => fetchBytes(`/retrogaming/savestate/screenshot?${new URLSearchParams({ consoleId, reference, slot: String(slot), v: version })}`, host);
-export const fetchStateFile = (consoleId, reference, slot, source, host, screenshot = false, options = {}) => fetchBytes(`/retrogaming/savestate/${screenshot ? "screenshot" : "file"}?${withSource({ consoleId, reference, slot }, source)}`, host, options);
+export const fetchStateScreenshot = (consoleId, reference, slot, version = "",
+    host = null) => fetchBytes(`/retrogaming/savestate/screenshot?${new URLSearchParams({ consoleId, reference, slot: String(slot), v: version })}`, host);
+export const fetchStateFile = (consoleId, reference, slot, source, host, screenshot = false,
+    options = {}) => fetchBytes(`/retrogaming/savestate/${screenshot ? "screenshot" : "file"}?${withSource({ consoleId, reference, slot }, source)}`, host, options);
 export const fetchStreamexSave = (console, id, source, host, options = {}) => fetchBytes(`/saves/streamex/game?${withSource({ console, id }, source)}`, host, options);
 
 // ÉCRIRE dans une COPIE (`source` : le nom que la fédération donne à celui qui envoie). Le corps
@@ -817,18 +821,23 @@ const gameMeta = (consoleId, reference) => `/retrogaming/${encodeURIComponent(co
 // `game` — la source du jeu (romSource) ; `service` — le service des métadonnées (igdb, steamgriddb…).
 export const gameMetadataPath = (consoleId, reference, game, suffix = "") => withGameSource(`/api/v1${gameMeta(consoleId, reference)}${suffix}`, game);
 const gameMetaCall = (consoleId, reference, game, suffix = "") => withGameSource(`${gameMeta(consoleId, reference)}${suffix}`, game);
-export const saveManualMetadata = (consoleId, reference, game, patch) => kernel(gameMetaCall(consoleId, reference, game, "/manual"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+export const saveManualMetadata = (consoleId, reference, game,
+    patch) => kernel(gameMetaCall(consoleId, reference, game, "/manual"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
 // UNE IMAGE SE CHOISIT (chantier 53, P9 ; le porteur, 2026-11-14, remarque d) : les images d'une sorte que proposent
 // les fournisseurs, puis mes serveurs fédérés (chantier 57 ; `query` vide : le titre du jeu ; `{query, kind, items,
 // sources}`), puis l'une d'elles — `{source, url}`, que le serveur récupère chez l'hôte d'images de sa source ; celle
 // d'un serveur fédéré, `{source: "server", server, reference}`, qu'il récupère chez lui, jamais par une adresse. Une
 // image seule ne se supprime pas, elle se remplace ; « Réinitialiser la fiche » (`dropMetadataSource(…, "manual")`)
 // remet tout, textes et images.
-export const searchGameImages = (consoleId, reference, game, kind, query = "") => kernel(gameMetaCall(consoleId, reference, game, `/images/search?${new URLSearchParams({ kind, ...(query ? { q: query } : {}) })}`));
-export const putManualImage = (consoleId, reference, game, kind, { source, url, server, reference: lent }) => kernel(gameMetaCall(consoleId, reference, game, `/manual/images/${encodeURIComponent(kind)}`),
+export const searchGameImages = (consoleId, reference, game, kind,
+    query = "") => kernel(gameMetaCall(consoleId, reference, game, `/images/search?${new URLSearchParams({ kind, ...(query ? { q: query } : {}) })}`));
+export const putManualImage = (consoleId, reference, game, kind,
+    { source, url, server, reference: lent }) => kernel(gameMetaCall(consoleId, reference, game, `/manual/images/${encodeURIComponent(kind)}`),
     jsonBody("PUT", source === "server" ? { source, server, reference: lent } : { source, url }));
-export const metadataCandidates = (consoleId, reference, game, service, query = "") => kernel(gameMetaCall(consoleId, reference, game, `/candidates?${new URLSearchParams({ source: service, ...(query ? { q: query } : {}) })}`));
-export const fetchMetadataSource = (consoleId, reference, game, service, externalId = "") => kernel(gameMetaCall(consoleId, reference, game, "/fetch"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(externalId ? { source: service, externalId } : { source: service }) });
+export const metadataCandidates = (consoleId, reference, game, service,
+    query = "") => kernel(gameMetaCall(consoleId, reference, game, `/candidates?${new URLSearchParams({ source: service, ...(query ? { q: query } : {}) })}`));
+export const fetchMetadataSource = (consoleId, reference, game, service, externalId = "") => kernel(gameMetaCall(consoleId, reference, game, "/fetch"),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(externalId ? { source: service, externalId } : { source: service }) });
 export const dropMetadataSource = (consoleId, reference, game, service) => kernel(gameMetaCall(consoleId, reference, game, `?source=${encodeURIComponent(service)}`), { method: "DELETE" });
 // LA FICHE D'UN JEU FÉDÉRÉ, COPIÉE DANS MES MÉTADONNÉES SANS LE JEU (le porteur, 2026-11-16, 2.4.1 ;
 // federation_metadata.go, handleFederatedSheetCopy) : `{gameId, source}` ; 409 `already_here` pour un jeu déjà ici.
@@ -836,12 +845,14 @@ export const copyFederatedSheet = (consoleId, reference, game) => kernel(gameMet
 // LES MÉTADONNÉES SANS JEU d'une console (chantier 53, metadata_orphans.go) : `{orphans: [{gameId, disk, title,
 // cover}]}` — les dossiers qu'aucun jeu accessible ne porte —, la jaquette que l'un garde, et le retirer (`disk` : le
 // disque qui le porte, vide pour le dossier du serveur ; le kernel revérifie qu'il est toujours orphelin).
-const orphanCall = (consoleId, gameId = null, disk = "", suffix = "") => `/retrogaming/${encodeURIComponent(consoleId)}/metadata/orphans${gameId ? `/${encodeURIComponent(gameId)}${suffix}` : ""}${disk ? `?disk=${encodeURIComponent(disk)}` : ""}`;
+const orphanCall = (consoleId, gameId = null, disk = "",
+    suffix = "") => `/retrogaming/${encodeURIComponent(consoleId)}/metadata/orphans${gameId ? `/${encodeURIComponent(gameId)}${suffix}` : ""}${disk ? `?disk=${encodeURIComponent(disk)}` : ""}`;
 export const listMetadataOrphans = (consoleId) => kernel(orphanCall(consoleId));
 export const deleteMetadataOrphan = (consoleId, gameId, disk) => kernel(orphanCall(consoleId, gameId, disk), { method: "DELETE" });
 export const metadataOrphanCoverPath = (consoleId, gameId, disk) => `/api/v1${orphanCall(consoleId, gameId, disk, "/cover")}`;
 // L'adresse d'une image d'un jeu (libs/images.js), avec sa source.
-export const gameImagePath = (consoleId, reference, kind, width, game) => withGameSource(`/api/v1/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/images/${kind}?w=${width}`, game);
+export const gameImagePath = (consoleId, reference, kind, width,
+    game) => withGameSource(`/api/v1/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/images/${kind}?w=${width}`, game);
 
 // LE STATUT D'UN JEU D'ICI (chantier 30 ; un administrateur ; les routes de la webapp, api/retrogaming.js) : `{view,
 // console, reports, emulators}` — sa vue (le statut de chaque émulateur de la console, celle de la liste des jeux), ses
@@ -860,7 +871,8 @@ export const fetchConsoleStatus = (consoleId) => kernel(`/retrogaming/${encodeUR
 export const setConsoleStatus = (consoleId, status) => kernel(`/retrogaming/${encodeURIComponent(consoleId)}/status`, postJson({ status }));
 
 // Un jeu de la bibliothèque (ou d'un disque interne) retiré.
-export const deleteRom = (consoleId, reference, disk = null) => kernel(`/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}${disk ? `?disk=${encodeURIComponent(disk)}` : ""}`, { method: "DELETE" });
+export const deleteRom = (consoleId, reference,
+    disk = null) => kernel(`/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}${disk ? `?disk=${encodeURIComponent(disk)}` : ""}`, { method: "DELETE" });
 // LE CORRECTIF D'UN JEU (chantier 53, P6 ; un administrateur) : `{gameId, folder, installed, sources}` — son
 // identifiant, son dossier `patches/<console>/<id>/`, celui installé ici (ou null), et chaque source qui l'a (un disque
 // interne, un serveur fédéré), avec la raison de celle qui ne répond pas. `game` : la source du jeu (romSource).

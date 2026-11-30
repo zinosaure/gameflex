@@ -48,9 +48,11 @@ function PagesListing({ pages, withTemplates = false }) {
         <Listing items={shown} search={read("pq")} onSearch={(pq) => update({ pq, pagesPage: null })} placeholder="Rechercher une page…" searchKey="tpl-pages-search"
             found={`${shown.length} pages`} empty="Aucune page." page={read("pagesPage")} onPage={(page) => update({ pagesPage: page })}
             filterCount={hiddenStatuses.length + hiddenTemplates.length} filters={[
-                switchGroup({ key: "statuses", title: "Statut", id: "tpl-status", hidden: hiddenStatuses, onChange: (value, on) => update({ nostatus: toggleHidden(hiddenStatuses, value, on), pagesPage: null }),
+                switchGroup({ key: "statuses", title: "Statut", id: "tpl-status", hidden: hiddenStatuses,
+                    onChange: (value, on) => update({ nostatus: toggleHidden(hiddenStatuses, value, on), pagesPage: null }),
                     choices: STATUSES.filter((status) => pages.some((page) => page.status === status)).map((status) => ({ value: status, label: status })) }),
-                withTemplates && switchGroup({ key: "templates", title: "Gabarit", id: "tpl-template", hidden: hiddenTemplates, onChange: (value, on) => update({ notemplate: toggleHidden(hiddenTemplates, value, on), pagesPage: null }),
+                withTemplates && switchGroup({ key: "templates", title: "Gabarit", id: "tpl-template", hidden: hiddenTemplates,
+                    onChange: (value, on) => update({ notemplate: toggleHidden(hiddenTemplates, value, on), pagesPage: null }),
                     choices: TEMPLATES.map((entry) => ({ value: entry.code, label: `${entry.code} — ${entry.name}` })) }),
             ]}
             render={(page) => <PageRow key={page.path} page={page} onOpen={() => open(`${BASE}/${page.template}`, `tpl-page-${page.path}`)} />} />
@@ -72,7 +74,8 @@ function TemplatesPage() {
                 <Rows>
                     {TEMPLATES.map((entry) => (
                         <NavRow key={entry.code} id={`tpl-${entry.code}`} icon="bi-layout-text-window" tone="indigo" label={`${entry.code} — ${entry.name}`}
-                            help={[fact("Pages", counted(t, "pages", pagesOf(entry.code).length)), fact("Conformes", counted(t, "pages", pagesOf(entry.code).filter((page) => page.status === "conforme").length))]}
+                            help={[fact("Pages", counted(t, "pages", pagesOf(entry.code).length)),
+                                fact("Conformes", counted(t, "pages", pagesOf(entry.code).filter((page) => page.status === "conforme").length))]}
                             onOpen={() => open(`${BASE}/${entry.code}`, `tpl-${entry.code}`)} />
                     ))}
                 </Rows>
@@ -90,7 +93,8 @@ function TemplatesPage() {
             </Section>
             <Section title={t("more")}>
                 <Rows>
-                    <NavRow id="tpl-gallery" icon="bi-grid-3x3-gap" tone="teal" label={t("templates.galleryTitle")} help={t("templates.galleryHelp")} onOpen={() => open(`${BASE}/gallery`, "tpl-gallery")} />
+                    <NavRow id="tpl-gallery" icon="bi-grid-3x3-gap" tone="teal" label={t("templates.galleryTitle")} help={t("templates.galleryHelp")}
+                        onOpen={() => open(`${BASE}/gallery`, "tpl-gallery")} />
                     <NavRow id="tpl-mockups" icon="bi-easel" tone="teal" label={t("templates.mockupsTitle")} help={t("templates.mockupsHelp")} onOpen={() => open(`${BASE}/c81`, "tpl-mockups")} />
                 </Rows>
             </Section>
@@ -143,7 +147,7 @@ function TemplateItemPage() {
                 <Rows>
                     <InfoRow icon="bi-upc" label="Code" value={entry.code} />
                     <InfoRow icon="bi-tag" label="Nom" value={entry.name} />
-                    {entry.file && <InfoRow icon="bi-file-earmark-code" label="Fichier" value={entry.file} mono />}
+                    {entry.file && <InfoRow icon="bi-file-earmark-code" label="Fichier" value={entry.file} />}
                     <InfoRow icon="bi-info-circle" label="Rôle" value={entry.role} />
                 </Rows>
             </Section>

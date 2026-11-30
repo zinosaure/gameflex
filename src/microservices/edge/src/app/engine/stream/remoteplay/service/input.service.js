@@ -102,9 +102,15 @@ class RemoteplayInputService {
 
 	socketURL() {
 		const params = new URLSearchParams();
-		if (this.sessionId) params.set("sessionId", this.sessionId);
-		if (this.iceKey) params.set("iceKey", this.iceKey);
-		if (this.viewerId) params.set("viewerId", this.viewerId);
+		if (this.sessionId) {
+			params.set("sessionId", this.sessionId);
+		}
+		if (this.iceKey) {
+			params.set("iceKey", this.iceKey);
+		}
+		if (this.viewerId) {
+			params.set("viewerId", this.viewerId);
+		}
 		// /api/v1/remoteplay/* now requires a valid JWT (kernel's
 		// remoteplayRouter, previously the one API surface with no auth
 		// check at all) — a browser can't attach an Authorization header
@@ -116,7 +122,9 @@ class RemoteplayInputService {
 		// fédéré le fait refuser la poignée de main — et le symptôme n'est
 		// pas « refusé », c'est une partie sans manette du tout.
 		const token = streamAuthToken() || readToken();
-		if (token) params.set("token", token);
+		if (token) {
+			params.set("token", token);
+		}
 		const query = params.toString();
 		// Under /api/v1/remoteplay like the rest of a game's stream: that
 		// domain belongs to the kernel alone, so exactly one proxy entry can
@@ -196,11 +204,15 @@ class RemoteplayInputService {
 			};
 
 			socket.onclose = () => {
-				if (this.socket === socket) this.socket = null;
+				if (this.socket === socket) {
+					this.socket = null;
+				}
 				this.failPendingRequests();
 				this.isConnecting = false;
 				this.notifyStateChange({ isConnected: false, isConnecting: false });
-				if (this.isManualDisconnect) return;
+				if (this.isManualDisconnect) {
+					return;
+				}
 				this.scheduleReconnect();
 			};
 
@@ -289,7 +301,9 @@ class RemoteplayInputService {
 	}
 
 	send(message) {
-		if (!this.isSocketOpen()) return false;
+		if (!this.isSocketOpen()) {
+			return false;
+		}
 		this.socket.send(JSON.stringify(message));
 		return true;
 	}
@@ -381,7 +395,7 @@ class RemoteplayInputService {
 		let message;
 		try {
 			message = JSON.parse(text);
-		} catch (error) {
+		} catch {
 			// Un JSON invalide n'est pas une forme qu'on ne sait pas lire :
 			// c'est une anomalie, et la taire est ce qui a coûté ce bug.
 			console.warn("[remoteplay-input] JSON du gateway invalide:", text.slice(0, 200));
@@ -429,7 +443,9 @@ class RemoteplayInputService {
 		if (this.gatewayInputSender && this.gatewayInputSender.send(message) === true) {
 			return;
 		}
-		if (!this.isSocketOpen() || !this.sessionId) return;
+		if (!this.isSocketOpen() || !this.sessionId) {
+			return;
+		}
 		this.send(message);
 	}
 
@@ -471,7 +487,9 @@ class RemoteplayInputService {
 	 * the server echoes the sequence number with its own timestamp.
 	 */
 	async ping(seq) {
-		if (!this.isSocketOpen()) throw new Error("input websocket unavailable");
+		if (!this.isSocketOpen()) {
+			throw new Error("input websocket unavailable");
+		}
 		const clientSentAt = Date.now();
 		return new Promise((resolve) => {
 			const timeout = setTimeout(() => {
@@ -530,15 +548,23 @@ class RemoteplayInputService {
 	}
 
 	normalizeRumblePayload(payload) {
-		if (!payload || typeof payload !== "object") return null;
+		if (!payload || typeof payload !== "object") {
+			return null;
+		}
 
 		const ensureNumber = (value, fallback) =>
 			typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 		const clampToByte = (value) => {
-			if (!Number.isFinite(value)) return 0;
-			if (value <= 0) return 0;
-			if (value >= 255) return 255;
+			if (!Number.isFinite(value)) {
+				return 0;
+			}
+			if (value <= 0) {
+				return 0;
+			}
+			if (value >= 255) {
+				return 255;
+			}
 			return Math.round(value);
 		};
 
@@ -582,7 +608,9 @@ class RemoteplayInputService {
 	// ── Streaming surface (ex-streaming-hub.service.js) ──────────────────
 
 	async joinSession(sessionId, iceKey, viewerId = null) {
-		if (!sessionId) return;
+		if (!sessionId) {
+			return;
+		}
 		// The socket binds at connect time — rebind when the scope changes
 		// (a viewer passes its own viewerId as iceKey).
 		if (
@@ -592,7 +620,9 @@ class RemoteplayInputService {
 		) {
 			this.sessionId = sessionId;
 			this.iceKey = iceKey || sessionId;
-			if (viewerId) this.viewerId = viewerId;
+			if (viewerId) {
+				this.viewerId = viewerId;
+			}
 			try {
 				await this.connect(sessionId, this.iceKey);
 			} catch {
@@ -602,7 +632,9 @@ class RemoteplayInputService {
 	}
 
 	async requestKeyframe() {
-		if (!this.isSocketOpen() || !this.sessionId) return false;
+		if (!this.isSocketOpen() || !this.sessionId) {
+			return false;
+		}
 		this.send({ type: "requestKeyframe" });
 		// Fire-and-forget, same observable behavior as before (the server
 		// never acknowledged these even over SignalR).
@@ -610,7 +642,9 @@ class RemoteplayInputService {
 	}
 
 	async reportNetworkLoss(ratio) {
-		if (typeof ratio !== "number" || !Number.isFinite(ratio)) return;
+		if (typeof ratio !== "number" || !Number.isFinite(ratio)) {
+			return;
+		}
 		this.send({ type: "reportNetworkStats", ratio });
 	}
 

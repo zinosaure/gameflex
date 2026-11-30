@@ -22,7 +22,8 @@ function ListedLine({ items }) {
         <>
             {pills.length > 0 && (
                 <span className="gf-row-pills">
-                    {pills.map((item, index) => (React.isValidElement(item) ? (item.type === Pill ? React.cloneElement(item, { key: index, index }) : <React.Fragment key={index}>{item}</React.Fragment>)
+                    {pills.map((item,
+                        index) => (React.isValidElement(item) ? (item.type === Pill ? React.cloneElement(item, { key: index, index }) : <React.Fragment key={index}>{item}</React.Fragment>)
                         : <Pill key={index} index={index}>{isFact(item) ? item.value : item}</Pill>))}
                 </span>
             )}
@@ -43,7 +44,9 @@ export function RowText({ label, value = null, help, checked = false, max = Infi
     const listed = useInListing() && inSettings && separator !== null;
     const joined = separator !== null;
     const items = listed ? [...linesOf(value), ...linesOf(help)].filter((item) => !isFact(item) || (item.value !== "" && item.value !== null && item.value !== undefined)) : [];
-    const pills = pill && !listed && (inSettings || isStateTone(pill)) ? linesOf(value).map((item) => (isFact(item) ? item.value : item)).filter((item) => item !== null && item !== undefined && item !== "") : [];
+    const pills = pill && !listed && (inSettings || isStateTone(pill))
+        ? linesOf(value).map((item) => (isFact(item) ? item.value : item)).filter((item) => item !== null && item !== undefined && item !== "")
+        : [];
     const lines = pills.length ? helpLines(help, Math.max(0, max - 1), separator, noKey)
         : joined ? helpLines([...linesOf(value), ...linesOf(help)], max, separator, noKey) : helpLines(help, roomAfter(value, max), null, noKey);
     const shown = joined ? null : Array.isArray(value) || isFact(value) ? helpLines(value, max, null, noKey) : value;

@@ -49,7 +49,8 @@ export default function AddExternalKind() {
                 }}>
                     <Rows>
                         <ResourceFields kind={kind} form={form} values={values} setValues={setValues} />
-                        <SubmitRow><FormButton id="rx-add" label={t("fedService.connections.add")} isReplaced={resourceReady(values, kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))} pending={pending} /></SubmitRow>
+                        <SubmitRow><FormButton id="rx-add" label={t("fedService.connections.add")} isReplaced={resourceReady(values, kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))}
+                            pending={pending} /></SubmitRow>
                     </Rows>
                 </form>
             </Section>

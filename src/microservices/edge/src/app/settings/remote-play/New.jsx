@@ -117,7 +117,8 @@ export default function NewDevice() {
                         <ChoiceRow id="rp-type" label={t("remoteplay.device.type")} value={values.hostType} options={HOST_TYPES.map((type) => [type, type])}
                             onChange={(hostType) => setValues((previous) => ({ ...previous, hostType }))} />
                         <TextRow id="ip" label={t("remoteplay.register.ip")} help={t("remoteplay.register.ipHelp")} context={form} props={{ placeholder: t("remoteplay.register.ipPlaceholder") }}
-                            addon={<IconAddon id="rp-discover" icon={discovering ? "bi-hourglass-split" : "bi-search"} label={t("remoteplay.register.discover")} disabled={discovering} onClick={discover} />} />
+                            addon={<IconAddon id="rp-discover" icon={discovering ? "bi-hourglass-split" : "bi-search"} label={t("remoteplay.register.discover")} disabled={discovering}
+                                onClick={discover} />} />
                     </Rows>
                 </Section>
                 {(found.length > 0 || discovering) && (
@@ -134,9 +135,11 @@ export default function NewDevice() {
                     l'atteint. Sur le téléphone, l'adresse s'ouvre dans le navigateur (MainActivity). */}
                 <Section title={t("rp.pairingTitle")} sense="modify">
                     <Rows>
-                        <TextRow id="name" label={t("remoteplay.register.name")} help={t("remoteplay.register.nameHelp")} context={form} props={{ placeholder: t("remoteplay.register.namePlaceholder") }} />
+                        <TextRow id="name" label={t("remoteplay.register.name")} help={t("remoteplay.register.nameHelp")} context={form}
+                            props={{ placeholder: t("remoteplay.register.namePlaceholder") }} />
                         <TextRow id="identifier" label={t("remoteplay.register.identifierLabel.playstation")} context={form}
-                            help={<>{t("remoteplay.register.identifierHint")} <a href={PSN_ACCOUNT_ID_URL} target="_blank" rel="noopener noreferrer" data-nav data-key="rp-psn">{t("remoteplay.register.getViaPsnLogin")}</a></>} />
+                            help={<>{t("remoteplay.register.identifierHint")} <a href={PSN_ACCOUNT_ID_URL} target="_blank" rel="noopener noreferrer" data-nav
+                                data-key="rp-psn">{t("remoteplay.register.getViaPsnLogin")}</a></>} />
                         <TextRow id="pin" kind="number" min={0} max={99999999} step={1} label={t("remoteplay.register.pin")} help={t("remoteplay.register.pinHelp")} context={form}
                             props={{ placeholder: t("remoteplay.register.pinPlaceholder") }} />
                         <SubmitRow>

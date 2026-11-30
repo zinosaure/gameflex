@@ -26,7 +26,10 @@ func TestAPatchComesFromTheOfficialSource(t *testing.T) {
 		"ps5/PPSA21567/settings.json": `{"name":"ASTRO BOT"}`,
 		"ps5/PPSA99999/settings.json": `{"name":"another game"}`,
 	} {
-		entry, err := writer.Create(name)
+		// En 0600, comme les écrit tools/streamex-packages.sh (le zipfile de Python, quand rien ne dit le mode).
+		header := &zip.FileHeader{Name: name, Method: zip.Store}
+		header.SetMode(0o600)
+		entry, err := writer.CreateHeader(header)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +74,16 @@ func TestAPatchComesFromTheOfficialSource(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(patchesRoot(), "ps5", "PPSA21567", "settings.json"))
 	if err != nil || string(content) != `{"name":"ASTRO BOT"}` {
 		t.Fatalf("le correctif rangé : %q %v", content, err)
+	}
+	// UN CORRECTIF EST UNE DONNÉE DE LA BIBLIOTHÈQUE, lisible comme ses voisins : le dossier en 0755 (pas le 0700 de son
+	// dossier de déballage), le fichier en 0644 (pas le 0600 du paquet). Vu sur la release le 2026-11-30.
+	for path, want := range map[string]os.FileMode{
+		filepath.Join(patchesRoot(), "ps5", "PPSA21567"):                  0o755,
+		filepath.Join(patchesRoot(), "ps5", "PPSA21567", "settings.json"): 0o644,
+	} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Fatalf("%s : %v %v, attendu %v", path, info.Mode().Perm(), err, want)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(patchesRoot(), "ps5", "PPSA99999")); err == nil {
 		t.Fatal("un autre correctif du paquet a été déplié")

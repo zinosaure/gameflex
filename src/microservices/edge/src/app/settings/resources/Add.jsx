@@ -18,7 +18,7 @@ export default function AddExternal() {
         <SettingsPage title={t("resources.external.add")} parent="/settings/resources/external">
             <Section title={t("resources.external.kindsTitle")} help={t("fedService.more.help")} sense="modify">
                 <Rows>
-                    {sortedKinds(t, i18n.language).map(({ kind, icon, tone }) => (
+                    {sortedKinds(t, i18n.language).map(({ kind, icon }) => (
                         <NavRow key={kind} id={`rx-${kind}`} icon={icon} label={t(`fedService.kinds.${kind}.label`)} help={t(`fedService.kinds.${kind}.help`)}
                             onOpen={() => open(`/settings/resources/add/${kind}`, `rx-${kind}`)} />
                     ))}

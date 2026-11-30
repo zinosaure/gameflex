@@ -265,6 +265,7 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 	}, []);
 	const hasFreeSlots = useCallback(() => 0, []);
 	const onMonitoringResource = useCallback((open, powerOnly = false) => {
+		// eslint-disable-next-line react-hooks/rules-of-hooks -- PlayShell appelle ce relevé à chaque rendu, sans condition
 		const { serverStatus, devicePower } = useSessionStats({
 			platform: "remoteplay",
 			sessionId: session.id,

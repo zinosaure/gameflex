@@ -123,7 +123,8 @@ function LayoutEditor({ controllerName }) {
     // emplacement vide s'enregistre toujours — c'est le créer. Les boutons se comparent clés triées : le serveur ne les
     // rend pas dans l'ordre du modèle.
     const saved = slots.find((slot) => slot.slot_index === slotIndex);
-    const isReplaced = !saved || isDefault !== Boolean(saved.is_default) || opacity !== (saved.opacity ?? DEFAULT_PAD_OPACITY) || canonical(layout) !== canonical(saved.layout?.length ? saved.layout : presetButtons(controllerName));
+    const isReplaced = !saved || isDefault !== Boolean(saved.is_default) || opacity !== (saved.opacity ?? DEFAULT_PAD_OPACITY)
+        || canonical(layout) !== canonical(saved.layout?.length ? saved.layout : presetButtons(controllerName));
 
     useEffect(() => {
         let cancelled = false;
@@ -176,7 +177,8 @@ function LayoutEditor({ controllerName }) {
         }
         setIsDefault(effective);
         feedback.success(t("layout.saved"));
-        setSlots((previous) => [...previous.filter((slot) => slot.slot_index !== slotIndex).map((slot) => (effective ? { ...slot, is_default: false } : slot)), ...(answer.item ? [answer.item] : [])].sort((a, b) => a.slot_index - b.slot_index));
+        setSlots((previous) => [...previous.filter((slot) => slot.slot_index !== slotIndex).map((slot) => (effective ? { ...slot, is_default: false } : slot)),
+            ...(answer.item ? [answer.item] : [])].sort((a, b) => a.slot_index - b.slot_index));
     };
 
     // X, Y et la taille : trois champs de nombre, chacun sa ligne.
@@ -220,7 +222,8 @@ function LayoutEditor({ controllerName }) {
                     <SwitchRow id="ly-default" label={t("layout.isDefault")} help={t("layout.isDefaultHelp")} checked={isDefault} onChange={setIsDefault} />
                 </Rows>
             </Section>
-            <Section title={t("layout.editorTitle")} help={selectedGroup ? t("layout.selectedGroupHelp") : t(landscape ? "layout.selectedHelpLandscape" : "layout.selectedHelpPortrait")} sense="modify">
+            <Section title={t("layout.editorTitle")} help={selectedGroup ? t("layout.selectedGroupHelp") : t(landscape ? "layout.selectedHelpLandscape" : "layout.selectedHelpPortrait")}
+                sense="modify">
                 <Rows>
                     <SelectRow id="ly-button" label={t("layout.button")} help={t("layout.buttonHelp")} value={selectedGroup ? "" : selectedName} onChange={(value) => {
                         setSelectedGroup("");

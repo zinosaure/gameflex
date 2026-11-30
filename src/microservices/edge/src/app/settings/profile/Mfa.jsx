@@ -95,7 +95,8 @@ export default function Mfa() {
                     <Section title={t("mfa.enrollTitle")} help={t("mfa.enrollSettingsHelp")} sense="add">
                         <MfaEnrollment uri={setup.uri} secret={setup.secret} />
                         <Rows className="mt-3">
-                            <TextRow id="code" label={t("mfa.firstCode")} help={t("mfa.firstCodeHelp")} context={form} props={{ autoComplete: "one-time-code", inputMode: "numeric", "data-key": "mfa-first-code" }} />
+                            <TextRow id="code" label={t("mfa.firstCode")} help={t("mfa.firstCodeHelp")} context={form}
+                                props={{ autoComplete: "one-time-code", inputMode: "numeric", "data-key": "mfa-first-code" }} />
                             <SubmitRow>
                                 <FormButton id="mfa-enable" label={t("mfa.enable")} isReplaced={Boolean(values.code.trim())} pending={pending === "enable"} />
                             </SubmitRow>
@@ -106,7 +107,8 @@ export default function Mfa() {
                 <Form props={submitOn(() => act("setup", () => startMfa(values.password), setSetup))}>
                     <Section title={t("mfa.enrollTitle")} help={t("mfa.startHelp")} sense="add">
                         <Rows>
-                            <TextRow id="password" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form} props={{ autoComplete: "current-password", "data-key": "mfa-password" }} />
+                            <TextRow id="password" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form}
+                                props={{ autoComplete: "current-password", "data-key": "mfa-password" }} />
                             <SubmitRow>
                                 <FormButton id="mfa-start" label={t("mfa.start")} isReplaced={Boolean(values.password)} pending={pending === "setup"} />
                             </SubmitRow>
@@ -120,7 +122,8 @@ export default function Mfa() {
                     <Form props={submitOn(() => act("renew", () => renewRecoveryCodes(values.renewPassword, values.renewCode.trim()), (item) => setCodes(item.recovery_codes)))}>
                         <Section title={t("mfa.renewTitle")} help={t("mfa.renewHelp")} sense="modify">
                             <Rows>
-                                <TextRow id="renewPassword" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form} props={{ autoComplete: "current-password", "data-key": "mfa-renew-password" }} />
+                                <TextRow id="renewPassword" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form}
+                                    props={{ autoComplete: "current-password", "data-key": "mfa-renew-password" }} />
                                 <TextRow id="renewCode" label={t("mfa.code")} help={t("mfa.codeHelp")} context={form} props={{ autoComplete: "one-time-code", "data-key": "mfa-renew-code" }} />
                                 <SubmitRow>
                                     <FormButton id="mfa-renew" label={t("mfa.renew")} isReplaced={Boolean(values.renewPassword && values.renewCode.trim())} pending={pending === "renew"} />
@@ -132,10 +135,12 @@ export default function Mfa() {
                     <Form props={submitOn(() => !required && act("disable", () => disableMfa(values.offPassword, values.offCode.trim()), () => feedback.success(t("mfa.disabled"))))}>
                         <Section title={t("danger")} help={t("mfa.disableHelp")} sense="danger">
                             <Rows>
-                                <TextRow id="offPassword" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form} props={{ autoComplete: "current-password", "data-key": "mfa-off-password" }} />
+                                <TextRow id="offPassword" kind="password" label={t("settings.currentPassword")} help={t("mfa.passwordHelp")} context={form}
+                                    props={{ autoComplete: "current-password", "data-key": "mfa-off-password" }} />
                                 <TextRow id="offCode" label={t("mfa.code")} help={t("mfa.codeHelp")} context={form} props={{ autoComplete: "one-time-code", "data-key": "mfa-off-code" }} />
                                 <SubmitRow>
-                                    <FormButton id="mfa-disable" kind="danger" label={t("mfa.disable")} isReplaced={Boolean(values.offPassword && values.offCode.trim())} disabled={required} pending={pending === "disable"} />
+                                    <FormButton id="mfa-disable" kind="danger" label={t("mfa.disable")} isReplaced={Boolean(values.offPassword && values.offCode.trim())} disabled={required}
+                                        pending={pending === "disable"} />
                                 </SubmitRow>
                             </Rows>
                         </Section>

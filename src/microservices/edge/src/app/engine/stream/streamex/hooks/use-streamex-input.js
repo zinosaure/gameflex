@@ -208,6 +208,7 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	}, []);
 	const hasFreeSlots = useCallback(() => session.openSlots ?? 0, [session.openSlots]);
 	const onMonitoringResource = useCallback((open, powerOnly = false) => {
+		// eslint-disable-next-line react-hooks/rules-of-hooks -- PlayShell appelle ce relevé à chaque rendu, sans condition
 		const { serverStatus, devicePower } = useSessionStats({
 			platform: "streamex",
 			sessionId: session.id,

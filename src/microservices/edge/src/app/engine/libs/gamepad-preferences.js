@@ -67,7 +67,9 @@ const listeners = new Set();
 // façon de lire et d'écrire un interrupteur du navigateur.
 export function readStoredBool(key, fallback) {
     try {
-        if (typeof window === "undefined") return fallback;
+        if (typeof window === "undefined") {
+            return fallback;
+        }
         const raw = window.localStorage.getItem(key);
         return raw === null ? fallback : raw !== "false";
     } catch {
@@ -82,11 +84,17 @@ export function readStoredBool(key, fallback) {
 // de son entrée évite d'avoir à s'en méfier partout ailleurs.
 function readStoredRatio(key, fallback) {
     try {
-        if (typeof window === "undefined") return fallback;
+        if (typeof window === "undefined") {
+            return fallback;
+        }
         const raw = window.localStorage.getItem(key);
-        if (raw === null) return fallback;
+        if (raw === null) {
+            return fallback;
+        }
         const value = parseFloat(raw);
-        if (!Number.isFinite(value)) return fallback;
+        if (!Number.isFinite(value)) {
+            return fallback;
+        }
 
         return Math.min(1, Math.max(0, value));
     } catch {

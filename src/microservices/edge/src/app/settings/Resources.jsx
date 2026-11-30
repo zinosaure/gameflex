@@ -134,7 +134,8 @@ export function ExternalResources() {
 
     return (
         <Section title={t("resources.external.title")} help={t("resources.external.intro")} sense="modify">
-            <Listing items={(list || []).filter((resource) => !needle || [resource.name, t(`fedService.kinds.${resource.kind}.label`)].some((text) => String(text || "").toLowerCase().includes(needle)))}
+            <Listing items={(list || []).filter((resource) => !needle || [resource.name,
+                t(`fedService.kinds.${resource.kind}.label`)].some((text) => String(text || "").toLowerCase().includes(needle)))}
                 loading={list === undefined} empty={t("resources.external.empty")} search={read("q")} onSearch={(q) => update({ q, page: "1" })}
                 placeholder={t("resources.searchExternal")} searchKey="rx-search" page={read("page")} onPage={(page) => update({ page })}
                 render={(resource) => (

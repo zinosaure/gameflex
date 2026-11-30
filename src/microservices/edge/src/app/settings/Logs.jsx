@@ -109,9 +109,11 @@ export default function Logs() {
     return (
         <SettingsPage title={t("settings.items.logs.label")}>
             <Section title={t("logs.listTitle")} help={t("logs.listHelp")} sense="modify">
-                <Listing items={filtered} overall={logs.length} loading={loading} search={search} onSearch={(q) => update({ q, page: 1 })} placeholder={t("logs.searchLog")} page={Number(read("page")) || 1} onPage={(page) => update({ page })}
+                <Listing items={filtered} overall={logs.length} loading={loading} search={search} onSearch={(q) => update({ q, page: 1 })} placeholder={t("logs.searchLog")}
+                    page={Number(read("page")) || 1} onPage={(page) => update({ page })}
                     found={t("logs.logsFound", { count: filtered.length })} empty={t(logs.length ? "logs.noMatch" : "logs.noLogs")} noMatch={t("logs.noMatch")}
-                    filterCount={from || to ? 1 : 0} filters={[{ key: "dates", title: t("logs.filterDates"), rows: <DateRangeRow from={from} to={to} onChange={(start, end) => update({ from: start, to: end, page: 1 })} /> }]}
+                    filterCount={from || to ? 1 : 0}
+                        filters={[{ key: "dates", title: t("logs.filterDates"), rows: <DateRangeRow from={from} to={to} onChange={(start, end) => update({ from: start, to: end, page: 1 })} /> }]}
                     render={(log) => (
                         <NavRow key={log.path} id={`lg-open-${log.path}`} icon="bi-journal-text" label={log.name} onOpen={() => open(logPath(log.path), `lg-open-${log.path}`, { log })}
                             help={[fact(t("facts.date"), [log.day, log.session].filter(Boolean).join(" ")), fact(t("game.size"), formatSize(log.sizeBytes))]} />

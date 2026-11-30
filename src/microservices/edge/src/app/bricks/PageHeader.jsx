@@ -104,7 +104,8 @@ export function PageHeader({ title, onBack, trail = [], enter = null, remote = "
                 <i className="bi bi-chevron-left"></i>
             </button>
             <div className="flex-grow-1 min-w-0">
-                <h1 className="ltitle m-0 text-break">{title}{remote && <span className="badge rounded-pill text-bg-warning ms-2 align-middle fs-6" style={{ textShadow: "none", WebkitTextStroke: 0 }}>{remote}</span>}</h1>
+                <h1 className="ltitle m-0 text-break">{title}{remote && <span className="badge rounded-pill text-bg-warning ms-2 align-middle fs-6"
+                    style={{ textShadow: "none", WebkitTextStroke: 0 }}>{remote}</span>}</h1>
                 {trail.length > 0 && <Crumbs trail={trail} />}
             </div>
         </header>

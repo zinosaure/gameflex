@@ -33,7 +33,7 @@ export default function Disk() {
         <DesktopPage title={disk.name} parent="/desktop/disks" guides={DISK_GUIDES}>
             <Section title={t("desktop.details")} help={t("desktop.diskDetailsHelp")} sense="info">
                 <Rows>
-                    <InfoRow icon="bi-folder" label={t("desktop.diskFolder")} value={disk.root} mono />
+                    <InfoRow icon="bi-folder" label={t("desktop.diskFolder")} value={disk.root} />
                     <InfoRow icon={disk.present ? "bi-plug" : "bi-exclamation-triangle"} label={t("desktop.diskState")}
                         value={t(disk.present ? "desktop.diskPresent" : "desktop.diskAbsent")} />
                     {disk.present && <InfoRow icon="bi-pie-chart" label={t("desktop.space")}

@@ -46,7 +46,8 @@ export default function DiskAdd() {
             } }}>
                 <Section title={t("desktop.diskAdd")} help={t("desktop.diskAddText")} sense="add">
                     <Rows>
-                        <TextRow id="name" label={t("desktop.diskName")} help={t("desktop.diskNameHelp")} context={form} props={{ autoComplete: "off", placeholder: "games", "data-key": "dc-disk-name" }} />
+                        <TextRow id="name" label={t("desktop.diskName")} help={t("desktop.diskNameHelp")} context={form}
+                            props={{ autoComplete: "off", placeholder: "games", "data-key": "dc-disk-name" }} />
                         <TextRow id="root" label={t("desktop.diskFolder")} help={t("desktop.diskFolderHelp")} context={form}
                             props={{ autoComplete: "off", placeholder: "/media/games", "data-key": "dc-disk-root" }} />
                         <SubmitRow>

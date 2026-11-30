@@ -122,7 +122,9 @@ export default function PlayStation4Pad({
 	const touchingRef = useRef(false);
 	const handleTouch = (finger, down, x, y) => {
 		// Un seul doigt : le second n'a pas de souris à qui parler.
-		if (finger !== 0 || (down ? !enabled : !touchingRef.current)) return;
+		if (finger !== 0 || (down ? !enabled : !touchingRef.current)) {
+			return;
+		}
 		sendInput(`ma,${Math.round(x * 10000)},${Math.round(y * 10000)}`);
 		if (down !== touchingRef.current) {
 			touchingRef.current = down;
@@ -131,7 +133,9 @@ export default function PlayStation4Pad({
 	};
 	// Le clic du pavé : le bouton droit de la souris.
 	const handleTouchpadClick = (down) => {
-		if (down && !enabled) return;
+		if (down && !enabled) {
+			return;
+		}
 		sendInput(down ? "md,3" : "mu,3");
 	};
 
@@ -139,7 +143,9 @@ export default function PlayStation4Pad({
 	const handleButtonUp = (name) => (name === "TOUCHPAD" ? handleTouchpadClick(false) : sendButtonProfile(name, false));
 	const handleAnalogMove = (name, x, y) => {
 		const which = STICK_WHICH[name];
-		if (!which || !enabled) return;
+		if (!which || !enabled) {
+			return;
+		}
 		sendInput(`st,${which},${stickAxis(x)},${stickAxis(y)}`);
 	};
 

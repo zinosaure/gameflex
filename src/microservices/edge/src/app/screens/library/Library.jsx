@@ -432,7 +432,8 @@ export default function Library({ tab }) {
             <Topbar tab={tab} />
             {/* La ligne du haut : le retour, le nom de la console, la recherche (qui ouvre la liste). */}
             <div className="lbar d-flex align-items-center justify-content-between gap-3">
-                <button type="button" className={`${ICON_BUTTON} ${button("round")}`} data-nav data-key="lb-back" data-sound="back" aria-label={t("back")} title={t("back")} onClick={() => goUp(navigate, location, home)}><i className="bi bi-chevron-left"></i></button>
+                <button type="button" className={`${ICON_BUTTON} ${button("round")}`} data-nav data-key="lb-back" data-sound="back" aria-label={t("back")} title={t("back")}
+                    onClick={() => goUp(navigate, location, home)}><i className="bi bi-chevron-left"></i></button>
                 <h1 className="ltitle flex-grow-1 m-0 text-truncate">{console.name}</h1>
                 <button type="button" className={`${ICON_BUTTON} position-relative ${button("round")}`} data-nav data-key="search" aria-haspopup="dialog"
                     aria-label={narrowed ? t("library.searchActive", { count: narrowed }) : t("games.search")} title={t("games.search")} onClick={() => setPanel("list")}>
@@ -453,7 +454,8 @@ export default function Library({ tab }) {
                     <div className="pactions d-flex align-items-center justify-content-between gap-2">
                         {/* UN BOUTON PORTE SOIT UN TEXTE, SOIT UNE ICÔNE (le porteur, 2026-11-13, bricks/) : Jouer est un
                             geste, en texte ; la clé, une icône seule. */}
-                        <button type="button" className={`${button("main")} w-50 text-truncate`} data-nav data-key="f-play" disabled={!running && !signIn && (Boolean(busy) || !playable || Boolean(block))} onClick={play}>
+                        <button type="button" className={`${button("main")} w-50 text-truncate`} data-nav data-key="f-play"
+                            disabled={!running && !signIn && (Boolean(busy) || !playable || Boolean(block))} onClick={play}>
                             {t(running ? "game.resume" : block ? PLAY_BLOCK_LABELS[block] : hasSaves ? "game.continue" : "game.play")}
                         </button>
                         {/* La clé : les informations et les réglages du jeu (GameSettings.jsx). */}

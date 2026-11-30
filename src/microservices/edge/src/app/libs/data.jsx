@@ -548,7 +548,8 @@ export function usePlatforms() {
             const hostType = entry.id.replace(/^rp-/, "").toUpperCase();
             const own = devices.filter((device) => String(device.hostType).toUpperCase() === hostType && !(device.serverId && hiddenServers.has(String(device.serverId))));
 
-            own.forEach((device) => remote.push({ id: `device-${device.serverId ? device.serverId + "-" : ""}${device.id}`, kind: "device", family: "remote", console: entry, device, name: device.hostName || device.name || entry.name }));
+            own.forEach((device) => remote.push({ id: `device-${device.serverId ? device.serverId + "-" : ""}${device.id}`, kind: "device", family: "remote", console: entry, device,
+                name: device.hostName || device.name || entry.name }));
         }
 
         return [

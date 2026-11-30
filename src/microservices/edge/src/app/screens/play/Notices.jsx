@@ -54,7 +54,8 @@ function Notice({ notice, dismiss }) {
                 <div>{notice.content}</div>
                 {asks && (
                     <div className="d-flex gap-2 justify-content-end mt-2">
-                        <button type="button" className={`${button("main")} btn-sm`} data-nav data-key={`pn-yes-${notice.id}`} onClick={() => answer(true)}>{notice.confirmLabel || t("play.yes")}</button>
+                        <button type="button" className={`${button("main")} btn-sm`} data-nav data-key={`pn-yes-${notice.id}`}
+                            onClick={() => answer(true)}>{notice.confirmLabel || t("play.yes")}</button>
                         <button type="button" className={`${button()} btn-sm`} data-nav data-key={`pn-no-${notice.id}`} onClick={() => answer(false)}>{notice.cancelLabel || t("play.dismiss")}</button>
                     </div>
                 )}

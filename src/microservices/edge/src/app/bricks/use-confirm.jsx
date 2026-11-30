@@ -30,7 +30,8 @@ export function useConfirm() {
     // `whenClosed` : le geste attend que la fenêtre soit refermée — quitter une partie démonte la page de jeu, et la
     // fenêtre posée dans son élément en plein écran (skeleton.js) partirait avec elle avant d'avoir fini de se refermer.
     // `cancelLabel` : le mot du refus quand « Annuler » ne dit pas ce qu'il fait (une demande de manette : « Garder »).
-    return useCallback(function confirm({ title, message = null, body = null, confirmLabel, cancelLabel = null, onConfirm, onCancel = null, then = null, whenClosed = false }, opener = document.activeElement) {
+    return useCallback(function confirm({ title, message = null, body = null, confirmLabel, cancelLabel = null, onConfirm, onCancel = null, then = null, whenClosed = false },
+        opener = document.activeElement) {
         let release = () => {};
         let confirmed = false;
         const id = skeleton.modal.open(body || <span>{message || title}</span>, {

@@ -66,7 +66,7 @@ export default function Appearance() {
                     </Section>
                     <Section title={t("consoles.backgroundsFolderTitle")} help={t("consoles.backgroundsFolderHelp")} sense="modify">
                         <Rows>
-                            <InfoRow icon="bi-folder2" label={t("consoles.backgroundsFolder")} value={`metadata/${consoleId}/background/`} mono />
+                            <InfoRow icon="bi-folder2" label={t("consoles.backgroundsFolder")} value={`metadata/${consoleId}/background/`} />
                             {read?.server && <InfoRow icon="bi-arrow-left-right" label={t("game.origin")} value={read.serverName} />}
                         </Rows>
                     </Section>
@@ -77,7 +77,8 @@ export default function Appearance() {
                                     const key = `ap-slot-${slot.slot}`;
 
                                     return (
-                                        <NavRow key={slot.slot} id={key} lead={<BackgroundThumb consoleId={consoleId} name={slot.name} server={read.server} />} label={t("appearance.slot", { slot: slot.slot })}
+                                        <NavRow key={slot.slot} id={key} lead={<BackgroundThumb consoleId={consoleId} name={slot.name} server={read.server} />}
+                                            label={t("appearance.slot", { slot: slot.slot })}
                                             help={slot.name} onOpen={() => open(`${appearancePath(consoleId)}/${slot.slot}`, key)} />
                                     );
                                 }} />

@@ -9,7 +9,7 @@
 #
 # PLUS DE FOURCHE depuis le 2026-11-18 (chantier 63 ; le porteur : « on travaille que par des patchs
 # […] Ce que je ne veux pas c'est d'avoir des repos avec le code source des émulateurs »). Le code se
-# change dans le clone de travail (/home/gixi/Github/KytyPS5, branches `gameflex` et
+# change dans le clone de travail (~/Github/KytyPS5, `KYTY_CLONE`, branches `gameflex` et
 # `gameflex-phone-2`), puis les patchs se réexportent : tools/emulator-patches.sh export kyty
 # (README.md). Le fond ne change pas (refaire ce qui est mal conçu, 2026-11-09) : seule la forme de
 # livraison change.

@@ -52,7 +52,8 @@ function DeviceView({ device }) {
             </Section>
             <Section title={t("more")} sense="modify">
                 <Rows>
-                    <NavRow id="rp-background" lead={<RemoteBackgroundImage consoleId={backgroundConsole(device)} name={background?.name} server={background?.server} width={256} thumb />} label={t("rp.background")}
+                    <NavRow id="rp-background" lead={<RemoteBackgroundImage consoleId={backgroundConsole(device)} name={background?.name} server={background?.server} width={256} thumb />}
+                        label={t("rp.background")}
                         help={t("rp.backgroundHelp", { console: device.hostType })} onOpen={() => open(`${ROOT}/${encodeURIComponent(device.id)}/background`, "rp-background", { device })} />
                 </Rows>
             </Section>

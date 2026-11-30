@@ -42,7 +42,7 @@ export default function CacheEntry() {
                             <InfoRow icon="bi-tag" label={t("settings.cacheKind")} value={cacheKind(entry, t)} />
                             <InfoRow icon="bi-hdd" label={t("settings.cacheSize")} value={formatSize(entry.sizeBytes)} />
                             {entry.inUse && <InfoRow icon="bi-activity" label={t("facts.state")} value={t("settings.cacheInUse")} />}
-                            <InfoRow icon="bi-folder2" label={t("settings.cacheFolder")} value={entry.name} mono />
+                            <InfoRow icon="bi-folder2" label={t("settings.cacheFolder")} value={entry.name} />
                         </Rows>
                         {entry.label.split("\n").slice(1).filter(Boolean).map((line) => <Note key={line}>{line}</Note>)}
                         {entry.source === "present" && <Note>{t("settings.cacheSourcePresent")}</Note>}

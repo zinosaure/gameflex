@@ -71,7 +71,8 @@ export default function Cache() {
                         const key = `cache-open-${entry.consoleId}-${entry.name}`;
 
                         return (
-                            <NavRow key={key} id={key} icon="bi-hdd-stack" label={cacheTitle(entry)} checked={Boolean(entry.inUse)} help={[fact(t("settings.cacheConsole"), entry.console), fact(t("settings.cacheSize"), formatSize(entry.sizeBytes))]}
+                            <NavRow key={key} id={key} icon="bi-hdd-stack" label={cacheTitle(entry)} checked={Boolean(entry.inUse)}
+                                help={[fact(t("settings.cacheConsole"), entry.console), fact(t("settings.cacheSize"), formatSize(entry.sizeBytes))]}
                                 onOpen={() => open(`/settings/cache/${encodeURIComponent(entry.consoleId)}/${encodeURIComponent(entry.name)}`, key, { entry })} />
                         );
                     }} />

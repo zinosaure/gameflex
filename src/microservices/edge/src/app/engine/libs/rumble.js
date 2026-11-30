@@ -32,7 +32,9 @@ function isBrowser() {
 }
 
 function clamp01(value) {
-    if (!Number.isFinite(value) || value <= 0) return 0;
+    if (!Number.isFinite(value) || value <= 0) {
+        return 0;
+    }
 
     return value >= 1 ? 1 : value;
 }
@@ -137,12 +139,16 @@ export function applyRumble({
 
     let applied = false;
     for (const pad of getGamepads()) {
-        if (!pad) continue;
+        if (!pad) {
+            continue;
+        }
         if (typeof gamepadIndex === "number" && pad.index !== gamepadIndex) {
             continue;
         }
         const actuator = actuatorOf(pad);
-        if (!actuator) continue;
+        if (!actuator) {
+            continue;
+        }
 
         applied = (shouldStop
             ? stopActuator(actuator)
@@ -226,8 +232,10 @@ export function triggerRumble(gamepadIndex, weak, strong, { virtualControllerRum
 const rumbleTraceAt = new Map();
 function rumbleTrace(what, detail) {
     const now = Date.now();
-    if (now - (rumbleTraceAt.get(what) || 0) < 1000) return;
+    if (now - (rumbleTraceAt.get(what) || 0) < 1000) {
+        return;
+    }
     rumbleTraceAt.set(what, now);
-    // eslint-disable-next-line no-console
+     
     console.info(`[rumble] ${what} — ${detail}`);
 }

@@ -56,7 +56,8 @@ function SwitchExample() {
 function RangeExample() {
     const [value, setValue] = useState(100);
 
-    return <Rows><RangeRow id="tpl-range" label="Taille minimum (Mo)" help="Seulement les jeux d'au moins cette taille ; 0 : tous." value={value} min={0} max={1000} step={10} onChange={setValue} /></Rows>;
+    return <Rows><RangeRow id="tpl-range" label="Taille minimum (Mo)" help="Seulement les jeux d'au moins cette taille ; 0 : tous." value={value} min={0} max={1000} step={10}
+        onChange={setValue} /></Rows>;
 }
 
 function SelectExample() {
@@ -161,7 +162,8 @@ export const COMPONENTS = [
         code: "C01", name: "SettingsPage", file: "settings/SettingsPage.jsx",
         role: "La page des Réglages : l'en-tête (Retour, titre, fil d'Ariane), puis ses sections. Toute page des Réglages en est une.",
         args: [["title", "texte", "—", "Le titre de la page."], ["parent", "chemin", "/settings", "Où mène Retour quand on arrive par un lien direct."],
-            ["levels", "{ chemin: nom }", "{}", "Les noms du fil d'Ariane qu'une adresse ne dit pas."], ["enter", "fonction", "null", "Le geste du bouton A de la manette sur la page."], ["children", "sections", "—", "Le corps : des Section."]],
+            ["levels", "{ chemin: nom }", "{}", "Les noms du fil d'Ariane qu'une adresse ne dit pas."], ["enter", "fonction", "null", "Le geste du bouton A de la manette sur la page."],
+                ["children", "sections", "—", "Le corps : des Section."]],
     },
     {
         code: "C02", name: "Section", file: "bricks/Section.jsx",
@@ -178,14 +180,20 @@ export const COMPONENTS = [
     },
     {
         code: "C04", name: "NavRow", file: "bricks/NavRow.jsx",
-        role: "La ligne qui fait quelque chose : ouvrir une page (chevron), poser une question (?), montrer une information (i), ouvrir un lien (flèche), ou agir sur place (rien). Toute la ligne se touche.",
-        args: [["id", "texte", "—", "La clé de la ligne (la lumière de la manette y revient)."], ["icon", "bi-…", "bi-chevron-right", "L'icône de la pastille."], ["tone", "teinte", "slate", "indigo, teal, green, amber, rose, violet, sky, slate."],
+        role: "La ligne qui fait quelque chose : ouvrir une page (chevron), poser une question (?), montrer une information (i), "
+            + "ouvrir un lien (flèche), ou agir sur place (rien). Toute la ligne se touche.",
+        args: [["id", "texte", "—", "La clé de la ligne (la lumière de la manette y revient)."], ["icon", "bi-…", "bi-chevron-right", "L'icône de la pastille."],
+            ["tone", "teinte", "slate", "indigo, teal, green, amber, rose, violet, sky, slate."],
             ["label", "texte", "—", "Le titre de la ligne."], ["help", "texte ou liste", "null", "Les sous-titres : une phrase, ou des fact() ; deux au plus si la ligne ouvre une page."],
             ["value", "texte ou fact", "null", "La valeur sous le titre (un réglage, un compte)."], ["lead", "élément", "null", "Une jaquette ou un avatar à la place de la pastille."],
-            ["opens", "page | confirm | info | link | action | delete", "page", "Ce que la ligne fait : dit au bord droit."], ["checked", "booléen", "false", "La validation verte à côté du titre : ce qui est en service, activé, déjà ici."], ["obsolete", "booléen", "false", "Une ancienne version : toute la ligne grisée."], ["blocked", "warning | danger", "null", "Une action qui ne peut pas se faire : orange (il lui manque quelque chose), rouge (impossible)."],
+            ["opens", "page | confirm | info | link | action | delete", "page", "Ce que la ligne fait : dit au bord droit."],
+                ["checked", "booléen", "false", "La validation verte à côté du titre : ce qui est en service, activé, déjà ici."],
+                ["obsolete", "booléen", "false", "Une ancienne version : toute la ligne grisée."],
+                ["blocked", "warning | danger", "null", "Une action qui ne peut pas se faire : orange (il lui manque quelque chose), rouge (impossible)."],
             ["pending", "booléen", "false", "Le geste est en cours : la pastille devient la roue, la ligne ne se touche plus."], ["disabled", "booléen", "false", "Grisée ; sa raison va dans help."],
             ["danger", "booléen", "false", "Le titre en rouge (ligne de Danger)."], ["progress", "0-100 | -1", "null", "Un téléchargement suivi depuis la ligne."],
-            ["separator", "texte | null", "SUBTITLES", "Tous les sous-titres sur une ligne, joints par lui."], ["noKey", "booléen", "SUBTITLES", "Les valeurs seules, sans leur clé."], ["onOpen", "fonction", "—", "Le geste."]],
+            ["separator", "texte | null", "SUBTITLES", "Tous les sous-titres sur une ligne, joints par lui."], ["noKey", "booléen", "SUBTITLES", "Les valeurs seules, sans leur clé."],
+                ["onOpen", "fonction", "—", "Le geste."]],
         example: () => (
             <Rows>
                 <NavRow id="tpl-nav-page" icon="bi-collection-play" tone="indigo" label="Jeux" help={[fact("Nombre de jeux", "494 JEUX"), fact("Type", "Bibliothèque")]} onOpen={noop} />
@@ -198,14 +206,16 @@ export const COMPONENTS = [
     {
         code: "C05", name: "InfoRow", file: "bricks/InfoRow.jsx",
         role: "La ligne de renseignement d'une fiche : son libellé (la clé), sa valeur dessous. Aucun geste. Sans valeur, elle n'apparaît pas.",
-        args: [["icon", "bi-…", "null", "L'icône ; une fiche en met sur toutes ses lignes."], ["tone", "teinte", "slate", "La teinte de la pastille."], ["label", "texte", "—", "La clé (« Console », « Taille »)."],
-            ["value", "texte, élément, fact ou liste", "—", "La valeur."], ["help", "texte", "null", "Une précision sous la valeur."], ["mono", "booléen", "false", "Un chemin, un fichier : en chasse fixe."], ["lead", "élément", "null", "Une vignette à la place de la pastille."],
+        args: [["icon", "bi-…", "null", "L'icône ; une fiche en met sur toutes ses lignes."], ["tone", "teinte", "slate", "La teinte de la pastille."],
+            ["label", "texte", "—", "La clé (« Console », « Taille »)."],
+            ["value", "texte, élément, fact ou liste", "—", "La valeur."], ["help", "texte", "null", "Une précision sous la valeur."],
+                ["lead", "élément", "null", "Une vignette à la place de la pastille."],
             ["separator", "texte | null", "SUBTITLES", "Comme NavRow."], ["noKey", "booléen", "SUBTITLES", "Comme NavRow."]],
         example: () => (
             <Rows>
                 <InfoRow icon="bi-joystick" label="Console" value="PlayStation 4" />
                 <InfoRow icon="bi-arrow-left-right" tone="green" label="Provenance" value="Gamebox" />
-                <InfoRow icon="bi-folder2" label="Dossier" value="/mnt/gamebox/roms/ps4/Kingdom Hearts III" mono />
+                <InfoRow icon="bi-folder2" label="Dossier" value="/mnt/gamebox/roms/ps4/Kingdom Hearts III" />
             </Rows>
         ),
     },
@@ -224,81 +234,107 @@ export const COMPONENTS = [
     {
         code: "C07", name: "SwitchRow", file: "bricks/SwitchRow.jsx",
         role: "Un interrupteur qui s'applique aussitôt (un réglage, un filtre). Pas d'icône à gauche.",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qu'il active."], ["help", "texte", "null", "Ce que ça change."], ["checked", "booléen", "—", "Son état."], ["disabled", "booléen", "false", "Grisé."], ["onChange", "fonction(on)", "—", "Le basculement."]],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qu'il active."], ["help", "texte", "null", "Ce que ça change."], ["checked", "booléen", "—", "Son état."],
+            ["disabled", "booléen", "false", "Grisé."], ["onChange", "fonction(on)", "—", "Le basculement."]],
         example: () => <SwitchExample />,
     },
     {
         code: "C08", name: "SelectRow", file: "bricks/SelectRow.jsx",
         role: "Une liste déroulante (un réglage parmi plusieurs).",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le réglage."], ["help", "texte", "null", "Ce qu'il fait."], ["value", "texte", "—", "La valeur choisie."], ["options", "[{ value, label }]", "—", "Les choix."], ["onChange", "fonction(value)", "—", "Le choix."], ["disabled", "booléen", "false", "Grisé."], ["addon", "élément", "null", "Un bouton accolé (IconAddon)."]],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le réglage."], ["help", "texte", "null", "Ce qu'il fait."], ["value", "texte", "—", "La valeur choisie."],
+            ["options", "[{ value, label }]", "—", "Les choix."], ["onChange", "fonction(value)", "—", "Le choix."], ["disabled", "booléen", "false", "Grisé."],
+            ["addon", "élément", "null", "Un bouton accolé (IconAddon)."]],
         example: () => <SelectExample />,
     },
     {
         code: "C09", name: "RangeRow", file: "bricks/RangeRow.jsx",
         role: "Une glissière et sa case (une taille, un pourcentage).",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le réglage."], ["help", "texte", "null", "Ce qu'il fait."], ["value", "nombre", "—", "La valeur."], ["min", "nombre", "—", "Le minimum."], ["max", "nombre", "—", "Le maximum."], ["step", "nombre", "1", "Le pas."], ["onChange", "fonction(value)", "—", "Le réglage."]],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le réglage."], ["help", "texte", "null", "Ce qu'il fait."], ["value", "nombre", "—", "La valeur."],
+            ["min", "nombre", "—", "Le minimum."], ["max", "nombre", "—", "Le maximum."], ["step", "nombre", "1", "Le pas."], ["onChange", "fonction(value)", "—", "Le réglage."]],
         example: () => <RangeExample />,
     },
     {
         code: "C10", name: "TextRow", file: "bricks/TextRow.jsx",
         role: "Un champ de saisie d'un formulaire (texte, nombre, mot de passe, adresse).",
-        args: [["id", "texte", "—", "Le nom du champ."], ["label", "texte", "—", "Ce qu'on saisit."], ["help", "texte ou liste", "null", "Comment le remplir."], ["value", "texte", "\"\"", "La valeur (sans context)."], ["onChange", "fonction(value)", "—", "La saisie."],
-            ["context", "formContext", "null", "Le formulaire Skeleton qui le valide."], ["kind", "text | number | password…", "text", "La sorte de champ."], ["addon", "élément", "null", "Un bouton accolé."], ["props", "objet", "{}", "Le placeholder, data-key…"]],
+        args: [["id", "texte", "—", "Le nom du champ."], ["label", "texte", "—", "Ce qu'on saisit."], ["help", "texte ou liste", "null", "Comment le remplir."],
+            ["value", "texte", "\"\"", "La valeur (sans context)."], ["onChange", "fonction(value)", "—", "La saisie."],
+            ["context", "formContext", "null", "Le formulaire Skeleton qui le valide."], ["kind", "text | number | password…", "text", "La sorte de champ."],
+                ["addon", "élément", "null", "Un bouton accolé."], ["props", "objet", "{}", "Le placeholder, data-key…"]],
         example: () => <FormExample />,
     },
     {
         code: "C11", name: "RadioRow", file: "bricks/RadioRow.jsx",
         role: "Un choix en cartes (une source, une manette), chaque carte avec son icône et ses sous-titres.",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "null", "Le titre du choix."], ["help", "texte", "null", "Ce que le choix fait."], ["value", "texte", "—", "La carte choisie."], ["options", "[{ value, icon, label, help }]", "—", "Les cartes ; help suit les règles des sous-titres."], ["onChange", "fonction(value)", "—", "Le choix."]],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "null", "Le titre du choix."], ["help", "texte", "null", "Ce que le choix fait."], ["value", "texte", "—", "La carte choisie."],
+            ["options", "[{ value, icon, label, help }]", "—", "Les cartes ; help suit les règles des sous-titres."], ["onChange", "fonction(value)", "—", "Le choix."]],
         example: () => <RadioExample />,
     },
     {
         code: "C12", name: "SubmitRow + FormButton", file: "bricks/, ui/Forms.jsx",
         role: "La dernière ligne d'un formulaire et son bouton : « ••• » et rouge tant que rien n'a changé, puis primary.",
-        args: [["id", "texte", "—", "La clé du bouton."], ["label", "texte", "—", "« Enregistrer », « Ajouter »…"], ["isReplaced", "booléen", "—", "Quelque chose a changé : le bouton s'allume."], ["pending", "booléen", "false", "L'envoi est en cours."], ["disabled", "booléen", "false", "Un champ refuse sa valeur."], ["type", "submit | button", "submit", "Le geste du formulaire."]],
+        args: [["id", "texte", "—", "La clé du bouton."], ["label", "texte", "—", "« Enregistrer », « Ajouter »…"], ["isReplaced", "booléen", "—", "Quelque chose a changé : le bouton s'allume."],
+            ["pending", "booléen", "false", "L'envoi est en cours."], ["disabled", "booléen", "false", "Un champ refuse sa valeur."], ["type", "submit | button", "submit", "Le geste du formulaire."]],
         example: () => <FormExample />,
     },
     {
         code: "C13", name: "DownloadRow", file: "bricks/DownloadRow.jsx",
         role: "Un téléchargement en cours : l'anneau du pourcentage (ou la roue), « reçu sur total », Annuler. Le même partout (bibliothèque, sauvegardes).",
-        args: [["entry", "{ state, phase, received, total, position, downloadId, kind }", "—", "Où il en est (la file des jeux, ou un transfert du navigateur)."], ["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qui se télécharge."],
+        args: [["entry", "{ state, phase, received, total, position, downloadId, kind }", "—", "Où il en est (la file des jeux, ou un transfert du navigateur)."], ["id", "texte", "—", "La clé."],
+            ["label", "texte", "—", "Ce qui se télécharge."],
             ["help", "texte", "null", "Remplace le sous-titre."], ["onCancel", "fonction", "null", "Un transfert du navigateur : son annulation à lui."]],
-        example: () => <Rows><DownloadRow id="tpl-download" label="Télécharger" entry={{ state: "running", phase: "download", received: 48 * 1024 * 1024, total: 120 * 1024 * 1024 }} onCancel={noop} /></Rows>,
+        example: () => <Rows><DownloadRow id="tpl-download" label="Télécharger" entry={{ state: "running", phase: "download", received: 48 * 1024 * 1024, total: 120 * 1024 * 1024 }}
+            onCancel={noop} /></Rows>,
     },
     {
         code: "C14", name: "DangerSection / DangerRow", file: "bricks/",
         role: "Ce qui ne revient pas (supprimer, oublier, réinitialiser) : seul, en bas de la page, dans « Danger », confirmé par une fenêtre.",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "« Supprimer »…"], ["help", "texte", "null", "Ce qui part, ce qui reste."], ["question", "texte", "—", "La question de la fenêtre."], ["confirmLabel", "texte", "label", "Le bouton de la fenêtre."],
-            ["disabled", "booléen", "false", "Grisé (sa raison dans help)."], ["pending", "booléen", "false", "Le geste confirmé est en cours."], ["icon", "bi-…", "bi-trash", "L'icône."], ["onConfirm", "fonction", "—", "Le geste."]],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "« Supprimer »…"], ["help", "texte", "null", "Ce qui part, ce qui reste."],
+            ["question", "texte", "—", "La question de la fenêtre."], ["confirmLabel", "texte", "label", "Le bouton de la fenêtre."],
+            ["disabled", "booléen", "false", "Grisé (sa raison dans help)."], ["pending", "booléen", "false", "Le geste confirmé est en cours."], ["icon", "bi-…", "bi-trash", "L'icône."],
+                ["onConfirm", "fonction", "—", "Le geste."]],
         example: () => <DangerSection id="tpl-danger" label="Supprimer" help="Sa sauvegarde part ; les backups restent." question="Supprimer la sauvegarde de « Tekken 8 » ?" onConfirm={noop} />,
     },
     {
         code: "C15", name: "Listing", file: "bricks/Listing.jsx",
         role: "TOUTE liste : la recherche et son bouton Filtres, « N trouvés », un trait, les lignes, la pagination (10 par page), les lignes fantômes pendant la lecture.",
-        args: [["items", "liste", "—", "Ce qui est montré (déjà filtré)."], ["render", "fonction(item)", "—", "La ligne d'un élément (NavRow, InfoRow)."], ["search", "texte", "\"\"", "La recherche (dans l'adresse)."], ["onSearch", "fonction(q)", "null", "Sans elle, pas de recherche."],
-            ["placeholder", "texte", "\"\"", "« Rechercher… »."], ["found", "texte", "null", "« 24 consoles »."], ["empty", "texte", "null", "Rien à montrer."], ["filters", "[groupe]", "null", "Les groupes de filtres (C16) ; aucun, pas de bouton."], ["filterCount", "nombre", "0", "Combien de filtres sont posés (la pastille)."],
-            ["head", "élément", "null", "Une ligne en tête (rare : préférer « Plus »)."], ["page", "nombre", "null", "La page (dans l'adresse)."], ["onPage", "fonction", "null", "Changer de page."], ["pageSize", "nombre", "10", "Lignes par page."], ["loading", "booléen", "false", "Les fantômes."], ["placeholderRow", "fonction", "null", "La forme d'un fantôme (C21)."], ["searchKey", "texte", "sc-search", "La clé de la recherche."]],
+        args: [["items", "liste", "—", "Ce qui est montré (déjà filtré)."], ["render", "fonction(item)", "—", "La ligne d'un élément (NavRow, InfoRow)."],
+            ["search", "texte", "\"\"", "La recherche (dans l'adresse)."], ["onSearch", "fonction(q)", "null", "Sans elle, pas de recherche."],
+            ["placeholder", "texte", "\"\"", "« Rechercher… »."], ["found", "texte", "null", "« 24 consoles »."], ["empty", "texte", "null", "Rien à montrer."],
+                ["filters", "[groupe]", "null", "Les groupes de filtres (C16) ; aucun, pas de bouton."], ["filterCount", "nombre", "0", "Combien de filtres sont posés (la pastille)."],
+            ["head", "élément", "null", "Une ligne en tête (rare : préférer « Plus »)."], ["page", "nombre", "null", "La page (dans l'adresse)."], ["onPage", "fonction", "null", "Changer de page."],
+                ["pageSize", "nombre", "10", "Lignes par page."], ["loading", "booléen", "false", "Les fantômes."], ["placeholderRow", "fonction", "null", "La forme d'un fantôme (C21)."],
+                ["searchKey", "texte", "sc-search", "La clé de la recherche."]],
         example: () => <ListingExample />,
     },
     {
         code: "C16", name: "FilterGroups (switchGroup, statusGroup, sizeGroup)", file: "bricks/",
-        role: "Le panneau « Filtres » : chaque groupe sa section titrée. Les groupes d'interrupteurs (tous allumés au départ) se construisent avec switchGroup ; un groupe d'un seul choix n'existe pas.",
-        args: [["groups", "[{ key, title, help, rows }]", "—", "Les groupes (FilterGroups)."], ["switchGroup({ key, title, id, choices, hidden, onChange })", "groupe", "—", "Un interrupteur par choix ; éteindre l'écarte."],
-            ["statusGroup({ t, id, hidden, onChange })", "groupe", "—", "Les statuts d'un jeu."], ["sizeGroup({ t, id, minSize, onMinSize, heaviest, onHeaviest })", "groupe", "—", "La taille minimum et « les plus lourds d'abord »."],
+        role: "Le panneau « Filtres » : chaque groupe sa section titrée. Les groupes d'interrupteurs (tous allumés au départ) "
+            + "se construisent avec switchGroup ; un groupe d'un seul choix n'existe pas.",
+        args: [["groups", "[{ key, title, help, rows }]", "—", "Les groupes (FilterGroups)."],
+            ["switchGroup({ key, title, id, choices, hidden, onChange })", "groupe", "—", "Un interrupteur par choix ; éteindre l'écarte."],
+            ["statusGroup({ t, id, hidden, onChange })", "groupe", "—", "Les statuts d'un jeu."],
+                ["sizeGroup({ t, id, minSize, onMinSize, heaviest, onHeaviest })", "groupe", "—", "La taille minimum et « les plus lourds d'abord »."],
             ["hiddenOf(texte) / toggleHidden(liste, valeur, on)", "aide", "—", "La liste écartée, dans l'adresse (?nostatus=a,b)."]],
-        example: () => <FilterGroups groups={[switchGroup({ key: "kinds", title: "Type", id: "tpl-fg", hidden: [], onChange: noop, choices: [{ value: "r", label: "Retrogaming" }, { value: "s", label: "Streamex" }] })]} />,
+        example: () => <FilterGroups groups={[switchGroup({ key: "kinds", title: "Type", id: "tpl-fg", hidden: [], onChange: noop,
+            choices: [{ value: "r", label: "Retrogaming" }, { value: "s", label: "Streamex" }] })]} />,
     },
     {
         code: "C17", name: "GameFacts", file: "bricks/GameFacts.jsx",
         role: "Les informations d'un jeu (ou d'une sauvegarde) : les mêmes lignes, le même ordre, les mêmes icônes dans toute fiche.",
-        args: [["facts", "{ console, origin, here, status, statusNote, series, players, gameId, engine, date, sizeBytes }", "{}", "Ce que la page sait."], ["metadata", "fiche | undefined", "null", "La fiche du jeu (undefined : elle se lit)."],
-            ["refusal", "texte", "null", "Pourquoi la fiche ne se lit pas."], ["sources", "[{ label, href }]", "[]", "D'où vient la fiche."], ["children", "lignes", "null", "Des lignes en tête (pourquoi le jeu ne partirait pas)."]],
-        example: () => <Section title="Détails"><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", status: "playable", gameId: "PPSA10594", sizeBytes: 230 * 1024 * 1024 }} metadata={{ releaseDate: "2024", publishers: ["Bandai Namco"], genres: ["Combat"] }} /></Section>,
+        args: [["facts", "{ console, origin, here, status, statusNote, series, players, gameId, engine, date, sizeBytes }", "{}", "Ce que la page sait."],
+            ["metadata", "fiche | undefined", "null", "La fiche du jeu (undefined : elle se lit)."],
+            ["refusal", "texte", "null", "Pourquoi la fiche ne se lit pas."], ["sources", "[{ label, href }]", "[]", "D'où vient la fiche."],
+                ["children", "lignes", "null", "Des lignes en tête (pourquoi le jeu ne partirait pas)."]],
+        example: () => <Section title="Détails"><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", status: "playable", gameId: "PPSA10594", sizeBytes: 230 * 1024 * 1024 }}
+            metadata={{ releaseDate: "2024", publishers: ["Bandai Namco"], genres: ["Combat"] }} /></Section>,
     },
     {
         code: "C18", name: "Sous-titres (fact, counted, helpLines, SUBTITLES)", file: "libs/format.js, bricks/",
-        role: "Les règles des sous-titres : une information par ligne ; « Clé : valeur » par fact() ; un compte avec son unité en majuscules (counted) ; deux lignes au plus pour une ligne qui ouvre une page ; une phrase garde sa ligne. SUBTITLES fixe le séparateur et l'absence de clés pour tout le frontend.",
-        args: [["fact(clé, valeur)", "info", "—", "Une information ; rien si la valeur est vide."], ["counted(t, unité, nombre)", "texte", "—", "« 999 JEUX » (units.*)."], ["helpLines(help, max, separator, noKey)", "lignes", "∞, SUBTITLES", "Le rendu commun."],
+        role: "Les règles des sous-titres : une information par ligne ; « Clé : valeur » par fact() ; un compte avec son unité "
+            + "en majuscules (counted) ; deux lignes au plus pour une ligne qui ouvre une page ; une phrase garde sa ligne. "
+            + "SUBTITLES fixe le séparateur et l'absence de clés pour tout le frontend.",
+        args: [["fact(clé, valeur)", "info", "—", "Une information ; rien si la valeur est vide."], ["counted(t, unité, nombre)", "texte", "—", "« 999 JEUX » (units.*)."],
+            ["helpLines(help, max, separator, noKey)", "lignes", "∞, SUBTITLES", "Le rendu commun."],
             ["SUBTITLES", "{ separator, noKey }", "{ \"•\", true }", "Les défauts de toutes les briques."], ["MAX_LINES", "nombre", "2", "Pour une ligne qui ouvre une page."]],
         example: () => <Rows><NavRow id="tpl-sub" icon="bi-joystick" tone="indigo" label="Nintendo 64" help={[fact("Type", "Retrogaming"), fact("Nombre de jeux", "23 JEUX")]} onOpen={noop} /></Rows>,
     },
@@ -330,7 +366,8 @@ export const COMPONENTS = [
         code: "C23", name: "QuickTiles", file: "bricks/QuickTiles.jsx",
         role: "Des tuiles en grille, deux par rangée (l'accueil des Réglages, l'engrenage d'un jeu).",
         args: [["items", "[{ id, icon, tone, label, value, on, primary, wide, disabled, onClick }]", "—", "Les tuiles ; value suit les règles des sous-titres."]],
-        example: () => <QuickTiles items={[{ id: "tpl-t1", icon: "bi-sliders", tone: "indigo", label: "Préréglage", value: fact("Émulateur", "fceumm"), onClick: noop }, { id: "tpl-t2", icon: "bi-broadcast", tone: "sky", label: "Flux", value: [fact("Résolution", "540p"), fact("FPS", "30 fps")], onClick: noop }]} />,
+        example: () => <QuickTiles items={[{ id: "tpl-t1", icon: "bi-sliders", tone: "indigo", label: "Préréglage", value: fact("Émulateur", "fceumm"), onClick: noop },
+            { id: "tpl-t2", icon: "bi-broadcast", tone: "sky", label: "Flux", value: [fact("Résolution", "540p"), fact("FPS", "30 fps")], onClick: noop }]} />,
     },
     {
         code: "C24", name: "TextSection (Bon à savoir)", file: "bricks/",
@@ -340,23 +377,28 @@ export const COMPONENTS = [
     },
     {
         code: "C25", name: "ChoiceRow", file: "bricks/ChoiceRow.jsx",
-        role: "Un choix de deux à quatre options, toutes visibles, en boutons accolés : la choisie pleine, les autres à contour. Au-delà de quatre : SelectRow (C08) ; des options qui se lisent (une aide sous chacune) : RadioRow (C11).",
+        role: "Un choix de deux à quatre options, toutes visibles, en boutons accolés : la choisie pleine, les autres à contour. "
+            + "Au-delà de quatre : SelectRow (C08) ; des options qui se lisent (une aide sous chacune) : RadioRow (C11).",
         args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le titre du choix."], ["help", "texte", "null", "Ce que le choix fait."], ["value", "texte", "—", "L'option choisie."],
-            ["options", "[[valeur, libellé]]", "—", "Deux à quatre options."], ["onChange", "fonction(valeur)", "—", "Le choix."], ["isDisabled", "fonction(valeur)", "() => false", "Une option grisée."]],
+            ["options", "[[valeur, libellé]]", "—", "Deux à quatre options."], ["onChange", "fonction(valeur)", "—", "Le choix."],
+                ["isDisabled", "fonction(valeur)", "() => false", "Une option grisée."]],
         example: () => <ChoiceExample />,
     },
     {
         code: "C26", name: "IconAddon", file: "bricks/IconAddon.jsx",
         role: "Le bouton à icône accolé à un champ (rechercher, effacer, copier), passé en `addon` de TextRow ou SelectRow. Une icône, jamais un texte.",
-        args: [["id", "texte", "—", "La clé."], ["icon", "bi-…", "—", "L'icône."], ["label", "texte", "—", "Ce qu'il fait (lu à voix haute, en infobulle)."], ["kind", "main | other | danger…", "other", "La sorte du bouton (libs/ui.js)."],
+        args: [["id", "texte", "—", "La clé."], ["icon", "bi-…", "—", "L'icône."], ["label", "texte", "—", "Ce qu'il fait (lu à voix haute, en infobulle)."],
+            ["kind", "main | other | danger…", "other", "La sorte du bouton (libs/ui.js)."],
             ["disabled", "booléen", "false", "Grisé."], ["onClick", "fonction", "—", "Le geste."]],
         example: () => <AddonExample />,
     },
     {
         code: "C27", name: "AddressRow", file: "bricks/AddressRow.jsx",
         role: "Une adresse réseau sur une ligne : [protocole | serveur] puis [port], chaque champ avec sa règle (un formulaire Skeleton).",
-        args: [["id", "texte", "—", "Le champ du serveur."], ["portId", "texte", "—", "Le champ du port."], ["label", "texte", "—", "« Adresse »."], ["help", "texte", "null", "Comment la remplir."], ["context", "formContext", "—", "Le formulaire."],
-            ["schemes", "[texte]", "—", "Les protocoles ; un seul : une étiquette."], ["scheme", "texte", "—", "Le protocole choisi."], ["onScheme", "fonction", "—", "Le choix du protocole."], ["portLabel", "texte", "—", "« Port »."], ["portPlaceholder", "texte", "\"\"", "Le port par défaut."]],
+        args: [["id", "texte", "—", "Le champ du serveur."], ["portId", "texte", "—", "Le champ du port."], ["label", "texte", "—", "« Adresse »."], ["help", "texte", "null", "Comment la remplir."],
+            ["context", "formContext", "—", "Le formulaire."],
+            ["schemes", "[texte]", "—", "Les protocoles ; un seul : une étiquette."], ["scheme", "texte", "—", "Le protocole choisi."], ["onScheme", "fonction", "—", "Le choix du protocole."],
+                ["portLabel", "texte", "—", "« Port »."], ["portPlaceholder", "texte", "\"\"", "Le port par défaut."]],
         example: () => <AddressExample />,
     },
     {
@@ -368,15 +410,18 @@ export const COMPONENTS = [
     {
         code: "C29", name: "FileRow", file: "bricks/FileRow.jsx",
         role: "Choisir un fichier de l'appareil (une image, un QR) : le champ de fichier de Skeleton.",
-        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qu'on choisit."], ["help", "texte", "null", "Comment."], ["upload", "{ context }", "—", "Le formulaire qui reçoit le fichier."],
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qu'on choisit."], ["help", "texte", "null", "Comment."],
+            ["upload", "{ context }", "—", "Le formulaire qui reçoit le fichier."],
             ["accept", "type MIME", "image/*", "Les fichiers acceptés."], ["maxFileSize", "octets | null", "16 Mo", "La taille au plus."]],
         example: () => <FileExample />,
     },
     {
         code: "C30", name: "Avatar / AccountName / AdminMark", file: "bricks/",
         role: "Un compte : ses initiales dans un rond (Avatar, en `lead` d'une ligne), son nom suivi de la marque d'administrateur (AccountName, AdminMark).",
-        args: [["Avatar.name", "texte", "—", "Le nom, dont les initiales."], ["AccountName.name / admin", "texte / booléen", "— / false", "Le nom ; la marque s'il administre."], ["AdminMark.label", "texte", "—", "Ce que dit la marque."]],
-        example: () => <Rows><NavRow id="tpl-member" lead={<Avatar name="Gino Dupont" />} label={<AccountName name="Gino" admin />} help={[fact("Nom d'utilisateur", "@gino"), fact("Jeton", "Activé")]} onOpen={noop} /></Rows>,
+        args: [["Avatar.name", "texte", "—", "Le nom, dont les initiales."], ["AccountName.name / admin", "texte / booléen", "— / false", "Le nom ; la marque s'il administre."],
+            ["AdminMark.label", "texte", "—", "Ce que dit la marque."]],
+        example: () => <Rows><NavRow id="tpl-member" lead={<Avatar name="Gino Dupont" />} label={<AccountName name="Gino" admin />} help={[fact("Nom d'utilisateur", "@gino"), fact("Jeton", "Activé")]}
+            onOpen={noop} /></Rows>,
     },
     {
         code: "C31", name: "Thumb", file: "bricks/Thumb.jsx",
@@ -388,13 +433,14 @@ export const COMPONENTS = [
         code: "C32", name: "Chip", file: "bricks/Chip.jsx",
         role: "La pastille d'une ligne : une icône dans un carré de sa teinte. Toutes les lignes la font d'elles-mêmes (`icon`, `tone`).",
         args: [["icon", "bi-…", "—", "L'icône."], ["tone", "teinte", "slate", "indigo, teal, green, amber, rose, violet, sky, slate."]],
-        example: () => <div className="d-flex gap-2 flex-wrap">{["indigo", "teal", "green", "amber", "rose", "violet", "sky", "slate"].map((tone) => <Chip key={tone} icon="bi-joystick" tone={tone} />)}</div>,
+        example: () => <div className="d-flex gap-2 flex-wrap">{["indigo", "teal", "green", "amber", "rose", "violet", "sky",
+            "slate"].map((tone) => <Chip key={tone} icon="bi-joystick" tone={tone} />)}</div>,
     },
     {
         code: "C33", name: "BlockRow", file: "bricks/BlockRow.jsx",
         role: "Une ligne libre dans un groupe, pour ce qu'aucune autre ligne ne fait (deux calendriers, un bloc de texte long).",
         args: [["children", "élément", "—", "Le contenu."]],
-        example: () => <Rows><BlockRow><span className="small">Un contenu libre : à n'utiliser que quand aucune autre ligne ne convient.</span></BlockRow></Rows>,
+        example: () => <Rows><BlockRow><span className="small">Un contenu libre : à n&apos;utiliser que quand aucune autre ligne ne convient.</span></BlockRow></Rows>,
     },
 ];
 
@@ -406,25 +452,35 @@ export const TEMPLATES = [
         structure: [["Groupes titrés", "C02 Section + C03 Rows + C04 NavRow (opens page)"], ["Plus", "C04 NavRow : ajouter, créer, un geste"], ["Guide", "C22 GuideSection"]],
         example: () => (
             <>
-                <Section title="Sauvegardes en service"><Rows><NavRow id="tpl-t01-a" icon="bi-pc-display" tone="indigo" label="Ce serveur" value={fact("Nombre de jeux", "15 JEUX")} help="Les sauvegardes de vos parties." onOpen={noop} /></Rows></Section>
-                <Section title="Plus"><Rows><NavRow id="tpl-t01-b" icon="bi-plus-lg" tone="indigo" label="Ajouter une ressource externe" help="Un partage réseau ou un service en ligne." onOpen={noop} /></Rows></Section>
+                <Section title="Sauvegardes en service"><Rows><NavRow id="tpl-t01-a" icon="bi-pc-display" tone="indigo" label="Ce serveur" value={fact("Nombre de jeux", "15 JEUX")}
+                    help="Les sauvegardes de vos parties." onOpen={noop} /></Rows></Section>
+                <Section title="Plus"><Rows><NavRow id="tpl-t01-b" icon="bi-plus-lg" tone="indigo" label="Ajouter une ressource externe" help="Un partage réseau ou un service en ligne."
+                    onOpen={noop} /></Rows></Section>
             </>
         ),
     },
     {
         code: "T02", name: "Liste",
         role: "Une liste d'éléments, chacun vers sa fiche : un Listing (recherche, nombre, filtres, pages), puis « Plus », puis « Guide ».",
-        structure: [["La liste", "C02 Section (titre de la liste) + C15 Listing (recherche, found, C16 filtres) + C04 NavRow (2 sous-titres au plus)"], ["Plus", "C04 NavRow : « Toute la console », « Ajouter »…"], ["Guide", "C22 GuideSection"]],
+        structure: [["La liste", "C02 Section (titre de la liste) + C15 Listing (recherche, found, C16 filtres) + C04 NavRow (2 sous-titres au plus)"],
+            ["Plus", "C04 NavRow : « Toute la console », « Ajouter »…"], ["Guide", "C22 GuideSection"]],
         example: () => <Section title="Consoles"><ListingExample /></Section>,
     },
     {
         code: "T03", name: "Fiche",
         role: "Un élément : « Détails » (des InfoRow, une icône sur chaque), « Plus » (pages et gestes, le lien vers la fiche liée en dernier), « Danger », « Guide ».",
-        structure: [["Détails", "C05 InfoRow (clé : valeur) ou C17 GameFacts"], ["Plus", "C04 NavRow ; un geste en cours : pending ; en dernier, le lien vers la fiche liée"], ["Danger", "C14 DangerSection"], ["Guide", "C22 GuideSection"]],
+        structure: [["Détails", "C05 InfoRow (clé : valeur) ou C17 GameFacts"], ["Plus", "C04 NavRow ; un geste en cours : pending ; en dernier, le lien vers la fiche liée"],
+            ["Danger", "C14 DangerSection"], ["Guide", "C22 GuideSection"]],
         example: () => (
             <>
                 <Section title="Détails"><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", gameId: "PPSA10594", date: "7 nov. 2026, 22:57", sizeBytes: 230 * 1024 * 1024 }} /></Section>
-                <Section title="Plus"><Rows><NavRow id="tpl-t03-b" icon="bi-archive" tone="indigo" label="Backup" help="Une copie mise de côté, dans vos backups." opens="confirm" onOpen={noop} /><NavRow id="tpl-t03-c" icon="bi-collection-play" tone="green" label="Voir sa fiche dans la bibliothèque" help="La fiche du jeu, là où on le lance." onOpen={noop} /></Rows></Section>
+                <Section title="Plus">
+                    <Rows>
+                        <NavRow id="tpl-t03-b" icon="bi-archive" tone="indigo" label="Backup" help="Une copie mise de côté, dans vos backups." opens="confirm" onOpen={noop} />
+                        <NavRow id="tpl-t03-c" icon="bi-collection-play" tone="green" label="Voir sa fiche dans la bibliothèque" help="La fiche du jeu, là où on le lance."
+                            onOpen={noop} />
+                    </Rows>
+                </Section>
                 <DangerSection id="tpl-t03-d" label="Supprimer" help="Sa sauvegarde part ; les backups restent." question="Supprimer ?" onConfirm={noop} />
             </>
         ),
@@ -432,7 +488,8 @@ export const TEMPLATES = [
     {
         code: "T04", name: "Formulaire",
         role: "Saisir puis enregistrer : une section (son aide dit comment remplir), ses champs, la ligne du bouton ; enregistré, un toast et le retour à la page d'avant ; puis « Guide ».",
-        structure: [["Le formulaire", "C02 Section (help) + C03 Rows + C10 TextRow (C26 IconAddon) / C27 AddressRow / C08 SelectRow / C25 ChoiceRow / C11 RadioRow / C29 FileRow + C12 SubmitRow"], ["Guide", "C22 GuideSection"]],
+        structure: [["Le formulaire", "C02 Section (help) + C03 Rows + C10 TextRow (C26 IconAddon) / C27 AddressRow / C08 SelectRow / C25 ChoiceRow / C11 RadioRow / C29 FileRow + C12 SubmitRow"],
+            ["Guide", "C22 GuideSection"]],
         example: () => <FormExample />,
     },
     {
@@ -445,7 +502,8 @@ export const TEMPLATES = [
         code: "T06", name: "Panneau latéral",
         role: "Ce qui s'ouvre sur le côté sans quitter la page : les filtres d'une liste (C16), l'engrenage d'un jeu. Son titre est celui d'une page, sans sous-titre.",
         structure: [["En-tête", "SidePanel : le rond de fermeture, le titre"], ["Groupes", "C16 FilterGroups, ou C23 QuickTiles + sections"]],
-        example: () => <FilterGroups groups={[switchGroup({ key: "s", title: "Statut", id: "tpl-t06", hidden: [], onChange: noop, choices: [{ value: "a", label: "Jouable" }, { value: "b", label: "Non testé" }] })]} />,
+        example: () => <FilterGroups groups={[switchGroup({ key: "s", title: "Statut", id: "tpl-t06", hidden: [], onChange: noop,
+            choices: [{ value: "a", label: "Jouable" }, { value: "b", label: "Non testé" }] })]} />,
     },
 ];
 

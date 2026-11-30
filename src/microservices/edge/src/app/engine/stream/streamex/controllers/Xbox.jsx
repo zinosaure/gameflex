@@ -97,7 +97,9 @@ export default function XboxPad({ profileButtons, enabled, sendInput }) {
 	const handleButtonUp = (name) => sendButtonProfile(name, false);
 	const handleAnalogMove = (name, x, y) => {
 		const which = STICK_WHICH[name];
-		if (!which || !enabled) return;
+		if (!which || !enabled) {
+			return;
+		}
 		sendInput(`st,${which},${stickAxis(x)},${stickAxis(y)}`);
 	};
 

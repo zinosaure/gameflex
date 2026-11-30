@@ -25,7 +25,9 @@ export function useDeviceStatus({ onDevicesUpdate, onStatusUpdate, enabled = tru
 		let cancelled = false;
 
 		const handleDevices = (devices) => {
-			if (cancelled || !devices) return;
+			if (cancelled || !devices) {
+				return;
+			}
 			const prevDevices = previousDevicesRef.current;
 
 			if (!hasReceivedFirstUpdateRef.current) {

@@ -41,7 +41,9 @@ function getDefaultKeyboardMapping() {
 export function loadKeyboardMapping(consoleId) {
     try {
         const raw = localStorage.getItem(storageKey(consoleId));
-        if (!raw) return getDefaultKeyboardMapping();
+        if (!raw) {
+            return getDefaultKeyboardMapping();
+        }
         return { ...getDefaultKeyboardMapping(), ...JSON.parse(raw) };
     } catch {
         return getDefaultKeyboardMapping();
@@ -53,7 +55,9 @@ export function loadKeyboardMapping(consoleId) {
 // the session it's actually attached to.
 export function subscribeKeyboardMapping(consoleId, callback) {
     const handler = (event) => {
-        if (event.detail?.consoleId !== consoleId) return;
+        if (event.detail?.consoleId !== consoleId) {
+            return;
+        }
         callback(event.detail?.mapping || loadKeyboardMapping(consoleId));
     };
     window.addEventListener(CHANGE_EVENT, handler);

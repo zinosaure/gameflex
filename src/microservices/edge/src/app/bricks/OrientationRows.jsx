@@ -67,7 +67,8 @@ export function OrientationRows({ idPrefix, turnsTheApp, onFailed = () => {}, on
                 options={SCREEN_ORIENTATIONS.map((mode) => ({ value: mode, label: t(`settings.orientations.${ORIENTATION_LABELS[mode]}`),
                     attributes: mode === "portrait-half" && !gamepad && orientation !== mode ? { disabled: true } : {} }))} />
             {orientation === "portrait-half" && (
-                <RangeRow id={`${idPrefix}-half-height`} label={t("settings.items.halfScreenHeight.label")} help={t("settings.items.halfScreenHeight.help", { min: HALF_SCREEN_MIN, max: HALF_SCREEN_MAX })}
+                <RangeRow id={`${idPrefix}-half-height`} label={t("settings.items.halfScreenHeight.label")}
+                    help={t("settings.items.halfScreenHeight.help", { min: HALF_SCREEN_MIN, max: HALF_SCREEN_MAX })}
                     value={height} min={HALF_SCREEN_MIN} max={HALF_SCREEN_MAX} onChange={resize} />
             )}
         </>

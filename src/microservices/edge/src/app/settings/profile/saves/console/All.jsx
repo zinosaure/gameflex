@@ -11,7 +11,8 @@ import { Loading } from "../../../../bricks/Loading.jsx";
 import { GuideSection } from "../../../../bricks/GuideSection.jsx";
 import { Section } from "../../../../bricks/Section.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../../SettingsPage.jsx";
-import { gameNoteItem, isBackups, noteKey, NoteSection, PlaceBody, SaveActions, SAVES_GUIDES, streamexHelp, streamexName, streamexOrigin, useBackupNotes, useConsoleGames, useConsoleName, usePlace, useSaveSources } from "../../Saves.jsx";
+import { gameNoteItem, isBackups, noteKey, NoteSection, PlaceBody, SaveActions, SAVES_GUIDES, streamexHelp, streamexName, streamexOrigin, useBackupNotes, useConsoleGames, useConsoleName, usePlace,
+    useSaveSources } from "../../Saves.jsx";
 
 export default function ConsoleGames() {
     const { t, i18n } = useTranslation();

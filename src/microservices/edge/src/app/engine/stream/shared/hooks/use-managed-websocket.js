@@ -47,9 +47,13 @@ export function useManagedWebSocket() {
         socket.onclose = () => {
             // Identity guard — a socket replaced mid-close (take-over
             // retry) must not fire the current connection's close path.
-            if (wsRef.current === socket) wsRef.current = null;
+            if (wsRef.current === socket) {
+                wsRef.current = null;
+            }
             const replaced = wsRef.current !== null;
-            if (!replaced) onClose?.();
+            if (!replaced) {
+                onClose?.();
+            }
         };
 
         socket.onerror = () => onError?.();
@@ -59,7 +63,9 @@ export function useManagedWebSocket() {
 
     const closeManaged = useCallback(() => {
         const socket = wsRef.current;
-        if (!socket) return;
+        if (!socket) {
+            return;
+        }
         wsRef.current = null;
         socket.onclose = null;
         socket.onerror = null;

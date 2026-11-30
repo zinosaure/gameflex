@@ -147,15 +147,16 @@ export default function Patch() {
                                         <InfoRow icon="bi-upc" label={t("gameAdmin.fields.gameId")} value={view.gameId} />
                                         <InfoRow icon={installed ? "bi-check2-circle" : "bi-x-circle"} label={t("games.status")}
                                             value={t(installed ? "consoles.installed" : "consoles.missing")} />
-                                        <InfoRow icon="bi-folder2" label={t("gameAdmin.patchFolder")} value={view.folder} mono />
-                                        {installed && <InfoRow icon="bi-file-earmark-code" label={t("game.files")} mono
+                                        <InfoRow icon="bi-folder2" label={t("gameAdmin.patchFolder")} value={view.folder} />
+                                        {installed && <InfoRow icon="bi-file-earmark-code" label={t("game.files")}
                                             value={(installed.files || []).length ? installed.files.map((file) => <span key={file} className="d-block">{file}</span>) : null} />}
                                         {installed && <InfoRow icon="bi-hdd" label={t("game.size")} value={formatMegabytes(installed.sizeBytes)} />}
                                     </Rows>
                                 </Section>
                                 {installed ? (
                                     <DangerSection>
-                                        <DangerRow id="gm-patch-remove" label={t("gameAdmin.patchRemove")} help={t("gameAdmin.patchRemoveHelp")} question={t("gameAdmin.patchRemoveConfirm", { name: view.gameId })}
+                                        <DangerRow id="gm-patch-remove" label={t("gameAdmin.patchRemove")} help={t("gameAdmin.patchRemoveHelp")}
+                                            question={t("gameAdmin.patchRemoveConfirm", { name: view.gameId })}
                                             onConfirm={async () => {
                                                 const answer = await deleteInstalled("patches", consoleId, view.gameId);
                                                 feedback.result(answer.ok, t("gameAdmin.patchRemoved", { name: view.gameId }), answer.errorMessage || t("settings.actionFailed"));

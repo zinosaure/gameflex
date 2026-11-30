@@ -8,18 +8,22 @@ import { ROUND_BUTTON_LOOK } from "../shared/hooks/use-streaming-menu.js";
 // l'image (tools/kyty 0058 : un arc sur 216°, un tour en 1,26 s), dans le rond des boutons de la page
 // (ROUND_BUTTON_LOOK, celui du bouton du menu) : une forme définie une fois. Elle tourne par une animation CSS (celle
 // des spinners de Bootstrap), sans rendu React par image, et même quand l'image du jeu est figée.
+//
+// 40 % PLUS PETITE QUE LE ROND DES BOUTONS (le porteur, 2026-11-30 : « le compilation spinner est un peu trop gros, tu
+// peux réduire de 40% ») : 29 px au lieu de 48, ses chiffres à l'échelle ; le reste du rond (fond, liseré) ne change pas.
+const SIZE = "29px";
 const RADIUS = 19;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const ARC = (216 / 360) * CIRCUMFERENCE;
 
 export default function ShaderSpinner({ count, style }) {
     const { t } = useTranslation();
-    const fontSize = count >= 1000 ? 13 : count >= 100 ? 16 : 19;
+    const fontSize = count >= 1000 ? 8 : count >= 100 ? 10 : 11;
 
     return (
         <div role="status" aria-label={t("play.shaders", { count })} data-shader-spinner=""
             className="position-absolute pe-none rounded-circle d-flex align-items-center justify-content-center"
-            style={{ ...ROUND_BUTTON_LOOK, ...style }}>
+            style={{ ...ROUND_BUTTON_LOOK, width: SIZE, height: SIZE, ...style }}>
             <svg viewBox="0 0 48 48" className="position-absolute top-0 start-0 w-100 h-100" aria-hidden="true"
                 style={{ animation: "spinner-border 1.26s linear infinite" }}>
                 <circle cx="24" cy="24" r={RADIUS} fill="none" stroke="rgba(255, 255, 255, 0.25)" strokeWidth="3" />

@@ -179,7 +179,8 @@ export default function Gamepads() {
                 }}>
                 {(values, set) => (
                     <>
-                        <SwitchRow id="gp-haptic" label={t("gamepads.hapticFeedback")} texts="enabled" help={t("gamepads.hapticFeedbackHelp")} checked={values.haptic} onChange={(on) => set({ haptic: on })} />
+                        <SwitchRow id="gp-haptic" label={t("gamepads.hapticFeedback")} texts="enabled" help={t("gamepads.hapticFeedbackHelp")} checked={values.haptic}
+                            onChange={(on) => set({ haptic: on })} />
                         <SwitchRow id="gp-rumble" label={t("gamepads.rumble")} texts="enabled" help={rumbleUnsupported ? t("gamepads.rumbleUnsupported") : t("gamepads.rumbleHelp")}
                             checked={values.rumble && !rumbleUnsupported} disabled={rumbleUnsupported} onChange={(on) => set({ rumble: on })} />
                         <InvisibleSticksRow id="gp-invisible-sticks" checked={values.invisibleSticks} onChange={(on) => set({ invisibleSticks: on })} />
@@ -199,7 +200,8 @@ export default function Gamepads() {
                         onOpen={() => open(`/settings/gamepads/layout/${encodeURIComponent(controllerName)}`, "gp-layout")} />
                 </Rows>
             </Section>
-            <Section title={device ? t("gamepads.mappingTitle", { device: label(device), controller: preset?.label || controllerName }) : t("gamepads.noDeviceTitle")} help={t("gamepads.mappingDescription")} sense="modify">
+            <Section title={device ? t("gamepads.mappingTitle", { device: label(device), controller: preset?.label || controllerName }) : t("gamepads.noDeviceTitle")}
+                help={t("gamepads.mappingDescription")} sense="modify">
                 {/* SANS MANETTE, la ligne de l'appareil le dit, à la place de son choix : un renseignement (InfoRow), plus une
                     alerte (le porteur, 2026-11-16 : « retirer les alerts »). */}
                 {!device && (
@@ -224,7 +226,8 @@ export default function Gamepads() {
                     ))}
                 </Rows>
             </Section>
-            <DangerSection id="gp-reset" icon="bi-arrow-counterclockwise" label={t("gamepads.reset")} help={device ? t("gamepads.resetHelp") : t("gamepads.noDevice")} question={t("gamepads.resetConfirm")}
+            <DangerSection id="gp-reset" icon="bi-arrow-counterclockwise" label={t("gamepads.reset")} help={device ? t("gamepads.resetHelp") : t("gamepads.noDevice")}
+                question={t("gamepads.resetConfirm")}
                 disabled={!device} onConfirm={async () => {
                     setMapping({});
                     const answer = await deleteKeyMapping(device.id, controllerName);

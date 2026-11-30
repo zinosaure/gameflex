@@ -510,7 +510,8 @@ export const suspendNavigation = (on) => {
 const padTick = () => {
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
     const now = performance.now();
-    const actions = { 12: () => step("up"), 13: () => step("down"), 14: () => step("left"), 15: () => step("right"), 0: activate, 1: back, 2: xButton, 3: yButton, 6: () => switchTab(-1), 7: () => switchTab(1), 8: selectButton, 9: startButton };
+    const actions = { 12: () => step("up"), 13: () => step("down"), 14: () => step("left"), 15: () => step("right"), 0: activate, 1: back, 2: xButton, 3: yButton, 6: () => switchTab(-1),
+        7: () => switchTab(1), 8: selectButton, 9: startButton };
 
     for (const pad of pads) {
         for (const index of Object.keys(actions)) {

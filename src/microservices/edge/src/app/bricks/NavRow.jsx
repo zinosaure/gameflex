@@ -40,10 +40,14 @@ export const BLOCKED_TONES = { warning: "amber", danger: "rose" };
 // elle qui travaille).
 // `obsolete` : une ancienne version, toute la ligne grisée (elle se touche encore : la supprimer).
 // `valueTone` : la couleur de la pastille de sa valeur (Pill : success, danger ; par défaut, celle de sa place).
-export default function NavRow({ id, icon = "bi-chevron-right", tone = null, label, help = null, value = null, valueTone = DEFAULT_PILL, lead = null, danger = false, disabled = false, pending = false, progress = null, checked = false, obsolete = false, blocked = null, opens = "page", separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, onOpen }) {
+export default function NavRow({ id, icon = "bi-chevron-right", tone = null, label, help = null, value = null, valueTone = DEFAULT_PILL, lead = null, danger = false, disabled = false, pending = false,
+    progress = null, checked = false, obsolete = false, blocked = null, opens = "page", separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, onOpen }) {
     // DANS « DANGER », TOUTE LIGNE EST ROUGE (le porteur, 2026-11-25 : « Dans danger le lien Forget a source doit être en
-    // rouge ») : le sens de la section le dit, une fois pour toutes.
-    danger = danger || React.useContext(SenseTone) === SENSES.danger;
+    // rouge ») : le sens de la section le dit, une fois pour toutes. Le contexte se lit à chaque rendu, la ligne fût-elle
+    // déjà rouge : derrière un `||`, un hook sauté change l'ordre des hooks d'un rendu à l'autre.
+    const sense = React.useContext(SenseTone);
+
+    danger = danger || sense === SENSES.danger;
     tone = useSenseTone(tone);
     const busy = progress !== null;
     const known = busy && progress >= 0;
@@ -65,7 +69,8 @@ export default function NavRow({ id, icon = "bi-chevron-right", tone = null, lab
     );
 
     return (
-        <button type="button" className={`list-group-item list-group-item-action gf-row navrow ${danger ? "danger" : ""} ${obsolete ? "gf-row-obsolete" : ""}`} data-nav data-key={id} data-opens={opens} disabled={disabled || pending}
+        <button type="button" className={`list-group-item list-group-item-action gf-row navrow ${danger ? "danger" : ""} ${obsolete ? "gf-row-obsolete" : ""}`} data-nav data-key={id}
+            data-opens={opens} disabled={disabled || pending}
             aria-busy={pending || busy || undefined} aria-disabled={busy || undefined} onClick={busy ? undefined : onOpen}>
             {/* LE GESTE EN COURS (`pending`) : la pastille de gauche devient la roue (le porteur, 2026-11-17, un rescan :
                 « l'icône de gauche se change en spinner. Au lieu de mettre le spinner en sous-titre »). */}

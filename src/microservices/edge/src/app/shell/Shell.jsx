@@ -193,7 +193,8 @@ export function Topbar({ tab }) {
             <nav className="tabs nav nav-underline flex-nowrap overflow-x-auto" ref={stripRef}>
                 {TABS.filter((item) => item.id !== "live").map((item) => (
                     <button key={item.id} type="button" className={`nav-link text-nowrap d-inline-flex align-items-center gap-2 ${tab === item.id ? "active" : ""}`} data-nav data-key={`t-${item.id}`}
-                        disabled={off(item.id) && tab !== item.id} aria-current={tab === item.id ? "page" : undefined} onFocus={(event) => revealTab(event.currentTarget)} onClick={() => navigate(item.path)}>
+                        disabled={off(item.id) && tab !== item.id} aria-current={tab === item.id ? "page" : undefined} onFocus={(event) => revealTab(event.currentTarget)}
+                            onClick={() => navigate(item.path)}>
                         {t(item.label)}
                     </button>
                 ))}
@@ -212,7 +213,8 @@ export function Topbar({ tab }) {
                     <i className="bi bi-info-lg"></i>
                 </button>
             )}
-            <button type="button" className={`${ICON_BUTTON} ${toggle(tab === "settings")}`} data-nav data-key="gear" aria-label={t("settings.title")} aria-pressed={tab === "settings"} onClick={() => toggleSettings(navigate, location, tab)}>
+            <button type="button" className={`${ICON_BUTTON} ${toggle(tab === "settings")}`} data-nav data-key="gear" aria-label={t("settings.title")} aria-pressed={tab === "settings"}
+                onClick={() => toggleSettings(navigate, location, tab)}>
                 <i className="bi bi-gear"></i>
             </button>
             {shortcutsOpen && inputKind && <Shortcuts kind={inputKind} onClose={() => {
