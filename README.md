@@ -24,13 +24,21 @@ people you choose.
   of you sees the other's games and consoles ([federation](docs/federation.md)).
 - **Play on a friend's server, from home.** Their machine runs the game and streams it to you: you play their
   consoles without owning them.
+- **Every game has its own stream.** GameFlex streams each console, not your computer's desktop: one server runs
+  several games at once, as far as its processor, graphics card and memory allow. Several people play different
+  games, on different consoles, on the same server at the same moment, each with their own picture and sound.
 - **Talk while you play.** Voice chat in the game menu, for the players and, if the owner allows it, for the people
   watching.
 - **Pass the controller.** Lend yours to a friend who is watching and take it back, or give them your place for
   good; someone watching can ask for it. Up to four controllers in the same game (eight on the Switch), each
   player on their own device: a Super Nintendo party game becomes an online game.
+- **On the couch and online, in the same game.** Several controllers on one phone, PC or TV each take their own
+  place, next to the friends who join from their own homes: the players in your living room and a friend across the
+  country share one game.
 - **Join or watch any game.** **Live** shows the games being played right now, ready to join or watch. Send a link:
   friends watch in their browser, even without an account. Members you invite get a notification.
+- **Made for speedruns.** Runners race on the same server, each on their own stream, while friends watch every run
+  from a link; on the retro consoles, save states and rewind help practice a segment.
 - **Your server opens the way.** It relays a friend's server to your own devices — your phone sees your friend's games
   without joining their server — and a server of your local network plays from your public address: your server
   relays it, so nothing on your network has to be reachable from outside.
@@ -110,7 +118,8 @@ people you choose.
 | Your games | Their catalog | Your PC games | Your own files, a folder on your disk |
 | To play | Their app or a browser | An app on each screen | A web browser, or the app |
 | Emulators | — | Each one installed and set up by hand | Built in, one interface for every console |
-| Play together | Depends on the game | — | Watch, join, pass the controller, talk |
+| Play together | Depends on the game | — | Watch, join, pass the controller, talk; the couch and online in one game |
+| Several games at once | One game per account | One desktop, one game at a time | Each game its own stream: several players, games and consoles on one server |
 | A phone as the server | — | — | Yes, even without Internet |
 
 | | |
