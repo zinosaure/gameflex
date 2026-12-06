@@ -31,15 +31,17 @@ const (
 // StorageFolders — le rangement du dossier, le même que sur le téléphone
 // (mobileapp/kernel/library_tree.go), plus `cache/` (où vit aussi le premier
 // lancement d'un jeu, partagé par tous les comptes : `cache/installs/`,
-// chantier 22, #448) et `metadata/` (les images des jeux, chantier 49). Le
+// chantier 22, #448), `installs/` (ce qu'une personne a installé : les jeux PC,
+// Steam, chantier 99) et `metadata/` (les images des jeux, chantier 49). Le
 // kernel les crée au démarrage : un montage dans une partie exige que sa
 // source existe.
-var StorageFolders = []string{"databases", "logs", "cache", "saves", "roms", "bios", "cores", "params", "patches", "metadata"}
+var StorageFolders = []string{"databases", "logs", "cache", "installs", "saves", "roms", "bios", "cores", "params", "patches", "metadata"}
 
-// DiskFolders — ce qu'un disque interne apporte (chantier 24). Le reste
+// DiskFolders — ce qu'un disque interne apporte (chantier 24), et les jeux
+// PC qu'on y a installés (installs, chantier 99). Le reste
 // (saves, databases, logs, cache) y est ignoré : ces dossiers-là
 // n'appartiennent qu'au dossier de ce serveur.
-var DiskFolders = []string{"roms", "bios", "cores", "params", "patches"}
+var DiskFolders = []string{"roms", "bios", "cores", "params", "patches", "installs"}
 
 type Config struct {
 	// StorageHostDir — le dossier de ce serveur, côté HÔTE : la source que
@@ -68,6 +70,13 @@ type Config struct {
 	PS5Image     string
 	WiiUImage    string
 	Xbox360Image string
+	// PCImage — la console PC (chantier 97) : les jeux Windows sous Wine, DXVK et VKD3D-Proton.
+	PCImage string
+	// PCProtonImage — Proton, le second émulateur du PC (chantier 99) : GE-Proton, qui joue les mêmes installations.
+	PCProtonImage string
+	// SteamImage — Steam pour Linux en Big Picture (chantier 98) : le client se télécharge chez Valve au premier
+	// lancement, dans installs/steam/.
+	SteamImage string
 	// Les ports PC (chantiers 40, 72) : une image par port.
 	PortsAstroHybridImage string
 	// Retro sessions — the retrogaming image runs its own binary in
@@ -165,6 +174,9 @@ func Load() (Config, error) {
 		PS5Image:              getenv("GAMEFLEX_PS5_IMAGE", "streamex-ps5:latest"),
 		WiiUImage:             getenv("GAMEFLEX_WIIU_IMAGE", "streamex-wiiu:latest"),
 		Xbox360Image:          getenv("GAMEFLEX_XBOX360_IMAGE", "streamex-xbox360:latest"),
+		PCImage:               getenv("GAMEFLEX_PC_IMAGE", "streamex-pc:latest"),
+		PCProtonImage:         getenv("GAMEFLEX_PC_PROTON_IMAGE", "streamex-pc-proton:latest"),
+		SteamImage:            getenv("GAMEFLEX_STEAM_IMAGE", "streamex-steam:latest"),
 		PortsAstroHybridImage: getenv("GAMEFLEX_PORTS_ASTROHYBRID_IMAGE", "streamex-ports-astrohybrid:latest"),
 		StackName:             getenv("GAMEFLEX_STACK_NAME", "gameflex"),
 		RetroImage:            getenv("GAMEFLEX_RETRO_IMAGE", "gameflex-retrogaming:latest"),

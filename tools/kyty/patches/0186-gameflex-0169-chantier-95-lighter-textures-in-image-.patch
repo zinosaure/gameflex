@@ -1,0 +1,83 @@
+From 8c15ef70345df97e1a581f060def8f6c547bf2e8 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:40:48 +0100
+Subject: [PATCH] gameflex 0169 (chantier 95): lighter textures in image heaps
+ too (FF VII Rebirth binds its 4096x4096 textures there), and with the perf
+ log the large textures kept whole are written with the reason
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 32 +++++++++++++++----
+ 1 file changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 50317988..1f86d266 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1349,11 +1349,29 @@ static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+ 		const char* texels = std::getenv("KYTY_TEXTURE_SKIP_MIN");
+ 		return texels != nullptr && std::atoi(texels) > 0 ? static_cast<uint32_t>(std::atoi(texels)) : 2048u;
+ 	}();
+-	if (minimum == 0 || !info.IsTiled() || !info.IsBlock() || info.IsVolume() || info.HasMetadata() ||
+-	    info.resources.layers != 1 || info.samples != 1 || info.resources.levels < 2 ||
+-	    std::max(info.extent.width, info.extent.height) < minimum) {
++	if (minimum == 0 || std::max(info.extent.width, info.extent.height) < minimum) {
+ 		return false;
+ 	}
++	// With the perf log, the large textures left as they are, and why (the first ones).
++	const auto refuse = [&](const char* why) {
++		static std::atomic<uint32_t> noted {0};
++		if (Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed) &&
++		    noted.fetch_add(1, std::memory_order_relaxed) < 24) {
++			std::printf("[gameflex] texture kept whole (%s): %ux%u, %u levels, %u layers, format %u, tiled %d\n", why,
++			            info.extent.width, info.extent.height, info.resources.levels, info.resources.layers,
++			            static_cast<uint32_t>(info.pixel_format), info.IsTiled() ? 1 : 0);
++		}
++		return false;
++	};
++	if (!info.IsTiled() || !info.IsBlock() || info.IsVolume() || info.HasMetadata() || info.samples != 1) {
++		return refuse("not a tiled block-compressed 2D texture");
++	}
++	if (info.resources.layers != 1) {
++		return refuse("layers");
++	}
++	if (info.resources.levels < 2) {
++		return refuse("one level");
++	}
+ 	ImageInfo smaller          = info;
+ 	smaller.extent             = {std::max(info.extent.width >> 1u, 1u), std::max(info.extent.height >> 1u, 1u), 1u};
+ 	smaller.resources.levels   = info.resources.levels - 1u;
+@@ -1362,19 +1380,19 @@ static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+ 	smaller.mip_layout         = {};
+ 	smaller.UpdateSize();
+ 	if (smaller.mip_layout[0].offset > info.mip_layout[1].offset) {
+-		return false;
++		return refuse("layout");
+ 	}
+ 	const auto shift = info.mip_layout[1].offset - smaller.mip_layout[0].offset;
+ 	for (uint32_t level = 0; level < smaller.resources.levels; ++level) {
+ 		const auto& mine   = smaller.mip_layout[level];
+ 		const auto& theirs = info.mip_layout[level + 1u];
+ 		if (mine.offset + shift != theirs.offset || mine.size != theirs.size || mine.pitch != theirs.pitch) {
+-			return false;
++			return refuse("layout");
+ 		}
+ 	}
+ 	smaller.data.address = info.data.address + shift;
+ 	if (smaller.data.End() > info.data.End()) {
+-		return false;
++		return refuse("layout");
+ 	}
+ 	const auto first = view.base_level;
+ 	const auto end   = view.base_level + view.level_count;
+@@ -1388,7 +1406,7 @@ static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+ }
+ 
+ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool* exclusive) {
+-	if (desc.type == BindingType::Texture && !desc.heap && SkipTopMip(desc.info, desc.view_info)) {
++	if (desc.type == BindingType::Texture && SkipTopMip(desc.info, desc.view_info)) {
+ 		static std::atomic<uint32_t> noted {0};
+ 		if (noted.fetch_add(1, std::memory_order_relaxed) < 8) {
+ 			std::printf("[gameflex] lighter texture: %ux%u, %u levels, at 0x%llx\n", desc.info.extent.width,
+-- 
+2.53.0
+

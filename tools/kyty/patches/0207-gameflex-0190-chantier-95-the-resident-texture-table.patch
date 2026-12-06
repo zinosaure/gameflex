@@ -1,0 +1,210 @@
+From d4bbbd82006286721488ad9ee239f37e642318f9 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 22:58:34 +0100
+Subject: [PATCH] gameflex 0190 (chantier 95): the resident texture tables load
+ by frames. A game's texture table can name thousands of textures at once (FF
+ VII Rebirth: up to 12 800 images, 4 to 6.6 GiB in 10 s, entering a new
+ scene): all loaded in one frame, they stall it and fill the card.
+ KYTY_HEAP_LOAD_MIB: the MiB of new images the tables may load in a frame (0,
+ the default, no limit). Past it an element is written null (the texture reads
+ as zero; its index is new or retired, so no pending draw reads it) and waits;
+ once a frame with budget left, up to 2048 waiting elements are marked stale
+ and repointed, so their descriptors intern new elements that load then, the
+ way a changed image does. The budget counts the bytes of the images
+ registered while resolving. The probe line counts the textures left for a
+ later frame. The shader store stamp changes (imageHeap.cpp is part of it).
+
+---
+ src/common/gameflexWatchdog.h                 |  2 +
+ .../host_gpu/renderer/cache/textureCache.cpp  |  9 +++-
+ .../host_gpu/renderer/cache/textureCache.h    |  2 +
+ .../host_gpu/renderer/pipeline/imageHeap.cpp  | 45 +++++++++++++++++++
+ .../host_gpu/renderer/pipeline/imageHeap.h    |  5 +++
+ 5 files changed, 61 insertions(+), 2 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 41d8d87b..d3bbf652 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -307,6 +307,8 @@ inline std::atomic<uint64_t> g_video_system_heap_used {0};
+ inline std::atomic<uint64_t> g_texture_evictions {0};
+ inline std::atomic<uint64_t> g_texture_evicted_bytes {0};
+ inline std::atomic<uint64_t> g_reserve_collections {0};
++// GameFlex (0190): image heap elements left null for a later frame (KYTY_HEAP_LOAD_MIB).
++inline std::atomic<uint64_t> g_heap_deferred {0};
+ // Shaders the game created (AgcCreateShader): when they come compared with their first draw (chantier 96).
+ inline std::atomic<uint64_t> g_agc_shaders {0};
+ // The game's file reads (APR command buffers): how many, how many bytes, the time the reader spent on them, those read
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index e37225f2..f047cd76 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -295,6 +295,7 @@ void TextureCache::RegisterImage(ImageId id) {
+ 	image.registered = true;
+ 	image.lru_id     = m_lru_cache.Insert(id, m_gc_tick);
+ 	m_total_used_memory += image.AccountedSize();
++	m_registered_bytes += image.AccountedSize();
+ 	TouchGenerations(image.info.data.address, image.info.data.size);
+ }
+ 
+@@ -2654,13 +2655,15 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 	constexpr double MiB    = 1024.0 * 1024.0;
+ 	const uint64_t   images = heap.bytes + targets.bytes + storage.bytes + textures.bytes + unregistered.bytes;
+ 	const auto&      p      = g_collection_probe;
++	static uint64_t  deferred_before = 0;
++	const auto       deferred        = Common::GameFlex::g_heap_deferred.load(std::memory_order_relaxed);
+ 	std::printf("[gameflex] video memory: VMA blocks %.0f MiB (%llu) holding %.0f MiB; ", block_bytes / MiB,
+ 	            static_cast<unsigned long long>(block_count), allocated / MiB);
+ 	std::printf("Kyty %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB; images "
+ 	            "%.0f MiB: in heaps %zu (%.0f MiB), targets %zu (%.0f MiB), storage %zu (%.0f MiB), textures %zu "
+ 	            "(%.0f MiB), unregistered %zu (%.0f MiB); the rest %.0f MiB; last 10 s: freed %llu (%.0f MiB, %llu "
+ 	            "copied back first) in %llu reserve passes from %llu candidates, kept: in heaps %llu, depth %llu, "
+-	            "not copied back %llu\n",
++	            "not copied back %llu; heap textures left for a later frame %llu\n",
+ 	            m_total_used_memory / MiB, budget / MiB, reserve_line / MiB, images / MiB, heap.count, heap.bytes / MiB,
+ 	            targets.count, targets.bytes / MiB, storage.count, storage.bytes / MiB, textures.count,
+ 	            textures.bytes / MiB, unregistered.count, unregistered.bytes / MiB,
+@@ -2668,7 +2671,9 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 	            static_cast<unsigned long long>(p.freed), p.freed_bytes / MiB,
+ 	            static_cast<unsigned long long>(p.copied_back), static_cast<unsigned long long>(p.reserve_passes),
+ 	            static_cast<unsigned long long>(p.candidates), static_cast<unsigned long long>(p.kept_heap),
+-	            static_cast<unsigned long long>(p.kept_depth), static_cast<unsigned long long>(p.kept_not_copied));
++	            static_cast<unsigned long long>(p.kept_depth), static_cast<unsigned long long>(p.kept_not_copied),
++	            static_cast<unsigned long long>(deferred - deferred_before));
++	deferred_before = deferred;
+ 	std::fflush(stdout);
+ 	g_collection_probe = {};
+ }
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.h b/src/graphics/host_gpu/renderer/cache/textureCache.h
+index 0de07f53..81e156a8 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.h
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.h
+@@ -316,6 +316,8 @@ private:
+ 	int64_t                                           m_reload_budget_left = 0;
+ 	std::deque<std::pair<ImageId, uint64_t>>          m_deferred_reloads;
+ 	uint64_t                                          m_total_used_memory  = 0;
++	// GameFlex (0190): the bytes of every image registered so far, for the image heap's loading budget.
++	uint64_t                                          m_registered_bytes   = 0;
+ 	uint64_t                                          m_trigger_gc_memory  = 0;
+ 	uint64_t                                          m_pressure_gc_memory = 1536ull * 1024 * 1024;
+ 	uint64_t m_critical_gc_memory      = 3ull * 1024 * 1024 * 1024;
+diff --git a/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp b/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
+index d279d63b..a232d6c9 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "common/alignment.h"
+ #include "common/assert.h"
++#include "common/gameflexWatchdog.h"
+ #include "common/profiler.h"
+ #include "graphics/host_gpu/pageManager.h"
+ #include "graphics/host_gpu/regionDefinitions.h"
+@@ -12,6 +13,7 @@
+ #include "kernel/memory.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <bit>
+ #include <iterator>
+ #include <xxhash.h>
+@@ -21,6 +23,21 @@ namespace {
+ 
+ namespace IR = ShaderRecompiler::IR;
+ 
++// GameFlex (0190): KYTY_HEAP_LOAD_MIB, the MiB of new images the resident tables may load in a frame (0: no limit).
++// A game's texture table can name thousands of textures at once (FF VII Rebirth: up to 12 800, 4 to 6.6 GiB, entering
++// a new scene); all loaded in one frame they stall it and fill the card. Past the budget an element stays null (the
++// texture reads as zero) and loads in a later frame: a new element of its descriptor, the way a changed image does.
++static int64_t HeapLoadBudget() {
++	static const int64_t budget = [] {
++		const char* text = std::getenv("KYTY_HEAP_LOAD_MIB");
++		const long  mib  = text != nullptr ? std::strtol(text, nullptr, 10) : 0;
++		return static_cast<int64_t>(std::max<long>(mib, 0)) << 20;
++	}();
++	return budget;
++}
++// Elements a frame takes up again from those left null, at most.
++constexpr size_t DeferredPerFrame = 2048;
++
+ // Smaller tables leave after one idle frame, larger ones after LargeTableIdleFrames.
+ constexpr uint64_t MinTableBytes        = 64ull * 1024ull;
+ constexpr uint32_t LargeTableIdleFrames = 32;
+@@ -369,6 +386,7 @@ void ImageHeap::Retire() {
+ 	const auto released = [&](uint32_t index) { return m_elements[index].refs == 0u; };
+ 	std::erase_if(m_held, released);
+ 	std::erase_if(m_dcc, released);
++	std::erase_if(m_deferred, released);
+ 	const auto tick = m_context.GetCommandScheduler().CurrentTick();
+ 	for (const auto index: m_released) m_retired.emplace_back(tick, index);
+ 	m_released.clear();
+@@ -541,9 +559,31 @@ void ImageHeap::Rebind(RenderExecutor& executor) {
+ 		m_held_serial = serial;
+ 		std::erase_if(m_held, retry);
+ 	}
++	// Elements left null in an earlier frame load again, once a frame, while it has budget.
++	const auto budget = HeapLoadBudget();
++	if (budget != 0 && !m_deferred_tried && m_load_left > 0 && !m_deferred.empty()) {
++		m_deferred_tried = true;
++		const auto taken = std::min(m_deferred.size(), DeferredPerFrame);
++		for (size_t i = 0; i < taken; ++i) {
++			const auto index = m_deferred[i];
++			if (m_elements[index].state == State::Live && m_elements[index].refs != 0u) {
++				Mark(index, State::Stale);
++				stale = true;
++			}
++		}
++		m_deferred.erase(m_deferred.begin(), m_deferred.begin() + static_cast<ptrdiff_t>(taken));
++	}
+ 	if (stale) Repoint();
+ 	for (const auto index: m_pending) {
+ 		if (m_elements[index].refs == 0u) continue;
++		if (budget != 0 && m_load_left <= 0) {
++			// Past the frame's budget: null for now (its index is new or retired, so no pending draw reads it).
++			m_deferred.push_back(index);
++			m_writes.push_back({index, {nullptr, nullptr, vk::ImageLayout::eGeneral}});
++			Common::GameFlex::g_heap_deferred.fetch_add(1, std::memory_order_relaxed);
++			continue;
++		}
++		const auto registered_before = textures.m_registered_bytes;
+ 		auto binding = resolve(m_elements[index]);
+ 		if (binding.image_id) {
+ 			auto& image   = textures.GetImage(binding.image_id);
+@@ -560,6 +600,9 @@ void ImageHeap::Rebind(RenderExecutor& executor) {
+ 			m_held.push_back(index);
+ 		}
+ 		m_writes.push_back({index, {nullptr, binding.image_view, binding.layout}});
++		if (budget != 0) {
++			m_load_left -= static_cast<int64_t>(textures.m_registered_bytes - registered_before);
++		}
+ 	}
+ 	m_pending.clear();
+ 	WriteDescriptors();
+@@ -667,6 +710,8 @@ void ImageHeap::RunGarbageCollector() {
+ 		return true;
+ 	});
+ 	m_suspend_draw = m_draw;
++	m_load_left      = HeapLoadBudget();
++	m_deferred_tried = false;
+ }
+ 
+ void ImageHeap::Drop(Memory& memory) {
+diff --git a/src/graphics/host_gpu/renderer/pipeline/imageHeap.h b/src/graphics/host_gpu/renderer/pipeline/imageHeap.h
+index 39ab75a0..46b83dd5 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/imageHeap.h
++++ b/src/graphics/host_gpu/renderer/pipeline/imageHeap.h
+@@ -145,6 +145,11 @@ private:
+ 	std::vector<std::pair<uint64_t, ImageId>>         m_away; // Serial, image: not read layout.
+ 	uint64_t                                          m_held_serial = 0; // Image::serials.
+ 	std::deque<std::pair<uint64_t, uint32_t>>         m_retired; // Tick, element.
++	// GameFlex (0190): elements left null for a later frame once the frame's loading budget is spent
++	// (KYTY_HEAP_LOAD_MIB), the budget left, and whether this frame took some of them up again.
++	std::vector<uint32_t>                             m_deferred;
++	int64_t                                           m_load_left     = 0;
++	bool                                              m_deferred_tried = false;
+ 	std::vector<std::pair<size_t, size_t>>            m_runs;
+ 	std::vector<uint32_t>                             m_scratch;
+ 	std::vector<Image::HeapChange>                    m_changes;
+-- 
+2.53.0
+

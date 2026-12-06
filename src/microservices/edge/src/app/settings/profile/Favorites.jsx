@@ -137,16 +137,17 @@ export function useFavoriteList() {
     return { favorites, items, stateOf, loading: !favorites.loaded || items.some((item) => stateOf(item) === undefined) };
 }
 
-// LA LIGNE D'UN FAVORI : sa jaquette, son titre, « console • provenance » — et, quand son jeu n'est plus là, pourquoi.
-// `onOpen` : où elle mène (sa page ici, sa fiche à l'écran depuis « En direct »).
+// LA LIGNE D'UN FAVORI : sa jaquette, son titre, sa console — et, quand son jeu n'est plus là, pourquoi. Plus sa
+// provenance (le porteur, 2026-12-06 : « dans la liste de mes favoris faut enlever le deuxième sous-titre
+// (provenance) ») : la page du favori la dit encore. `onOpen` : où elle mène (sa page ici, sa fiche à l'écran depuis
+// « En direct »).
 export function FavoriteRow({ id, item, state, onOpen }) {
     const { t } = useTranslation();
-    const { servers } = useData();
 
     return (
         <NavRow id={id} label={state?.game?.title || titleOf(item)}
             lead={<GameCover consoleId={item.consoleId} reference={item.reference} game={romSource(state?.game || { peer: item.serverId })} />}
-            help={[state?.console?.name || item.consoleId, problemOf(state, t) || provenanceOf(item, state, servers, t)].filter(Boolean)}
+            help={[state?.console?.name || item.consoleId, problemOf(state, t)].filter(Boolean)}
             onOpen={onOpen} />
     );
 }

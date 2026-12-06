@@ -1,0 +1,104 @@
+From 93211c8c47b5325389a4c7d9e4cefda4f4f847e7 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Thu, 26 Nov 2026 09:45:58 +0100
+Subject: [PATCH 123/131] agc: patch the engine bit of existing acquire-memory
+ packets
+
+(cherry picked from commit f8d6cac8c592ce610010f1d034155365f739d525)
+---
+ src/libs/agc.cpp          | 14 +++++++++++---
+ src/libs/agc.h            |  1 +
+ src/libs/libAgcDriver.cpp |  1 +
+ tests/AgcTests.cpp        | 21 +++++++++++++++++++++
+ 4 files changed, 34 insertions(+), 3 deletions(-)
+
+diff --git a/src/libs/agc.cpp b/src/libs/agc.cpp
+index e005e4be..fa0380ed 100644
+--- a/src/libs/agc.cpp
++++ b/src/libs/agc.cpp
+@@ -3547,15 +3547,23 @@ int KYTY_SYSV_ABI AgcSetRangePredication(uint32_t* start, const volatile uint32_
+ 	return OK;
+ }
+ 
+-int KYTY_SYSV_ABI AgcRewindPatchSetRewindState(uint32_t* cmd, uint8_t state) {
+-	if (((cmd[0] >> 8u) & 0xffu) != Pm4::IT_REWIND) {
++static int patch_packet_control_bit31(uint32_t* cmd, uint32_t opcode, uint8_t value) {
++	if (((cmd[0] >> 8u) & 0xffu) != opcode) {
+ 		return AGC_ERROR_INVALID_PACKET;
+ 	}
+ 
+-	cmd[1] = (cmd[1] & 0x7fffffffu) | (static_cast<uint32_t>(state) << 31u);
++	cmd[1] = (cmd[1] & 0x7fffffffu) | (static_cast<uint32_t>(value) << 31u);
+ 	return OK;
+ }
+ 
++int KYTY_SYSV_ABI AgcRewindPatchSetRewindState(uint32_t* cmd, uint8_t state) {
++	return patch_packet_control_bit31(cmd, Pm4::IT_REWIND, state);
++}
++
++int KYTY_SYSV_ABI AgcAcquireMemSetEngine(uint32_t* cmd, uint8_t engine) {
++	return patch_packet_control_bit31(cmd, Pm4::IT_ACQUIRE_MEM, engine);
++}
++
+ int KYTY_SYSV_ABI AgcCondExecPatchSetEnd(uint32_t* cmd, const volatile uint32_t* buffer) {
+ 	PRINT_NAME();
+ 
+diff --git a/src/libs/agc.h b/src/libs/agc.h
+index fcdb5d4c..62ec61ae 100644
+--- a/src/libs/agc.h
++++ b/src/libs/agc.h
+@@ -280,6 +280,7 @@ int KYTY_SYSV_ABI       AgcSetRangePredication(uint32_t* start, const volatile u
+                                                uint32_t predication);
+ int KYTY_SYSV_ABI       AgcSetNop(uint32_t* packet);
+ int KYTY_SYSV_ABI       AgcRewindPatchSetRewindState(uint32_t* cmd, uint8_t state);
++int KYTY_SYSV_ABI       AgcAcquireMemSetEngine(uint32_t* cmd, uint8_t engine);
+ int KYTY_SYSV_ABI       AgcCondExecPatchSetEnd(uint32_t* cmd, const volatile uint32_t* buffer);
+ int KYTY_SYSV_ABI       AgcCondExecPatchSetCommandAddress(uint32_t*                cmd,
+                                                           const volatile uint32_t* command);
+diff --git a/src/libs/libAgcDriver.cpp b/src/libs/libAgcDriver.cpp
+index ce35361f..25ff7a4a 100644
+--- a/src/libs/libAgcDriver.cpp
++++ b/src/libs/libAgcDriver.cpp
+@@ -118,6 +118,7 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("C4l9fB17t8w", AgcDcbEventWriteGetSize);
+ 	LIB_FUNC("57labkp+rSQ", AgcDcbAcquireMem);
+ 	LIB_FUNC("-vnlTPPXPrw", AgcDcbAcquireMemGetSize);
++	LIB_FUNC("W0WEyog0f74", AgcAcquireMemSetEngine);
+ 	LIB_FUNC("oz6zQq1JwCE", AgcDcbAtomicMemGetSize);
+ 	LIB_FUNC("1rZSWUv1IRc", AgcDcbCopyData);
+ 	LIB_FUNC("b5u0Jzm8TF8", AgcDcbCopyDataGetSize);
+diff --git a/tests/AgcTests.cpp b/tests/AgcTests.cpp
+index 3f920d6a..46793773 100644
+--- a/tests/AgcTests.cpp
++++ b/tests/AgcTests.cpp
+@@ -41,6 +41,27 @@ TEST(Agc, AcquireMemWritesBackInvalidatedGl2) {
+ 	}
+ }
+ 
++TEST(Agc, AcquireMemSetEnginePatchesOnlyEngineBit) {
++	Loader::SymbolDatabase symbols;
++	Libs::InitAgcDriver_1(&symbols);
++	const auto* symbol = symbols.Find({"W0WEyog0f74", "Agc", "Agc", Loader::SymbolType::Func});
++	ASSERT_NE(symbol, nullptr);
++	using SetEngine = int(KYTY_SYSV_ABI*)(uint32_t*, uint8_t);
++	const auto set_engine = reinterpret_cast<SetEngine>(symbol->vaddr);
++
++	Packet<8> dcb;
++	auto* cmd = Agc::AgcDcbAcquireMem(dcb.Buf(), 1, 0x40u, 0x100u, nullptr, 0, 400);
++	auto expected = dcb.dw;
++	for (uint8_t engine: {0, 1}) {
++		expected[1] = 0x40u | (uint32_t{engine} << 31u);
++		EXPECT_EQ(set_engine(cmd, engine), 0);
++		EXPECT_EQ(dcb.dw, expected);
++	}
++	expected[0] = cmd[0] = 0xc0005900u; // REWIND
++	EXPECT_EQ(set_engine(cmd, 0), static_cast<int>(0x8a6c000cu));
++	EXPECT_EQ(dcb.dw, expected);
++}
++
+ TEST(Agc, FixedPacketSizeExportsReturnBytes) {
+ 	Loader::SymbolDatabase symbols;
+ 	Libs::InitAgcDriver_1(&symbols);
+-- 
+2.53.0
+

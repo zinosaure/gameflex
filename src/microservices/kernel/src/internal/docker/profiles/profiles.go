@@ -58,13 +58,14 @@ func ForConsole(console string) string {
 // DualSense (seules SHARE/CREATE et OPTIONS remplacent SELECT/START, et le
 // pavé tactile n'est pas encore une surface qu'une manette à l'écran sait
 // offrir — voir docs/TODO.md). La Wii U reprend celle de la Switch, et les
-// trois Xbox la même ; les ports PC aussi (chantier 40) : ils lisent tous une
-// manette SDL moderne.
+// trois Xbox la même ; les ports PC aussi (chantier 40), et la console PC
+// (chantier 97), et Steam (chantier 98) : ils lisent tous une manette SDL
+// moderne, ou XInput.
 func baseProfile(console string) string {
 	switch console {
 	case "ps3", "ps4", "ps5":
 		return ps3Profile
-	case "xbox", "xbox360", "xboxone", "ports":
+	case "xbox", "xbox360", "xboxone", "ports", "pc", "steam":
 		return xboxProfile
 	default:
 		return switchProfile

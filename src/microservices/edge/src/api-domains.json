@@ -4,7 +4,7 @@
         "target": "KERNEL_BACKEND_PROXY_TARGET",
         "websocket": true,
         "forwardClientAddress": true,
-        "domains": ["health", "capabilities", "sessions", "facade", "games", "consoles", "retrogaming", "streamex", "remoteplay", "federation", "servers", "qr", "saves"]
+        "domains": ["health", "capabilities", "sessions", "facade", "games", "consoles", "retrogaming", "streamex", "remoteplay", "federation", "servers", "qr", "saves", "steam"]
     },
     {
         "service": "credential",

@@ -51,6 +51,8 @@ func main() {
 	// LA CONFIGURATION DU SERVEUR (Réglages › Configuration du serveur, chantier 81), changée ensuite au vol
 	// par sa route (api/server_config.go).
 	config.ApplyLive(api.LoadServerConfig(config.StorageDir))
+	// L'EMPLACEMENT DE STEAM (Réglages › PC › Steam, chantier 99), changé ensuite au vol (api/steam_place.go).
+	api.LoadSteamPlace(config.StorageDir)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -110,6 +112,13 @@ func main() {
 	sessionCatalogs := map[string]*catalog.Catalog{}
 	for _, console := range consoles.List() {
 		if console.Method != consoles.MethodStreamex {
+			continue
+		}
+		// Une boutique n'a pas de dossier sous roms/ : ses jeux sont ceux qu'elle a installés (chantier 98, S3).
+		if console.Store {
+			sessionCatalogs[console.ID] = catalog.Steam(func() string {
+				return catalog.SteamLibrary(docker.SteamHome(docker.SteamRoot(config.StorageDir)))
+			})
 			continue
 		}
 		sessionCatalogs[console.ID] = catalog.For(console.ID, filepath.Join(config.StorageDir, "roms"))

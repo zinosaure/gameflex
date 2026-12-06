@@ -31,10 +31,12 @@ GameFlex is made for a home network. Some things to know:
 - **Without the VPN, only the web port is meant to be reached from outside**, through an HTTPS
   reverse proxy, plus the video ports (UDP 9201–9300). See
   [Play away from home](docs/remote-access.md).
+- **The first start** opens GameFlex without a password, from your home network only, to create
+  your administrator account; `root`, the recovery account, signs in from your home network only.
 - **Passwords:** after 5 failed sign-ins for an account from one address, GameFlex makes the next
   attempt wait a minute, then longer each time, up to 15 minutes; after 20 failures from any
   address, the account itself waits. Use strong passwords all the same.
-- **Your secrets** are in `.env`: the administrator password and `GAMEFLEX_SECRET`. Keep the file
+- **Your secrets** are in `.env`: the recovery password of `root` and `GAMEFLEX_SECRET`. Keep the file
   private (`./launch.sh` writes it readable by you only), and never paste it in an issue.
 - **Federation tokens** open your catalog to whoever holds them: games, BIOS files, emulators,
   patches, emulator settings and, if you tick it, your Remote Play consoles. Give them to people

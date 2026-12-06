@@ -1,0 +1,8 @@
+# Contexte : la racine du dépôt. Comme la PS5 : son propre dossier, le
+# déballage commun (unpack-emulator.sh) et la recette de RADV corrigé (mesa/,
+# plus ps5/mesa/, dont les deux étapes sont reprises à l'identique).
+**
+!src/microservices/runtimes/streamex/consoles/pc
+!src/microservices/runtimes/streamex/consoles/ps5/mesa
+!src/microservices/runtimes/streamex/consoles/unpack-emulator.sh
+!src/microservices/runtimes/streamex/consoles/mesa

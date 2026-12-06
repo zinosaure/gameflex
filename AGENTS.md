@@ -12,9 +12,10 @@ behalf.
 ## Ground rules
 
 - **Ask, don't invent,** for anything that belongs to the person: where their games are, their
-  administrator password, which consoles they want.
-- **Never print, log, commit or paste** the administrator password, `GAMEFLEX_SECRET` or `.env`.
-  If you generate the password, show it to the person once and tell them to keep it.
+  passwords, which consoles they want.
+- **Never print, log, commit or paste** a password (the recovery password of `root`, the person's own),
+  `GAMEFLEX_SECRET` or `.env`. If you generate the recovery password, show it to the person once and
+  tell them to keep it.
 - **Never download games, BIOS or firmware for the person,** and never search for them. Point to
   [Where to find emulators and BIOS files](README.md#where-to-find-emulators-and-bios-files) and
   let them decide.
@@ -42,8 +43,8 @@ behalf.
 
 2. **Ask the person** for:
    - the folder for their library (games, BIOS, saves), as a full path;
-   - an administrator password, or their agreement to generate one;
-   - the recent consoles they want, among `ps3 ps4 ps5 switch switch2 wiiu xbox xbox360` (none is fine).
+   - a recovery password for `root`, or their agreement to generate one;
+   - the recent consoles they want, among `ps3 ps4 ps5 switch switch2 wiiu xbox xbox360 pc steam` (none is fine).
 
 3. **Find the machine's address** on the local network:
 
@@ -76,10 +77,11 @@ behalf.
    curl -fsS -o /dev/null http://127.0.0.1:10200/ && echo ok
    ```
 
-   Then tell the person to open `http://<address>:10200` and sign in as `root`. The password in
-   `.env` only creates the administrator account, at the first start: tell them to change it in
-   GameFlex (**Settings › Profile**). If it is lost, `./launch.sh reset-password` sets it back to
-   the one in `.env`.
+   Then tell the person to open `http://<address>:10200` from their home network: the first time,
+   GameFlex opens without a password and asks them to create their administrator account. `root`,
+   with the password in `.env`, is only a recovery account: it signs in from the home network only
+   and only creates administrator accounts. If it is lost, `./launch.sh reset-password` sets it
+   back to the one in `.env`.
 
 ## Everyday tasks
 

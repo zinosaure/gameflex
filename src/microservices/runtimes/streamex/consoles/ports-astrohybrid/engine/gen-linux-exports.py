@@ -23,11 +23,23 @@ names = api + [f'"{nid}"' for _, nid, _ in rows]
 # 3. Les remplaçantes : vides, elles dépendent de kyty_gpu.so ; le jeu trouve les NID chez Kyty (recherche globale).
 HOST_FORWARDS = {"libSceAgcDriver.prx": {"doCCHPPfxkI": "AstroHybridHostHdr_nid_no_patch",
                                          "KMphJjTcNgk": "AstroHybridNoteReportedToneMapPeak_nid_no_patch"}}
+# Les fonctions vides : AgcDriverPrepareCommandWrite, que la libSceAgc d'AnyPS5 appelle avant d'écrire un paquet
+# (libSceAgcFallback.prx, link-agc-fallback.py), sert le moteur graphique d'AnyPS5 ; en mode Kyty, il n'y a rien à faire.
+# Les autres fonctions internes du pilote d'AnyPS5 que sa libSceAgc importe (shaders, flux de travail, points de
+# suspension, table statique) servent des fonctions que Kyty réalise ou que kyty-gpu-unresolved.txt lie à 0 : elles ne
+# sont jamais appelées, mais la bibliothèque ne se charge pas sans elles. Elles rendent 0.
+DRIVER_INTERNALS = ["yDSEknQQOnY", "iu2FFrkfYLo", "5rTTwJG7aYY", "TTBF89AD4EU", "dJ6713ulCIY", "MRxznTt5q1k", "SfWKWwg8IWE",
+                    "ksNdIwTIDiM", "lZ-0GQVffMI", "GQ2dvyvU20s"]  # AgcDriverBegin/Commit/EndShaderPreparation,
+                    # RegisterShader, ResolveShaderAbi, ResolveGraphicsAbi, ResolveGraphicsStagesAbi,
+                    # WorkloadStreamRegistered, SuspendPoint, StaticTable
+EMPTY = {"libSceAgcDriver.prx": ["AgcDriverPrepareCommandWrite_nid_no_patch"] + [f'"{nid}"' for nid in DRIVER_INTERNALS]}
 libraries = sorted({library for _, _, library in rows if library != "libkernel.prx"})
 for library in libraries:
     stub = ["\t.text"]
     for nid, target in HOST_FORWARDS.get(library, {}).items():
         stub += [f'\t.globl "{nid}"', f'\t.type "{nid}",@function', f'"{nid}":', f"\tjmp {target}@PLT"]
+    for name in EMPTY.get(library, []):
+        stub += [f"\t.globl {name}", f"\t.type {name},@function", f"{name}:", "\txorl %eax, %eax", "\tret"]
     stub.append('\t.section .note.GNU-stack,"",@progbits')
     (out / (library + ".S")).write_text("\n".join(stub) + "\n")
 counts = {lib: sum(1 for _, _, l in rows if l == lib) for lib in sorted({l for _, _, l in rows})}

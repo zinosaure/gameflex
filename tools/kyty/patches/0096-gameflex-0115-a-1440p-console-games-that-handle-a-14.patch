@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 11:34:50 +0100
+Subject: [PATCH] gameflex 0115: a 1440p console: games that handle a 1440p
+ output get it, Unreal games draw at 2560x1440, the others are told 1080p
+
+KYTY_OUTPUT_RESOLUTION=1440. A PS5 set to 1440p announces it (output status 4) only to a game that called
+sceVideoOutAllowOutputResolutionWqhdDetection; here the others are told 1080p, the lighter answer, where a PS5
+would tell them 4K. An Unreal game never asks: its back buffer goes to 2560x1440 in its saved engine.ini, as it
+goes to 1920x1080 on a 1080p console. KYTY_DIAG_WQHD_ALWAYS=1 announces 1440p to every game.
+---
+ src/common/gameflexStatus.h            | 24 ++++++++++++++++++++++--
+ src/graphics/presentation/videoOut.cpp | 12 +++++++++---
+ src/kernel/fileSystem.cpp              |  8 +++++---
+ 3 files changed, 36 insertions(+), 8 deletions(-)
+
+diff --git a/src/common/gameflexStatus.h b/src/common/gameflexStatus.h
+index dadaa97f..f526c9ce 100644
+--- a/src/common/gameflexStatus.h
++++ b/src/common/gameflexStatus.h
+@@ -18,16 +18,36 @@ inline std::atomic<uint64_t> g_unreal_scene_size {0};
+ inline std::atomic<uint64_t> g_game_image_base {0};
+ 
+ // GameFlex: the resolution of the console's video output, a setting as on a PS5 (KYTY_OUTPUT_RESOLUTION): 1080, the
+-// default and the smallest a PS5 offers, or 2160. The console announces it to every game, and an Unreal game gets it
++// default and the smallest a PS5 offers, 1440 or 2160. The console announces it to every game, and an Unreal game gets it
+ // as the size of the images it hands to the console (PS5.DefaultBackBufferWidth/Height), since that engine never asks.
+ inline uint32_t ConsoleOutputHeight() {
+ 	static const uint32_t height = [] {
+ 		const char* value = std::getenv("KYTY_OUTPUT_RESOLUTION");
+-		return value != nullptr && std::strtoul(value, nullptr, 10) == 2160 ? 2160u : 1080u;
++		const auto  asked = value != nullptr ? std::strtoul(value, nullptr, 10) : 0;
++		return asked == 2160 ? 2160u : asked == 1440 ? 1440u : 1080u;
+ 	}();
+ 	return height;
+ }
+ 
++// GameFlex: whether the game told the console it handles a 1440p output (sceVideoOutAllowOutputResolutionWqhdDetection).
++// A PS5 set to 1440p only announces it to such a game. KYTY_DIAG_WQHD_ALWAYS=1 announces it to every game, to see what
++// a game that never asked does with it.
++inline std::atomic<bool> g_wqhd_detection {false};
++
++// GameFlex: the output height a game is told. On a 1440p console, a game that does not handle 1440p is told 1080p, the
++// lighter of the two others (a PS5 would tell it 4K and scale the picture down).
++inline uint32_t GameOutputHeight() {
++	const auto height = ConsoleOutputHeight();
++	if (height != 1440) {
++		return height;
++	}
++	static const bool always = [] {
++		const char* value = std::getenv("KYTY_DIAG_WQHD_ALWAYS");
++		return value != nullptr && value[0] == '1';
++	}();
++	return always || g_wqhd_detection.load(std::memory_order_relaxed) ? 1440u : 1080u;
++}
++
+ } // namespace Common::GameFlex
+ 
+ #endif /* KYTY_COMMON_GAMEFLEX_STATUS_H_ */
+diff --git a/src/graphics/presentation/videoOut.cpp b/src/graphics/presentation/videoOut.cpp
+index 5e14dc05..0fad0d0d 100644
+--- a/src/graphics/presentation/videoOut.cpp
++++ b/src/graphics/presentation/videoOut.cpp
+@@ -1901,9 +1901,11 @@ KYTY_SYSV_ABI int VideoOutGetOutputStatus(int handle, VideoOutOutputStatus* stat
+ 	int32_t attribute = 0x20000000; // Without a param file, HDR stays allowed.
+ 	Loader::SystemContentParamSfoGetInt("ATTRIBUTE", &attribute);
+ 	ctx->mutex.Lock();
+-	// GameFlex: the console's output resolution is a setting, the same answer for every game (1: 1080p, 2: 4K), as
+-	// on a console set to that resolution. It used to be 4K unless param.json enabled resolution detection.
+-	status->resolution   = Common::GameFlex::ConsoleOutputHeight() >= 2160 ? 2u : 1u;
++	// GameFlex: the console's output resolution is a setting (1: 1080p, 2: 4K, 4: 1440p), as on a console set to that
++	// resolution; 1440p only for a game that said it handles it (GameOutputHeight). It used to be 4K unless param.json
++	// enabled resolution detection.
++	const auto height    = Common::GameFlex::GameOutputHeight();
++	status->resolution   = height >= 2160 ? 2u : height == 1440 ? 4u : 1u;
+ 	status->dynamicRange = (attribute & 0x20000000) != 0 && driver.IsHdrSupported() ? 2u : 1u;
+ 	status->refreshRate =
+ 	    (ctx->output_mode == VIDEO_OUT_OUTPUT_MODE_119_88HZ || Config::GetVblankFrequency() >= 119
+@@ -1922,6 +1924,10 @@ KYTY_SYSV_ABI int VideoOutAllowOutputResolutionWqhdDetection(int handle) {
+ 	if (DriverState().Get(handle) == nullptr) {
+ 		return VIDEO_OUT_ERROR_INVALID_HANDLE;
+ 	}
++	// GameFlex: the game handles a 1440p output; a 1440p console tells it so from now on (GetOutputStatus).
++	if (!Common::GameFlex::g_wqhd_detection.exchange(true, std::memory_order_relaxed)) {
++		LOGF("GameFlex: the game handles a 1440p output\n");
++	}
+ 	return OK;
+ }
+ 
+diff --git a/src/kernel/fileSystem.cpp b/src/kernel/fileSystem.cpp
+index 18a31e04..f1f3ba79 100644
+--- a/src/kernel/fileSystem.cpp
++++ b/src/kernel/fileSystem.cpp
+@@ -581,11 +581,13 @@ static void UnrealSavedConfig(const std::string& guest_path, const std::filesyst
+ 		settings += UnrealRenderVariable() + "=" + std::to_string(percent) + "\n" + dynamic + "0\n";
+ 	}
+ 	// GameFlex: the console's output resolution, as the size of the images the game hands to the console. A 1080p
+-	// console writes 1920x1080 unless the game's preset gives its own size; a 4K console leaves the game's default.
++	// console writes 1920x1080 and a 1440p console 2560x1440, unless the game's preset gives its own size; a 4K console
++	// leaves the game's default.
+ 	const bool preset_size    = UnrealPresetGivesSize();
+ 	const auto console_height = Common::GameFlex::ConsoleOutputHeight();
+-	if (console_height == 1080 && !preset_size) {
+-		settings += bb_width + "1920\n" + bb_height + "1080\n";
++	if (console_height != 2160 && !preset_size) {
++		const auto width = console_height == 1440 ? "2560" : "1920";
++		settings += bb_width + width + "\n" + bb_height + std::to_string(console_height) + "\n";
+ 	}
+ 	// GameFlex: the engine settings a game's preset declares (KYTY_UE_ENGINE_SETTINGS, "a=1;b=2"). The
+ 	// engine may rewrite the file without comments, so the names written last time stay beside it:

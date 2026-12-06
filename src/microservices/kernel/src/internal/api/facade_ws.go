@@ -74,8 +74,15 @@ func (server *Server) handleFacadeWebSocket(w http.ResponseWriter, r *http.Reque
 	}
 	// Le compte doit exister encore (chantier 20) : un compte retiré n'ouvre
 	// plus de canal, même avec un jeton qui n'a pas expiré.
-	if _, admitted := auth.Admit(claims); !admitted {
+	admitted, ok := auth.Admit(claims)
+	if !ok {
 		writeErrorCode(w, http.StatusUnauthorized, "account_no_access", "this account no longer has access")
+
+		return
+	}
+	// Root ne lance rien (chantier 94) : il ne fait que créer l'admin.
+	if admitted.RoleLevel == auth.RoleRoot {
+		auth.RefuseRoot(w)
 
 		return
 	}

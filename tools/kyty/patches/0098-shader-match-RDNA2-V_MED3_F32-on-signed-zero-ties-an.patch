@@ -1,0 +1,137 @@
+From 4b6748e01a93bd78ba161f9100f56ae38757abe0 Mon Sep 17 00:00:00 2001
+From: Nawid3333 <102778966+Nawid3333@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 15:12:05 +0100
+Subject: [PATCH 098/131] shader: match RDNA2 V_MED3_F32 on signed-zero ties
+ and three NaN sources (#2528)
+
+* shader: take V_MED3_F32 as the ordered median and its NaN path as MIN3 in source order
+
+RDNA2 orders -0 below +0 in MED3, so a median of zeros that includes -0 twice or a
+-0 below every other source is -0; the compare against MAX3 counted +0 and -0 as equal
+and returned +0. With all three sources NaN, MED3 returns S0 like MIN3 and MAX3.
+
+The median is now max(min(a, b), min(max(a, b), c)) on the existing min/max helpers, and
+the NaN path is min(min(a, b), c). Six rows of VectorMed3F32NanUsesMin3Path now expect
+the results of v_med3_f32 on an RDNA2 GPU, and VectorMinMaxMed3F16Ops checks the
+V_MED3_F16 zero tie that shares this lowering.
+
+* shader: comment the exact V_MED3_F32 path and tighten its SPIR-V word limits
+
+---------
+
+Co-authored-by: nmzik <Nmzik@mail.ru>
+(cherry picked from commit 3f8f9784ec7ca44abe82670a29e8a17543f3aeaa)
+---
+ .../backend/spirv/spirvEmitterAluHelpers.cpp  | 19 +++++----------
+ tests/ShaderRecompilerComputeTests.cpp        | 24 +++++++++++--------
+ 2 files changed, 20 insertions(+), 23 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterAluHelpers.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterAluHelpers.cpp
+index cea7af0e..384839c6 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterAluHelpers.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterAluHelpers.cpp
+@@ -131,24 +131,17 @@ uint32_t EmitFPMedTri32(EmitterState& state, uint32_t a, uint32_t b, uint32_t c)
+ 		const auto ac = EmitMinMaxF32Value(state, a, c, true);
+ 		return EmitMinMaxF32Value(state, EmitMinMaxF32Value(state, ab, bc, false), ac, false);
+ 	}
++	// The median with -0 ordered below +0; a NaN source gives MIN3 in source order.
+ 	const auto a_bits = EmitBitcastF32ToU32(state, a);
+ 	const auto b_bits = EmitBitcastF32ToU32(state, b);
+ 	const auto c_bits = EmitBitcastF32ToU32(state, c);
+-	// The NaN path is RDNA2 MIN3, which keeps the later source when two are NaN.
+-	const auto min_ba = EmitMinMaxF32(state, b, a, b_bits, a_bits, false);
++	const auto min_ab = EmitMinMaxF32(state, a, b, a_bits, b_bits, false);
+ 	const auto min3 =
+-	    EmitMinMaxF32(state, c, min_ba, c_bits, EmitBitcastF32ToU32(state, min_ba), false);
++	    EmitMinMaxF32(state, min_ab, c, EmitBitcastF32ToU32(state, min_ab), c_bits, false);
+ 	const auto max_ab = EmitMinMaxF32(state, a, b, a_bits, b_bits, true);
+-	const auto max3 =
+-	    EmitMinMaxF32(state, max_ab, c, EmitBitcastF32ToU32(state, max_ab), c_bits, true);
+-	// RDNA2 compares numerically against MAX3, including ties between signed zeros, then takes
+-	// V_MAX_F32 of the other two sources in their original order.
+-	const auto a_is_max = Binary(state, spv::OpFOrdEqual, TypeBool(state), max3, a);
+-	const auto b_is_max = Binary(state, spv::OpFOrdEqual, TypeBool(state), max3, b);
+-	const auto x        = Select(state, TypeF32(state), a_is_max, b, a);
+-	const auto y =
+-	    Select(state, TypeF32(state), EmitLogicalOrBool(state, a_is_max, b_is_max), c, b);
+-	const auto median = EmitMinMaxF32Value(state, x, y, true);
++	const auto capped_max =
++	    EmitMinMaxF32(state, max_ab, c, EmitBitcastF32ToU32(state, max_ab), c_bits, false);
++	const auto median = EmitMinMaxF32Value(state, min_ab, capped_max, true);
+ 	const auto is_nan = [&](uint32_t value) {
+ 		return Unary(state, spv::OpIsNan, TypeBool(state), value);
+ 	};
+diff --git a/tests/ShaderRecompilerComputeTests.cpp b/tests/ShaderRecompilerComputeTests.cpp
+index f928c015..bb306d13 100644
+--- a/tests/ShaderRecompilerComputeTests.cpp
++++ b/tests/ShaderRecompilerComputeTests.cpp
+@@ -31033,12 +31033,16 @@ TestCase VectorMinMaxMed3F16Ops() {
+   AppendVMovLiteral(&code, 10, 0xaaaa5555u);
+   AppendVMovLiteral(&code, 11, 0x12345678u);
+   AppendVMovLiteral(&code, 12, 0x77772222u);
++  AppendVMovLiteral(&code, 6, 0x00008000u); // low=-0.0h
++  AppendVMovLiteral(&code, 7, 0x00000000u); // low=+0.0h
++  AppendVMovLiteral(&code, 13, 0x55551234u);
+ 
+   AppendVop3(&code, 0x351, 10, Vgpr(0), Vgpr(1), Vgpr(2));
+   AppendVop3(&code, 0x354, 11, Vgpr(0), Vgpr(1), Vgpr(2), 0, 0xf, false, 0,
+              0x4);
+   AppendVop3(&code, 0x357, 12, Vgpr(3), Vgpr(4), Vgpr(5));
+-  for (u32 i = 0; i < 3; i++) {
++  AppendVop3(&code, 0x357, 13, Vgpr(6), Vgpr(7), Vgpr(6));
++  for (u32 i = 0; i < 4; i++) {
+     AppendStoreVgpr(&code, 10 + i, i);
+   }
+   AppendEnd(&code);
+@@ -31046,7 +31050,7 @@ TestCase VectorMinMaxMed3F16Ops() {
+   return {"VectorMinMaxMed3F16Ops",
+           code,
+           {},
+-          {0xaaaa3c00u, 0x48005678u, 0x77773c00u},
++          {0xaaaa3c00u, 0x48005678u, 0x77773c00u, 0x55558000u},
+           {O::V_MOV_B32, O::V_MIN3_F16, O::V_MAX3_F16, O::V_MED3_F16,
+            O::BUFFER_STORE_DWORD, O::S_ENDPGM}};
+ }
+@@ -32479,22 +32483,22 @@ TestCase VectorMed3F32NanUsesMin3Path(u32 wave) {
+       {0x40400000u, 0x7fc01234u, 0x40000000u, 0x40000000u},
+       {0x80000000u, 0x00000000u, 0x3f800000u, 0x00000000u},
+       {0x00000000u, 0x80000000u, 0xbf800000u, 0x80000000u},
+-      {0x80000000u, 0x80000000u, 0x00000000u, 0x00000000u},
++      {0x80000000u, 0x80000000u, 0x00000000u, 0x80000000u},
+       {0x00000000u, 0x00000000u, 0x80000000u, 0x00000000u},
+-      {0x80000000u, 0x00000000u, 0x80000000u, 0x00000000u},
++      {0x80000000u, 0x00000000u, 0x80000000u, 0x80000000u},
+       {0x00000000u, 0x80000000u, 0x80000000u, 0x80000000u},
+-      {0xbf800000u, 0x80000000u, 0x00000000u, 0x00000000u},
++      {0xbf800000u, 0x80000000u, 0x00000000u, 0x80000000u},
+       {0xbf800000u, 0x00000000u, 0x80000000u, 0x80000000u},
+-      {0x80000000u, 0xbf800000u, 0x00000000u, 0x00000000u},
++      {0x80000000u, 0xbf800000u, 0x00000000u, 0x80000000u},
+       {0x00000000u, 0xbf800000u, 0x80000000u, 0x80000000u},
+-      {0x80000000u, 0x00000000u, 0xbf800000u, 0x00000000u},
++      {0x80000000u, 0x00000000u, 0xbf800000u, 0x80000000u},
+       {0x7fc01234u, 0x80000000u, 0x00000000u, 0x80000000u},
+       {0x3f800000u, 0x40400000u, 0x40000000u, 0x40000000u},
+       {0xc0400000u, 0xbf800000u, 0xc0000000u, 0xc0000000u},
+       {0xff800000u, 0x7f800000u, 0x3f800000u, 0x3f800000u},
+       {0x00000001u, 0x7f800000u, 0x7fc01234u, 0x00000001u},
+       {0x80000001u, 0x80000001u, 0x00000000u, 0x80000001u},
+-      {0x7fc01234u, 0x7fa00001u, 0xffc05678u, 0xffc05678u},
++      {0x7fc01234u, 0x7fa00001u, 0xffc05678u, 0x7fc01234u},
+       {0x7fa00001u, 0xffc05678u, 0x40000000u, 0x40000000u}};
+   TestCase test;
+   test.name = "VectorMed3F32NanUsesMin3Path";
+@@ -32520,8 +32524,8 @@ TestCase VectorMed3F32NanUsesMin3Path(u32 wave) {
+   test.opcodes = {O::V_MOV_B32, O::BUFFER_LOAD_DWORD, O::V_MED3_F32,
+                   O::BUFFER_STORE_DWORD, O::S_ENDPGM};
+   test.ir_counts = {{"FPMedTri32", std::size(cases)}};
+-  // Measured 16,140/33,705 words; keep min/max expansion growth below a single MED3.
+-  test.max_spirv_words = wave == 32u ? 16150u : 33720u;
++  // Measured 13,727/32,230 words; keep min/max expansion growth below a single MED3.
++  test.max_spirv_words = wave == 32u ? 13737u : 32245u;
+   return test;
+ }
+ 
+-- 
+2.53.0
+

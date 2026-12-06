@@ -1,0 +1,27 @@
+From d9a5d98c276c09605f2e6d756d75cebfb96d84d7 Mon Sep 17 00:00:00 2001
+From: GameFlex <gameflex@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 04:23:34 +0100
+Subject: [PATCH 129/131] gameflex 0119: single-DWORD stores through a
+ GPU-selected descriptor take the same path
+
+---
+ .../shader/recompiler/backend/spirv/spirvEmitterMemory.cpp     | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+index 5399041c..64042eee 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+@@ -1973,6 +1973,9 @@ void EmitStoreMemory(ValueEmitContext& ctx, const IR::Inst& inst) {
+ 	const auto  type              = inst.Arg(inst.NumArgs() - 2).GetType();
+ 	if (mem.kind == IR::ResourceKind::FlatLocal)
+ 		StoreLocalFlat(ctx, inst);
++	else if (mem.kind == IR::ResourceKind::IndirectBuffer)
++		EmitIfCondition(ctx.state, ctx.Arg(inst, inst.NumArgs() - 1),
++		                [&]() { StoreIndirectBuffer(ctx, inst, std::max(1u, buffer_components)); });
+ 	else if (buffer_components > 1u)
+ 		StoreBuffer(ctx, inst, buffer_components);
+ 	else if (shared_components > 1u)
+-- 
+2.53.0
+

@@ -1,0 +1,55 @@
+From b652b6d9764bb09dbe4fec584a4b9e0e0d7b8615 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 09:11:41 +0100
+Subject: [PATCH] gameflex 0152 (chantier 96): a rectangle list's pipeline is
+ linked from libraries too: its generated tessellation stages go with the
+ vertex stage, keyed by what the pixel stage reads; it stayed monolithic
+ (Wukong: 46 such pipelines, 6.6 s of compilation)
+
+---
+ .../host_gpu/renderer/pipeline/shaders.cpp        | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/shaders.cpp b/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
+index 63aad52b..0445f4bb 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
+@@ -530,7 +530,7 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 			pipeline.uses_image_heap |= stage->info.info.uses_image_heap;
+ 		}
+ 	}
+-	const bool from_libraries = graphics.pipeline_library_enabled && !rect_list &&
++	const bool from_libraries = graphics.pipeline_library_enabled &&
+ 	                            !g_shared.libraries_failed.load(std::memory_order_relaxed);
+ 	CreateGraphicsLayouts(graphics, pipeline, pre_rasterization_bindings, fragment_bindings, from_libraries);
+ 
+@@ -594,8 +594,7 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 
+ 	// GameFlex: linked from graphics pipeline libraries, each compiled once and shared by every pipeline that has
+ 	// the same part: the pre-rasterization stages, the pixel stage, the vertex input, the fragment output. Linking
+-	// compiles nothing; the monolithic pipeline recompiled both stages for each new combination. A rectangle list's
+-	// generated tessellation stages depend on the pixel stage: monolithic.
++	// compiles nothing; the monolithic pipeline recompiled both stages for each new combination.
+ 	if (from_libraries) {
+ 		std::array<vk::PipelineShaderStageCreateInfo, 4> pre_stages {};
+ 		uint32_t                                         pre_stage_count = 0;
+@@ -647,6 +646,16 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 		            HandleBits(pipeline.descriptor_set_layout), HandleBits(heap_layout), static_params.negative_one_to_one,
+ 		            static_params.depth_clip_enable, static_params.provoking_vtx_last, static_params.polygon_mode,
+ 		            static_params.patch_control_points, vertex.mesh_task);
++		// A rectangle list's generated tessellation stages go with the vertex stage, made from what the pixel stage
++		// reads (Wukong: 46 monolithic pipelines, 6.6 s of compilation).
++		if (rect_list) {
++			AppendBytes(pre_key, vertex.info.param_export_mask);
++			if (pixel != nullptr) {
++				for (const auto& parameter: pixel->rect_parameters) {
++					AppendBytes(pre_key, parameter.input_location, parameter.output_location, parameter.flat);
++				}
++			}
++		}
+ 		const auto pre_rasterization = SharedLibrary(std::move(pre_key), [&] {
+ 			const std::array sets {pipeline.descriptor_set_layout, heap_layout, vk::DescriptorSetLayout {}};
+ 			vk::PipelineRenderingCreateInfo rendering_view {};
+-- 
+2.53.0
+

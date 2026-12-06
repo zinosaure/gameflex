@@ -25,12 +25,12 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	}
 	frames := make(chan string, 16)
 	service.OnPairingChanged(func(frame []byte) { frames <- string(frame) })
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
+	admin := administrator(t, service)
 
 	if _, err := service.RedeemInvitation("123456", "federation", "Salon", "a"); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("un code federation, mode fermé : %v", err)
 	}
-	fed := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", root, map[string]any{
+	fed := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", admin, map[string]any{
 		"kind": "federation", "label": "Salon", "scopes": []string{"metadata-providers"},
 	})
 	var fedEnvelope struct {
@@ -49,7 +49,7 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	if label, scopes, err := service.VerifyCatalogToken(joined.Token); err != nil || label != "Salon" || scopes != "catalog,metadata-providers" {
 		t.Fatalf("le jeton délivré : %q %q %v", label, scopes, err)
 	}
-	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", root, map[string]any{"kind": "account", "label": "Salon", "duration": "1w"})
+	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", admin, map[string]any{"kind": "account", "label": "Salon", "duration": "1w"})
 	var envelope struct {
 		Item struct {
 			Code string `json:"code"`
@@ -61,7 +61,7 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	}
 
 	redeemed, err := service.RedeemInvitation(envelope.Item.Code, "account", "Salon", "192.0.2.10")
-	if err != nil || redeemed.Identity != "root" || redeemed.Token == "" {
+	if err != nil || redeemed.Identity != "gino" || redeemed.Token == "" {
 		t.Fatalf("l'échange : %+v %v", redeemed, err)
 	}
 	for deadline := time.After(3 * time.Second); ; {

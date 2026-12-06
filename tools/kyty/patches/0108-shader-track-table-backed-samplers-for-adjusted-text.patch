@@ -1,0 +1,169 @@
+From f6cb4ba403a3be9d3a4a60f72b4ee18c82adfb78 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Thu, 26 Nov 2026 09:22:47 +0100
+Subject: [PATCH 108/131] shader: track table-backed samplers for adjusted
+ texture samples
+
+(cherry picked from commit aab4d5696c3355f64b51fb11c299f1b7cc4d0c87)
+---
+ .../recompiler/ir/passes/ResourceTracking.cpp | 45 +++++++++----------
+ tests/ResourceTrackingTests.cpp               | 27 ++++++++---
+ 2 files changed, 43 insertions(+), 29 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index 0471f722..255b5460 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -830,30 +830,30 @@ private:
+ 		const auto resolved = std::ranges::find_if(m_resolved_handles, [&](const auto& entry) {
+ 			return entry.handle == &handle && entry.pc == pc;
+ 		});
+-		if (resolved != m_resolved_handles.end()) {
++		if (resolved == m_resolved_handles.end()) {
++			if (handle.NumArgs() != width) {
++				Fail(pc, fmt::format("{} has {} descriptor dwords, expected {}",
++				                     ValueOpcodeName(handle.GetOpcode()), handle.NumArgs(), width));
++			}
++			descriptor.dword_count = width;
++			for (uint32_t i = 0; i < width; i++) {
++				const auto value = base_reg != UINT32_MAX
++				    ? NativeDescriptorSource(handle.Arg(i), base_reg + i, pc) : handle.Arg(i);
++				descriptor.dwords[i] = LowerDescriptorValue(value);
++			}
++			const auto dword0 = descriptor.dwords[0].Resolve();
++			if (sampler && dword0.IsImmediate() && dword0.GetType() == Type::U32 &&
++			    (dword0.U32() & SamplerBorderClampMask) == 0) {
++				// Border color and its table index are unused unless a clamp axis selects border mode.
++				descriptor.dwords[3] = Value(0u);
++			}
++			m_resolved_handles.push_back({&handle, pc, descriptor, {}});
++		} else {
+ 			descriptor = resolved->source;
+-			return;
+-		}
+-		if (handle.NumArgs() != width) {
+-			Fail(pc, fmt::format("{} has {} descriptor dwords, expected {}",
+-			                     ValueOpcodeName(handle.GetOpcode()), handle.NumArgs(), width));
+-		}
+-		descriptor.dword_count = width;
+-		for (uint32_t i = 0; i < width; i++) {
+-			const auto value = base_reg != UINT32_MAX
+-			    ? NativeDescriptorSource(handle.Arg(i), base_reg + i, pc) : handle.Arg(i);
+-			descriptor.dwords[i] = LowerDescriptorValue(value);
+ 		}
+ 		if (sample_adjust) {
+ 			descriptor.dwords[3] = CanonicalizeSampleAdjustDword3(descriptor.dwords[3]);
+ 		}
+-		const auto dword0 = descriptor.dwords[0].Resolve();
+-		if (sampler && dword0.IsImmediate() && dword0.GetType() == Type::U32 &&
+-		    (dword0.U32() & SamplerBorderClampMask) == 0) {
+-			// Border color and its table index are unused unless a clamp axis selects border mode.
+-			descriptor.dwords[3] = Value(0u);
+-		}
+-		m_resolved_handles.push_back({&handle, pc, descriptor, {}});
+ 	}
+ 
+ 	uint32_t ScalarReadBase(const Inst& read) const {
+@@ -3280,9 +3280,7 @@ private:
+ 		const auto& access = *use.user;
+ 		if (use.operand != (sampler ? 1u : 0u) ||
+ 		    ImageOpcodeInfoOf(access.GetOpcode()).access == ImageAccess::None) return {};
+-		if (sampler && (access.GetOpcode() != ValueOpcode::ImageSampleRaw ||
+-		    (m_program.memory_info[access.Flags<MemoryFlags>().index].image_sample_flags &
+-		     Decoder::ImageSampleFlagAdjust) != 0u)) return {};
++		if (sampler && access.GetOpcode() != ValueOpcode::ImageSampleRaw) return {};
+ 		const auto mask = access.Arg(access.NumArgs() - 1u);
+ 		return mask.GetType() == Type::U1 ? mask : Value {};
+ 	}
+@@ -4178,8 +4176,7 @@ private:
+ 						m_indirect_descriptors.push_back(std::move(plan));
+ 					}
+ 				};
+-				if (inst.GetOpcode() == ValueOpcode::ImageSampleRaw &&
+-				    (memory.image_sample_flags & Decoder::ImageSampleFlagAdjust) == 0u) {
++				if (inst.GetOpcode() == ValueOpcode::ImageSampleRaw) {
+ 					plan_handle(inst.Arg(1), 4u, memory.sampler * 4u, true);
+ 				}
+ 				plan_handle(inst.Arg(0), IndirectBufferAccess(inst) ? 4u : 8u,
+diff --git a/tests/ResourceTrackingTests.cpp b/tests/ResourceTrackingTests.cpp
+index 7ebab80b..e4a8c88e 100644
+--- a/tests/ResourceTrackingTests.cpp
++++ b/tests/ResourceTrackingTests.cpp
+@@ -4061,7 +4061,8 @@ void TestCompactScalarImageTable() {
+   enum class Sharing { None, SameBlock, Dominating, Sibling, Later, WrongMask, MixedMask };
+   const auto make_plan = [&](bool compact, uint32_t invalid = 0u,
+                              Domain domain = Domain::Unbounded, Pairing pairing = Pairing::SameKey,
+-                             uint32_t member = 0x98u, Sharing sharing = Sharing::None) {
++                             uint32_t member = 0x98u, Sharing sharing = Sharing::None,
++                             uint32_t sample_flags = 0u) {
+     Fixture fixture;
+     const auto list = invalid == 1u
+         ? fixture.Address(fixture.UserData(0), fixture.UserData(1))
+@@ -4116,10 +4117,16 @@ void TestCompactScalarImageTable() {
+       sampler_words[word] = fixture.Emit(ValueOpcode::ReadConstBuffer, {table, record},
+                                           fixture.AddMemory(scalar, 0x590u));
+     }
++    if (invalid == 5u) {
++      const auto bit = fixture.Emit(ValueOpcode::BitwiseAnd32, {fixture.Emit(ValueOpcode::LaneId), Value(1u)});
++      const auto scratch = fixture.Emit(ValueOpcode::ShiftLeftLogical32, {bit, Value(12u)});
++      sampler_words[3] = fixture.Emit(ValueOpcode::BitwiseOr32, {sampler_words[3], scratch});
++    }
+     MemoryInfo sample;
+     sample.kind = ResourceKind::Image;
+     sample.image_dimension = Decoder::ImageDimension::Dim2D;
+     sample.image_r128 = compact;
++    sample.image_sample_flags = sample_flags;
+     const auto sampler = fixture.Sampler(sampler_words, 0x59cu);
+     const auto read_unpaired = [&] {
+       fixture.Emit(ValueOpcode::ImageRead, {unpaired, fixture.ImageAddress(), Value(true)},
+@@ -4184,8 +4191,9 @@ void TestCompactScalarImageTable() {
+           {make_image(second_key, 0x16cu), sampler, fixture.ImageAddress(), Value(true)},
+           fixture.AddMemory(sample, 0x79cu));
+     }
+-    if (invalid == 4u) {
++    if (invalid == 4u || invalid == 5u) {
+       sample.image_r128 = false;
++      sample.image_sample_flags = 0u;
+       fixture.Emit(ValueOpcode::ImageSampleRaw,
+           {image, sampler, fixture.ImageAddress(), Value(true)}, fixture.AddMemory(sample, 0x5a0u));
+     }
+@@ -4221,9 +4229,13 @@ void TestCompactScalarImageTable() {
+     }
+     return ExtractResourcePlan(fixture.program);
+   };
+-  struct Case { bool compact; uint32_t member; Pairing pairing; Sharing sharing = Sharing::None; };
+-  for (const auto [compact, member, pairing, sharing] : {
++  struct Case {
++    bool compact; uint32_t member; Pairing pairing; Sharing sharing = Sharing::None;
++    uint32_t sample_flags = 0u;
++  };
++  for (const auto [compact, member, pairing, sharing, sample_flags] : {
+            Case{false, image_offset, Pairing::SameKey}, Case{true, image_offset, Pairing::SameKey},
++           Case{false, image_offset, Pairing::SameKey, Sharing::None, Decoder::ImageSampleFlagAdjust},
+            Case{true, 0x16cu, Pairing::SameKey}, Case{true, 0x16cu, Pairing::DifferentKey},
+            Case{true, 0x16cu, Pairing::PairedFirst}, Case{true, 0x16cu, Pairing::UnpairedFirst},
+            Case{true, 0x16cu, Pairing::MixedUses},
+@@ -4233,7 +4245,7 @@ void TestCompactScalarImageTable() {
+            Case{true, 0x16cu, Pairing::SameKey, Sharing::Later},
+            Case{true, 0x16cu, Pairing::SameKey, Sharing::WrongMask},
+            Case{true, 0x16cu, Pairing::SameKey, Sharing::MixedMask}}) {
+-    auto plan = make_plan(compact, 0u, Domain::Unbounded, pairing, member, sharing);
++    auto plan = make_plan(compact, 0u, Domain::Unbounded, pairing, member, sharing, sample_flags);
+     const uint32_t width = compact ? 4u : 8u;
+     const auto bytes = 2u * stride + member + width * 4u;
+     std::array<uint32_t, 9> data{0x1000u, 0u, 8u, 0u, 0x2000u, 0u, bytes, 0u, 0u};
+@@ -4400,6 +4412,11 @@ void TestCompactScalarImageTable() {
+     memory.fail_address = UINT64_MAX;
+     materialize({0x100u, 0x101u, 0x200u, 0x201u}, {0u, 1u});
+   }
++  CheckFatal([&] {
++    make_plan(false, 5u, Domain::Unbounded, Pairing::SameKey, image_offset, Sharing::None,
++              Decoder::ImageSampleFlagAdjust);
++  }, "GetSamplerResource dword 0 is not a valid runtime value",
++     "ordinary sample accepted a shared sampler table with per-instruction scratch bits");
+   for (uint32_t invalid : {1u, 2u, 3u, 4u})
+     CheckFatal([&] { make_plan(true, invalid); }, "not a valid runtime value",
+                "compact table accepted an unproved selector or inconsistent descriptor width");
+-- 
+2.53.0
+

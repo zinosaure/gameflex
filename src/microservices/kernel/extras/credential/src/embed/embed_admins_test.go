@@ -23,6 +23,8 @@ func call(t *testing.T, service *Service, method, path, token string, body any) 
 	payload, _ := json.Marshal(body)
 	request := httptest.NewRequest(method, path, bytes.NewReader(payload))
 	request.Header.Set("Content-Type", "application/json")
+	// La page de l'appareil, d'ici : root ne se connecte que d'ici (chantier 94).
+	request.RemoteAddr = "127.0.0.1:41000"
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -49,6 +51,23 @@ func login(t *testing.T, service *Service, username, password string) string {
 	return session.Item.AccessToken
 }
 
+// adminPassword — le mot de passe de l'admin des tests, à la règle de tout mot de passe.
+const adminPassword = "Gameflex#2026"
+
+// administrator — LE PREMIER LANCEMENT (chantier 94) : root, d'ici, crée l'admin ; c'est l'admin qui administre — root ne
+// fait rien d'autre. Rend la session de l'admin (« gino »).
+func administrator(t *testing.T, service *Service) string {
+	t.Helper()
+	root := login(t, service, "root", "mot-de-passe-du-porteur")
+	if created := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
+		"username": "gino", "password": adminPassword, "role_level": auth.RoleAdmin,
+	}); created.Code != http.StatusCreated {
+		t.Fatalf("root crée l'administrateur : %d %s", created.Code, created.Body.String())
+	}
+
+	return login(t, service, "gino", adminPassword)
+}
+
 func TestTheOwnerIsTheAdministratorRootCreates(t *testing.T) {
 	options := Options{
 		DBPath:       filepath.Join(t.TempDir(), "identity.db"),
@@ -72,7 +91,7 @@ func TestTheOwnerIsTheAdministratorRootCreates(t *testing.T) {
 	// Root crée le compte administrateur : le propriétaire, désormais.
 	root := login(t, service, "root", "mot-de-passe-du-porteur")
 	if created := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
-		"username": "gino", "role_level": auth.RoleAdmin,
+		"username": "gino", "password": adminPassword, "role_level": auth.RoleAdmin,
 	}); created.Code != http.StatusCreated {
 		t.Fatalf("créer l'administrateur = %d %s", created.Code, created.Body.String())
 	}
@@ -90,8 +109,15 @@ func TestTheOwnerIsTheAdministratorRootCreates(t *testing.T) {
 	if name, _, _ := service.Owner(); name != "gino" {
 		t.Fatalf("propriétaire = %s après un second administrateur, attendu gino", name)
 	}
-	// Un joueur ; root ne compte ni parmi les administrateurs ni parmi les joueurs.
-	if player := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
+	// Root ne crée que des administrateurs (chantier 94) : le joueur, c'est l'administrateur qui le crée. Root ne compte
+	// ni parmi les administrateurs ni parmi les joueurs.
+	if refused := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
+		"username": "max", "role_level": auth.RoleUser,
+	}); refused.Code != http.StatusForbidden {
+		t.Fatalf("root crée un joueur = %d, attendu 403", refused.Code)
+	}
+	gino := login(t, service, "gino", adminPassword)
+	if player := call(t, service, http.MethodPost, "/api/v1/users", gino, map[string]any{
 		"username": "max", "role_level": auth.RoleUser,
 	}); player.Code != http.StatusCreated {
 		t.Fatalf("créer un joueur = %d %s", player.Code, player.Body.String())

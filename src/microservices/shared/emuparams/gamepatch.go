@@ -41,10 +41,10 @@ type gamePatch struct {
 	Values      map[string]any `json:"values"`
 }
 
-// gamePatchValues — ce que le correctif de ce jeu pose sur cet émulateur : celui de
-// la bibliothèque, sinon celui d'un disque interne (PatchDirs). Un fichier d'un
+// gamePatchOf — le correctif de ce jeu pour cet émulateur : celui de la
+// bibliothèque, sinon celui d'un disque interne (PatchDirs). Un fichier d'un
 // autre émulateur (`system`) ne le concerne pas. nil : aucun correctif.
-func (s Store) gamePatchValues(definition file, consoleID, game string) (map[string]any, error) {
+func (s Store) gamePatchOf(definition file, consoleID, game string) (*gamePatch, error) {
 	for _, dir := range append([]string{filepath.Join(s.Root, "patches")}, s.PatchDirs...) {
 		content, err := os.ReadFile(filepath.Join(dir, consoleID, game, gamePatchFile))
 		if errors.Is(err, os.ErrNotExist) {
@@ -61,7 +61,7 @@ func (s Store) gamePatchValues(definition file, consoleID, game string) (map[str
 			continue
 		}
 
-		return patch.Values, nil
+		return &patch, nil
 	}
 
 	return nil, nil

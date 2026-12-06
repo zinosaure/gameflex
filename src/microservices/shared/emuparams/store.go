@@ -428,6 +428,8 @@ type Param struct {
 	Value        any                  `json:"value"`
 	Options      []Option             `json:"options,omitempty"`
 	Translations map[string]ParamText `json:"translations,omitempty"`
+	PerGame      bool                 `json:"perGame,omitempty"`
+	Engine       string               `json:"engine,omitempty"`
 }
 
 // Preset — un préréglage tel que le formulaire le prend : ses valeurs déjà
@@ -570,6 +572,8 @@ func withShippedTexts(definition file, ref Ref) file {
 		if known && theirs.Type == mine.Type && normalConfig(theirs.Config) == normalConfig(mine.Config) {
 			mine.Label, mine.Description = theirs.Label, theirs.Description
 			mine.Translations = theirs.Translations
+			mine.PerGame = theirs.PerGame
+			mine.Engine = theirs.Engine
 			if mine.Options != nil && theirs.Options != nil {
 				options := orderedMap[string]{}
 				for _, value := range mine.Options.keys {
@@ -617,19 +621,26 @@ func (s Store) describeLocked(ref Ref, consoleName string) Emulator {
 	}
 	for _, id := range definition.Params.keys {
 		p := definition.Params.values[id]
-		field := Param{
-			ID: id, Type: p.Type, Label: p.Label, Description: p.Description,
-			Config: normalConfig(p.Config), Value: p.Value, Translations: p.Translations,
-		}
-		if p.Options != nil {
-			for _, value := range p.Options.keys {
-				field.Options = append(field.Options, Option{Value: value, Label: p.Options.values[value]})
-			}
-		}
-		item.Params = append(item.Params, field)
+		item.Params = append(item.Params, fieldOf(id, p))
 	}
 
 	return item
+}
+
+// fieldOf — un paramètre du fichier, en champ du formulaire.
+func fieldOf(id string, p param) Param {
+	field := Param{
+		ID: id, Type: p.Type, Label: p.Label, Description: p.Description,
+		Config: normalConfig(p.Config), Value: p.Value, Translations: p.Translations, PerGame: p.PerGame,
+		Engine: p.Engine,
+	}
+	if p.Options != nil {
+		for _, value := range p.Options.keys {
+			field.Options = append(field.Options, Option{Value: value, Label: p.Options.values[value]})
+		}
+	}
+
+	return field
 }
 
 // Describe — un émulateur tel que l'écran le montre : son fichier (ou la

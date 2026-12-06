@@ -92,6 +92,18 @@ type accessKey struct{}
 // RoleAdmin — le rang au-delà duquel on n'administre plus rien.
 const RoleAdmin = 1
 
+// RoleRoot — root, le compte du premier lancement et de la récupération (chantier 94) : il ne fait que créer l'admin, au
+// service des comptes ; le kernel ne lui ouvre rien — ni partie, ni réglage (RefuseRoot).
+const RoleRoot = 0
+
+// RefuseRoot — 403, et non 401 : la session de root est valide, elle n'a simplement rien à faire ici (un 401 la
+// fermerait, et la page retomberait sur la connexion).
+func RefuseRoot(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "errorCode": "root_setup_only", "errorMessage": "the root account only creates the admin account"})
+}
+
 // publicKeys — la clé publique de chaque secret déjà vu : la tirer coûte une
 // dérivation Ed25519, et chaque requête en demande une.
 var publicKeys sync.Map
@@ -163,6 +175,10 @@ func Middleware(secret string, next http.HandlerFunc) http.HandlerFunc {
 		claims, admitted := Admit(claims)
 		if !admitted {
 			writeUnauthorized(w)
+			return
+		}
+		if claims.RoleLevel == RoleRoot {
+			RefuseRoot(w)
 			return
 		}
 

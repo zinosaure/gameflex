@@ -1,0 +1,89 @@
+From 6b7075af63a6b438f125f6f60067a237e8b20bdb Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 14:49:47 +0100
+Subject: [PATCH] gameflex 0125: KYTY_COMPILE_THREADS sets the pipeline compile
+ threads (a quarter of the threads, at most 4, by default), which run at low
+ priority; KYTY_COMPILE_ASIDE_ALL=1 compiles every draw aside (trial)
+
+---
+ .../renderer/pipeline/pipelineCache.cpp       | 19 +++++++++++++++++--
+ src/graphics/host_gpu/renderer/renderDraw.cpp | 12 +++++++++++-
+ 2 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 03efd7fc..c1b64575 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -33,6 +33,11 @@
+ #include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
++#if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
+ #include <cstring>
+ #include <fmt/format.h>
+ #include <limits>
+@@ -461,8 +466,14 @@ PipelineCache::PipelineCache(GraphicContext&                         graphics,
+ 	m_compile_aside   = aside != nullptr && std::string_view(aside) != "0" &&
+ 	                    !Config::GraphicsDebugDumpEnabled();
+ 	if (m_compile_aside) {
+-		// A compile takes a whole core: leave most of them to the game.
+-		const auto builders = std::clamp<size_t>(Common::ParallelThreads() / 4, 1, 3);
++		// A compile takes a whole core: leave most of them to the game. GameFlex: KYTY_COMPILE_THREADS (1 to 16)
++		// sets the count; by default a quarter of the threads, at most 4 (16 threads: 4), at low priority.
++		const char* requested = std::getenv("KYTY_COMPILE_THREADS");
++		const auto  count     = requested != nullptr ? std::strtoul(requested, nullptr, 10) : 0ul;
++		const auto  builders  = count >= 1 && count <= 16
++		                            ? static_cast<size_t>(count)
++		                            : std::clamp<size_t>(Common::ParallelThreads() / 4, 1, 4);
++		Log::WriteToConsoleAndLog(fmt::format("Shader compile threads: {}\n", builders));
+ 		for (size_t i = 0; i < builders; i++) {
+ 			m_builders.emplace_back([this](std::stop_token stop) { BuildPipelines(stop); });
+ 		}
+@@ -470,6 +481,10 @@ PipelineCache::PipelineCache(GraphicContext&                         graphics,
+ }
+ 
+ void PipelineCache::BuildPipelines(std::stop_token stop) {
++#if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
++	// GameFlex: a compile thread yields to the game's and the renderer's threads.
++	setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
++#endif
+ 	std::unique_lock lock(m_build_mutex);
+ 	while (m_build_ready.wait(lock, stop, [this] { return !m_build_queue.empty(); })) {
+ 		auto build = std::move(m_build_queue.front());
+diff --git a/src/graphics/host_gpu/renderer/renderDraw.cpp b/src/graphics/host_gpu/renderer/renderDraw.cpp
+index 764f849b..0d504a7e 100644
+--- a/src/graphics/host_gpu/renderer/renderDraw.cpp
++++ b/src/graphics/host_gpu/renderer/renderDraw.cpp
+@@ -33,6 +33,7 @@
+ #include "kernel/pthread.h"
+ #include "libs/errno.h"
+ 
++#include <cstdlib>
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
+@@ -862,7 +863,16 @@ static void ResetDrawRenderState(DrawRenderState& state, const DrawIndirectArgs&
+ bool RenderExecutor::PrepareDrawRenderState(CommandBuffer& buffer, const DrawCallInfo& draw,
+                                             DrawRenderState& state) {
+ 	m_context.GetImageHeap().BeginDraw();
+-	state.deferrable = draw.indexed && buffer.GetRegisters().GetDepthControl().z_enable &&
++	// GameFlex: KYTY_COMPILE_ASIDE_ALL=1 compiles every draw aside, not only depth-tested indexed ones, for a trial:
++	// a draw made only once (Unreal's colour table) stays missing if it is skipped.
++	static const bool aside_all = [] {
++		const char* value = std::getenv("KYTY_COMPILE_ASIDE_ALL");
++		return value != nullptr && value[0] == '1';
++	}();
++	// A quad drawn once per slice of a volume (Unreal's colour table) is drawn once and kept: never skipped.
++	const bool layered_quad = !draw.indexed && draw.index_count == 4u && draw.instance_count > 1u;
++	state.deferrable = ((aside_all && !layered_quad) ||
++	                    (draw.indexed && buffer.GetRegisters().GetDepthControl().z_enable)) &&
+ 	                   !Prospero::IsRectList(buffer.GetUserConfig().GetPrimType());
+ 	state.layered_quad_instances =
+ 	    !draw.indexed && draw.index_count == 4u && !state.indirect_draw ? draw.instance_count : 0u;
+-- 
+2.53.0
+

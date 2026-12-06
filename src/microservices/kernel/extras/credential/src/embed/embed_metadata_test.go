@@ -22,7 +22,7 @@ func TestTheDeviceReadsItsMetadataAccountsAndSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { service.DB.Close() })
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
+	admin := administrator(t, service)
 
 	if accounts, err := service.MetadataAccounts(); err != nil || len(accounts) != 0 {
 		t.Fatalf("comptes d'un appareil neuf = %v, %v", accounts, err)
@@ -31,7 +31,7 @@ func TestTheDeviceReadsItsMetadataAccountsAndSwitch(t *testing.T) {
 		t.Fatalf("interrupteur par défaut = %v, %v ; attendu allumé", on, err)
 	}
 
-	saved := call(t, service, http.MethodPut, "/api/v1/metadata-services/steamgriddb", root, map[string]any{"fields": map[string]string{"api_key": "cle-factice"}})
+	saved := call(t, service, http.MethodPut, "/api/v1/metadata-services/steamgriddb", admin, map[string]any{"fields": map[string]string{"api_key": "cle-factice"}})
 	if saved.Code != http.StatusOK || strings.Contains(saved.Body.String(), "cle-factice") {
 		t.Fatalf("enregistrer SteamGridDB = %d %s (la valeur ne doit jamais ressortir)", saved.Code, saved.Body.String())
 	}
@@ -39,7 +39,7 @@ func TestTheDeviceReadsItsMetadataAccountsAndSwitch(t *testing.T) {
 		t.Fatalf("comptes lus par le kernel = %v, %v", accounts, err)
 	}
 
-	switched := call(t, service, http.MethodPut, "/api/v1/metadata-services/settings", root, map[string]any{"write_on_game_disk": false})
+	switched := call(t, service, http.MethodPut, "/api/v1/metadata-services/settings", admin, map[string]any{"write_on_game_disk": false})
 	if switched.Code != http.StatusOK {
 		t.Fatalf("couper l'interrupteur = %d %s", switched.Code, switched.Body.String())
 	}
@@ -47,7 +47,7 @@ func TestTheDeviceReadsItsMetadataAccountsAndSwitch(t *testing.T) {
 		t.Fatalf("interrupteur coupé = %v, %v", on, err)
 	}
 
-	if removed := call(t, service, http.MethodDelete, "/api/v1/metadata-services/steamgriddb", root, nil); removed.Code != http.StatusOK {
+	if removed := call(t, service, http.MethodDelete, "/api/v1/metadata-services/steamgriddb", admin, nil); removed.Code != http.StatusOK {
 		t.Fatalf("retirer SteamGridDB = %d %s", removed.Code, removed.Body.String())
 	}
 	if accounts, err := service.MetadataAccounts(); err != nil || len(accounts) != 0 {

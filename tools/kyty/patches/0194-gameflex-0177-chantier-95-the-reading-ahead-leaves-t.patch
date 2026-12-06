@@ -1,0 +1,132 @@
+From bdafdbafe4372f88bc351a2cee34976b4e25d23c Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 09:06:05 +0100
+Subject: [PATCH 194/196] gameflex 0177 (chantier 95): the reading ahead leaves
+ to the GPU thread a draw whose pixel shader reads more interpolants than its
+ state gives (SPI_PS_IN_CONTROL.NUM_INTERP): the reading paired the shader of
+ one draw with the registers of another, and FF XVI at 1440p stopped at 102.9
+ s on "pixel input reference is out of range" (PS 4018375514486e54 reads 4,
+ the reading gave it the 1 of PS fdaba93e0abc7c14; the other way round at
+ 106.8 s in another run); how many inputs each shader reads comes from
+ AgcCreateShader (AgcShaderInputCount: the shader map holds it too, but
+ shader.cpp is part of the cache's stamp); the first sixteen are written; and
+ a fatal stop names its thread
+
+---
+ src/common/assert.cpp                  |  8 ++++++--
+ src/graphics/guest_gpu/graphicsRun.cpp | 18 ++++++++++++++++++
+ src/libs/agc.cpp                       | 16 ++++++++++++++++
+ src/libs/agc.h                         |  3 +++
+ 4 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/common/assert.cpp b/src/common/assert.cpp
+index 829c59e6..33240e25 100644
+--- a/src/common/assert.cpp
++++ b/src/common/assert.cpp
+@@ -6,13 +6,17 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <fmt/format.h>
++#include <pthread.h>
+ 
+ namespace Common {
+ 
+ [[noreturn]] static void DbgReport(const char* title, std::string_view text, const char* file,
+                                    int line) {
+-	Log::WriteToConsoleAndLog(fmt::format("--- Build ---\n{}\n{}\n{} in {}:{}\n", KYTY_BUILD_LABEL,
+-	                                      title, text, file, line));
++	// GameFlex (chantier 95): which thread stopped (the GPU thread, a compile thread...).
++	char thread_name[16] = {};
++	pthread_getname_np(pthread_self(), thread_name, sizeof(thread_name));
++	Log::WriteToConsoleAndLog(fmt::format("--- Build ---\n{}\n{}\n{} in {}:{}\nthread {}\n", KYTY_BUILD_LABEL,
++	                                      title, text, file, line, thread_name));
+ 	Subsystems::EmergencyShutdownActive();
+ 	std::fflush(nullptr);
+ 	std::_Exit(321);
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index e3be33ed..8a6fbc76 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -856,6 +856,24 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		                 m_sh_ctx.GetPs().ps_regs.data_addr})) {
+ 			return;
+ 		}
++		// GameFlex (chantier 95): a pixel shader that reads more interpolants than the state gives it
++		// (SPI_PS_IN_CONTROL.NUM_INTERP) is left to the GPU thread: the reading paired the shader of one draw with the
++		// registers of another (FF XVI at 1440p, 102.9 s: PS 4018375514486e54 reads 4, the reading gave it the 1 of
++		// PS fdaba93e0abc7c14, and the recompiler stopped the emulator on "pixel input reference is out of range").
++		if (const auto ps_address = m_sh_ctx.GetPs().ps_regs.data_addr; ps_address != 0) {
++			const uint32_t reads = Agc::AgcShaderInputCount(ps_address);
++			const uint32_t given = m_ctx.GetShaderRegisters().ps_in_control & 0x3fu;
++			if (reads > given) {
++				static std::atomic<uint32_t> noted {0};
++				if (noted.fetch_add(1, std::memory_order_relaxed) < 16) {
++					std::printf("[gameflex] reading ahead: PS %016" PRIx64
++					            " reads %u interpolants, the state gives %u: left to the GPU thread\n",
++					            ShaderHashAt(ps_address), reads, given);
++				}
++				Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++				return;
++			}
++		}
+ 		if (speculative && indexed && indirect.address == 0) {
+ 			const uint64_t size  = m_index_type_and_size == 0 ? 2 : m_index_type_and_size == 1 ? 4 : 1;
+ 			const auto     bytes = static_cast<uint64_t>(count) * size;
+diff --git a/src/libs/agc.cpp b/src/libs/agc.cpp
+index 985b5b7c..0c17e115 100644
+--- a/src/libs/agc.cpp
++++ b/src/libs/agc.cpp
+@@ -33,6 +33,7 @@
+ #include <cstddef>
+ #include <cstring>
+ #include <mutex>
++#include <unordered_map>
+ #include <vector>
+ 
+ namespace Libs::Graphics {
+@@ -596,6 +597,17 @@ static void patch_shader_register_address(ShaderRegister* regs, uint32_t num_reg
+ 	hi->value |= static_cast<uint32_t>((address >> 40u) & 0xffu);
+ }
+ 
++// GameFlex (chantier 95): what each shader the game created reads, by its code's address, for the reading ahead
++// (graphicsRun.cpp). The shader map holds it too, but shader.cpp is part of the shader cache's stamp.
++static std::mutex                             g_shader_inputs_mutex;
++static std::unordered_map<uint64_t, uint32_t> g_shader_inputs;
++
++uint32_t AgcShaderInputCount(uint64_t code_address) {
++	std::scoped_lock lock(g_shader_inputs_mutex);
++	const auto       iter = g_shader_inputs.find(code_address);
++	return iter != g_shader_inputs.end() ? iter->second : 0;
++}
++
+ int KYTY_SYSV_ABI AgcCreateShader(Shader** dst, void* header, const volatile void* code) {
+ 	PRINT_NAME();
+ 
+@@ -646,6 +658,10 @@ int KYTY_SYSV_ABI AgcCreateShader(Shader** dst, void* header, const volatile voi
+ 	map.scratch_size_dwords = h->scratch_size_dw_per_thread;
+ 
+ 	ShaderMapUserData(base, map);
++	{
++		std::scoped_lock lock(g_shader_inputs_mutex);
++		g_shader_inputs[base] = h->num_input_semantics;
++	}
+ 
+ 	EXIT_NOT_IMPLEMENTED((base & 0xFFFF0000000000FFull) != 0);
+ 
+diff --git a/src/libs/agc.h b/src/libs/agc.h
+index 62ec61ae..9475b889 100644
+--- a/src/libs/agc.h
++++ b/src/libs/agc.h
+@@ -40,6 +40,9 @@ int KYTY_SYSV_ABI   AgcInit(uint32_t* state, uint32_t ver);
+ void* KYTY_SYSV_ABI AgcGetRegisterDefaults2(uint32_t ver);
+ void* KYTY_SYSV_ABI AgcGetRegisterDefaults2Internal(uint32_t ver);
+ int KYTY_SYSV_ABI   AgcCreateShader(Shader** dst, void* header, const volatile void* code);
++// GameFlex (chantier 95): how many inputs the shader the game created at this code address reads (its input
++// semantics); 0 when unknown.
++uint32_t            AgcShaderInputCount(uint64_t code_address);
+ int KYTY_SYSV_ABI   AgcGetFusedShaderSize(SizeAlign* dst, const Shader* front,
+                                                  const Shader* back);
+ int KYTY_SYSV_ABI   AgcFuseShaderHalves_0200(Shader* fused_result, const Shader* front,
+-- 
+2.53.0
+

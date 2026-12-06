@@ -1,0 +1,59 @@
+From 97cb96e8172f7686573f0b65e7bab83f1ac39f37 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 14:14:50 +0100
+Subject: [PATCH 117/131] kernel: resolve the PS5 data sync export used by game
+ saves
+
+(cherry picked from commit 87a95fe07d1e002e61fae68c39c5b2106d4f6b2b)
+---
+ src/libs/libKernel.cpp          |  1 +
+ tests/KernelFileSystemTests.cpp | 12 +++++++++---
+ 2 files changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/src/libs/libKernel.cpp b/src/libs/libKernel.cpp
+index 23bc337e..2692901d 100644
+--- a/src/libs/libKernel.cpp
++++ b/src/libs/libKernel.cpp
+@@ -3420,6 +3420,7 @@ LIB_DEFINE(InitLibKernel_1) {
+ 	LIB_FUNC("tU5e3f9gSiU", LibKernel::KernelIsTrinityMode);
+ 	LIB_FUNC("NH6xARDOVv8", LibKernel::KernelGetOperationMode);
+ 	LIB_FUNC("fTx66l5iWIA", FileSystem::KernelFsync);
++	LIB_FUNC("30Rh4ixbKy4", FileSystem::KernelFsync); // sceKernelFdatasync
+ 	LIB_FUNC("uvT2iYBBnkY", LibKernel::KernelSync);
+ 	LIB_FUNC_POSIX_KERNEL("HoLVWNanBBc", LibKernel::getpid);
+ 	LIB_FUNC("9BcDykPmo1I", LibKernel::get_error_addr);
+diff --git a/tests/KernelFileSystemTests.cpp b/tests/KernelFileSystemTests.cpp
+index 11c4a990..604a24af 100644
+--- a/tests/KernelFileSystemTests.cpp
++++ b/tests/KernelFileSystemTests.cpp
+@@ -951,18 +951,24 @@ void TestFsync() {
+       {"juWbTNM+8hw", "Posix", "libkernel", Loader::SymbolType::Func});
+   Check(symbol != nullptr, "POSIX fsync export resolves");
+   const auto fsync = reinterpret_cast<int (KYTY_SYSV_ABI *)(int)>(symbol->vaddr);
++  const auto* data_sync = symbols.Find(
++      {"30Rh4ixbKy4", "libkernel", "libkernel", Loader::SymbolType::Func});
++  Check(data_sync != nullptr, "sceKernelFdatasync export resolves");
++  const auto fdatasync = reinterpret_cast<int (KYTY_SYSV_ABI *)(int)>(data_sync->vaddr);
+   Check(fsync(std::numeric_limits<int>::min()) == -1 &&
+             *Libs::Posix::GetErrorAddr() == Libs::Posix::POSIX_EBADF,
+         "invalid fsync descriptor reports POSIX EBADF");
+ 
+   constexpr char Path[] = "/savedata0/fsync.dat";
+   const int fd = FileSystem::KernelOpen(Path, 0x602, 0777);
+-  Check(fd >= 3 && FileSystem::KernelWrite(fd, "save", 4) == 4 && fsync(fd) == OK &&
+-            FileSystem::KernelLseek(fd, 0, 1) == 4,
+-        "fsync flushes a writable file without changing its offset");
++  Check(fd >= 3 && FileSystem::KernelWrite(fd, "save", 4) == 4 &&
++            fdatasync(fd) == OK && fsync(fd) == OK && FileSystem::KernelLseek(fd, 0, 1) == 4,
++        "both sync calls flush a writable file without changing its offset");
+   Check(FileSystem::KernelClose(fd) == OK && fsync(fd) == -1 &&
+             *Libs::Posix::GetErrorAddr() == Libs::Posix::POSIX_EBADF,
+         "closed fsync descriptor reports POSIX EBADF");
++  Check(fdatasync(fd) == Libs::LibKernel::KERNEL_ERROR_EBADF,
++        "closed fdatasync descriptor reports the kernel error");
+ 
+   for (const auto& [path, flags] : {std::pair {"/savedata0", 0x00020000}, std::pair {Path, 0},
+                                     std::pair {"/dev/urandom", 0x2}}) {
+-- 
+2.53.0
+

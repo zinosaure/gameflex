@@ -1,0 +1,110 @@
+From 5a82f7f5d0cc3694c2086e48d43941fd5863443a Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:36:45 +0100
+Subject: [PATCH 104/131] shader: intersect guarded workgroup table reads with
+ the dispatch extent
+
+(cherry picked from commit f98fab6cafe593793d123b2a2b27db06fbee52b2)
+---
+ .../ir/passes/ResourceMaterialization.cpp         |  8 +++++---
+ .../recompiler/ir/passes/ResourceTracking.cpp     |  7 ++-----
+ tests/ShaderRecompilerComputeTests.cpp            | 15 +++++++--------
+ 3 files changed, 14 insertions(+), 16 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+index 598ccd82..29320a2b 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+@@ -295,14 +295,16 @@ bool CanReadIndexedSelector(const ShaderBufferResource& material, uint32_t offse
+ 
+ bool EvaluateIndirectCount(const ResourcePlan& program, const DescriptorSource::IndirectDescriptor& indirect,
+                            const SrtRuntime& runtime, uint32_t& count) {
++	count = UINT32_MAX;
+ 	if (indirect.workgroup_axis != UINT32_MAX) {
+ 		if (runtime.workgroup_counts.size() != 3u || indirect.workgroup_axis >= 3u) return false;
+ 		count = std::ranges::find(runtime.workgroup_counts, 0u) != runtime.workgroup_counts.end()
+ 		    ? 0u : runtime.workgroup_counts[indirect.workgroup_axis];
+-		return true;
++		if (indirect.key_count.IsEmpty()) return true;
+ 	}
+-	if (!WalkedValue(program, indirect.key_count, count)) return false;
+-	if (indirect.signed_count && std::bit_cast<int32_t>(count) < 0) count = 0;
++	uint32_t bound;
++	if (!WalkedValue(program, indirect.key_count, bound)) return false;
++	count = indirect.signed_count && std::bit_cast<int32_t>(bound) < 0 ? 0u : std::min(count, bound);
+ 	return true;
+ }
+ 
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index 406fac6a..9c50334b 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -3642,12 +3642,9 @@ private:
+ 		}
+ 		const auto axis = table_source.dword_count == 2u ? WorkgroupAxis(key) : UINT32_MAX;
+ 		if (!plan.split_offsets && (!legacy_store || axis != UINT32_MAX)) {
++			indirect.workgroup_axis = axis;
+ 			indirect.key_count = UnsignedResourceBound(key, handle);
+-			if (!indirect.key_count.IsEmpty()) return finish();
+-			if (axis != UINT32_MAX) {
+-				indirect.workgroup_axis = axis;
+-				return finish();
+-			}
++			if (axis != UINT32_MAX || !indirect.key_count.IsEmpty()) return finish();
+ 		}
+ 		if (!legacy_store) {
+ 			if (table_source.dword_count == 2u && !plan.split_offsets) {
+diff --git a/tests/ShaderRecompilerComputeTests.cpp b/tests/ShaderRecompilerComputeTests.cpp
+index 33d41689..945af17b 100644
+--- a/tests/ShaderRecompilerComputeTests.cpp
++++ b/tests/ShaderRecompilerComputeTests.cpp
+@@ -36981,6 +36981,7 @@ TestCase BufferLoadDwordGpuSelectedDescriptors() {
+ TestCase BufferStoreWorkgroupDescriptors(u32 groups, u32 components = 1u) {
+   TestCase test;
+   test.name = components == 4u ? "BufferStoreDwordx4PaddedDescriptors"
++            : components == 2u && groups == 1u ? "BufferStoreDwordx2SingleGuardedWorkgroup"
+             : components == 2u ? "BufferStoreDwordx2WorkgroupDescriptors"
+             : groups == 1u ? "BufferStoreOneWorkgroupDescriptor" : "BufferStoreTwoWorkgroupDescriptors";
+   test.has_user_data = test.has_compute_info = true;
+@@ -37013,16 +37014,14 @@ TestCase BufferStoreWorkgroupDescriptors(u32 groups, u32 components = 1u) {
+   test.initial.assign(2064u, 0xdeadbeefu);
+   const u32 stride = components == 4u ? 32u : components * 4u;
+   test.expected_buffer_resources.emplace();
+-  for (u32 row = 0; row < 2u; ++row) {
++  for (u32 row = 0; row < std::min(groups, 2u); ++row) {
+     const u32 output = 4096u * (row + 1u);
+     const std::array descriptor{output, stride << 16u, 2u, 0x5204u};
+     std::copy(descriptor.begin(), descriptor.end(),
+               test.initial.begin() + (test.user_data[0] + 0x2a0u + row * 16u) / 4u);
+-    if (row < groups) {
+-      test.expected_buffer_resources->push_back(row);
+-      const u32 bytes = components > 1u && row == 1u ? stride + (components - 1u) * 4u : 2u * stride;
+-      test.storage_buffer_ranges.emplace_back(output, bytes);
+-    }
++    test.expected_buffer_resources->push_back(row);
++    const u32 bytes = components > 1u && row == 1u ? stride + (components - 1u) * 4u : 2u * stride;
++    test.storage_buffer_ranges.emplace_back(output, bytes);
+   }
+   test.expected = test.initial;
+   for (const auto &[output, bytes] : test.storage_buffer_ranges)
+@@ -49883,7 +49882,7 @@ std::vector<TestCase> MakeCases() {
+   AddCase(BufferLoadsGpuSelectedDescriptors);
+   AddCase(BufferLoadDwordGpuSelectedDescriptors);
+   cases.push_back(BufferStoreWorkgroupDescriptors(2u, 4u));
+-  cases.push_back(BufferStoreWorkgroupDescriptors(3u, 2u));
++  for (u32 groups : {1u, 3u}) cases.push_back(BufferStoreWorkgroupDescriptors(groups, 2u));
+   for (u32 groups : {1u, 2u}) cases.push_back(BufferStoreWorkgroupDescriptors(groups));
+   AddCase(BufferLoadDwordx3GpuSelectedDescriptors);
+   AddCase(BufferLoadFormatXGpuSelectedDescriptors);
+@@ -58151,7 +58150,7 @@ int main(int argc, char **argv) {
+     RunCase(&vulkan, ScalarBufferFromLoopReadlane(64));
+     CheckBoundedFormattedBufferCopy(vulkan);
+     RunCase(&vulkan, BufferStoreWorkgroupDescriptors(2u, 4u));
+-    RunCase(&vulkan, BufferStoreWorkgroupDescriptors(3u, 2u));
++    for (u32 groups : {1u, 3u}) RunCase(&vulkan, BufferStoreWorkgroupDescriptors(groups, 2u));
+     for (u32 groups : {1u, 2u}) RunCase(&vulkan, BufferStoreWorkgroupDescriptors(groups));
+     CheckFiniteBufferSelection(vulkan);
+     CheckIndirectBufferStore(vulkan);
+-- 
+2.53.0
+

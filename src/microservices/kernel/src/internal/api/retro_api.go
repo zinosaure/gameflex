@@ -163,7 +163,7 @@ func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
 		}
 		rom := retro_files.RomEntry{
 			Reference: item.ID, Title: item.Name, Files: files, SizeBytes: item.Size, Folder: item.Dir,
-			Status: statusView(consoleID, statuses, item.ID), Engine: item.Engine,
+			Status: statusView(consoleID, statuses, item.ID), Engine: item.Engine, InstalledOnly: item.InstalledOnly,
 		}
 		// Les ports qui l'acceptent (RomEntry.Ports, chantier 91).
 		rom.Ports = retro_files.CatalogPorts(server.retroRomsRoot(), item.ID)
@@ -333,6 +333,9 @@ func (server *Server) handleRetroServeRom(w http.ResponseWriter, r *http.Request
 // dise. La console et la référence arrivent en argument parce qu'elles viennent
 // de l'URL dans un cas et du ticket dans l'autre.
 func (server *Server) serveRomFile(w http.ResponseWriter, r *http.Request, consoleID, ref string) {
+	if refuseStoreDownload(w, consoleID) {
+		return
+	}
 	// UN JEU D'UNE RESSOURCE EXTERNE (`res<id>:`, le Catalogue, `#808`) : servi depuis elle.
 	if _, _, ok := resources.ParseReference(ref); ok {
 		if catalog, id, inner, found := server.resourceGame(consoleID, ref); found &&
@@ -1030,6 +1033,13 @@ func (server *Server) retroRouter() http.Handler {
 		// lancement d'un jeu installe, montré et vidé entrée par entrée.
 		guarded.Get("/storage/cache", adminOnly(server.handleStorageCache))
 		guarded.Delete("/storage/cache", adminOnly(server.handleStorageCacheDelete))
+		// Les installations (chantier 99) : un jeu PC, Steam et ses jeux — hors du cache.
+		guarded.Get("/storage/installs/{consoleId}", adminOnly(server.handleStorageInstalls))
+		guarded.Delete("/storage/installs/{consoleId}", adminOnly(server.handleStorageInstallsDelete))
+		// Les jeux PC à installer (pc_installs.go) et l'emplacement des jeux installés (installs_place.go), chantier 99.
+		guarded.Get("/storage/installs/pc/pending", adminOnly(server.handleStoragePendingInstalls))
+		guarded.Get("/storage/installs/pc/places", adminOnly(server.handleStorageInstallsPlaces))
+		guarded.Post("/storage/installs/pc/portable", adminOnly(server.handlePCPortable))
 		// Les paramètres des émulateurs (storage_params_api.go, #347) : les
 		// mêmes routes que sur le téléphone.
 		guarded.Get("/storage/params", adminOnly(server.handleStorageParams))
@@ -1063,6 +1073,8 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Get("/{consoleId}/roms/{ref}/metadata/images/search", adminOnly(server.handleGameImageSearch))
 		// Le correctif d'un jeu, et qui l'a (storage_patches_api.go, chantier 53).
 		guarded.Get("/{consoleId}/roms/{ref}/patch", adminOnly(server.handleGamePatch))
+		// Son préréglage, que sa fiche montre avant « Jouer » (game_preset_api.go, chantier 95) : à tout joueur.
+		guarded.Get("/{consoleId}/roms/{ref}/preset", server.handleGamePreset)
 		guarded.Get("/{consoleId}/roms/{ref}/metadata/candidates", adminOnly(server.handleGameMetadataCandidates))
 		guarded.Post("/{consoleId}/roms/{ref}/metadata/fetch", adminOnly(server.handleGameMetadataFetch))
 		// La fiche d'un jeu fédéré, copiée dans mes métadonnées sans le jeu (federation_metadata.go ; 2026-11-16).

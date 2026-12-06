@@ -1,0 +1,100 @@
+From 045f1da227668f2a01f38deb9249b50cdf5e2497 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:28:52 +0100
+Subject: [PATCH] gameflex 0166 (chantier 95): lighter textures, chosen per
+ game (KYTY_TEXTURE_SKIP_TOP_MIP=1; KYTY_TEXTURE_SKIP_MIN texels on the
+ longest side, 2048 by default): a large block-compressed texture the game
+ samples is taken from its second level, an image half as wide and high with
+ one level less over the guest memory of the levels it keeps, only when that
+ smaller layout lands exactly on the game's own levels. The video memory and
+ the reloads of such a texture shrink about four times (FF VII Rebirth filled
+ the video memory reloading whole 4096x4096 textures its streaming writes
+ piece by piece); it is a little less sharp up close
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 61 +++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 21194fab..50317988 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ #include <dlfcn.h>
+ #include <array>
+ #include <bit>
+@@ -1334,7 +1335,67 @@ void TextureCache::TouchFoundImage(ImageId id, const ImageDesc& desc, uint32_t m
+ 	MaterializeColorClear(id, desc, metadata_base_layer);
+ }
+ 
++// GameFlex (chantier 95): lighter textures, chosen per game (KYTY_TEXTURE_SKIP_TOP_MIP=1, from KYTY_TEXTURE_SKIP_MIN
++// texels on the longest side, 2048 by default). A large block-compressed texture the game samples is taken from its
++// second level: an image half as wide and high with one level less, over the guest memory of the levels it keeps.
++// The video memory and the reloads of such a texture shrink about four times; it is a little less sharp up close.
++// Only when the smaller layout lands exactly on the game's own levels (offsets, sizes, pitches); otherwise as it is.
++static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
++	static const uint32_t minimum = [] {
++		const char* on = std::getenv("KYTY_TEXTURE_SKIP_TOP_MIP");
++		if (on == nullptr || on[0] != '1') {
++			return 0u;
++		}
++		const char* texels = std::getenv("KYTY_TEXTURE_SKIP_MIN");
++		return texels != nullptr && std::atoi(texels) > 0 ? static_cast<uint32_t>(std::atoi(texels)) : 2048u;
++	}();
++	if (minimum == 0 || !info.IsTiled() || !info.IsBlock() || info.IsVolume() || info.HasMetadata() ||
++	    info.resources.layers != 1 || info.samples != 1 || info.resources.levels < 2 ||
++	    std::max(info.extent.width, info.extent.height) < minimum) {
++		return false;
++	}
++	ImageInfo smaller          = info;
++	smaller.extent             = {std::max(info.extent.width >> 1u, 1u), std::max(info.extent.height >> 1u, 1u), 1u};
++	smaller.resources.levels   = info.resources.levels - 1u;
++	smaller.pitch              = 0;
++	smaller.data.size          = 0;
++	smaller.mip_layout         = {};
++	smaller.UpdateSize();
++	if (smaller.mip_layout[0].offset > info.mip_layout[1].offset) {
++		return false;
++	}
++	const auto shift = info.mip_layout[1].offset - smaller.mip_layout[0].offset;
++	for (uint32_t level = 0; level < smaller.resources.levels; ++level) {
++		const auto& mine   = smaller.mip_layout[level];
++		const auto& theirs = info.mip_layout[level + 1u];
++		if (mine.offset + shift != theirs.offset || mine.size != theirs.size || mine.pitch != theirs.pitch) {
++			return false;
++		}
++	}
++	smaller.data.address = info.data.address + shift;
++	if (smaller.data.End() > info.data.End()) {
++		return false;
++	}
++	const auto first = view.base_level;
++	const auto end   = view.base_level + view.level_count;
++	view.base_level  = first == 0 ? 0u : first - 1u;
++	view.level_count = std::max(end - 1u, 1u) - view.base_level;
++	if (first == 0) {
++		view.min_lod = view.min_lod > 256u ? view.min_lod - 256u : 0u;
++	}
++	info = smaller;
++	return true;
++}
++
+ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool* exclusive) {
++	if (desc.type == BindingType::Texture && !desc.heap && SkipTopMip(desc.info, desc.view_info)) {
++		static std::atomic<uint32_t> noted {0};
++		if (noted.fetch_add(1, std::memory_order_relaxed) < 8) {
++			std::printf("[gameflex] lighter texture: %ux%u, %u levels, at 0x%llx\n", desc.info.extent.width,
++			            desc.info.extent.height, desc.info.resources.levels,
++			            static_cast<unsigned long long>(desc.info.data.address));
++		}
++	}
+ 	ValidateImageDesc(desc);
+ 	EXIT_IF(desc.info.data.Empty());
+ 	const auto metadata_base_layer = desc.view_info.base_layer;
+-- 
+2.53.0
+

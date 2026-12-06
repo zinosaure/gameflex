@@ -43,7 +43,7 @@ const (
 // DefaultLive — une partie à la fois pour chaque console récente (Streamex).
 func DefaultLive() Live {
 	limits := map[string]int{}
-	for _, console := range []string{"ps3", "ps4", "ps5", "wiiu", "switch", "switch2", "xbox", "xbox360", "ports"} {
+	for _, console := range []string{"ps3", "ps4", "ps5", "wiiu", "switch", "switch2", "xbox", "xbox360", "pc", "ports"} {
 		limits[console] = 1
 	}
 

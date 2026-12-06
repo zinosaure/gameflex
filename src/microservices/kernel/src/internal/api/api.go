@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"gameflex/consoles"
+	"gameflex/emuparams"
 	"gameflex/facade"
 	"gameflex/kernel/internal/accounts"
 	"gameflex/kernel/internal/auth"
@@ -159,6 +161,8 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 	go server.idleWatchdog()
 	// Le listing de ce serveur (chantier 15) : construit s'il manque.
 	server.startSelfListing()
+	// Les jeux Steam, relus à la fin de chaque partie Steam (chantier 98, S3).
+	go server.followInstallSessions()
 
 	return server
 }
@@ -337,6 +341,10 @@ func (server *Server) Routes() http.Handler {
 	// et arrive ici, sans passer par une messagerie. Ajouter un serveur est à
 	// l'administrateur.
 	mux.HandleFunc("POST /api/v1/servers/redeem", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRedeemServerInvitation)))
+	// LE COMPTE STEAM DU SERVEUR (chantier 98) : son nom public, pour Réglages › PC › Steam. À l'administrateur.
+	mux.HandleFunc("GET /api/v1/steam", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleSteam)))
+	mux.HandleFunc("GET /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleGetSteamPlace)))
+	mux.HandleFunc("PUT /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handlePutSteamPlace)))
 	// LE QR D'UNE INVITATION : le dessiner, et le relire dans une image déposée.
 	mux.HandleFunc("POST /api/v1/qr", auth.Middleware(server.config.JWTSecret, localOnly(server.handleInvitationQR)))
 	mux.HandleFunc("POST /api/v1/qr/read", auth.Middleware(server.config.JWTSecret, localOnly(server.handleReadInvitationQR)))
@@ -757,6 +765,33 @@ func (server *Server) handleRemoteplayStandby(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"sessionId": sessionID, "standby": true})
 }
 
+// launchInstall — une installation de jeu PC demandée au lancement (chantier 99) : son emplacement, `disk` vide pour le
+// dossier de ce serveur.
+type launchInstall struct {
+	Disk string `json:"disk"`
+	// Update — une mise à jour du jeu à installer dans son installation à `disk` (chantier 99, correctif A) : son nom
+	// dans le dossier updates de sa source. Vide : son installateur.
+	Update string `json:"update"`
+}
+
+// installUpdate — la mise à jour demandée au lancement (correctif A) ; vide : l'installateur, ou pas d'installation.
+func installUpdate(install *launchInstall) string {
+	if install == nil {
+		return ""
+	}
+
+	return strings.TrimSpace(install.Update)
+}
+
+// installOn — l'emplacement d'une installation demandée au lancement ; vide : le dossier de ce serveur.
+func installOn(install *launchInstall) string {
+	if install == nil {
+		return ""
+	}
+
+	return strings.TrimSpace(install.Disk)
+}
+
 func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Game       string `json:"game"`
@@ -775,6 +810,11 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		// Language — la langue de la page qui lance (chantier 21), comme pour
 		// le rétro.
 		Language string `json:"language"`
+		// Choices — le préréglage du jeu changé dans sa fiche pour ce lancement (chantier 95, game_preset_api.go).
+		Choices emuparams.Choices `json:"choices"`
+		// Install — ce lancement installe le jeu PC à cet emplacement (chantier 99, Réglages › PC) : `disk`
+		// vide, le dossier de ce serveur. Administrateur seul (manager.ErrInstallAdminOnly).
+		Install *launchInstall `json:"install"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -800,6 +840,20 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	gameIdentifier := body.Game
 	if gameIdentifier == "" {
 		gameIdentifier = body.GameID
+	}
+
+	// LA PARTIE SANS JEU D'UNE BOUTIQUE (chantier 98) : Steam en Big Picture, sur le compte Steam du serveur — sa
+	// connexion, sa bibliothèque, son magasin et ses achats. Réservée à l'administrateur. Une console sans jeu n'a rien
+	// à lancer.
+	if strings.TrimSpace(gameIdentifier) == "" {
+		if !consoles.IsStore(body.ConsoleID) {
+			writeErrorCode(w, http.StatusBadRequest, "bad_request", "a game is required")
+			return
+		}
+		if !auth.IsAdmin(r.Context()) {
+			writeErrorCode(w, http.StatusForbidden, "admin_only", "only an administrator opens "+consoles.NameOf(body.ConsoleID)+" without a game")
+			return
+		}
 	}
 
 	// One playing session per user across platforms (étape 4 — the same
@@ -861,12 +915,17 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	session, err := server.manager.Launch(r.Context(), body.ConsoleID, username, gameIdentifier, manager.LaunchSettings{
-		Resolution:   body.Resolution,
-		FPS:          body.FPS,
-		Bitrate:      body.Bitrate,
-		Language:     body.Language,
-		Core:         core,
-		EmulatorFile: emulatorFile,
+		Resolution:    body.Resolution,
+		FPS:           body.FPS,
+		Bitrate:       body.Bitrate,
+		Language:      body.Language,
+		Core:          core,
+		EmulatorFile:  emulatorFile,
+		Choices:       body.Choices,
+		MayInstall:    auth.IsAdmin(r.Context()),
+		Install:       body.Install != nil,
+		InstallOn:     installOn(body.Install),
+		InstallUpdate: installUpdate(body.Install),
 	},
 		// Les deux étapes que seul le manager connaît — conteneur créé, puis
 		// conteneur qui répond.
@@ -883,6 +942,22 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid username")
 		case errors.Is(err, manager.ErrGameNotFound):
 			writeErrorCode(w, http.StatusNotFound, "session_failed", err.Error())
+		case errors.Is(err, manager.ErrChoicesRefused):
+			writeErrorCode(w, http.StatusUnprocessableEntity, "choices_refused", err.Error())
+		case errors.Is(err, manager.ErrInstallAdminOnly):
+			writeErrorCode(w, http.StatusForbidden, "install_admin_only", err.Error())
+		case errors.Is(err, manager.ErrNotInstalled):
+			writeErrorCode(w, http.StatusConflict, "not_installed", err.Error())
+		case errors.Is(err, manager.ErrUpdateNeedsInstall):
+			writeErrorCode(w, http.StatusConflict, "update_needs_install", err.Error())
+		case errors.Is(err, manager.ErrUpdateNotFound):
+			writeErrorCode(w, http.StatusNotFound, "update_not_found", err.Error())
+		case errors.Is(err, docker.ErrInstallsDiskAbsent):
+			writeErrorCode(w, http.StatusConflict, "installs_disk_absent", err.Error())
+		case errors.Is(err, manager.ErrConsoleLimitReached):
+			// Le plafond de la console, comme pour le rétro : une partie Steam tourne déjà (chantier 98), ou le
+			// nombre de parties réglé pour cette console est atteint.
+			writeErrorCode(w, http.StatusConflict, "session_failed", err.Error())
 		case errors.Is(err, docker.ErrImageMissing):
 			// Same as the retro path: not broken, just not built. The generic
 			// "session could not be started" below hid the one cause the

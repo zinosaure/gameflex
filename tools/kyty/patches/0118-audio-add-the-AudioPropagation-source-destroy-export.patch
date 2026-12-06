@@ -1,0 +1,92 @@
+From 5dfdcabac3761116a3a441d783f51d83076f06c7 Mon Sep 17 00:00:00 2001
+From: lordra9-svg <lordra9@gmail.com>
+Date: Mon, 30 Nov 2026 12:15:51 -0600
+Subject: [PATCH 118/131] audio: add the AudioPropagation source destroy export
+ (#2577)
+
+Returnal imports sceAudioPropagationSourceDestroy (NID wkseM3LWPuc) and
+logged an unresolved import. The propagation module implemented source
+creation, attributes, paths and rendering but not destruction.
+
+Return success for the handle, matching the other stubbed propagation
+calls, and cover the NID and call in kernel_file_system_tests.
+
+Refs #2373 (Returnal).
+
+Co-authored-by: lordra9-svg <342614157+lordra9-svg@users.noreply.github.com>
+(cherry picked from commit 8b857b3194ef32ea39c61eda172d0594b28ab1af)
+---
+ src/libs/libAudio.cpp           |  8 ++++++++
+ tests/KernelFileSystemTests.cpp | 16 ++++++++++++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/src/libs/libAudio.cpp b/src/libs/libAudio.cpp
+index 685ede0b..865defdd 100644
+--- a/src/libs/libAudio.cpp
++++ b/src/libs/libAudio.cpp
+@@ -86,6 +86,13 @@ static int32_t KYTY_SYSV_ABI AudioPropagationSourceCreate(
+ 	return 0;
+ }
+ 
++static int32_t KYTY_SYSV_ABI
++AudioPropagationSourceDestroy(AudioPropagationHandle /*source_handle*/) {
++	PRINT_NAME();
++
++	return 0;
++}
++
+ static int32_t KYTY_SYSV_ABI
+ AudioPropagationSourceSetAttributes(AudioPropagationHandle /*source_handle*/,
+                                     const void* /*attributes*/, uint32_t /*num_attributes*/) {
+@@ -157,6 +164,7 @@ LIB_DEFINE(InitAudio_1_AudioPropagation) {
+ 	LIB_FUNC("aNEqtSHdUSo", LibAudioPropagation::AudioPropagationSystemCreate);
+ 	LIB_FUNC("8bI5h8req30", LibAudioPropagation::AudioPropagationRoomCreate);
+ 	LIB_FUNC("d84otraxt2s", LibAudioPropagation::AudioPropagationSourceCreate);
++	LIB_FUNC("wkseM3LWPuc", LibAudioPropagation::AudioPropagationSourceDestroy);
+ 	LIB_FUNC("-wsUTr31yeg", LibAudioPropagation::AudioPropagationSourceSetAttributes);
+ 	LIB_FUNC("eEeKqFeNI3o", LibAudioPropagation::AudioPropagationSourceGetAudioPath);
+ 	LIB_FUNC("tKSmk2JsMAA", LibAudioPropagation::AudioPropagationSourceSetAudioPath);
+diff --git a/tests/KernelFileSystemTests.cpp b/tests/KernelFileSystemTests.cpp
+index 604a24af..28291e28 100644
+--- a/tests/KernelFileSystemTests.cpp
++++ b/tests/KernelFileSystemTests.cpp
+@@ -65,6 +65,10 @@ namespace Libs::LibAmpr {
+ void InitAmpr_1(Loader::SymbolDatabase *symbols);
+ }
+ 
++namespace Libs::LibAudioPropagation {
++void InitAudio_1_AudioPropagation(Loader::SymbolDatabase *symbols);
++}
++
+ namespace Libs::LibNet {
+ void InitNet_1_Net(Loader::SymbolDatabase *symbols);
+ }
+@@ -627,6 +631,17 @@ void TestSessionSignalingDescriptors() {
+         "terminate releases the library's descriptors");
+ }
+ 
++void TestAudioPropagationSourceDestroyExport() {
++  Loader::SymbolDatabase symbols;
++  Libs::LibAudioPropagation::InitAudio_1_AudioPropagation(&symbols);
++  const auto* symbol = symbols.Find(
++      {"wkseM3LWPuc", "AudioPropagation", "AudioPropagation", Loader::SymbolType::Func});
++  Check(symbol != nullptr, "AudioPropagation source destroy export resolves");
++  const auto destroy =
++      reinterpret_cast<int32_t (KYTY_SYSV_ABI *)(uint64_t)>(symbol->vaddr);
++  Check(destroy(1) == 0, "AudioPropagation source destroy accepts a source handle");
++}
++
+ void TestSysmoduleReferences() {
+   Loader::SymbolDatabase symbols;
+   Libs::InitSysmodule_1(&symbols);
+@@ -3120,6 +3135,7 @@ int main(int argc, char** argv) {
+   CheckOpenFileCoherence(temporary.Path());
+   FileSystem::Initialize();
+   TestSysmoduleReferences();
++  TestAudioPropagationSourceDestroyExport();
+   TestSystemServiceEntitlementEvents();
+   TestAddContent(temporary.Path());
+   TestRandomDevices();
+-- 
+2.53.0
+

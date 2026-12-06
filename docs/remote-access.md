@@ -129,9 +129,11 @@ game shows its picture within a few seconds.
 - **With the proxy,** anyone can reach the sign-in page. After repeated failed sign-ins, GameFlex
   makes the next attempt wait, up to 15 minutes (*Too many failed sign-ins*).
 - **Use strong passwords**, for the administrator and every member.
-- **The administrator password in `.env` only creates the account,** at the first start. Change it
-  afterwards in GameFlex (**Settings › Profile**). Lost it? `./launch.sh reset-password` sets it
-  back to the one in `.env`.
+- **Create your administrator account before GameFlex is reachable from the Internet.** The first
+  time, GameFlex opens without a password, from your home network only.
+- **`root`, with the password in `.env`, is a recovery account:** it signs in from your home network
+  only, plays no game, and only creates administrator accounts. Lost its password?
+  `./launch.sh reset-password` sets it back to the one in `.env`.
 - **Create accounts only for people you know**, and remove the ones you no longer need
   (**Settings › Members**).
 - **Keep GameFlex up to date** (see [Update GameFlex](update.md)).

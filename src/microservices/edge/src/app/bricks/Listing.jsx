@@ -66,7 +66,7 @@ export function useListSearch(items, textOf) {
 // referme et la rend au bouton ; au doigt, son fond le referme. Le panneau n'est pas une page : un filtre posé sur la
 // liste.
 export function Listing({ items, render, loading = false, search = "", onSearch = null, placeholder = "", found = null, empty = null, noMatch = undefined, filters = null, filterCount = 0, head = null,
-    pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null }) {
+    pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null, queried = false }) {
     const { t } = useTranslation();
     const [ownPage, setOwnPage] = useState(1);
     const pager = useRef(null);
@@ -87,8 +87,10 @@ export function Listing({ items, render, loading = false, search = "", onSearch 
     // le bouton des filtres « suit la règle ») — et tant qu'une recherche est tapée ou un filtre posé : ce qu'ils ont
     // réduit à une page ne les retire pas sous la main. LE TOTAL AVANT LES FILTRES (`overall`) en décide (le porteur,
     // 2026-11-26 : « Si un listing a un total de plus de 10 et que le filtre affiche 5, le search bar doit quand même
-    // rester ») : un filtre posé par défaut ne la retire pas non plus.
-    const searching = Boolean(onSearch || groups.length) && ((overall ?? (served ? total : items.length)) > pageSize || searched !== "" || filterCount > 0);
+    // rester ») : un filtre posé par défaut ne la retire pas non plus. UNE LISTE QUI EST LE RÉSULTAT DE SA RECHERCHE
+    // (`queried` : la recherche d'images, ImageSearch.jsx) la garde toujours : sans rien de tapé, elle n'a aucune ligne, et
+    // sans le champ on ne pourrait jamais rien chercher (le fond d'une console, qu'aucun titre ne préremplit).
+    const searching = Boolean(onSearch || groups.length) && (queried || (overall ?? (served ? total : items.length)) > pageSize || searched !== "" || filterCount > 0);
     const first = "mt-0";
     const blank = !loading && !rows.length && !items.length;
     const blankText = !searched ? empty : noMatch === undefined ? t("settings.noMatch", { search: searched }) : noMatch;

@@ -68,6 +68,9 @@ services:
             - GAMEFLEX_WIIU_IMAGE=zinosaure/gameflex-wiiu:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_XBOX_IMAGE=zinosaure/gameflex-xbox:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_XBOX360_IMAGE=zinosaure/gameflex-xbox360:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_PC_IMAGE=zinosaure/gameflex-pc:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_PC_PROTON_IMAGE=zinosaure/gameflex-pc-proton:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_STEAM_IMAGE=zinosaure/gameflex-steam:${GAMEFLEX_VERSION:-latest}
         volumes:
             # GameFlex starts the games in their own containers.
             - /var/run/docker.sock:/var/run/docker.sock
@@ -181,6 +184,23 @@ services:
     gameflex-xbox360:
         image: zinosaure/gameflex-xbox360:${GAMEFLEX_VERSION:-latest}
         profiles: [ "xbox360" ]
+        entrypoint: [ "true" ]
+        restart: "no"
+    # Windows games: Wine, and Proton as a second choice.
+    gameflex-pc:
+        image: zinosaure/gameflex-pc:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "pc" ]
+        entrypoint: [ "true" ]
+        restart: "no"
+    gameflex-pc-proton:
+        image: zinosaure/gameflex-pc-proton:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "pc" ]
+        entrypoint: [ "true" ]
+        restart: "no"
+    # Steam for Linux: it downloads itself from Valve the first time.
+    gameflex-steam:
+        image: zinosaure/gameflex-steam:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "steam" ]
         entrypoint: [ "true" ]
         restart: "no"
 

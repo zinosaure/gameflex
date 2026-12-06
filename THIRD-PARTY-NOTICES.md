@@ -573,7 +573,7 @@ assembled by `tools/appimage/` from pinned downloads, each checked against its S
 
 | Part | Version | License | Source |
 |---|---|---|---|
-| `usr/bin/gameflex-desktop`, GameFlex's server for a PC (Go) | — | the GameFlex binary license; it links the Go modules of the app's Go code ([section 3](#go-code-libabilibgojniso)), without `golang.org/x/mobile` | — |
+| `usr/bin/gameflex-desktop`, GameFlex's server for a PC (Go) | — | the GameFlex binary license; it links the Go modules of the app's Go code ([section 3](#go-code-libabilibgojniso)), without `golang.org/x/mobile`, plus [github.com/godbus/dbus/v5](https://github.com/godbus/dbus) v5.2.4 (BSD-2-Clause), which speaks to the system's network, Bluetooth and power services | — |
 | `usr/lib/gameflex/electron/`, the window: [Electron](https://github.com/electron/electron), unmodified release | 38.8.6 | MIT; Chromium, Node.js and their components under the licenses listed in `LICENSES.chromium.html` next to it | <https://github.com/electron/electron/releases/tag/v38.8.6> |
 | `usr/bin/ffmpeg`, the video and sound encoder: [FFmpeg](https://ffmpeg.org), static, `--enable-gpl` | 7.1.1 | GPL-2+ | <https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz> (unmodified; the configuration is in `usr/share/doc/ffmpeg/SOURCE.txt`) |
 | x264, linked into `ffmpeg` (Debian 12 `libx264-dev`) | the version in `SOURCE.txt` | GPL-2+ | Debian source package `x264` |

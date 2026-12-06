@@ -1,0 +1,65 @@
+From 6544cf8fe5d219ca9233080eeef53bf11115d367 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:25:11 +0100
+Subject: [PATCH] gameflex 0165 (chantier 95, P7): with the perf log, the large
+ images (32 MiB or more) the texture cache creates and frees are written with
+ their size, layers, levels, format and caller: FF XVI loads a new 134 MB
+ 2048x2048 depth image from the guest memory every frame
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 24 +++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index d577ddf0..21194fab 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -19,6 +19,8 @@
+ #include "kernel/memory.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <dlfcn.h>
+ #include <array>
+ #include <bit>
+ #include <cinttypes>
+@@ -211,7 +213,28 @@ TextureCache::BindingType TextureCache::UploadBinding(const Image& image) {
+ 	return BindingType::Texture;
+ }
+ 
++// GameFlex (chantier 95, P7): with the perf log, the large images (32 MiB or more) created and freed, with what called
++// for it (an offset in the emulator, for addr2line): FF XVI recreates a 134 MB depth image every frame.
++static void NoteLargeImage(const char* what, const ImageInfo& info, void* caller) {
++	if (!Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed) || info.data.size < (32ull << 20u)) {
++		return;
++	}
++	static std::atomic<uint32_t> lines {0};
++	if (lines.fetch_add(1, std::memory_order_relaxed) >= 400) {
++		return;
++	}
++	Dl_info dl {};
++	const auto base = dladdr(caller, &dl) != 0 ? reinterpret_cast<uintptr_t>(dl.dli_fbase) : 0;
++	std::printf("[gameflex] large image %s: %ux%ux%u, %u layers, %u levels, format %u, %llu MB at 0x%llx (caller +0x%llx)\n",
++	            what, info.extent.width, info.extent.height, info.extent.depth, info.resources.layers,
++	            info.resources.levels, static_cast<uint32_t>(info.pixel_format),
++	            static_cast<unsigned long long>(info.data.size >> 20u),
++	            static_cast<unsigned long long>(info.data.address),
++	            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(caller) - base));
++}
++
+ ImageId TextureCache::InsertImage(const ImageInfo& info) {
++	NoteLargeImage("created", info, __builtin_return_address(0));
+ 	const auto id = m_slot_images.insert(m_graphics, m_scheduler, info);
+ 	RegisterImage(id);
+ 	return id;
+@@ -306,6 +329,7 @@ void TextureCache::DeleteImage(ImageId id) {
+ }
+ 
+ void TextureCache::FreeImage(ImageId id) {
++	NoteLargeImage("freed", m_slot_images[id].info, __builtin_return_address(0));
+ 	m_slot_images[id].ClearGpuModified();
+ 	DeleteImage(id);
+ }
+-- 
+2.53.0
+

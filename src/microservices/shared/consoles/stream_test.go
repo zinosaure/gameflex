@@ -76,6 +76,7 @@ func TestExperimentalConsolesSayWhy(t *testing.T) {
 	want := map[string]string{
 		"ps4": ExperimentalGeneral, "ps5": ExperimentalGeneral, "xbox360": ExperimentalGeneral,
 		"switch": ExperimentalHeavy, "wiiu": ExperimentalFirmware, "switch2": ExperimentalGeneral,
+		"pc": ExperimentalGeneral,
 	}
 	for _, console := range List() {
 		if console.Experimental != want[console.ID] {

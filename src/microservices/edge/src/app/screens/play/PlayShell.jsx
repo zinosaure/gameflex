@@ -680,6 +680,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         isFastForwarding: false,
         // La PS1 démarre avec sa manette d'origine (décision du 2026-10-11).
         isDualShockController: false,
+        // Un jeu PC démarre sans le mode souris : le stick droit reste un stick.
+        isMouseMode: false,
     });
     const switchesStore = switchesStoreRef.current;
     const switches = useSyncExternalStore(switchesStore.subscribe, switchesStore.getSnapshot);
@@ -867,6 +869,11 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [switches.isDualShockController]);
+    // PC : le mode souris (use-streamex-input.js).
+    const setMouseMode = input.extraProps?.mouseMode?.set;
+    useEffect(() => {
+        setMouseMode?.(Boolean(switches.isMouseMode));
+    }, [setMouseMode, switches.isMouseMode]);
     // Rétro : le voyage dans le temps.
     useEffect(() => {
         input.extraProps?.timeTravelProps?.setTravelMode(switches.isRewinding ? "rewind" : switches.isFastForwarding ? "fastForward" : null);

@@ -1,0 +1,439 @@
+From ba481c0244b39e02536bfd511ce82e54b1511ae2 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 22:45:55 +0100
+Subject: [PATCH] gameflex 0134 (chantier 96, P1): a submitted buffer is read
+ ahead; each dispatch's program is translated apart (guest memory as it is,
+ nothing waited for or stored) and its pipeline built on the compile threads;
+ the dispatch takes it or waits for it instead of building it on the GPU
+ thread (KYTY_PREFETCH=0 turns it off)
+
+---
+ .../command_processor/commandProcessor.h      |   5 +
+ src/graphics/guest_gpu/graphicsRun.cpp        | 102 ++++++++++++++++++
+ .../renderer/pipeline/pipelineCache.cpp       |  83 +++++++++++++-
+ .../renderer/pipeline/pipelineCache.h         |  14 +++
+ src/graphics/host_gpu/renderer/render.h       |   4 +
+ .../host_gpu/renderer/renderCompute.cpp       |  46 ++++++++
+ 6 files changed, 250 insertions(+), 4 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/command_processor/commandProcessor.h b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+index aa6218dc..cab290b7 100644
+--- a/src/graphics/guest_gpu/command_processor/commandProcessor.h
++++ b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+@@ -37,6 +37,8 @@ struct IndirectDrawRegisters {
+ class Pm4Execution {
+ public:
+ 	[[nodiscard]] bool MadeProgress() const noexcept { return m_made_progress; }
++	// GameFlex: whether this submission has begun (a blocked one resumes where it stopped).
++	[[nodiscard]] bool Started() const noexcept { return !m_buffer_stack.empty(); }
+ 
+ private:
+ 	friend class CommandProcessor;
+@@ -118,6 +120,9 @@ public:
+ 	                    const volatile void* address);
+ 	[[nodiscard]] bool ShouldSkipPredicatedPackets() const { return m_predicate_skip; }
+ 
++	// GameFlex (chantier 96): reads a submitted buffer ahead without running it, so the pipelines of its dispatches
++	// build on the compile threads while the GPU thread works through what comes before them.
++	void Prefetch(std::span<const uint32_t> commands);
+ 	Pm4ProcessResult Process(Pm4Execution& execution, std::span<const uint32_t> commands);
+ 	void             ProcessIndirectBuffer(std::span<const uint32_t> commands, bool chain);
+ 
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 48e4842b..ba2679b4 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -655,6 +655,9 @@ bool GuestGpu::Process(Submission& submission) {
+ 
+ 	switch (submission.type) {
+ 		case SubmissionType::Commands:
++			if (!submission.execution.Started()) {
++				cp.Prefetch(submission.commands);
++			}
+ 			complete =
+ 			    cp.Process(submission.execution, submission.commands) == Pm4ProcessResult::Complete;
+ 			if (submission.execution.MadeProgress()) {
+@@ -705,6 +708,105 @@ bool GuestGpu::Process(Submission& submission) {
+ 	return complete;
+ }
+ 
++// GameFlex (chantier 96): the register writes a dispatch depends on are replayed on copies of the state, each
++// dispatch's pipeline is started on the compile threads, and nothing else is done: no memory written, nothing waited
++// for, no image touched. Predication and branches are not followed; a dispatch read with other values than the GPU
++// thread will meet only costs a pipeline nobody uses. KYTY_PREFETCH=0 turns it off.
++void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
++	static const bool enabled = [] {
++		const char* value = std::getenv("KYTY_PREFETCH");
++		return value == nullptr || value[0] != '0';
++	}();
++	if (!enabled || commands.empty() || commands.size() > UINT32_MAX) {
++		return;
++	}
++	const auto sh_ctx             = m_sh_ctx;
++	const auto dispatch_args_base = m_dispatch_indirect_args_base_addr;
++	const auto draw_args_base     = m_draw_indirect_args_base_addr;
++	struct Cursor {
++		std::span<const uint32_t> commands;
++		uint32_t                  offset_dw = 0;
++	};
++	std::vector<Cursor> stack {{commands}};
++	uint32_t            packets = 0;
++	while (!stack.empty() && packets++ < 1'000'000u) {
++		auto& cursor = stack.back();
++		if (cursor.offset_dw >= cursor.commands.size()) {
++			stack.pop_back();
++			continue;
++		}
++		const auto* packet    = cursor.commands.data() + cursor.offset_dw;
++		const auto  total_dw  = static_cast<uint32_t>(cursor.commands.size());
++		const auto  remaining = total_dw - cursor.offset_dw;
++		const auto  header    = packet[0];
++		if (header == 0x80000000u || Pm4::PacketSizeDw(header) == 1u) {
++			cursor.offset_dw++;
++			continue;
++		}
++		const auto length = KYTY_PM4_LEN(header);
++		if (remaining < 2 || length < 2 || length > remaining) {
++			break; // Not a packet the reader understands: the GPU thread will say.
++		}
++		cursor.offset_dw += length;
++		if ((header & 1u) != 0) {
++			continue; // Predicated: whether it runs is known only when the GPU thread meets it.
++		}
++		const auto opcode = (header >> 8u) & 0xffu;
++		switch (opcode) {
++			case Pm4::IT_SET_SH_REG:
++			case Pm4::IT_SET_SH_REG_INDIRECT:
++			case Pm4::IT_SET_BASE:
++				g_cp_op_func[opcode](*this, header & ~1u, packet + 1, remaining, total_dw);
++				break;
++			case Pm4::IT_INDIRECT_BUFFER: {
++				if (length != 4u) {
++					break; // A branch: not followed.
++				}
++				const auto* target = reinterpret_cast<const uint32_t*>((packet[1] & ~0x3u) |
++				                                                       (static_cast<uint64_t>(packet[2]) << 32u));
++				const auto  size   = packet[3] & 0xfffffu;
++				if (target == nullptr || size == 0) {
++					break;
++				}
++				if ((packet[3] & (1u << 20u)) != 0) {
++					stack.back() = {{target, size}}; // A chain does not come back.
++				} else {
++					stack.push_back({{target, size}});
++				}
++				break;
++			}
++			case Pm4::IT_DISPATCH_DIRECT:
++				if (length == 5u) {
++					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(packet[4]));
++					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, packet[1], packet[2], packet[3], packet[4],
++					                                               IsAsyncComputeQueue(), 0);
++				}
++				break;
++			case Pm4::IT_DISPATCH_INDIRECT: {
++				uint64_t address = 0;
++				uint32_t mode    = 0;
++				if (header == 0xc0021600u) {
++					address = packet[1] | (static_cast<uint64_t>(packet[2]) << 32u);
++					mode    = packet[3];
++				} else if (header == 0xc0011600u && m_dispatch_indirect_args_base_addr != 0) {
++					address = m_dispatch_indirect_args_base_addr + packet[1];
++					mode    = packet[2];
++				}
++				if (address != 0 && (address & 3u) == 0) {
++					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(mode));
++					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, 0, 0, 0, mode, IsAsyncComputeQueue(),
++					                                               address);
++				}
++				break;
++			}
++			default: break;
++		}
++	}
++	m_sh_ctx                           = sh_ctx;
++	m_dispatch_indirect_args_base_addr = dispatch_args_base;
++	m_draw_indirect_args_base_addr     = draw_args_base;
++}
++
+ Pm4ProcessResult CommandProcessor::Process(Pm4Execution&             execution,
+                                            std::span<const uint32_t> commands) {
+ 	KYTY_PROFILER_BLOCK("CommandProcessor::Process");
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index b4ca0b9d..912e0c7c 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -131,6 +131,11 @@ bool ReadShaderGuestMemory(void*, uint64_t address, std::span<uint32_t> values)
+ 	       Libs::LibKernel::Memory::TryReadBufferBacking(address, values.data(), values.size_bytes());
+ }
+ 
++// GameFlex (chantier 96): reading ahead, the guest memory as it is: no GPU write waited for, no readback.
++bool ReadShaderGuestMemoryAsIs(void*, uint64_t address, std::span<uint32_t> values) {
++	return !values.empty() && Libs::LibKernel::Memory::TryReadBacking(address, values.data(), values.size_bytes());
++}
++
+ void DumpShader(std::span<const uint32_t> words, const std::string& name) {
+ 	if (!Config::GraphicsDebugDumpEnabled()) {
+ 		return;
+@@ -310,6 +315,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	    .specialization = program.specialization,
+ 	    .function_code  = {function_code.begin(), function_code.end()},
+ 	});
++	if (!m_scanning) {
+ 	m_compiled[static_cast<size_t>(key.stage)]++;
+ 	NotifyShaderCompiled();
+ 	// Guest geometry shaders are compiled through the host mesh stage.
+@@ -321,6 +327,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	            m_compiled[static_cast<size_t>(ShaderType::Local)],
+ 	            m_compiled[static_cast<size_t>(ShaderType::TessellationControl)],
+ 	            m_compiled[static_cast<size_t>(ShaderType::TessellationEvaluation)]);
++	}
+ 	// The inputs of these come from the stage's static key.
+ 	if (key.stage == ShaderType::Pixel &&
+ 	    options.input_info.pixel->parameter_mode == ShaderPixelParameterMode::Rectangle) {
+@@ -329,7 +336,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 		module.mesh_task = options.input_info.vertex->indirect_draw;
+ 	}
+ 	// Programs with GPU-selected calls depend on their callees' current code.
+-	if (program.call_source == nullptr) {
++	if (program.call_source == nullptr && !m_scanning) {
+ 		StoreModule(key, program, module, result.spirv);
+ 	}
+ 	return module;
+@@ -346,6 +353,10 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 	    .image_heap                 = m_image_heap,
+ 	    .settle_reads               = Libs::LibKernel::Memory::SettleGpuWrites,
+ 	};
++	if (m_scanning) {
++		runtime.read_specialization_memory = ReadShaderGuestMemoryAsIs;
++		runtime.settle_reads               = nullptr;
++	}
+ 	ShaderRecompiler::CompileOptions options {.wave_size = input_info.wave_size};
+ 	if constexpr (std::is_same_v<InputInfo, ShaderVertexInputInfo>) {
+ 		options.stage            = input_info.logical_stage;
+@@ -513,6 +524,13 @@ void PipelineCache::BuildPipelines(std::stop_token stop) {
+ 		auto build = std::move(m_build_queue.front());
+ 		m_build_queue.pop();
+ 		lock.unlock();
++		if (build.compute != nullptr) {
++			CreatePipelineInternal(m_graphics, build.pipeline, *build.compute, m_driver_cache);
++			lock.lock();
++			m_built_compute.emplace_back(build.compute->id, build.pipeline);
++			m_built_compute_ready.notify_all();
++			continue;
++		}
+ 		{
+ 			Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::PipelinesCreated,
+ 			                                         Common::DebugCounters::Counter::PipelineCreateNs,
+@@ -546,6 +564,24 @@ void PipelineCache::CollectBuiltPipelines() {
+ 	}
+ }
+ 
++void PipelineCache::CollectBuiltComputePipelines() {
++	std::vector<std::pair<uint64_t, Pipeline>> built;
++	{
++		std::scoped_lock lock(m_build_mutex);
++		built.swap(m_built_compute);
++	}
++	for (const auto& [id, pipeline]: built) {
++		m_compute_prefetching.erase(id);
++		if (!m_compute_pipelines.emplace(id, pipeline).second) {
++			m_graphics.device.destroyPipeline(pipeline.pipeline, nullptr);
++			m_graphics.device.destroyPipelineLayout(pipeline.pipeline_layout, nullptr);
++			m_graphics.device.destroyDescriptorSetLayout(pipeline.descriptor_set_layout, nullptr);
++			continue;
++		}
++		CheckpointDriverCache();
++	}
++}
++
+ PipelineCache::~PipelineCache() {
+ 	{
+ 		std::scoped_lock lock(m_build_mutex);
+@@ -553,6 +589,7 @@ PipelineCache::~PipelineCache() {
+ 	}
+ 	m_builders.clear();
+ 	CollectBuiltPipelines();
++	CollectBuiltComputePipelines();
+ 	Save();
+ 	auto destroy = [this](const auto& pipelines) {
+ 		for (const auto& pipeline: pipelines | std::views::values) {
+@@ -563,9 +600,11 @@ PipelineCache::~PipelineCache() {
+ 	};
+ 	destroy(m_graphics_pipelines);
+ 	destroy(m_compute_pipelines);
+-	for (const auto& program: m_program_cache | std::views::values) {
+-		for (const auto& module: program.modules) {
+-			m_graphics.device.destroyShaderModule(module.module, nullptr);
++	for (const auto* programs: {&m_program_cache, &m_scan_programs}) {
++		for (const auto& program: *programs | std::views::values) {
++			for (const auto& module: program.modules) {
++				m_graphics.device.destroyShaderModule(module.module, nullptr);
++			}
+ 		}
+ 	}
+ 	m_graphics.device.destroyPipelineCache(m_driver_cache, nullptr);
+@@ -1057,6 +1096,26 @@ const ShaderModule* PipelineCache::GetComputeProgram(const HW::ComputeShaderInfo
+ 	return module;
+ }
+ 
++void PipelineCache::PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderComputeInputInfo& input_info) {
++	if (m_builders.empty()) {
++		return;
++	}
++	std::swap(m_program_cache, m_scan_programs);
++	m_scanning          = true;
++	const auto* module  = GetComputeProgram(regs, input_info);
++	m_scanning          = false;
++	std::swap(m_program_cache, m_scan_programs);
++	if (module == nullptr || m_compute_pipelines.contains(module->id) ||
++	    !m_compute_prefetching.insert(module->id).second) {
++		return;
++	}
++	{
++		std::scoped_lock lock(m_build_mutex);
++		m_build_queue.push({.key = {}, .stages = {}, .pipeline = {}, .compute = module});
++	}
++	m_build_ready.notify_one();
++}
++
+ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&   command,
+                                                             const DrawRenderState& state,
+                                                             const DrawTargets&     targets) {
+@@ -1281,6 +1340,22 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
+ 
+ 	const auto& module = *input_info.stage.module;
+ 
++	// GameFlex (chantier 96): read ahead, it is built or on its way on the compile threads.
++	if (!m_compute_prefetching.empty()) {
++		CollectBuiltComputePipelines();
++		if (m_compute_prefetching.contains(module.id) && !m_compute_pipelines.contains(module.id)) {
++			const auto start = std::chrono::steady_clock::now();
++			{
++				std::unique_lock lock(m_build_mutex);
++				m_built_compute_ready.wait(lock, [&] {
++					return std::ranges::any_of(m_built_compute, [&](const auto& built) { return built.first == module.id; });
++				});
++			}
++			CollectBuiltComputePipelines();
++			ReportSlowCompile("compute pipeline waited for", start, module.id);
++		}
++	}
++
+ 	auto [iter, inserted] = m_compute_pipelines.try_emplace(module.id);
+ 	auto& pipeline        = iter->second;
+ 	if (!inserted) {
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+index eccbce0b..34cbcad3 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+@@ -218,6 +218,10 @@ public:
+ 	Pipeline* GetGraphicsPipeline(const CommandBuffer& command, const DrawRenderState& state,
+ 	                              const DrawTargets& targets);
+ 	Pipeline& GetComputePipeline(const ShaderComputeInputInfo& input_info);
++	// GameFlex (chantier 96): a dispatch read ahead in a submitted buffer. Its program is translated apart (the
++	// guest memory as it is, nothing waited for, nothing stored) and its pipeline built on the compile threads,
++	// for the dispatch to find ready or to wait for instead of building it on the GPU thread.
++	void PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderComputeInputInfo& input_info);
+ 
+ private:
+ 	friend struct PipelineCacheTestAccess;
+@@ -287,6 +291,8 @@ private:
+ 		GraphicsPipelineKey                key;
+ 		std::array<const ShaderModule*, 4> stages;
+ 		Pipeline                           pipeline;
++		// GameFlex: a compute pipeline read ahead (PrefetchCompute), from a module of m_scan_programs.
++		const ShaderModule*                compute = nullptr;
+ 	};
+ 	// The built-in vertex stage of a layered quad, and its resources: none.
+ 	ShaderModule                          m_layered_quad;
+@@ -299,6 +305,14 @@ private:
+ 	std::condition_variable_any           m_build_ready;
+ 	std::queue<PipelineBuild>             m_build_queue;
+ 	std::vector<PipelineBuild>            m_built;
++	// GameFlex (chantier 96): the programs translated while reading ahead, apart from m_program_cache (their
++	// modules stay alive for the builds), the compute modules whose pipeline is on its way, and the built ones.
++	std::unordered_map<ProgramKey, Program, ProgramKeyHash> m_scan_programs;
++	bool                                  m_scanning = false;
++	std::unordered_set<uint64_t>          m_compute_prefetching;
++	std::vector<std::pair<uint64_t, Pipeline>> m_built_compute;
++	std::condition_variable_any           m_built_compute_ready;
++	void CollectBuiltComputePipelines();
+ 	// Declared last, so they join before the rest is destroyed.
+ 	std::vector<std::jthread>             m_builders;
+ 
+diff --git a/src/graphics/host_gpu/renderer/render.h b/src/graphics/host_gpu/renderer/render.h
+index e784b0f6..119eb9e5 100644
+--- a/src/graphics/host_gpu/renderer/render.h
++++ b/src/graphics/host_gpu/renderer/render.h
+@@ -150,6 +150,10 @@ public:
+ 
+ 	void DispatchDirect(CommandBuffer& buffer, uint32_t thread_group_x, uint32_t thread_group_y,
+ 	                    uint32_t thread_group_z, uint32_t mode, bool async_compute);
++	// GameFlex (chantier 96): a dispatch read ahead in a submitted buffer, its pipeline started on the compile
++	// threads (PipelineCache::PrefetchCompute). The thread group counts of an indirect one are read as they are.
++	void PrefetchDispatch(const HW::Shader& sh_ctx, uint32_t thread_group_x, uint32_t thread_group_y,
++	                      uint32_t thread_group_z, uint32_t mode, bool async_compute, uint64_t indirect_args);
+ 	void DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr, uint32_t mode,
+ 	                      bool async_compute);
+ 	void ProcessPssr(CommandBuffer& buffer, const Pssr::Request& request);
+diff --git a/src/graphics/host_gpu/renderer/renderCompute.cpp b/src/graphics/host_gpu/renderer/renderCompute.cpp
+index d9bc7af2..74bc7306 100644
+--- a/src/graphics/host_gpu/renderer/renderCompute.cpp
++++ b/src/graphics/host_gpu/renderer/renderCompute.cpp
+@@ -494,6 +494,52 @@ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group
+ 	m_context.GetCommandScheduler().Recorded();
+ }
+ 
++void RenderExecutor::PrefetchDispatch(const HW::Shader& sh_ctx, uint32_t thread_group_x, uint32_t thread_group_y,
++                                      uint32_t thread_group_z, uint32_t mode, bool async_compute,
++                                      uint64_t indirect_args) {
++	const auto& cs_regs = sh_ctx.GetCs();
++	if (cs_regs.cs_regs.data_addr == 0) {
++		return;
++	}
++	const bool use_thread_dimensions = (mode & Pm4::COMPUTE_DISPATCH_INITIATOR_USE_THREAD_DIMENSIONS) != 0;
++	if (indirect_args != 0 && use_thread_dimensions) {
++		vk::DispatchIndirectCommand args {};
++		if (!LibKernel::Memory::TryReadBacking(indirect_args, &args, sizeof(args))) {
++			return;
++		}
++		thread_group_x = args.x;
++		thread_group_y = args.y;
++		thread_group_z = args.z;
++		indirect_args  = 0;
++	}
++	if (indirect_args == 0 && (thread_group_x == 0 || thread_group_y == 0 || thread_group_z == 0)) {
++		return;
++	}
++	Common::LockGuard      lock(m_context.GetMutex());
++	ShaderComputeInputInfo input_info {};
++	input_info.async_compute = async_compute;
++	if (indirect_args != 0) {
++		input_info.indirect_args_address = indirect_args;
++	} else {
++		// As DispatchDirect does.
++		input_info.dispatch_thread_dimensions = use_thread_dimensions;
++		input_info.workgroup_counts[0]        = thread_group_x;
++		input_info.workgroup_counts[1]        = thread_group_y;
++		input_info.workgroup_counts[2]        = thread_group_z;
++		if (use_thread_dimensions) {
++			const uint32_t group_sizes[] = {cs_regs.cs_regs.num_thread_x, cs_regs.cs_regs.num_thread_y,
++			                                cs_regs.cs_regs.num_thread_z};
++			for (uint32_t axis = 0; axis < 3u; ++axis) {
++				const auto size    = std::max(group_sizes[axis], 1u);
++				const auto threads = input_info.workgroup_counts[axis];
++				input_info.workgroup_counts[axis] = threads / size + (threads % size != 0u);
++			}
++		}
++	}
++	m_context.GetImageHeap().BeginDraw();
++	m_context.GetPipelineCache().PrefetchCompute(cs_regs, input_info);
++}
++
+ void RenderExecutor::DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr, uint32_t mode,
+                                       bool async_compute) {
+ 	m_chain_breaks++;
+-- 
+2.53.0
+

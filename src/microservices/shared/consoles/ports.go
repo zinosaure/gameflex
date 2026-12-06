@@ -56,6 +56,9 @@ var ports = []Port{
 		{TitleID: "PPSA21567", Version: "01.019.000"},
 		// FF XVI (chantier 89), sur la dev pour l'essai : au banc, ses menus et son ouverture (journal 898).
 		{TitleID: "PPSA10665", Version: "01.003.004"},
+		// Clair Obscur (Unreal 5), sur la dev pour l'essai : au banc, l'écran titre, une nouvelle partie et son ouverture
+		// (journal 924).
+		{TitleID: "PPSA17599", Version: "01.500.300"},
 	}},
 }
 

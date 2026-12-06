@@ -1,0 +1,9 @@
+# Configuration PulseAudio minimale pour le conteneur Steam (mode --system).
+#
+# - auth-anonymous=1 : pas de cookie d'authentification.
+# - sink null steam_sink : Steam et ses jeux y envoient le son, streamex capture son monitor.
+
+load-module module-null-sink sink_name=steam_sink sink_properties=device.description=GameFlexSteam
+load-module module-native-protocol-unix auth-anonymous=1
+set-default-sink steam_sink
+set-default-source steam_sink.monitor

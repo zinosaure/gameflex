@@ -58,6 +58,11 @@ export const WEB_DEFAULTS = {
     // faux seulement tant que le service des comptes de l'hôte n'est pas ouvert.
     issuesCatalogTokens: true,
 
+    // CETTE PAGE S'OUVRE-T-ELLE SUR LE COMPTE DU PROPRIÉTAIRE, sans connexion ? GameFlex OS, la clé USB (chantier 93 ; le
+    // porteur, 2026-11-30 : « Oui, comme une console ») : son hôte le déclare à la seule page de la machine, qui prend
+    // alors le jeton du propriétaire (Login.jsx) ; un invité du réseau se connecte toujours.
+    ownerSignIn: false,
+
     // SEUL UN ADMINISTRATEUR LANCE ? Sur un serveur, non : tout compte y lance
     // une partie, une à la fois. Sur un téléphone, oui (décidé le 2026-10-08,
     // redit le 2026-10-09) : ce n'est pas un serveur qui fait tourner

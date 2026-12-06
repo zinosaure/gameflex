@@ -10,7 +10,7 @@ FROM ${STREAMEX_BIN} AS skeleton
 FROM debian:trixie-slim
 LABEL gameflex.prune=keep
 ENV DEBIAN_FRONTEND=noninteractive
-ARG ASTROHYBRID_FILE=AstroHybrid-Linux-X64-0.2.2.zip
+ARG ASTROHYBRID_FILE=AstroHybrid-Linux-X64-0.2.5.zip
 RUN echo "deb http://deb.debian.org/debian trixie-backports main" \
         > /etc/apt/sources.list.d/backports.list \
     && apt-get update \
@@ -47,6 +47,7 @@ COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/entrypoint.s
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/system.pa /opt/pulse/system.pa
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/run-astrohybrid.sh /opt/run-astrohybrid.sh
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/apply-gamepatch.py /opt/apply-gamepatch.py
+COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/apply-unreal.py /opt/apply-unreal.py
 COPY src/microservices/runtimes/streamex/consoles/ports-astrohybrid/adapter.json /opt/adapter.json
 
 # LA MANETTE, MAPPÉE POUR SDL (AnyPS5 et Kyty lisent les manettes par SDL) : le même GUID que les autres ports.

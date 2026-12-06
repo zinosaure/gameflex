@@ -103,13 +103,15 @@ func peerRomEntry(entry registeredServer, source, consoleID, consoleStatus strin
 		Files:     files,
 		Folder:    item.Dir,
 		SizeBytes: item.Size,
-		Source:    firstNonEmpty(source, entry.Hostname),
-		Kind:      storage.KindServer,
-		Identity:  entry.Identity,
-		ServerID:  entry.ID,
-		Status:    &view,
-		Engine:    item.Engine,
-		Sources:   item.Sources,
+		// Un jeu PC qui ne reste que par son installation se joue chez l'ami, et ne se télécharge pas (chantier 99).
+		InstalledOnly: item.InstalledOnly,
+		Source:        firstNonEmpty(source, entry.Hostname),
+		Kind:          storage.KindServer,
+		Identity:      entry.Identity,
+		ServerID:      entry.ID,
+		Status:        &view,
+		Engine:        item.Engine,
+		Sources:       item.Sources,
 	}
 }
 

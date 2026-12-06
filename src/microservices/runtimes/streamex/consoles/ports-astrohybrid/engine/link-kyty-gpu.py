@@ -47,6 +47,10 @@ for stub in sorted(gen.glob("lib*.prx.S")):
     extra = ["-L", str(out), "-l:kyty_gpu.so"]
     if "doCCHPPfxkI" in stub.read_text():
         extra += ["-L", "/anyps5libs", "-l:libAstroHybridHost.prx"]
+    # La libSceAgc d'AnyPS5, après Kyty : ce que Kyty ne réalise pas de libSceAgc va à ses constructeurs de paquets
+    # (link-agc-fallback.py).
+    if library == "libSceAgc.prx":
+        extra += ["-L", "/anyps5libs", "-l:libSceAgcFallback.prx"]
     subprocess.run(["clang", "-shared", "-fuse-ld=lld", f"-Wl,-soname,{library}", "-Wl,-rpath,$ORIGIN", "-Wl,--no-as-needed",
                     "-o", str(out / library), str(obj), *extra], check=True)
     print(f"remplaçante {library}")

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { consoleDefaults, fetchServer, listBios, listCores, listStreamexSaves, listUserStates, readToken, romSource, saveRAMOf, stateThumbnailPath } from "../../libs/api.js";
+import { consoleDefaults, fetchServer, gamePreset, listBios, listCores, listStreamexSaves, listUserStates, readToken, romSource, saveRAMOf, stateThumbnailPath } from "../../libs/api.js";
 import { counted, dateTime, fact, formatSize, STATUS_VARIANT, statusOf } from "../../libs/format.js";
 import { discName } from "../../libs/games.js";
 import { sourcesOf } from "../../libs/metadata.js";
@@ -19,6 +19,7 @@ import { FormButton } from "../../ui/Forms.jsx";
 import { GameBanner } from "./HeroArt.jsx";
 import { gameSettingsPath } from "../../settings/consoles/Games.jsx";
 import { ChoiceRow } from "../../bricks/ChoiceRow.jsx";
+import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { EmptyState } from "../../bricks/EmptyState.jsx";
 import { GameFacts } from "../../bricks/GameFacts.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
@@ -30,8 +31,14 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
 import { SubmitRow } from "../../bricks/SubmitRow.jsx";
+import { SwitchRow } from "../../bricks/SwitchRow.jsx";
+import { paramInLanguage } from "../../settings/consoles/params/Emulator.jsx";
 import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { originView } from "../../bricks/Origin.jsx";
+import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
+import { ARROWS, DIRECTIONS, KEY_TARGETS, KEYBOARD_MOUSE_CONSOLES, MOUSE_SPEEDS, MOUSE_TARGETS, mouseSpeedOf, NO_BUTTON, PAD_TARGETS, padButtonsOf, padMappingOf, PC_LAYOUT_PADS, savePadMapping, stickKeyFallback,
+    stickKeyOf, stickModeOf, STICK_MODES, STICKS, withChoice } from "../../engine/stream/streamex/pad-mapping.js";
+import { padFamily } from "../../libs/glyphs.js";
 
 // L'ENGRENAGE D'UN JEU : « Informations et réglages » — ce que la fiche verrouillée
 // montrait, et les réglages de la fiche d'un jeu de la webapp (GameDetailPanel.jsx),
@@ -55,6 +62,20 @@ const choices = new Map();
 export const choiceOf = (gameKey) => choices.get(gameKey) || {};
 
 export const setChoice = (gameKey, change) => choices.set(gameKey, { ...choiceOf(gameKey), ...change });
+
+// LE PRÉRÉGLAGE DU JEU (chantier 95 ; le porteur, 2026-12-01 : « il faut que dans préréglage des jeux on puisse avoir le
+// formulaire du patch du jeu afin de voir/choisir le mode qu'on veut ») : ce que ce lancement change à sa fiche, pour le
+// cœur choisi — seulement ce qui diffère de ce que le jeu lancerait (`values` par paramètre, `mods` par nom). Comme
+// l'émulateur et le BIOS, rien ne s'enregistre ; le kernel le revalide au lancement. Un autre cœur, ou rien de changé : null.
+export const presetChoicesOf = (game, core) => {
+    const chosen = choiceOf(game.key).preset;
+
+    if (!chosen || chosen.core !== core) {
+        return null;
+    }
+
+    return Object.keys(chosen.values).length || Object.keys(chosen.mods).length ? { values: chosen.values, mods: chosen.mods } : null;
+};
 
 // LE FLUX QUE L'UTILISATEUR CHOISIT, par console, DANS CE NAVIGATEUR — jamais au compte ni au serveur (le porteur,
 // 2026-11-16 : « le choix de flux doit être par navigateur car jouer sur un téléphone dans un bus avec des données
@@ -452,6 +473,76 @@ export function serverInfo(console, rom, capabilities, peer, t) {
     return { help: t(resources.gpu ? "gear.server.rendersOnGpu" : phone ? "gear.server.phoneNoGpu" : "gear.server.noGpuHelp"), rows };
 }
 
+// LA MANETTE D'UN JEU PC OU STEAM (chantier 97, puis 98 ; le porteur, 2026-12-05 : « il faut qu'on choisit la disposition qu'on souhaite
+// […] et ensuite on fait le mapping. Si une manette physique est déjà connecté alors on fait le mapping seulement ») :
+// la disposition (`layoutRow`, le réglage `controller` de la fiche Wine, pour ce lancement), puis ce que chaque bouton
+// envoie au jeu — un bouton de la manette, une touche du clavier ou la souris (« On mappe la manette avec les touches du
+// clavier. Les sticks avec la souris et les touches aussi ») —, retenu dans ce navigateur pour ce jeu (pad-mapping.js).
+// Une manette physique branchée : ses boutons, sous leurs noms, sans la disposition — la manette dessinée ne s'affiche
+// pas en partie quand une vraie est là. Puis les sticks : la manette, la souris ou quatre touches. Un jeu Steam (le
+// porteur, 2026-12-06 : « Dans préréglage de jeux steam tu as oublié le mappage des touches pour manette comme pour pc
+// windows ») : le même mappage, sans disposition — sa partie dessine toujours la Xbox 360.
+function PadMappingSections({ consoleId, reference, layout, layoutRow }) {
+    const { t } = useTranslation();
+    const physical = useDevicePads().find((entry) => entry.enabled);
+    const family = physical ? padFamily(physical.gamepad.id) : null;
+    const pad = PC_LAYOUT_PADS[layout] || PC_LAYOUT_PADS.xbox;
+    const [mapping, setMapping] = useState(() => padMappingOf(consoleId, reference, pad));
+    const keep = (next) => {
+        savePadMapping(consoleId, reference, pad, next);
+        setMapping(next);
+    };
+    // Les touches, sous le nom qu'elles portent ; un bouton de manette et une touche de même lettre se distinguent.
+    const keys = KEY_TARGETS.map(({ code, label, named }) => ({ value: code, label: t("gear.padKey", { name: named ? t(`gear.keys.${code}`) : label }) }));
+    const none = { value: NO_BUTTON, label: t("gear.padNoButton") };
+    const buttonOptions = [
+        { label: t("gear.padGroups.pad"), options: PAD_TARGETS.map(({ code, label }) => ({ value: code, label: t("gear.padButton", { name: label }) })) },
+        { label: t("gear.padGroups.keyboard"), options: keys },
+        { label: t("gear.padGroups.mouse"), options: MOUSE_TARGETS.map(({ code, name }) => ({ value: code, label: t(`gear.mouse.${name}`) })) },
+        none,
+    ];
+    const directionOptions = [...keys, none];
+    const stickRows = (stick) => {
+        const mode = stickModeOf(mapping, stick);
+        const name = t(`gear.stick.${stick}`);
+
+        return [
+            <SelectRow key={stick} id={`gm-stick-${stick}`} label={name} value={mode} onChange={(chosen) => keep(withChoice(mapping, `stick-${stick}`, chosen, "pad"))}
+                options={STICK_MODES.map((value) => ({ value, label: t(`gear.stickMode.${value}`) }))} />,
+            ...(mode === "keys" ? DIRECTIONS.map((direction) => (
+                <SelectRow key={`${stick}-${direction}`} id={`gm-stick-${stick}-${direction}`} label={`${name} ${ARROWS[direction]}`} value={stickKeyOf(mapping, stick, direction)}
+                    onChange={(code) => keep(withChoice(mapping, `stick-${stick}-${direction}`, code, stickKeyFallback(stick, direction)))} options={directionOptions} />
+            )) : []),
+        ];
+    };
+
+    useEffect(() => setMapping(padMappingOf(consoleId, reference, pad)), [consoleId, reference, pad]);
+
+    return (
+        <>
+            <Section title={t("gear.padTitle")} help={t(family ? "gear.padPhysicalHelp" : "gear.padHelp")} sense="play">
+                <Rows>
+                    {!family && layoutRow}
+                    {padButtonsOf(pad, family).map((button) => (
+                        <SelectRow key={button.id} id={`gm-${button.id}`} label={button.dpad ? t("gear.padDpad", { arrow: button.label }) : button.label}
+                            value={mapping[button.id] || button.fallback} onChange={(code) => keep(withChoice(mapping, button.id, code, button.fallback))} options={buttonOptions} />
+                    ))}
+                </Rows>
+            </Section>
+            <Section title={t("gear.sticksTitle")} help={t("gear.sticksHelp")} sense="play">
+                <Rows>
+                    {STICKS.flatMap(stickRows)}
+                    <SelectRow id="gm-mouse-speed" label={t("gear.mouseSpeed.label")} help={t("gear.mouseSpeed.help")} value={mouseSpeedOf(mapping)}
+                        onChange={(speed) => keep(withChoice(mapping, "mouse-speed", speed, "normal"))}
+                        options={Object.keys(MOUSE_SPEEDS).map((value) => ({ value, label: t(`gear.mouseSpeed.${value}`) }))} />
+                </Rows>
+            </Section>
+            <DangerSection id="gm-reset" icon="bi-arrow-counterclockwise" label={t("gamepads.reset")} help={t("gear.padResetHelp")}
+                question={t("gear.padResetConfirm")} disabled={!Object.keys(mapping).length} onConfirm={() => keep({})} />
+        </>
+    );
+}
+
 export function GearPanel({ console, game, rom, metadata, facts, playable, states, sram, streamexSave, disc, discsLocked, onDisc, onChanged, onClose }) {
     const { t, i18n } = useTranslation();
     const { capabilities, servers } = useData();
@@ -459,6 +550,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
     const navigate = useNavigate();
     // Les ressources du serveur fédéré d'un jeu de console de bureau, lues à l'ouverture (serverInfo).
     const [peer, setPeer] = useState(null);
+    const [presetForm, setPresetForm] = useState(undefined);
 
     useEffect(() => {
         setPeer(null);
@@ -548,7 +640,56 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
         { id: "gt-stream", icon: "bi-broadcast", tone: "sky", label: t("gear.streamTile"), value: streamSummaryOf(stream, t), onClick: () => setSub("stream") },
     ];
     const presetFirst = pickDisc ? "g-disc" : cores.names.length ? "g-core" : pickBios ? "g-bios" : "p-close";
+    // LE PRÉRÉGLAGE DU JEU, lu quand son panneau s'ouvre, pour le cœur choisi (presetChoicesOf) : un jeu d'ici d'une
+    // console de bureau. undefined en lecture, null quand le kernel n'en a pas (un émulateur que GameFlex ne règle pas).
+    const showsPreset = console.method === "streamex" && !rom.peer;
+    const presetCore = cores.selected;
+    const presetChosen = choiceOf(game.key).preset?.core === presetCore ? choiceOf(game.key).preset : { core: presetCore, values: {}, mods: {} };
+    const choosePreset = (kind, key, value, initial) => {
+        const next = { core: presetCore, values: { ...presetChosen.values }, mods: { ...presetChosen.mods } };
 
+        if (value === initial) {
+            delete next[kind][key];
+        } else {
+            next[kind][key] = value;
+        }
+        change({ preset: next });
+    };
+    const language = (i18n.language || "en").split("-")[0];
+    // La disposition d'un jeu PC va avec son mappage (PadMappingSections), pas avec les réglages de la console ; un jeu
+    // Steam n'en a pas (sa partie dessine la Xbox 360).
+    const mapsPad = KEYBOARD_MOUSE_CONSOLES.has(console.id);
+    const layoutParam = mapsPad ? presetForm?.params?.find((raw) => raw.id === "controller") : null;
+
+    useEffect(() => {
+        setPresetForm(undefined);
+
+        if (sub !== "preset" || !showsPreset) {
+            return undefined;
+        }
+        let cancelled = false;
+        gamePreset(console.id, rom.reference, presetCore, romSource(rom)).then((answer) => !cancelled && setPresetForm(answer.ok ? answer.data : null));
+
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sub, showsPreset, console.id, rom.reference, rom.disk, presetCore]);
+
+
+    // Un champ du préréglage : un interrupteur ou une liste, à la valeur choisie pour ce lancement, sinon à celle du jeu.
+    const presetRow = (raw) => {
+        const param = paramInLanguage(raw, language);
+        const id = `gp-${param.id}`;
+        const value = param.id in presetChosen.values ? presetChosen.values[param.id] : param.value;
+
+        return param.type === "switch"
+            ? <SwitchRow key={id} id={id} label={param.label} texts="enabled" help={param.description} checked={Boolean(value)}
+                onChange={(on) => choosePreset("values", param.id, on, param.value)} />
+            : <SelectRow key={id} id={id} label={param.label} help={param.description} value={String(value ?? "")}
+                onChange={(chosen) => choosePreset("values", param.id, chosen, String(param.value ?? ""))}
+                options={(param.options || []).map((option) => ({ value: String(option.value), label: option.label }))} />;
+    };
     return (
         <>
             {/* LES PASTILLES SOUS LE TITRE (le porteur, 2026-11-14 : « met le pastille "expimental" en sous-titre dans le
@@ -634,6 +775,38 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                             </Rows>
                         )}
                     </Section>
+                    {/* LES RÉGLAGES DU JEU, en deux sections (le porteur, 2026-12-04) : ce qui est commun à tous les jeux de
+                        l'émulateur (« Console » : la résolution, la mémoire unifiée…), puis ce qui est propre au moteur de ce
+                        jeu (la hauteur de rendu d'Unreal Engine), sous le nom de son moteur. */}
+                    {showsPreset && (
+                        <Section title={t("gear.gamePresetTitle")} sense="play"
+                            help={presetForm?.error ? t("gear.gamePresetBroken", { error: presetForm.error }) : t(presetForm?.patched ? "gear.gamePresetPatchedHelp" : "gear.gamePresetHelp")}>
+                            {presetForm === undefined ? <Loading /> : !presetForm?.params?.length ? <EmptyState icon="bi-sliders" text={t("gear.gamePresetNone")} /> : (
+                                <Rows>{presetForm.params.filter((raw) => !raw.engine && raw !== layoutParam).map(presetRow)}</Rows>
+                            )}
+                        </Section>
+                    )}
+                    {showsPreset && presetForm?.params?.some((raw) => raw.engine) && (
+                        <Section title={presetForm.engineName || t("gear.gameEngineTitleUnknown")} help={t("gear.gameEngineHelp", { engine: presetForm.engineName })} sense="play">
+                            <Rows>{presetForm.params.filter((raw) => raw.engine).map(presetRow)}</Rows>
+                        </Section>
+                    )}
+                    {/* LES MODIFICATIONS DU CORRECTIF DE CODE de la fiche, une case chacune, sous leur nom. */}
+                    {showsPreset && presetForm?.mods?.length > 0 && (
+                        <Section title={t("gear.gameModsTitle")} help={t("gear.gameModsHelp")} sense="play">
+                            <Rows>
+                                {presetForm.mods.map((mod, index) => (
+                                    <SwitchRow key={mod.name} id={`gp-mod-${index}`} label={mod.translations?.[language] || mod.name} texts="enabled"
+                                        checked={mod.name in presetChosen.mods ? presetChosen.mods[mod.name] : mod.enabled}
+                                        onChange={(on) => choosePreset("mods", mod.name, on, mod.enabled)} />
+                                ))}
+                            </Rows>
+                        </Section>
+                    )}
+                    {mapsPad && (
+                        <PadMappingSections consoleId={console.id} reference={rom.reference} layoutRow={layoutParam ? presetRow(layoutParam) : null}
+                            layout={layoutParam ? String(presetChosen.values.controller ?? layoutParam.value) : "xbox"} />
+                    )}
                 </SidePanel>
             )}
             {sub === "stream" && (

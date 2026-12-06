@@ -1,0 +1,48 @@
+From 5a601905b9ef6799c7cf559e01be5be510996d06 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:16:54 +0100
+Subject: [PATCH] gameflex 0163 (chantier 96): a draw blending its first target
+ with a second source is not read ahead, left to the GPU thread: the reading's
+ state is not always the draw's (it reads the packets the GPU may skip as if
+ they ran), and FF XVI at 1440p still stopped at 102 s under 0162 on a pixel
+ shader translated ahead with dual-source blending and more than two targets
+ (spirvEmitterModule: dual_source && binding.index > 1); such draws are rare
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 46ae5f38..71269609 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -15,6 +15,7 @@
+ #include "graphics/guest_gpu/hardwareContext.h"
+ #include "graphics/guest_gpu/pm4.h"
+ #include "graphics/host_gpu/renderer/debug.h"
++#include "graphics/host_gpu/renderer/pipeline/blendMapping.h"
+ #include "graphics/host_gpu/renderer/render.h"
+ #include "graphics/host_gpu/renderer/renderContext.h"
+ #include "graphics/host_gpu/renderer/sync.h"
+@@ -832,6 +833,18 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 				return;
+ 			}
+ 		}
++		// GameFlex (chantier 96): a draw blending its first target with a second source is left to the GPU thread. The
++		// state the reading has is not always the one the draw will have (it reads packets the GPU may skip as if they
++		// ran), and a pixel shader exporting more targets than the two of dual-source blending stops the recompiler
++		// (FF XVI at 1440p, 102 s: "dual_source && binding.index > 1"); such draws are rare.
++		const auto& blend = m_ctx.GetBlendControl(0);
++		if (blend.enable && !m_ctx.GetRenderTarget(0).info.blend_bypass &&
++		    (BlendFactorIsDualSource(blend.color_srcblend) || BlendFactorIsDualSource(blend.color_destblend) ||
++		     (blend.separate_alpha_blend &&
++		      (BlendFactorIsDualSource(blend.alpha_srcblend) || BlendFactorIsDualSource(blend.alpha_destblend))))) {
++			Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++			return;
++		}
+ 		const auto& vs = m_sh_ctx.GetVs();
+ 		if (!first_seen({vs.es_regs.data_addr, vs.gs_regs.data_addr, vs.ls_regs.data_addr, vs.hs_regs.data_addr,
+ 		                 m_sh_ctx.GetPs().ps_regs.data_addr})) {
+-- 
+2.53.0
+

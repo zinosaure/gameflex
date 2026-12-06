@@ -102,7 +102,7 @@ func (server *Server) cutAccounts(change accounts.Change) {
 // états et la SRAM du rétro, ce que les cœurs écrivent, ses codes, les consoles
 // récentes (`streamex/`), et ses copies (`sources/` : ses backups, ce que les
 // serveurs fédérés lui ont envoyé). Les installations des jeux
-// (`cache/installs`) sont à tous, et restent.
+// (`cache/installs`, `installs`) sont à tous, et restent.
 //
 // Ses parties finissent d'abord — elles écrivent leur sauvegarde de sortie dans
 // ce dossier. À la suppression, c'est déjà fait (Deleted) ; à la première liste

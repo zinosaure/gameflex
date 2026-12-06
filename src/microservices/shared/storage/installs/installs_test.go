@@ -44,7 +44,8 @@ func sfo(title string) []byte {
 
 // CE QUE LE CACHE CONTIENT, PAR NATURE : la PS4 par jeu déballé, la PS3 par
 // usage et par jeu (son titre lu dans son PARAM.SFO) ; ni les verrous, ni les
-// déballages inachevés, ni un dossier vide.
+// déballages inachevés, ni un dossier vide. Un jeu PC installé n'y est plus
+// (chantier 99) : il est dans les installations.
 func TestTheCacheIsListedByKind(t *testing.T) {
 	root := t.TempDir()
 	write(t, Dir(root, "ps4", "Sonic", "eboot.bin"), 100)
@@ -58,6 +59,7 @@ func TestTheCacheIsListedByKind(t *testing.T) {
 	if err := os.MkdirAll(Dir(root, "ps3", "cache"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	write(t, InstalledDir(root, "pc", "Audacity", "drive_c", "Program Files", "Audacity", "Audacity.exe"), 40)
 
 	consoles, err := List(root)
 	if err != nil {
@@ -70,7 +72,7 @@ func TestTheCacheIsListedByKind(t *testing.T) {
 		}
 	}
 	if len(byName) != 3 {
-		t.Fatalf("trois entrées attendues : %+v", byName)
+		t.Fatalf("trois entrées attendues, sans le jeu PC installé : %+v", byName)
 	}
 	if entry := byName["ps4/Sonic"]; entry.Kind != KindUnpacked || entry.SizeBytes != 100 {
 		t.Fatalf("Sonic déballé : %+v", entry)
@@ -110,7 +112,7 @@ func TestRemoveTakesOnlyAListedEntry(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		left, _ := filepath.Glob(Dir(root, "ps4", ".deleting-*"))
+		left, _ := filepath.Glob(filepath.Join(root, "cache", "installs", trashName, "*"))
 		if len(left) == 0 {
 			break
 		}
@@ -121,5 +123,49 @@ func TestRemoveTakesOnlyAListedEntry(t *testing.T) {
 	}
 	if consoles, _ := List(root); len(consoles) != 0 {
 		t.Fatalf("le cache devrait être vide : %+v", consoles)
+	}
+}
+
+// LES INSTALLATIONS (chantier 99) : un dossier de `installs/<console>/` chacune, sa taille sans ce que montre le lecteur
+// Z: d'un préfixe Wine (un lien vers la racine) ; ni un dossier vide ni un dossier caché. Ne s'efface que ce que la
+// liste rend, par la corbeille, que Purge vide après un arrêt.
+func TestInstallationsAreListedAndRemoved(t *testing.T) {
+	root := t.TempDir()
+	if entries := ListInstalled(root, "pc"); len(entries) != 0 {
+		t.Fatalf("sans dossier : %+v", entries)
+	}
+	write(t, InstalledDir(root, "pc", "Audacity", "drive_c", "Program Files", "Audacity", "Audacity.exe"), 40)
+	if err := os.MkdirAll(InstalledDir(root, "pc", "Audacity", "dosdevices"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", InstalledDir(root, "pc", "Audacity", "dosdevices", "z:")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(InstalledDir(root, "pc", "Vide"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, InstalledDir(root, "pc", ".cache", "x"), 10)
+
+	entries := ListInstalled(root, "pc")
+	if len(entries) != 1 || entries[0].Name != "Audacity" || entries[0].Kind != KindInstalled || entries[0].SizeBytes != 40 {
+		t.Fatalf("installations = %+v", entries)
+	}
+	for _, name := range []string{"../../roms", "Vide", ".cache", ""} {
+		if err := RemoveInstalled(root, "pc", name); !errors.Is(err, ErrUnknown) {
+			t.Fatalf("%q : %v, attendu ErrUnknown", name, err)
+		}
+	}
+	if err := RemoveInstalled(root, "pc", "Audacity"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(InstalledDir(root, "pc", "Audacity")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("l'installation est restée")
+	}
+
+	// Un arrêt pendant un effacement : Purge vide la corbeille.
+	write(t, filepath.Join(root, "installs", trashName, "123-Jeu", "jeu.exe"), 5)
+	Purge(root)
+	if _, err := os.Stat(filepath.Join(root, "installs", trashName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Purge a laissé la corbeille des installations")
 	}
 }

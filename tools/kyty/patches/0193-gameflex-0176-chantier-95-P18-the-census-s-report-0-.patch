@@ -1,0 +1,223 @@
+From 582e995af3524c2232b912e40be7c8db05032f25 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 05:16:03 +0100
+Subject: [PATCH] gameflex 0176 (chantier 95, P18): the census's report 0, with
+ KYTY_WATCHDOG_EVERY: at the first image, every call of the console's
+ libraries since the start, thread by thread, the threads already gone too
+ (each slot keeps its thread's name) and all of each one's calls; and every
+ call counted by its function too (128 a thread, the whole table searched), so
+ that a call made once is never lost when its place finds no room (it shows
+ from elsewhere): Stranger of Paradise made a user-level thread and a trophy
+ handle while it started, then waited on a black screen, and the report of
+ 0174 began at the first image; the census holds 512 places a thread, sorted
+ by count, then function name, then place
+
+---
+ src/common/gameflexWatchdog.h | 104 +++++++++++++++++++++++++++++++---
+ 1 file changed, 95 insertions(+), 9 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index fa9dfefe..d8960647 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -50,8 +50,14 @@ struct CensusEntry {
+ 	std::atomic<uint64_t>    caller {0};
+ 	std::atomic<uint32_t>    count {0};
+ };
+-inline constexpr uint32_t CENSUS_SIZE   = 128;
++inline constexpr uint32_t CENSUS_SIZE   = 512;
+ inline constexpr uint32_t CENSUS_PROBES = 8;
++// And every call by its function alone, so that a call made once is never lost when the places fill the table above.
++struct CensusFunction {
++	std::atomic<const char*> function {nullptr};
++	std::atomic<uint32_t>    count {0};
++};
++inline constexpr uint32_t CENSUS_FUNCTIONS = 128;
+ 
+ struct WaitSlot {
+ 	std::atomic<const char*> what {nullptr};
+@@ -60,6 +66,8 @@ struct WaitSlot {
+ 	std::atomic<uint64_t>    caller {0};
+ 	std::atomic<uint32_t>    sequence {0};
+ 	long                     tid = 0;
++	// The thread's name when its slot was made: a thread gone by the report still says who it was.
++	char name[16] {};
+ 	// The watchdog's own view: the sequence it saw last, and for how many seconds it has not moved.
+ 	uint32_t seen_sequence = 0;
+ 	uint32_t seconds       = 0;
+@@ -80,6 +88,7 @@ struct WaitSlot {
+ 	std::atomic<uint32_t> census_generation {0};
+ 	std::atomic<uint32_t> census_dropped {0};
+ 	CensusEntry           census[CENSUS_SIZE];
++	CensusFunction        census_functions[CENSUS_FUNCTIONS];
+ };
+ 
+ inline std::mutex             g_wait_slots_mutex;
+@@ -89,6 +98,7 @@ inline WaitSlot& ThisThreadWaitSlot() {
+ 	thread_local WaitSlot* slot = [] {
+ 		auto* created = new WaitSlot;
+ 		created->tid  = syscall(SYS_gettid);
++		pthread_getname_np(pthread_self(), created->name, sizeof(created->name));
+ 		std::lock_guard lock(g_wait_slots_mutex);
+ 		g_wait_slots.push_back(created);
+ 		return created;
+@@ -136,10 +146,34 @@ inline std::atomic<uint32_t> g_census_generation {0};
+ 			entry.function.store(nullptr, std::memory_order_relaxed);
+ 			entry.count.store(0, std::memory_order_relaxed);
+ 		}
++		for (auto& entry: slot.census_functions) {
++			entry.function.store(nullptr, std::memory_order_relaxed);
++			entry.count.store(0, std::memory_order_relaxed);
++		}
+ 		slot.census_dropped.store(0, std::memory_order_relaxed);
+ 		slot.census_generation.store(generation, std::memory_order_relaxed);
+ 	}
+-	auto key = reinterpret_cast<uint64_t>(function) ^ (caller * 0x9E3779B97F4A7C15ull);
++	// Every call with its function, the whole table searched (a thread calls far fewer than 128 functions);
++	auto key = reinterpret_cast<uint64_t>(function);
++	key ^= (key >> 29) ^ (key >> 47);
++	bool counted = false;
++	for (uint32_t probe = 0; probe < CENSUS_FUNCTIONS && !counted; probe++) {
++		auto&       entry   = slot.census_functions[(key + probe) % CENSUS_FUNCTIONS];
++		const auto* present = entry.function.load(std::memory_order_relaxed);
++		if (present == nullptr) {
++			entry.count.store(1, std::memory_order_relaxed);
++			entry.function.store(function, std::memory_order_release);
++			counted = true;
++		} else if (present == function) {
++			entry.count.store(entry.count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++			counted = true;
++		}
++	}
++	if (!counted) {
++		slot.census_dropped.store(slot.census_dropped.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++	}
++	// and with the game's code it comes from while its probes find room (the rest shows "from elsewhere").
++	key = reinterpret_cast<uint64_t>(function) ^ (caller * 0x9E3779B97F4A7C15ull);
+ 	key ^= (key >> 29) ^ (key >> 47);
+ 	for (uint32_t probe = 0; probe < CENSUS_PROBES; probe++) {
+ 		auto&       entry   = slot.census[(key + probe) % CENSUS_SIZE];
+@@ -155,7 +189,6 @@ inline std::atomic<uint32_t> g_census_generation {0};
+ 			return;
+ 		}
+ 	}
+-	slot.census_dropped.store(slot.census_dropped.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+ }
+ 
+ // A call of the console's libraries, while it runs: noted by PRINT_NAME at the top of each of Kyty's functions.
+@@ -457,25 +490,42 @@ inline CensusView ReadCensus(const WaitSlot& slot, uint32_t generation) {
+ 	if (slot.census_generation.load(std::memory_order_relaxed) != generation) {
+ 		return view; // No call in this window.
+ 	}
++	std::map<const char*, uint32_t> placed;
+ 	for (const auto& entry: slot.census) {
+ 		const auto* function = entry.function.load(std::memory_order_acquire);
+ 		const auto  count    = entry.count.load(std::memory_order_relaxed);
+ 		if (function != nullptr && count != 0) {
+ 			view.counted.push_back({count, {function, entry.caller.load(std::memory_order_relaxed)}});
++			placed[function] += count;
++		}
++	}
++	// The calls whose place found no room: their function's count past the places counted ("from elsewhere").
++	for (const auto& entry: slot.census_functions) {
++		const auto* function = entry.function.load(std::memory_order_acquire);
++		const auto  count    = entry.count.load(std::memory_order_relaxed);
++		if (function != nullptr && count > placed[function]) {
++			view.counted.push_back({count - placed[function], {function, 0}});
+ 		}
+ 	}
+ 	view.dropped = slot.census_dropped.load(std::memory_order_relaxed);
+-	std::sort(view.counted.begin(), view.counted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
++	// The most frequent first, and the calls counted as often by function name, then by place.
++	std::sort(view.counted.begin(), view.counted.end(), [](const auto& a, const auto& b) {
++		if (a.first != b.first) {
++			return a.first > b.first;
++		}
++		const int order = std::strcmp(a.second.first, b.second.first);
++		return order != 0 ? order < 0 : a.second.second < b.second.second;
++	});
+ 	return view;
+ }
+ 
+-// Six to a line, thirty at most.
+-inline void PrintCensus(const CensusView& view) {
++// Six to a line, thirty at most unless asked for all.
++inline void PrintCensus(const CensusView& view, size_t most = 30) {
+ 	std::string line;
+ 	size_t      printed = 0;
+-	for (; printed < std::min<size_t>(view.counted.size(), 30); printed++) {
++	for (; printed < std::min<size_t>(view.counted.size(), most); printed++) {
+ 		const auto& [count, call] = view.counted[printed];
+-		const auto from           = DescribeAddress(call.second);
++		const auto from           = call.second == 0 ? std::string("elsewhere") : DescribeAddress(call.second);
+ 		line += (line.empty() ? "" : ", ") + std::string(call.first) + " x" + std::to_string(count) +
+ 		        (from.empty() ? "" : " from " + from);
+ 		if ((printed + 1) % 6 == 0) {
+@@ -488,13 +538,44 @@ inline void PrintCensus(const CensusView& view) {
+ 		        " more";
+ 	}
+ 	if (view.dropped != 0) {
+-		line += (line.empty() ? "" : ", ") + std::to_string(view.dropped) + " calls not counted (the census is full)";
++		line += (line.empty() ? "" : ", ") + std::to_string(view.dropped) + " calls not counted (more than " +
++		        std::to_string(CENSUS_FUNCTIONS) + " functions)";
+ 	}
+ 	if (!line.empty()) {
+ 		std::printf("[watchdog]     %s\n", line.c_str());
+ 	}
+ }
+ 
++// The report 0 of the census (KYTY_WATCHDOG_EVERY), at the first image: every call since the start, thread by thread,
++// the threads already gone too, and all of each one's calls, the rare ones last: what the game asked while it started
++// (Stranger of Paradise made a user-level thread and a trophy handle there, then waited on a black screen).
++inline void DumpCensusSinceStart() {
++	const auto census = g_census_generation.load(std::memory_order_relaxed);
++	if (census == 0) {
++		return;
++	}
++	std::vector<WaitSlot*> slots;
++	{
++		std::lock_guard lock(g_wait_slots_mutex);
++		slots = g_wait_slots;
++	}
++	std::printf("[watchdog] report 0: the calls of the console's libraries since the start, thread by thread\n");
++	for (const auto* slot: slots) {
++		const auto view = ReadCensus(*slot, census);
++		if (view.counted.empty() && view.dropped == 0) {
++			continue;
++		}
++		auto       name = ThreadName(slot->tid);
++		const bool gone = name.empty();
++		if (gone) {
++			name = slot->name;
++		}
++		std::printf("[watchdog]   %s (%ld)%s, %u calls\n", name.c_str(), slot->tid, gone ? ", gone" : "",
++		            slot->calls.load(std::memory_order_relaxed));
++		PrintCensus(view, CENSUS_SIZE);
++	}
++}
++
+ // What each thread did since the window began: its processor time, its calls of the console's libraries (the most
+ // frequent of its last ones, with the game's code they come from, or with the census all of them over the window), the
+ // call it is stuck in; and where the busiest threads that call nothing are running.
+@@ -713,6 +794,7 @@ inline void WatchdogRun() {
+ 	uint32_t dumps      = 0;
+ 	uint32_t reports    = 0;
+ 	uint32_t window     = 0;
++	bool     started_reported = false;
+ 	for (;;) {
+ 		std::this_thread::sleep_for(std::chrono::seconds(1));
+ 		{
+@@ -742,6 +824,10 @@ inline void WatchdogRun() {
+ 			dumps      = 0;
+ 			if (every != 0 && reports < 4) {
+ 				if (window == 0) {
++					if (!started_reported) {
++						started_reported = true;
++						DumpCensusSinceStart();
++					}
+ 					SnapshotActivity();
+ 				}
+ 				if (++window > every) {
+-- 
+2.53.0
+

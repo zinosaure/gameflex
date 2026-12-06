@@ -1,0 +1,580 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 08:09:27 +0100
+Subject: [PATCH] gameflex 0114: unified memory on a graphics card with its own
+ memory: what the GPU writes works in video memory
+
+On a discrete GPU the guest's memory is read across PCIe, and a scattered pattern pays the bus at every
+access: Astro Bot's title-screen compute reads and rewrites 10 MiB of 80-byte records each frame, 12.9 ms
+in the guest's memory, 0.26 ms in video memory. A range of 1 to 64 MiB bound for writing in three frames
+moves to a video-memory pool: its whole 64 KiB pages are copied by the GPU and every window over them is
+bound there. Its guest pages are closed to the CPU; a guest fault, or Kyty's own access through the
+backing, brings the range back (copy, wait, windows rebound, pages reopened), and a page that came back
+stays in the guest's memory. Only on a discrete GPU with unified memory; KYTY_UNIFIED_VIDEO_PAGES=0 turns
+it off, KYTY_UNIFIED_VIDEO_MIB sizes the pool (1024).
+---
+ .../host_gpu/renderer/cache/bufferCache.cpp   | 372 +++++++++++++++++-
+ .../host_gpu/renderer/cache/bufferCache.h     |  45 +++
+ src/kernel/memory.cpp                         |  11 +
+ 3 files changed, 427 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 28d70c36..27883cc6 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -19,8 +19,11 @@
+ #include <bit>
+ #include <cinttypes>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <memory>
++#include <mutex>
++#include <shared_mutex>
+ #include <utility>
+ #include <vector>
+ 
+@@ -249,7 +252,7 @@ BufferCache::BufferCache(GraphicContext& graphics, CommandScheduler& scheduler,
+       m_gds_buffer(graphics, scheduler, MemoryUsage::Stream, 0, AllFlags, GdsBufferSize),
+       m_bda_pagetable_buffer(graphics, scheduler, MemoryUsage::DeviceLocal, 0, AllFlags,
+                              BDA_PAGETABLE_SIZE),
+-      m_memory_tracker(page_manager),
++      m_page_manager(page_manager), m_memory_tracker(page_manager),
+       m_staging_buffer(graphics, scheduler, MemoryUsage::Upload, 512 * MiB),
+       m_stream_buffer(graphics, scheduler, MemoryUsage::Stream, 64 * MiB),
+       m_download_buffer(graphics, scheduler, MemoryUsage::Download, 64 * MiB),
+@@ -286,6 +289,17 @@ BufferCache::BufferCache(GraphicContext& graphics, CommandScheduler& scheduler,
+ 
+ BufferCache::~BufferCache() {
+ 	if (m_unified_memory) {
++		// GameFlex (0114): the video pages and the views of the imported memory used to copy them back.
++		for (const auto& [index, view]: m_backing_views) {
++			(void)index;
++			m_graphics.device.destroyBuffer(view);
++		}
++		if (m_video_buffer) {
++			m_graphics.device.destroyBuffer(m_video_buffer);
++		}
++		if (m_video_memory) {
++			m_graphics.device.freeMemory(m_video_memory);
++		}
+ 		// Views of the guest's memory are destroyed with the slots, after it: Vulkan allows it.
+ 		if (m_unified_bind_semaphore) {
+ 			m_graphics.device.destroySemaphore(m_unified_bind_semaphore);
+@@ -306,6 +320,7 @@ BufferCache::~BufferCache() {
+ }
+ 
+ void BufferCache::InvalidateMemory(uint64_t vaddr, uint64_t size) {
++	ReturnFromVideo(vaddr, size);
+ 	m_memory_tracker.InvalidateRegion(vaddr, size,
+ 	                                  [this, vaddr, size] { ReadMemory(vaddr, size, true); });
+ 	QueueBdaSync(vaddr, size);
+@@ -321,6 +336,7 @@ void BufferCache::ReadMemory(uint64_t vaddr, uint64_t size, bool is_write) {
+ 		// Unified memory: nothing to bring back, the bytes are in the guest memory once the GPU
+ 		// work that writes them is done. A copy back would also land after newer GPU writes.
+ 		if (IsUnified()) {
++			ReturnFromVideoNow(vaddr, size);
+ 			FinishPendingGpuWrites(vaddr, size);
+ 			return;
+ 		}
+@@ -542,6 +558,9 @@ std::pair<Buffer*, uint64_t> BufferCache::ObtainBuffer(uint64_t vaddr, uint64_t
+ 			if (is_written) {
+ 				ForgetColorMetadataChecks(vaddr, size);
+ 				RecordUnifiedGpuWrite(vaddr, size);
++				if (m_video_enabled) {
++					NoteGpuWrite(vaddr, size);
++				}
+ 			}
+ 			return {&buffer, buffer.Offset(vaddr)};
+ 		}
+@@ -890,6 +909,17 @@ void BufferCache::ImportUnifiedMemory() {
+ 	m_graphics.unified_memory_bytes = allocation.allocationSize;
+ 	Log::WriteToConsoleAndLog(fmt::format("GPU: unified guest memory, {} MiB imported (type {}).\n",
+ 	                                      allocation.allocationSize >> 20u, type));
++	// GameFlex (0114): on a graphics card with its own memory, the GPU reads the guest's memory across PCIe: what
++	// it writes again and again works in video memory (ReturnFromVideo). Not on a chip that shares the memory.
++	if (m_graphics.physical_device_properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
++		const char* value = std::getenv("KYTY_UNIFIED_VIDEO_PAGES");
++		m_video_enabled   = value == nullptr || value[0] != '0';
++		const char* mib   = std::getenv("KYTY_UNIFIED_VIDEO_MIB");
++		m_video_size      = uint64_t {mib != nullptr && std::atoi(mib) > 0 ? static_cast<uint64_t>(std::atoi(mib)) : 1024}
++		               << 20u;
++		Log::WriteToConsoleAndLog(fmt::format("GPU: video pages for the unified memory {} ({} MiB).\n",
++		                                      m_video_enabled ? "on" : "off", m_video_size >> 20u));
++	}
+ }
+ 
+ BufferId BufferCache::UnifiedWindow(uint64_t vaddr, uint64_t size) {
+@@ -960,6 +990,10 @@ bool BufferCache::BindUnified(uint64_t vaddr, uint64_t size) {
+ 		}
+ 	}
+ 	if (pieces != bound) {
++		// GameFlex (0114): the guest remapped a range with video pages: they come back to their old views first.
++		if (m_video_any.load(std::memory_order_acquire)) {
++			ReturnFromVideoNow(begin, end - begin);
++		}
+ 		BindUnifiedPieces(begin, end, pieces);
+ 	}
+ 	return backed == end - begin;
+@@ -1298,6 +1332,8 @@ void BufferCache::ForgetUnifiedRange(uint64_t vaddr, uint64_t size) {
+ 	}
+ 	const auto begin = Common::AlignDown(vaddr, CACHING_PAGESIZE);
+ 	const auto end   = Common::AlignUp(vaddr + size, CACHING_PAGESIZE);
++	// GameFlex (0114): the physical pages keep their bytes after an unmap; video pages come back first.
++	ReturnFromVideo(begin, end - begin);
+ 	m_unified_gpu_writes.Subtract(begin, end - begin);
+ 	m_unified_gpu_written.Subtract(begin, end - begin);
+ 	auto       it    = m_unified_views.upper_bound(begin);
+@@ -1310,6 +1346,340 @@ void BufferCache::ForgetUnifiedRange(uint64_t vaddr, uint64_t size) {
+ 	BindUnifiedPieces(begin, end, {});
+ }
+ 
++// GameFlex (0114): unified memory on a graphics card with its own memory (RX 6700 XT). The GPU reads and writes the
++// guest's memory across PCIe, and a scattered pattern pays the bus at every access: Astro Bot's title-screen compute
++// reads and rewrites 10 MiB of 80-byte records each frame, 12.9 ms in the guest's memory, 0.26 ms in video memory
++// (chantier 79 of GameFlex, P7, 2026-12-01). A range of 1 to 64 MiB the GPU writes in three frames moves to video
++// memory: its whole 64 KiB pages are copied there by the GPU, and every window over them is bound there, so that
++// bindings and device addresses follow together. Its guest pages are closed to the CPU; whatever touches them on the
++// CPU brings them back (ReturnFromVideo), and a page that came back stays in the guest's memory. The guest's
++// memory keeps the CPU's own speed: the CPU reads video memory at a few MB/s.
++void BufferCache::NoteGpuWrite(uint64_t vaddr, uint64_t size) {
++	if (size > VideoMaxRange || m_video_full) {
++		return;
++	}
++	const auto begin = Common::AlignUp(vaddr, VideoGranuleSize);
++	const auto end   = Common::AlignDown(vaddr + size, VideoGranuleSize);
++	if (end <= begin || end - begin < VideoMinRange) {
++		return;
++	}
++	auto& range = m_video_ranges[{begin, end}];
++	if (range.tried) {
++		return;
++	}
++	// Three frames shown (flips), not suspend points: a game can take several in a frame, and a range written while a
++	// level loads is often touched by the CPU right after (Black Myth: Wukong).
++	const auto frame = static_cast<uint64_t>(m_scheduler.Context().GetGpu().GetFrameNum());
++	if (range.epoch != frame) {
++		range.epoch = frame;
++		range.epochs++;
++	}
++	if (range.epochs < 3) {
++		return;
++	}
++	range.tried = true;
++	// The runs of pages that may move: not in video memory already, and never back from it.
++	uint64_t run_begin = 0;
++	for (auto page = begin; page <= end; page += VideoGranuleSize) {
++		bool movable = false;
++		if (page < end) {
++			const auto it = m_video_pages.find(page);
++			movable       = it == m_video_pages.end() || (!it->second.resident && it->second.returns == 0);
++		}
++		if (movable && run_begin == 0) {
++			run_begin = page;
++		} else if (!movable && run_begin != 0) {
++			MoveToVideo(run_begin, page);
++			run_begin = 0;
++		}
++	}
++}
++
++void BufferCache::MoveToVideo(uint64_t begin, uint64_t end) {
++	const auto window_id = UnifiedWindow(begin, end - begin);
++	if (!window_id) {
++		return;
++	}
++	auto& window = m_slot_buffers[window_id];
++	if (!m_video_memory) {
++		const auto requirements = m_graphics.device.getBufferMemoryRequirements(window.Handle());
++		const auto& properties  = m_graphics.physical_device_memory_properties;
++		int         type        = -1;
++		for (uint32_t t = 0; t < properties.memoryTypeCount; t++) {
++			const auto flags = properties.memoryTypes[t].propertyFlags;
++			if ((requirements.memoryTypeBits & (1u << t)) != 0 && (flags & vk::MemoryPropertyFlagBits::eDeviceLocal) &&
++			    !(flags & vk::MemoryPropertyFlagBits::eHostVisible) &&
++			    !(flags & vk::MemoryPropertyFlagBits::eDeviceUncachedAMD)) {
++				type = static_cast<int>(t);
++				break;
++			}
++		}
++		// The windows take dma-buf memory with device addresses: the pool is allocated so.
++		vk::ExportMemoryAllocateInfo export_info {};
++		export_info.handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT;
++		vk::MemoryAllocateFlagsInfo flags {};
++		flags.pNext = &export_info;
++		flags.flags = vk::MemoryAllocateFlagBits::eDeviceAddress;
++		vk::MemoryAllocateInfo allocation {};
++		allocation.pNext           = &flags;
++		allocation.allocationSize  = m_video_size;
++		allocation.memoryTypeIndex = static_cast<uint32_t>(std::max(type, 0));
++		if (type < 0 || m_graphics.device.allocateMemory(&allocation, nullptr, &m_video_memory) != vk::Result::eSuccess) {
++			m_video_memory  = nullptr;
++			m_video_enabled = false;
++			Log::WriteToConsoleAndLog(fmt::format("GPU: video pages off, no video memory for them (type {}).\n", type));
++			return;
++		}
++		vk::ExternalMemoryBufferCreateInfo external {};
++		external.handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT;
++		vk::BufferCreateInfo buffer_info {};
++		buffer_info.pNext = &external;
++		buffer_info.size  = m_video_size;
++		buffer_info.usage = vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst;
++		EXIT_NOT_IMPLEMENTED(m_graphics.device.createBuffer(&buffer_info, nullptr, &m_video_buffer) != vk::Result::eSuccess);
++		m_graphics.device.bindBufferMemory(m_video_buffer, m_video_memory, 0);
++	}
++	if (m_video_used + (end - begin) > m_video_size) {
++		m_video_full = true;
++		Log::WriteToConsoleAndLog(fmt::format("GPU: video pages full ({} MiB).\n", m_video_size >> 20u));
++		return;
++	}
++	const auto slot = m_video_used;
++	m_video_used += end - begin;
++	// Closed to the CPU before the copy: a CPU access from now on waits for the move, then brings the pages back.
++	{
++		std::unique_lock lock(m_video_mutex);
++		m_video_resident.Add(begin, end - begin);
++	}
++	m_video_any.store(true, std::memory_order_release);
++	for (auto page = begin; page < end; page += VideoGranuleSize) {
++		auto& state    = m_video_pages[page];
++		state.slot     = slot + (page - begin);
++		state.resident = true;
++	}
++	m_page_manager.UpdatePageWatchers<true, true>(begin, end - begin);
++
++	// The copy, in the stream, after the work that wrote there.
++	auto& command = m_scheduler.Current();
++	command.EndRendering();
++	const auto              native = command.Handle();
++	const vk::MemoryBarrier before {.srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
++	                                .dstAccessMask = vk::AccessFlagBits::eTransferRead};
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, 1,
++	                       &before, 0, nullptr, 0, nullptr);
++	const vk::BufferCopy copy {window.Offset(begin), slot, end - begin};
++	native.copyBuffer(window.Handle(), m_video_buffer, 1, &copy);
++	const vk::MemoryBarrier after {.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
++	                               .dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite};
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eAllCommands, {}, 1, &after,
++	                       0, nullptr, 0, nullptr);
++	m_scheduler.Flush(Common::CommandThreadProfile::Close::Wait);
++	const uint64_t copied = m_scheduler.CurrentTick() - 1;
++
++	// Every window over the range - the one of its GiB and the one before - is bound to the copy once it is done;
++	// later submissions wait for the bind.
++	std::vector<vk::SparseMemoryBind>           binds;
++	std::vector<vk::SparseBufferMemoryBindInfo> buffer_binds;
++	binds.reserve(2);
++	const auto first_index = (begin >> UnifiedWindowBits) == 0 ? 0 : (begin >> UnifiedWindowBits) - 1;
++	for (auto index = first_index; index <= ((end - 1) >> UnifiedWindowBits); index++) {
++		const auto it = m_unified_windows.find(index);
++		if (it == m_unified_windows.end() || !it->second) {
++			continue;
++		}
++		const auto& covering = m_slot_buffers[it->second];
++		const auto  from     = std::max(begin, covering.CpuAddress());
++		const auto  to       = std::min(end, covering.CpuAddress() + covering.Size());
++		if (from < to) {
++			binds.push_back({from - covering.CpuAddress(), to - from, m_video_memory, slot + (from - begin), {}});
++			buffer_binds.push_back({covering.Handle(), 1, nullptr});
++		}
++	}
++	for (size_t i = 0; i < buffer_binds.size(); i++) {
++		buffer_binds[i].pBinds = &binds[i];
++	}
++	if (!m_unified_bind_semaphore) {
++		vk::SemaphoreTypeCreateInfo timeline_type {};
++		timeline_type.semaphoreType = vk::SemaphoreType::eTimeline;
++		vk::SemaphoreCreateInfo semaphore_info {};
++		semaphore_info.pNext = &timeline_type;
++		EXIT_NOT_IMPLEMENTED(m_graphics.device.createSemaphore(&semaphore_info, nullptr, &m_unified_bind_semaphore) !=
++		                     vk::Result::eSuccess);
++	}
++	const vk::Semaphore             master = m_scheduler.GetMasterSemaphore().Handle();
++	const uint64_t                  signal = ++m_unified_bind_value;
++	vk::TimelineSemaphoreSubmitInfo timeline {};
++	timeline.waitSemaphoreValueCount   = 1;
++	timeline.pWaitSemaphoreValues      = &copied;
++	timeline.signalSemaphoreValueCount = 1;
++	timeline.pSignalSemaphoreValues    = &signal;
++	vk::BindSparseInfo info {};
++	info.pNext                = &timeline;
++	info.bufferBindCount      = static_cast<uint32_t>(buffer_binds.size());
++	info.pBufferBinds         = buffer_binds.data();
++	info.waitSemaphoreCount   = 1;
++	info.pWaitSemaphores      = &master;
++	info.signalSemaphoreCount = 1;
++	info.pSignalSemaphores    = &m_unified_bind_semaphore;
++	{
++		Common::LockGuard lock(m_graphics.queue_mutex);
++		EXIT_NOT_IMPLEMENTED(m_graphics.queue.bindSparse(1, &info, nullptr) != vk::Result::eSuccess);
++	}
++	m_scheduler.WaitInLaterSubmits(m_unified_bind_semaphore, signal);
++	m_video_moves[begin] = end;
++	m_video_moved += end - begin;
++	Log::WriteToConsoleAndLog(fmt::format("GPU: video pages 0x{:x}+{} KiB moved ({} MiB in video memory).\n", begin,
++	                                      (end - begin) >> 10u, (m_video_used - 0) >> 20u));
++}
++
++vk::Buffer BufferCache::BackingView(uint64_t offset, uint64_t size, uint64_t* view_offset) {
++	// One view per GiB of the imported memory, two GiB long: any piece up to a GiB lies in one.
++	const auto index = offset >> UnifiedWindowBits;
++	const auto base  = index << UnifiedWindowBits;
++	auto&      view  = m_backing_views[index];
++	if (!view) {
++		const auto total = LibKernel::Memory::UnifiedMemorySize();
++		vk::ExternalMemoryBufferCreateInfo external {};
++		external.handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT;
++		vk::BufferCreateInfo buffer_info {};
++		buffer_info.pNext = &external;
++		buffer_info.size  = std::min(UnifiedWindowSize, total - base);
++		buffer_info.usage = vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst;
++		EXIT_NOT_IMPLEMENTED(m_graphics.device.createBuffer(&buffer_info, nullptr, &view) != vk::Result::eSuccess);
++		m_graphics.device.bindBufferMemory(view, m_unified_memory, base);
++	}
++	EXIT_IF(offset + size > base + UnifiedWindowSize);
++	*view_offset = offset - base;
++	return view;
++}
++
++void BufferCache::ReturnFromVideo(uint64_t vaddr, uint64_t size) {
++	if (!m_video_any.load(std::memory_order_acquire) || size == 0) {
++		return;
++	}
++	{
++		std::shared_lock lock(m_video_mutex);
++		if (!m_video_resident.Intersects(vaddr, size)) {
++			return;
++		}
++	}
++	// An asynchronous GPU completion can neither submit nor wait: as a readback there (ReadMemory), it is not supported.
++	if (!GuestGpu::IsGpuThread() && CommandScheduler::InDeferredOperation()) {
++		EXIT("video pages touched from an asynchronous GPU completion, addr=0x%016" PRIx64 " size=0x%016" PRIx64 "\n",
++		     vaddr, size);
++	}
++	if (GuestGpu::IsGpuThread()) {
++		ReturnFromVideoNow(vaddr, size);
++		return;
++	}
++	m_scheduler.Context().GetGpu().SendCommandSync([this, vaddr, size] { ReturnFromVideoNow(vaddr, size); });
++}
++
++void BufferCache::ReturnFromVideoNow(uint64_t vaddr, uint64_t size) {
++	// A deferred operation run by the wait below may read here: the bytes are already on their way back.
++	if (m_video_returning || !m_video_any.load(std::memory_order_acquire) || size == 0) {
++		return;
++	}
++	// A range moved together comes back together: a guest that walks it would otherwise bring it back a page at a time,
++	// with a wait for the GPU at each (Astro Bot, 377 pages in half a second).
++	auto begin = Common::AlignDown(vaddr, VideoGranuleSize);
++	auto end   = Common::AlignUp(vaddr + size, VideoGranuleSize);
++	for (auto move = m_video_moves.upper_bound(begin);;) {
++		if (move == m_video_moves.begin()) {
++			break;
++		}
++		--move;
++		if (move->second <= begin) {
++			break;
++		}
++		begin = std::min(begin, move->first);
++	}
++	for (auto move = m_video_moves.lower_bound(begin); move != m_video_moves.end() && move->first < end; ++move) {
++		end = std::max(end, move->second);
++	}
++	std::vector<std::pair<uint64_t, uint64_t>> runs;
++	{
++		std::shared_lock lock(m_video_mutex);
++		m_video_resident.ForEachInRange(begin, end - begin, [&](uint64_t from, uint64_t to) { runs.emplace_back(from, to); });
++	}
++	if (runs.empty()) {
++		return;
++	}
++	m_video_returning = true;
++	// Copies back to the guest's memory, after everything recorded so far, piece by piece of its views.
++	auto& command = m_scheduler.Current();
++	command.EndRendering();
++	const auto              native = command.Handle();
++	const vk::MemoryBarrier before {.srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
++	                                .dstAccessMask = vk::AccessFlagBits::eTransferRead};
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, 1,
++	                       &before, 0, nullptr, 0, nullptr);
++	std::vector<std::vector<std::tuple<uint64_t, uint64_t, uint64_t>>> run_pieces;
++	for (const auto& [from, to]: runs) {
++		auto& pieces = run_pieces.emplace_back();
++		auto  it     = m_unified_views.upper_bound(from);
++		if (it != m_unified_views.begin()) {
++			--it;
++		}
++		for (; it != m_unified_views.end() && it->first < to; ++it) {
++			const auto piece_from = std::max(from, it->first);
++			const auto piece_to   = std::min(to, it->first + it->second.first);
++			if (piece_from >= piece_to) {
++				continue;
++			}
++			const auto offset = it->second.second + (piece_from - it->first);
++			pieces.emplace_back(piece_from, piece_to - piece_from, offset);
++			// Page by page: a run may join pages moved at different times.
++			for (auto page = piece_from; page < piece_to;) {
++				const auto page_end = std::min(piece_to, Common::AlignDown(page, VideoGranuleSize) + VideoGranuleSize);
++				const auto& state   = m_video_pages[Common::AlignDown(page, VideoGranuleSize)];
++				uint64_t    view_offset = 0;
++				const auto  view = BackingView(offset + (page - piece_from), page_end - page, &view_offset);
++				const vk::BufferCopy copy {state.slot + (page - Common::AlignDown(page, VideoGranuleSize)), view_offset,
++				                           page_end - page};
++				native.copyBuffer(m_video_buffer, view, 1, &copy);
++				page = page_end;
++			}
++		}
++	}
++	const vk::MemoryBarrier after {.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
++	                               .dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite |
++	                                                vk::AccessFlagBits::eHostRead};
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
++	                       vk::PipelineStageFlagBits::eAllCommands | vk::PipelineStageFlagBits::eHost, {}, 1, &after, 0,
++	                       nullptr, 0, nullptr);
++	// The CPU goes on once the bytes are back.
++	m_scheduler.Finish();
++	// The windows over the runs return to the guest's views; later submissions wait for the bind.
++	for (size_t i = 0; i < runs.size(); i++) {
++		BindUnifiedPieces(runs[i].first, runs[i].second, run_pieces[i]);
++	}
++	{
++		std::unique_lock lock(m_video_mutex);
++		for (const auto& [from, to]: runs) {
++			m_video_resident.Subtract(from, to - from);
++		}
++		m_video_any.store(!m_video_resident.Empty(), std::memory_order_release);
++	}
++	uint64_t returned = 0;
++	for (const auto& [from, to]: runs) {
++		for (auto page = from; page < to; page += VideoGranuleSize) {
++			auto& state    = m_video_pages[page];
++			state.resident = false;
++			state.returns  = static_cast<uint8_t>(std::min(state.returns + 1, 255));
++		}
++		returned += to - from;
++		m_page_manager.UpdatePageWatchers<false, true>(from, to - from);
++	}
++	for (auto move = m_video_moves.lower_bound(begin); move != m_video_moves.end() && move->first < end;) {
++		move = m_video_moves.erase(move);
++	}
++	m_video_returned += returned;
++	m_video_returning = false;
++	Log::WriteToConsoleAndLog(fmt::format("GPU: video pages 0x{:x}+{} KiB back to the guest's memory ({} MiB back in all).\n",
++	                                      runs.front().first, returned >> 10u, m_video_returned >> 20u));
++}
++
+ bool BufferCache::WriteGuestMemory(uint64_t vaddr, const void* data, uint64_t size) {
+ 	if (!IsUnified() || ((vaddr | size) & 3u) != 0 || size == 0 || size > 65536) {
+ 		return false;
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.h b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+index 15840982..b75b7c84 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.h
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+@@ -13,7 +13,9 @@
+ #include "graphics/host_gpu/renderer/cache/streamBuffer.h"
+ 
+ #include <array>
++#include <atomic>
+ #include <map>
++#include <shared_mutex>
+ #include <memory>
+ #include <tuple>
+ #include <unordered_map>
+@@ -116,6 +118,11 @@ public:
+ 	[[nodiscard]] bool IsUnifiedGpuWritten(uint64_t vaddr, uint64_t size) const;
+ 	// The guest unmapped or remapped [vaddr, vaddr + size): views of it must go.
+ 	void ForgetUnifiedRange(uint64_t vaddr, uint64_t size);
++	// GameFlex (0114): unified memory on a graphics card with its own memory. A range the GPU writes again and
++	// again works in video memory: the windows over it are bound there, and its guest pages are closed to the CPU.
++	// Whatever touches it on the CPU - a guest thread's access, Kyty's own reads and writes through the backing -
++	// brings it back first; a page that came back stays in the guest's memory. Any thread.
++	void ReturnFromVideo(uint64_t vaddr, uint64_t size);
+ 	void CopyBuffer(uint64_t dst_vaddr, uint64_t src_vaddr, uint64_t size, bool dst_gds,
+ 	                bool src_gds);
+ 	// Cache-index and exact dirty-range queries require GPU-thread serialization.
+@@ -202,6 +209,7 @@ private:
+ 	RangeSet                                          m_gpu_modified_ranges;
+ 	// One per TileManager::ColorClearSlots key slot.
+ 	std::array<RangeSet, 8>                           m_checked_color_metadata;
++	PageManager&                                      m_page_manager;
+ 	MemoryTracker                                     m_memory_tracker;
+ 	std::mutex                                        m_bda_sync_mutex;
+ 	RangeSet                                          m_bda_sync;
+@@ -272,6 +280,43 @@ private:
+ 	// Ranges bound for writing that no TakeUnifiedGpuWrites has taken yet, and all of them.
+ 	RangeSet                                          m_unified_gpu_writes;
+ 	RangeSet                                          m_unified_gpu_written;
++
++	// GameFlex (0114): the guest's pages the GPU works on in video memory (ReturnFromVideo).
++	static constexpr uint64_t VideoGranuleSize = 0x10000;
++	static constexpr uint64_t VideoMinRange    = uint64_t {1} << 20;
++	static constexpr uint64_t VideoMaxRange    = uint64_t {64} << 20;
++	struct VideoRange {
++		uint64_t epoch  = UINT64_MAX;
++		uint32_t epochs = 0;
++		bool     tried  = false;
++	};
++	struct VideoPage {
++		uint64_t slot     = 0;
++		uint8_t  returns  = 0;
++		bool     resident = false;
++	};
++	void NoteGpuWrite(uint64_t vaddr, uint64_t size);
++	void MoveToVideo(uint64_t begin, uint64_t end);
++	void ReturnFromVideoNow(uint64_t vaddr, uint64_t size);
++	// A buffer over the imported guest memory that holds [offset, offset + size), and where.
++	[[nodiscard]] vk::Buffer BackingView(uint64_t offset, uint64_t size, uint64_t* view_offset);
++	bool                                                  m_video_enabled   = false;
++	bool                                                  m_video_full      = false;
++	bool                                                  m_video_returning = false;
++	vk::DeviceMemory                                      m_video_memory {};
++	vk::Buffer                                            m_video_buffer {};
++	uint64_t                                              m_video_size = 0;
++	uint64_t                                              m_video_used = 0;
++	uint64_t                                              m_video_moved = 0;
++	uint64_t                                              m_video_returned = 0;
++	std::map<std::pair<uint64_t, uint64_t>, VideoRange>   m_video_ranges;
++	std::unordered_map<uint64_t, VideoPage>               m_video_pages;
++	// The ranges moved together, begin -> end: they come back together.
++	std::map<uint64_t, uint64_t>                          m_video_moves;
++	std::unordered_map<uint64_t, vk::Buffer>              m_backing_views;
++	std::atomic<bool>                                     m_video_any {false};
++	mutable std::shared_mutex                             m_video_mutex;
++	RangeSet                                              m_video_resident; // under m_video_mutex
+ };
+ 
+ } // namespace Libs::Graphics
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 06f4f8e3..cc07ab32 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -819,11 +819,21 @@ static uint64_t FindGuestFreeRange(uint64_t search_addr, uint64_t size, uint64_t
+ 	return addr;
+ }
+ 
++// GameFlex (0114): Kyty reads and writes the guest's memory through the backing, past the guest's page protection.
++// Pages the GPU works on in video memory (unified memory on a graphics card with its own memory) come back first.
++static void ReturnVideoPages(uint64_t vaddr, uint64_t size) {
++	if (g_gpu_resources != nullptr) {
++		g_gpu_resources->GetBufferCache().ReturnFromVideo(vaddr, size);
++	}
++}
++
+ bool TryWriteBacking(uint64_t vaddr, const void* data, uint64_t size) {
++	ReturnVideoPages(vaddr, size);
+ 	return g_guest_address_space->TryWriteBacking(vaddr, data, size);
+ }
+ 
+ bool TryReadBacking(uint64_t vaddr, void* data, uint64_t size) {
++	ReturnVideoPages(vaddr, size);
+ 	return g_guest_address_space->TryReadBacking(vaddr, data, size);
+ }
+ 
+@@ -950,6 +960,7 @@ bool TryReadSparseBacking(uint64_t vaddr, void* data, uint64_t size) {
+ }
+ 
+ bool CopySparseMemory(uint64_t vaddr, void* data, uint64_t size) {
++	ReturnVideoPages(vaddr, size);
+ 	return g_guest_address_space->CopySparseMemory<true>(vaddr, data, size);
+ }
+ 

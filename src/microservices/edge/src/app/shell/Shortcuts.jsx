@@ -19,6 +19,9 @@ const SECTIONS = [
     ["shortcuts.consoles", [[["ud"], "shortcuts.console"], [["a"], "shortcuts.library"]]],
     ["shortcuts.sheet", [[["ud"], "shortcuts.gameNext"], [["a"], "shortcuts.play"], [["y"], "shortcuts.gameSettings"], [["x"], "shortcuts.search"], [["b"], "shortcuts.back"]]],
     ["shortcuts.panels", [[["dpad"], "shortcuts.move"], [["lr"], "shortcuts.select"], [["a"], "shortcuts.activate"], [["b"], "shortcuts.close"]]],
+    // Le clavier à l'écran (Keyboard.jsx) : A sur un champ de texte l'ouvre.
+    ["shortcuts.keyboard", [[["a"], "shortcuts.keyboardType"], [["x"], "shortcuts.keyboardErase"], [["y"], "shortcuts.keyboardSpace"],
+        [["start"], "shortcuts.keyboardDone"], [["b"], "shortcuts.close"]]],
     // En partie (libs/game-input.js, menuGestureOf) : Home en rétro ; L2 + R2 + Home tenus deux secondes ailleurs ; au
     // clavier, Échap partout.
     ["shortcuts.game", [[["menuHome"], "shortcuts.gameMenuRetro"], [["menuChord"], "shortcuts.gameMenuOthers"], [["menuKey"], "shortcuts.gameMenu"]]],

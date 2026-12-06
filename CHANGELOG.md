@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-06
+
+### Changed
+
+- **The first start asks no password**: from the machine or your home network, GameFlex opens and asks you to create
+  your administrator account. `root` becomes a recovery account: it signs in from your home network only, plays no
+  game, and only creates administrator accounts; its password stays in `.env` (or the app's home screen).
+- **PlayStation 5 games run faster and freeze less** with our KytyPS5 build: their shaders are prepared away from the
+  rendering thread (Black Myth: Wukong's first freeze drops from about 10 to 4 seconds, and disappears once its shaders
+  are kept), and Final Fantasy VII Rebirth plays, with lighter lighting, at about 23 frames per second.
+- **RPCS3 0.0.44-20684 and Lichii build-457**, on the server and on the phone.
+- **"This server" is now called "Main"**, in a console's sources, the preset groups and the saves.
+- **Your favorites** show each game with its console only.
+
+### Added
+
+- **An on-screen keyboard for controllers**: press A on a text field and type with the D-pad, on every platform.
+- **The PC app's home screen has a System section**: pair Bluetooth controllers, choose a Wi-Fi network, restart or turn
+  off the machine — shown where the system offers them.
+- **The PC app offers the plugged-in disks** when you add a disk: choose one, its name and folder fill in.
+- **Windows games, on a new PC console** (experimental): Wine, with DXVK and VKD3D-Proton, or Proton as a second
+  emulator, each game in a sandbox without network. A game is installed once for every account from **Settings › PC**,
+  with its installer or as a game that needs none; an ISO is read without being extracted, and a game's updates go in
+  its `updates` folder. The game always sees an Xbox controller: its **Preset** chooses the controller drawn on screen
+  (Xbox, Nintendo Switch 2 or PlayStation) and what each of its buttons sends. Its frame rate shows in the statistics.
+- **Steam, on a Steam console** (experimental): sign in from **Settings › PC › Steam** with the Steam app. The games you
+  install in Steam join your library, and your friends' servers play them from yours; they are never downloaded.
+- **A console without a background image** gets one from the metadata providers, like a game's images.
+- **New KytyPS5 settings** (PlayStation 5): the shader compile threads, compiling every shader in the background, the
+  largest texture size, the video memory kept free, the textures loaded per frame, and a **1440p** console.
+- **A game's Preset** also chooses, for one launch, the game's own settings and the options of its patch.
+
+### Fixed
+
+- **The PC app's update** is written to disk before it replaces the running AppImage: a power cut right after an
+  update no longer leaves an AppImage that cannot start.
+- **A 1440p stream no longer loses a second every few seconds**: a picture from a recent console can now weigh up to
+  64 MiB (a 1440p key frame went over the old limit, 1 MiB, and cut the link).
+- **A controller only gives up its own place** from the game menu: controller 1 no longer disconnects controller 2.
+- **The D-pad reaches every switch**, in Settings and in the game menu: it no longer skips the switches under a narrow
+  button, no longer jumps to a panel's close button while the panel scrolls, and no longer stops on the hidden boxes
+  of a segmented choice.
+- **The image search shows its search field** again: a console's images, a game's images, the Remote Play background.
+
 ## [0.22.2] - 2026-11-30
 
 ### Fixed

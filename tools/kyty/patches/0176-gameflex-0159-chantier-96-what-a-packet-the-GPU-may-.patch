@@ -1,0 +1,159 @@
+From e2b867be839ab04ee97bdcc983a09bf463d4a84a Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:25:37 +0100
+Subject: [PATCH] gameflex 0159 (chantier 96): what a packet the GPU may skip
+ points to (predicated, after a COND_EXEC, in a branch's target), a buffer, a
+ table of registers or a draw's indices, is read only where the GPU's memory
+ is mapped: since 0157 the reading ahead reads such packets, which can point
+ anywhere, and the indirect register writes, like the scan of a strip's
+ indices for a custom restart index, stop the emulator on a null address; a
+ packet the GPU runs is followed as before (checking every buffer cost 0.5 ms
+ a frame on the GPU thread)
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 66 ++++++++++++++++++++++----
+ 1 file changed, 58 insertions(+), 8 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 60ad5260..e4dbd366 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -30,6 +30,7 @@
+ #include <cstdio>
+ #include <chrono>
+ #include <cstdlib>
++#include <tuple>
+ #include <deque>
+ #include <memory>
+ #include <mutex>
+@@ -768,10 +769,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	struct Cursor {
+ 		std::span<const uint32_t> commands;
+ 		uint32_t                  offset_dw = 0;
++		// GameFlex (chantier 96): a buffer the GPU may not run (a branch's target, or called from a packet it may skip),
++		// and the end of the packets a COND_EXEC may skip in this one.
++		bool                      speculative     = false;
++		uint32_t                  speculative_end = 0;
+ 	};
+ 	std::vector<Cursor> stack;
+ 	uint32_t            packets    = 0;
+ 	bool                reading    = true;
++	bool                speculative = false; // The packet being read is one the GPU may skip.
+ 	bool                requesting = false; // A pass that only asks for translations (PipelineCache).
+ 	bool                collecting = false; // A pass that puts the new modules aside (PipelineCache).
+ 	const auto          index_address = [&](uint32_t first_index) -> const void* {
+@@ -791,6 +797,14 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		}
+ 		return combination != 0 && m_prefetch_seen.insert(combination).second;
+ 	};
++	// GameFlex (chantier 96): memory a packet the GPU may skip (predicated, after a COND_EXEC, in a branch's target) points
++	// to, a buffer, a table of registers or a draw's indices, is read only where the GPU's memory is mapped: it can point
++	// anywhere, and the indirect register writes, like the scan of a strip's indices for a custom restart index, stop the
++	// emulator on a null address. A packet the GPU runs is followed as it was before (checking all cost 0.5 ms a frame).
++	const auto readable = [&](const uint32_t* memory, uint32_t dwords) {
++		return memory != nullptr && dwords != 0 &&
++		       m_renderer.IsMapped(reinterpret_cast<uint64_t>(memory), static_cast<uint64_t>(dwords) * 4u);
++	};
+ 	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances,
+ 	                      const DrawIndirectArgs& indirect = {}) {
+ 		if (instances == 0 && indirect.address == 0) {
+@@ -806,6 +820,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		                 m_sh_ctx.GetPs().ps_regs.data_addr})) {
+ 			return;
+ 		}
++		if (speculative && indexed && indirect.address == 0) {
++			const uint64_t size  = m_index_type_and_size == 0 ? 2 : m_index_type_and_size == 1 ? 4 : 1;
++			const auto     bytes = static_cast<uint64_t>(count) * size;
++			if (indices == nullptr ||
++			    !m_renderer.IsMapped(reinterpret_cast<uint64_t>(indices), std::max<uint64_t>(bytes, 1u))) {
++				Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++				return;
++			}
++		}
+ 		m_renderer.GetRenderExecutor().PrefetchDraw(CurrentBuffer(), indexed, count, instances, m_index_type_and_size,
+ 		                                            indices, indirect);
+ 		Common::GameFlex::g_prefetch_draws.fetch_add((requesting || collecting) ? 0 : 1, std::memory_order_relaxed);
+@@ -850,6 +873,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 			Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
+ 			break; // Not a packet the reader understands.
+ 		}
++		speculative = cursor.speculative || (header & 1u) != 0 || cursor.offset_dw < cursor.speculative_end;
+ 		cursor.offset_dw += length;
+ 		const auto opcode = (header >> 8u) & 0xffu;
+ 		// GameFlex: a predicated packet (the GPU may skip it) is read as if it ran: reading ahead only prepares
+@@ -862,11 +886,21 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		const auto* body   = packet + 1;
+ 		const auto  run    = [&] { g_cp_op_func[opcode](*this, header & ~1u, body, remaining, total_dw); };
+ 		switch (opcode) {
+-			case Pm4::IT_SET_SH_REG:
+ 			case Pm4::IT_SET_SH_REG_INDIRECT:
+-			case Pm4::IT_SET_CONTEXT_REG:
+ 			case Pm4::IT_SET_CONTEXT_REG_INDIRECT:
+-			case Pm4::IT_SET_UCONFIG_REG_INDIRECT:
++			case Pm4::IT_SET_UCONFIG_REG_INDIRECT: {
++				const auto* table = reinterpret_cast<const uint32_t*>((body[0] & 0xfffffffcu) |
++				                                                      (static_cast<uint64_t>(body[1]) << 32u));
++				const auto  count = body[3] & 0x3fffu; // Pairs of an offset and a value.
++				if (length == 5u && (count == 0u || !speculative || readable(table, count * 2u))) {
++					run();
++				} else {
++					Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++				}
++				break;
++			}
++			case Pm4::IT_SET_SH_REG:
++			case Pm4::IT_SET_CONTEXT_REG:
+ 			case Pm4::IT_SET_BASE:
+ 			case Pm4::IT_CLEAR_STATE:
+ 			case Pm4::IT_INDEX_TYPE:
+@@ -911,6 +945,9 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 			case Pm4::IT_COND_EXEC:
+ 				// GameFlex: the packets it may skip are read as if they ran (see a predicated packet).
+ 				Common::GameFlex::g_prefetch_stop_reasons[4].fetch_add(1, std::memory_order_relaxed);
++				if (length >= 5u) {
++					cursor.speculative_end = std::max(cursor.speculative_end, cursor.offset_dw + (body[3] & 0x3fffu));
++				}
+ 				break;
+ 			case Pm4::IT_INDIRECT_BUFFER: {
+ 				if (length == 14u) {
+@@ -925,8 +962,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 					const auto  else_dw     = body[12] & 0xfffffu;
+ 					const bool  has_else    = (body[0] & 0x3u) == 2u && else_buffer != nullptr && else_dw != 0;
+ 					stack.pop_back();
+-					if (has_else) stack.push_back({{else_buffer, else_dw}});
+-					if (then_buffer != nullptr && then_dw != 0) stack.push_back({{then_buffer, then_dw}});
++					for (const auto& [buffer, dwords, wanted]: {std::tuple {else_buffer, else_dw, has_else},
++					                                            std::tuple {then_buffer, then_dw, true}}) {
++						if (!wanted || buffer == nullptr || dwords == 0) continue;
++						if (readable(buffer, dwords)) {
++							stack.push_back({.commands = {buffer, dwords}, .speculative = true});
++						} else {
++							Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++						}
++					}
+ 					break;
+ 				}
+ 				if (length != 4u) {
+@@ -940,10 +984,16 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 				if (target == nullptr || size == 0) {
+ 					break;
+ 				}
+-				if ((body[2] & (1u << 20u)) != 0) {
+-					stack.back() = {{target, size}}; // A chain does not come back.
++				const bool chain = (body[2] & (1u << 20u)) != 0;
++				if (speculative && !readable(target, size)) {
++					Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++					if (chain) stack.pop_back(); // Nothing after a chain runs: this buffer ends here.
++					break;
++				}
++				if (chain) {
++					stack.back() = {.commands = {target, size}, .speculative = speculative}; // A chain does not come back.
+ 				} else {
+-					stack.push_back({{target, size}});
++					stack.push_back({.commands = {target, size}, .speculative = speculative});
+ 				}
+ 				break;
+ 			}
+-- 
+2.53.0
+

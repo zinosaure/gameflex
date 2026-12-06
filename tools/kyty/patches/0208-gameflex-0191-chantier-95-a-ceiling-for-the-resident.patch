@@ -1,0 +1,258 @@
+From 276403f204213a378e8d02501efffc838500f293 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 23:25:20 +0100
+Subject: [PATCH] gameflex 0191 (chantier 95): a ceiling for the resident
+ texture tables, and what a scene leaves goes at once. FF VII Rebirth under
+ 0190 on the dev (Kalm, 3 to 4 frames a second): a table of 5 300 images (4.3
+ GiB) came while the 6 760 images of the table before (4.3 GiB) were still
+ there 10 s later; an image in a table cannot be collected, so the card filled
+ within 10 s of a line at 8.1 GiB ('Not enough memory for command submission',
+ device lost). The tables now load no new image once less than half of the
+ card's reserve is left (KYTY_VIDEO_MEMORY_RESERVE_MIB; none without a
+ reserve): past that line an element is left null, as past the frame's budget,
+ and loads once the collection has made room (the waiting ones are taken up
+ again with 64 MiB of room). While the card is over its reserve line, a large
+ table leaves after 4 idle frames instead of 32, and when the reserve's pass
+ (images the last 30 frames did not use) is not enough, a second one takes
+ those of the last 4 frames, oldest first: what the scene before left goes at
+ once, as much as comes in. The probe line adds the textures the ceiling held
+ back, the young reserve passes, the tables that left (and how many early),
+ and the images in heaps by their longest side (2048 and more, 1024, 512,
+ smaller). The shader store stamp changes (imageHeap.cpp is part of it).
+
+---
+ src/common/gameflexWatchdog.h                 |  5 ++
+ .../host_gpu/renderer/cache/textureCache.cpp  | 48 +++++++++++++----
+ .../host_gpu/renderer/pipeline/imageHeap.cpp  | 53 +++++++++++++++----
+ 3 files changed, 88 insertions(+), 18 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index d3bbf652..aa8f3e80 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -309,6 +309,11 @@ inline std::atomic<uint64_t> g_texture_evicted_bytes {0};
+ inline std::atomic<uint64_t> g_reserve_collections {0};
+ // GameFlex (0190): image heap elements left null for a later frame (KYTY_HEAP_LOAD_MIB).
+ inline std::atomic<uint64_t> g_heap_deferred {0};
++// GameFlex (0191): of those, the ones the ceiling held back (half of the card's reserve left), and the resident tables
++// that left, and how many of them left early because the card was over its reserve line.
++inline std::atomic<uint64_t> g_heap_ceiling_deferred {0};
++inline std::atomic<uint64_t> g_heap_tables_dropped {0};
++inline std::atomic<uint64_t> g_heap_tables_dropped_early {0};
+ // Shaders the game created (AgcCreateShader): when they come compared with their first draw (chantier 96).
+ inline std::atomic<uint64_t> g_agc_shaders {0};
+ // The game's file reads (APR command buffers): how many, how many bytes, the time the reader spent on them, those read
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index f047cd76..24f068b0 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -2616,7 +2616,7 @@ static bool ReserveCopiesBack() {
+ // GameFlex (0188): what the collection did since the last line of LogVideoMemory (under m_lock).
+ struct CollectionProbe {
+ 	uint64_t freed = 0, freed_bytes = 0, copied_back = 0, reserve_passes = 0, kept_heap = 0, kept_depth = 0,
+-	         kept_not_copied = 0, candidates = 0;
++	         kept_not_copied = 0, candidates = 0, young_passes = 0;
+ };
+ static CollectionProbe g_collection_probe;
+ 
+@@ -2640,6 +2640,9 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 		uint64_t bytes = 0;
+ 	};
+ 	Kind heap, targets, storage, textures, unregistered;
++	// GameFlex (0191): the images in heaps by their longest side (2048 and more, 1024, 512, smaller), for the lighter
++	// textures' threshold (KYTY_TEXTURE_SKIP_MIN).
++	std::array<Kind, 4> heap_sizes {};
+ 	m_slot_images.ForEach([&](ImageId, const Image& image) {
+ 		const auto bytes = m_graphics.AllocationSize(image.backing.allocation);
+ 		Kind&      kind  = !image.registered ? unregistered
+@@ -2649,21 +2652,30 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 		                                                                         : textures;
+ 		kind.count++;
+ 		kind.bytes += bytes;
++		if (&kind == &heap) {
++			const auto side = std::max(image.info.extent.width, image.info.extent.height);
++			Kind&      size = heap_sizes[side >= 2048u ? 0 : side >= 1024u ? 1 : side >= 512u ? 2 : 3];
++			size.count++;
++			size.bytes += bytes;
++		}
+ 	});
+ 	uint64_t allocated = 0, block_bytes = 0, block_count = 0;
+ 	m_graphics.GetDeviceAllocations(allocated, block_bytes, block_count);
+ 	constexpr double MiB    = 1024.0 * 1024.0;
+ 	const uint64_t   images = heap.bytes + targets.bytes + storage.bytes + textures.bytes + unregistered.bytes;
+ 	const auto&      p      = g_collection_probe;
+-	static uint64_t  deferred_before = 0;
++	static uint64_t  deferred_before = 0, ceiling_before = 0, dropped_before = 0, early_before = 0;
+ 	const auto       deferred        = Common::GameFlex::g_heap_deferred.load(std::memory_order_relaxed);
++	const auto       ceiling         = Common::GameFlex::g_heap_ceiling_deferred.load(std::memory_order_relaxed);
++	const auto       dropped         = Common::GameFlex::g_heap_tables_dropped.load(std::memory_order_relaxed);
++	const auto       early           = Common::GameFlex::g_heap_tables_dropped_early.load(std::memory_order_relaxed);
+ 	std::printf("[gameflex] video memory: VMA blocks %.0f MiB (%llu) holding %.0f MiB; ", block_bytes / MiB,
+ 	            static_cast<unsigned long long>(block_count), allocated / MiB);
+ 	std::printf("Kyty %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB; images "
+ 	            "%.0f MiB: in heaps %zu (%.0f MiB), targets %zu (%.0f MiB), storage %zu (%.0f MiB), textures %zu "
+ 	            "(%.0f MiB), unregistered %zu (%.0f MiB); the rest %.0f MiB; last 10 s: freed %llu (%.0f MiB, %llu "
+ 	            "copied back first) in %llu reserve passes from %llu candidates, kept: in heaps %llu, depth %llu, "
+-	            "not copied back %llu; heap textures left for a later frame %llu\n",
++	            "not copied back %llu; heap textures left for a later frame %llu",
+ 	            m_total_used_memory / MiB, budget / MiB, reserve_line / MiB, images / MiB, heap.count, heap.bytes / MiB,
+ 	            targets.count, targets.bytes / MiB, storage.count, storage.bytes / MiB, textures.count,
+ 	            textures.bytes / MiB, unregistered.count, unregistered.bytes / MiB,
+@@ -2673,7 +2685,17 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 	            static_cast<unsigned long long>(p.candidates), static_cast<unsigned long long>(p.kept_heap),
+ 	            static_cast<unsigned long long>(p.kept_depth), static_cast<unsigned long long>(p.kept_not_copied),
+ 	            static_cast<unsigned long long>(deferred - deferred_before));
++	std::printf(" (%llu by the ceiling); %llu young reserve passes; resident tables left %llu (%llu early); images in "
++	            "heaps by size: 2048+ %zu (%.0f MiB), 1024+ %zu (%.0f MiB), 512+ %zu (%.0f MiB), smaller %zu (%.0f MiB)\n",
++	            static_cast<unsigned long long>(ceiling - ceiling_before),
++	            static_cast<unsigned long long>(p.young_passes), static_cast<unsigned long long>(dropped - dropped_before),
++	            static_cast<unsigned long long>(early - early_before), heap_sizes[0].count, heap_sizes[0].bytes / MiB,
++	            heap_sizes[1].count, heap_sizes[1].bytes / MiB, heap_sizes[2].count, heap_sizes[2].bytes / MiB,
++	            heap_sizes[3].count, heap_sizes[3].bytes / MiB);
+ 	deferred_before = deferred;
++	ceiling_before  = ceiling;
++	dropped_before  = dropped;
++	early_before    = early;
+ 	std::fflush(stdout);
+ 	g_collection_probe = {};
+ }
+@@ -2718,15 +2740,16 @@ void TextureCache::RunGarbageCollector() {
+ 	if (!over_reserve && m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+-	const auto collect = [&](bool allow_aggressive, bool to_reserve) {
++	const auto collect = [&](bool allow_aggressive, bool to_reserve, uint64_t reserve_age) {
+ 		bool     pressured  = to_reserve || m_total_used_memory >= m_pressure_gc_memory;
+ 		bool     aggressive = allow_aggressive && m_total_used_memory >= m_critical_gc_memory;
+ 		uint64_t age        = 16;
+ 		size_t   deletions  = 10;
+ 		if (to_reserve) {
+ 			// Images the last 30 frames did not use, oldest first, until the reserve is free again (8 under 0187
+-			// and 0188: what was freed came back at once, the reserve ran nearly every frame).
+-			age       = 30;
++			// and 0188: what was freed came back at once, the reserve ran nearly every frame); then, if that was not
++			// enough, those of the last 4 frames (0191).
++			age       = reserve_age;
+ 			deletions = SIZE_MAX;
+ 		} else if (aggressive) {
+ 			age       = 160;
+@@ -2791,14 +2814,21 @@ void TextureCache::RunGarbageCollector() {
+ 	if (over_reserve) {
+ 		Common::GameFlex::g_reserve_collections.fetch_add(1, std::memory_order_relaxed);
+ 		g_collection_probe.reserve_passes++;
+-		collect(true, true);
++		collect(true, true, 30);
++		// GameFlex (0191): still over the line, the images the last 4 frames did not use go as well, oldest first:
++		// what the scene before left (the images of a table that left) goes at once, as much as comes in. FF VII
++		// Rebirth under 0190: 4.3 GiB of a table that had left were still there 10 s later while the next table came.
++		if (m_total_used_memory >= reserve_line) {
++			g_collection_probe.young_passes++;
++			collect(true, true, 4);
++		}
+ 	}
+ 	if (m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+-	collect(false, false);
++	collect(false, false, 0);
+ 	if (m_total_used_memory >= m_critical_gc_memory) {
+-		collect(true, false);
++		collect(true, false, 0);
+ 	}
+ }
+ 
+diff --git a/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp b/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
+index a232d6c9..339beab6 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/imageHeap.cpp
+@@ -38,9 +38,23 @@ static int64_t HeapLoadBudget() {
+ // Elements a frame takes up again from those left null, at most.
+ constexpr size_t DeferredPerFrame = 2048;
+ 
+-// Smaller tables leave after one idle frame, larger ones after LargeTableIdleFrames.
+-constexpr uint64_t MinTableBytes        = 64ull * 1024ull;
+-constexpr uint32_t LargeTableIdleFrames = 32;
++// GameFlex (0191): the card's use past which the tables load no new image: half of the reserve left
++// (KYTY_VIDEO_MEMORY_RESERVE_MIB; 0 with no reserve). FF VII Rebirth under 0190: a table of 5 300 images (4.3 GiB) came
++// while the images of the scene before still held theirs, its images in a table cannot be collected, and the card
++// filled within 10 s ('Not enough memory for command submission'). Past this line an element is left null, as past the
++// frame's budget, and loads once the collection has made room. The line follows the budget the texture cache read.
++static uint64_t HeapCeiling() {
++	const auto line = Common::GameFlex::g_video_reserve_line.load(std::memory_order_relaxed);
++	return line != 0 ? (line + Common::GameFlex::g_video_budget.load(std::memory_order_relaxed)) / 2u : 0u;
++}
++// The room the waiting elements need before a frame takes some up again.
++constexpr int64_t RetryRoom = 64ll << 20;
++
++// Smaller tables leave after one idle frame, larger ones after LargeTableIdleFrames, or PressedTableIdleFrames while
++// the card is over its reserve line (GameFlex, 0191): the table of the scene before then gives its images back at once.
++constexpr uint64_t MinTableBytes          = 64ull * 1024ull;
++constexpr uint32_t LargeTableIdleFrames   = 32;
++constexpr uint32_t PressedTableIdleFrames = 4;
+ constexpr uint32_t ElementMask          = (1u << IR::ImageHeapKindShift) - 1u;
+ 
+ template <typename Pred, typename Fn>
+@@ -559,9 +573,16 @@ void ImageHeap::Rebind(RenderExecutor& executor) {
+ 		m_held_serial = serial;
+ 		std::erase_if(m_held, retry);
+ 	}
+-	// Elements left null in an earlier frame load again, once a frame, while it has budget.
+-	const auto budget = HeapLoadBudget();
+-	if (budget != 0 && !m_deferred_tried && m_load_left > 0 && !m_deferred.empty()) {
++	// Elements left null in an earlier frame load again, once a frame, while it has budget and the card has room.
++	const auto budget  = HeapLoadBudget();
++	const auto ceiling = HeapCeiling();
++	const auto room    = [&]() -> int64_t {
++		return ceiling == 0 ? INT64_MAX
++		                    : static_cast<int64_t>(ceiling) - static_cast<int64_t>(textures.m_total_used_memory);
++	};
++	const bool limited = budget != 0 || ceiling != 0;
++	if (limited && !m_deferred_tried && (budget == 0 || m_load_left > 0) && room() >= RetryRoom &&
++	    !m_deferred.empty()) {
+ 		m_deferred_tried = true;
+ 		const auto taken = std::min(m_deferred.size(), DeferredPerFrame);
+ 		for (size_t i = 0; i < taken; ++i) {
+@@ -576,11 +597,16 @@ void ImageHeap::Rebind(RenderExecutor& executor) {
+ 	if (stale) Repoint();
+ 	for (const auto index: m_pending) {
+ 		if (m_elements[index].refs == 0u) continue;
+-		if (budget != 0 && m_load_left <= 0) {
+-			// Past the frame's budget: null for now (its index is new or retired, so no pending draw reads it).
++		const bool over_ceiling = room() <= 0;
++		if (limited && ((budget != 0 && m_load_left <= 0) || over_ceiling)) {
++			// Past the frame's budget or the ceiling: null for now (its index is new or retired, so no pending draw
++			// reads it).
+ 			m_deferred.push_back(index);
+ 			m_writes.push_back({index, {nullptr, nullptr, vk::ImageLayout::eGeneral}});
+ 			Common::GameFlex::g_heap_deferred.fetch_add(1, std::memory_order_relaxed);
++			if (over_ceiling) {
++				Common::GameFlex::g_heap_ceiling_deferred.fetch_add(1, std::memory_order_relaxed);
++			}
+ 			continue;
+ 		}
+ 		const auto registered_before = textures.m_registered_bytes;
+@@ -701,11 +727,20 @@ void ImageHeap::UnmapMemory(uint64_t address, uint64_t size) {
+ 
+ void ImageHeap::RunGarbageCollector() {
+ 	std::scoped_lock lock {m_mutex};
++	const auto line    = Common::GameFlex::g_video_reserve_line.load(std::memory_order_relaxed);
++	const bool pressed = line != 0 && Common::GameFlex::g_video_used.load(std::memory_order_relaxed) >= line;
+ 	std::erase_if(m_memories, [&](const std::unique_ptr<Memory>& memory) {
+ 		memory->idle = memory->draw > m_suspend_draw ? 0u : memory->idle + 1u;
+-		if (memory->idle < (memory->size < MinTableBytes ? 1u : LargeTableIdleFrames)) {
++		const bool large = memory->size >= MinTableBytes;
++		if (memory->idle < (!large ? 1u : pressed ? PressedTableIdleFrames : LargeTableIdleFrames)) {
+ 			return false;
+ 		}
++		if (large) {
++			Common::GameFlex::g_heap_tables_dropped.fetch_add(1, std::memory_order_relaxed);
++			if (memory->idle < LargeTableIdleFrames) {
++				Common::GameFlex::g_heap_tables_dropped_early.fetch_add(1, std::memory_order_relaxed);
++			}
++		}
+ 		Drop(*memory);
+ 		return true;
+ 	});
+-- 
+2.53.0
+

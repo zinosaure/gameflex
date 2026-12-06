@@ -116,3 +116,18 @@ services:
     gameflex-xbox360:
         image: ${GAMEFLEX_NAMESPACE:-zinosaure}/gameflex-xbox360:${GAMEFLEX_VERSION}
         build: { context: ., dockerfile: src/microservices/runtimes/streamex/consoles/xbox360/Dockerfile, args: *console-arguments }
+    gameflex-pc:
+        image: ${GAMEFLEX_NAMESPACE:-zinosaure}/gameflex-pc:${GAMEFLEX_VERSION}
+        build: { context: ., dockerfile: src/microservices/runtimes/streamex/consoles/pc/Dockerfile, args: *console-arguments }
+    # Proton is built on the PC image above: build gameflex-pc first, then this one.
+    gameflex-pc-proton:
+        image: ${GAMEFLEX_NAMESPACE:-zinosaure}/gameflex-pc-proton:${GAMEFLEX_VERSION}
+        build:
+            context: .
+            dockerfile: src/microservices/runtimes/streamex/consoles/pc-proton/Dockerfile
+            args:
+                <<: *console-arguments
+                STREAMEX_PC: ${GAMEFLEX_NAMESPACE:-zinosaure}/gameflex-pc:${GAMEFLEX_VERSION}
+    gameflex-steam:
+        image: ${GAMEFLEX_NAMESPACE:-zinosaure}/gameflex-steam:${GAMEFLEX_VERSION}
+        build: { context: ., dockerfile: src/microservices/runtimes/streamex/consoles/steam/Dockerfile, args: *console-arguments }

@@ -24,7 +24,10 @@ import (
 	"gameflex/consoles"
 	"gameflex/emuparams"
 	"gameflex/facade"
+	"gameflex/kernel/internal/catalog"
+	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/storage"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 )
@@ -54,6 +57,12 @@ func (server *Server) selfServer() *listing.Server {
 // serveur, ou un disque interne (chantier 24), rangés de la même façon.
 type libraryRoots struct {
 	Roms, Cores, Bios, Patches, Params string
+	// Steam — le dossier des manifestes de Steam (catalog.SteamLibrary), pour ce serveur seulement : ses jeux ne sont
+	// pas sur ses disques. Vide : aucun jeu Steam.
+	Steam string
+	// Installs — la racine des installations de cette bibliothèque (installs/ sous elle, chantier 99) : ses jeux PC
+	// sont ceux qui y sont installés (pcGameItems), pas ses sources. Vide : aucun jeu PC.
+	Installs string
 	// Status — les statuts des jeux (chantier 30), toujours ceux de ce
 	// serveur ; sans Backend : les jeux partent sans leurs signalements.
 	Status gamestatus.Store
@@ -65,6 +74,8 @@ func (server *Server) selfRoots() libraryRoots {
 	return libraryRoots{
 		Roms: server.retroRomsRoot(), Cores: server.retroCoresRoot(), Bios: server.retroBiosRoot(),
 		Patches: patchesRoot(), Params: paramsRoot, Status: server.statusStore(),
+		Steam:    catalog.SteamLibrary(docker.SteamHome(server.steamRoot())),
+		Installs: server.storageRoot,
 	}
 }
 
@@ -77,9 +88,9 @@ func (server *Server) selfSection(section string) map[string][]listing.Item {
 // signalements (chantier 30), sans les versions : ce que le listing publie.
 // Nil quand la console est illisible ou vide.
 func romItems(roots libraryRoots, consoleID string) []listing.Item {
-	roms, err := retro_files.ListCatalog(roots.Roms, consoleID, "")
-	if err != nil {
-		return nil // une console illisible n'emporte pas les autres
+	// Une boutique n'a pas de dossier sous roms/ : ses jeux sont ceux qu'elle a installés (chantier 98, S3).
+	if consoles.IsStore(consoleID) {
+		return steamItems(roots.Steam)
 	}
 	var reports map[string][]gamestatus.Report
 	if roots.Status.Backend != nil {
@@ -88,6 +99,14 @@ func romItems(roots libraryRoots, consoleID string) []listing.Item {
 			slog.Warn("game status unreadable", "console", consoleID, "error", err)
 		}
 		reports = console.Games
+	}
+	// LES JEUX PC (chantier 99) : ceux qui sont installés ici, pas leurs sources (Réglages › PC).
+	if consoles.HasInstalls(consoleID) {
+		return pcGameItems(roots, reports)
+	}
+	roms, err := retro_files.ListCatalog(roots.Roms, consoleID, "")
+	if err != nil {
+		return nil // une console illisible n'emporte pas les autres
 	}
 	var items []listing.Item
 	for _, rom := range roms {
@@ -108,12 +127,23 @@ func librarySection(roots libraryRoots, section string) map[string][]listing.Ite
 	switch section {
 	case listing.Roms:
 		for _, summary := range retro_files.CountCatalog(roots.Roms) {
-			if summary.Count == 0 {
+			// Les sources des jeux PC ne sont pas des jeux de la bibliothèque (pcGameItems, plus bas).
+			if summary.Count == 0 || consoles.HasInstalls(summary.ID) {
 				continue
 			}
 			if found := romItems(roots, summary.ID); len(found) > 0 {
 				items[summary.ID] = found
 			}
+		}
+		// LES JEUX STEAM (chantier 98, S3) : ceux que Steam a installés. Ils se jouent ici et depuis un serveur ami, et
+		// ne se téléchargent pas (le porteur, 2026-12-06 : « Je suis d'accord avec le fait de ne pas partager les jeux à
+		// télécharger. Mais en Fédération on doit pouvoir y jouer »).
+		if found := romItems(roots, "steam"); len(found) > 0 {
+			items["steam"] = found
+		}
+		// LES JEUX PC INSTALLÉS (chantier 99), pas leurs sources.
+		if found := romItems(roots, "pc"); len(found) > 0 {
+			items["pc"] = found
 		}
 	case listing.Cores:
 		for _, console := range consoles.All() {
@@ -171,6 +201,20 @@ func librarySection(roots libraryRoots, section string) map[string][]listing.Ite
 		items = listing.LocalTree(roots.Patches)
 	case listing.Params:
 		items = paramsItems(emuparams.Store{Root: roots.Params}.Inventory())
+	}
+
+	return items
+}
+
+// steamItems — les jeux Steam installés sous `library`, à la forme des jeux du listing : la référence de leur manifeste
+// (celle que le kernel retrouve au lancement, catalog.Steam), leur nom, leur taille. Rien sans dossier.
+func steamItems(library string) []listing.Item {
+	if library == "" {
+		return nil
+	}
+	var items []listing.Item
+	for _, game := range catalog.SteamGames(library) {
+		items = append(items, listing.Item{ID: storage.RomID("steam", game.RelPath), Name: game.Title, Size: game.SizeBytes})
 	}
 
 	return items

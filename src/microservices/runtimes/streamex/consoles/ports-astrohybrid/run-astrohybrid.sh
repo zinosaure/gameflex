@@ -31,11 +31,20 @@ case "$title" in
     "PPSA21567 01.019.000") exe=AstroBot.elf; run="$app/run" ;;
     # FF XVI, à l'essai sur la dev (chantier 89) : sur notre Kyty, au banc, ses menus et son ouverture (journal 898).
     "PPSA10665 01.003.004") exe=FF16.elf; run="$app/run-$id" ;;
+    # FF VII Rebirth (Unreal), au banc (2026-11-30) : il demande au pont les 27 fonctions graphiques qui rendent 0.
+    "PPSA08668 01.080.000") exe=FF7R.elf; run="$app/run-$id" ;;
+    # Clair Obscur et Wukong (Unreal 5), au banc de même.
+    "PPSA17599 01.500.300") exe=ClairObscur.elf; run="$app/run-$id" ;;
+    "PPSA23226 01.000.021") exe=Wukong.elf; run="$app/run-$id" ;;
     *)
         echo "[astrohybrid] ERROR: $(basename "$game") is not a game this port knows ($title)" >&2
         exit 1
         ;;
 esac
+
+# Les dossiers de modules du jeu : sce_module/, et prx/ quand il en a un.
+module_dirs=sce_module
+[ -d "$game/prx" ] && module_dirs="$module_dirs prx"
 
 # ── La construction, une fois par version du moteur ──
 stamp=$(sha1sum "$engine/tools/relinker" "$engine/VERSION.txt" | sha1sum | cut -c1-12)
@@ -43,11 +52,14 @@ mkdir -p "$run"
 if [ ! -f "$run/.built-$stamp" ] || [ ! -x "$run/$exe" ]; then
     echo "[astrohybrid] building $exe from the player's copy (first launch: a minute or two)"
     work="$app/build"
-    rm -rf "$work" "$run"/.built-* "$run/$exe" "$run/app0"
-    mkdir -p "$work/sce_module"
+    rm -rf "$work" "$run"/.built-* "$run/$exe" "$run/$exe.gamepatch.json" "$run/app0"
     python3 -I "$engine/tools/unwrap_self.py" "$game/eboot.bin" "$work/eboot.elf"
-    for module in "$game"/sce_module/*.prx; do
-        python3 -I "$engine/tools/unwrap_self.py" "$module" "$work/sce_module/$(basename "$module")"
+    # Les dossiers de modules que le relieur traite (sce_module/, et prx/ : Wukong y range ceux de son moteur audio).
+    for dir in $module_dirs; do
+        mkdir -p "$work/$dir"
+        for module in "$game/$dir"/*.prx; do
+            python3 -I "$engine/tools/unwrap_self.py" "$module" "$work/$dir/$(basename "$module")"
+        done
     done
     ( cd "$work" && "$engine/tools/relinker" eboot.elf "$run/$exe" )
     rm -rf "$work"
@@ -78,23 +90,33 @@ PY
 
 # ── Le correctif de code de la fiche du jeu (KYTY_GAME_PATCH, que le kernel passe comme à une partie PS5) ──
 # Lancé seul, Kyty l'applique en chargeant le jeu ; ici, au programme relié. Sans lui, Astro Bot s'arrête au bout de deux
-# minutes (« unsupported texture mip view »), comme lancé par Kyty seul. Chaque mod est remis à son état à chaque partie.
-if [ -n "${KYTY_GAME_PATCH:-}" ]; then
-    printf '%s' "$KYTY_GAME_PATCH" | python3 -I /opt/apply-gamepatch.py "$run/$exe" "$id" "${title#* }"
-fi
+# minutes (« unsupported texture mip view »), comme lancé par Kyty seul. Chaque mod est remis à son état à chaque partie,
+# et une partie sans correctif retire celui de la fois d'avant (noté à côté du programme).
+printf '%s' "${KYTY_GAME_PATCH:-}" | python3 -I /opt/apply-gamepatch.py "$run/$exe" "$id" "${title#* }"
 
 # ── Le dossier de lancement ──
-# app0/ : un lien par entrée de la copie, sauf sce_module/, réel, qui porte les modules reliés à côté des originaux.
-mkdir -p "$run/app0/sce_module"
+# app0/ : un lien par entrée de la copie, sauf les dossiers de modules, réels, qui portent les modules reliés à côté des
+# originaux.
+for dir in $module_dirs; do mkdir -p "$run/app0/$dir"; done
 for entry in "$game"/*; do
     name=$(basename "$entry")
-    [ "$name" = sce_module ] && continue
+    case " $module_dirs " in *" $name "*) continue ;; esac
     ln -sfn "$entry" "$run/app0/$name"
 done
-for module in "$game"/sce_module/*; do
-    ln -sfn "$module" "$run/app0/sce_module/$(basename "$module")"
+for dir in $module_dirs; do
+    for module in "$game/$dir"/*; do
+        ln -sfn "$module" "$run/app0/$dir/$(basename "$module")"
+    done
 done
 ln -sfn "$engine/libs" "$run/libs"
+
+# ── Les réglages d'Unreal (KYTY_UE_*, la sortie de la console) ──
+# Kyty les écrit dans les fichiers d'un jeu Unreal quand le jeu lit sa ligne de commande ; ici, c'est AnyPS5 qui sert les
+# fichiers : le lanceur les écrit avant (la configuration sauvegardée de download0, une copie de la ligne de commande).
+# Sans eux, Clair Obscur rendait en 4K et en pleine qualité, jusqu'à épuiser la mémoire de la carte.
+for line in "$run"/app0/ue4commandline.txt "$run"/app0/uecommandline.txt; do
+    if [ -e "$line" ]; then python3 -I /opt/apply-unreal.py "$run" "$(basename "$line")"; fi
+done
 
 # ── Les shaders de Kyty, partagés avec la console du jeu ──
 # Le kernel monte en /opt/shaders le dossier `shaders` de la PS5 du compte, celui qu'une partie par l'émulateur monte
@@ -152,8 +174,10 @@ export APS5_GPU_ENGINE=kyty \
 # La fenêtre garde le titre de Kyty, comme une partie PS5 : streamex la reconnaît (« Kyty », adapter.json) et y lit la
 # cadence et la taille rendue.
 # LA FENÊTRE D'ADRESSES QUE LE PONT DONNE À KYTY : elle doit tenir la plage de l'AMM (le gestionnaire de mémoire du
-# streaming, 288 Gio), qu'AnyPS5 réserve chez Kyty (moteur 0.1.3, chantier 89). 64 Gio par défaut.
-export KYTY_GPU_GUEST_GIB=384
+# streaming, 288 Gio), qu'AnyPS5 réserve chez Kyty (moteur 0.1.3, chantier 89), et les réservations du jeu : à 384 Gio,
+# celle d'Unreal ne tenait pas (Clair Obscur, « sceKernelReserveVirtualRange failed … 0x8002000c »). 640 Gio, le haut de
+# la zone d'application de la console (elle s'arrête à 0xFC00000000) ; au-delà, l'arène d'AnyPS5 ne cède pas la plage.
+export KYTY_GPU_GUEST_GIB=${KYTY_GPU_GUEST_GIB:-640}
 # LE CACHE DE SHADERS DE MESA (RADV) DANS LE DOSSIER DU JOUEUR, sur disque, à côté de celui de Kyty (_PipelineCache) et
 # des sauvegardes (_sd) : sous ~/.cache, il restait dans le conteneur et se perdait à chaque partie.
 export MESA_SHADER_CACHE_DIR="$app/cache/mesa"

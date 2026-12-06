@@ -1,0 +1,40 @@
+From 5f2f4cd7721abfaf291ae52c30165e75f3ff3237 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:40:16 +0100
+Subject: [PATCH] gameflex 0149 (chantier 96): the pass that puts modules aside
+ runs again while it found some, three times at most: a vertex module read
+ while its pixel module was put aside has another push data window, and the
+ last pass translated it again on the GPU thread
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 37f2f27c..88c1b8f2 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -1036,11 +1036,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	}
+ 	// GameFlex: the draws' new modules are compiled all together on several threads (the GPU thread made them one by
+ 	// one), then the pass that starts the pipelines.
+-	collecting = true;
+-	pipelines.BeginModuleRequests();
+-	pass();
+-	collecting = false;
+-	if (pipelines.EndModuleRequests() != 0) {
++	// Again while some were put aside: a vertex module read without its pixel module has another push data window.
++	for (int round = 0; round < 3; round++) {
++		collecting = true;
++		pipelines.BeginModuleRequests();
++		pass();
++		collecting = false;
++		if (pipelines.EndModuleRequests() == 0) {
++			break;
++		}
+ 		pipelines.CompilePendingModules();
+ 	}
+ 	pass();
+-- 
+2.53.0
+

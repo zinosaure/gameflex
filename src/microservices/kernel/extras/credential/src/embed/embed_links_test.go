@@ -28,9 +28,9 @@ func TestTheDeviceInvitesAndResetsLikeAServer(t *testing.T) {
 	t.Cleanup(func() { service.DB.Close() })
 	changed := make(chan struct{}, 8)
 	service.OnAccountsChanged(func() { changed <- struct{}{} })
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
+	admin := administrator(t, service)
 
-	created := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{"username": "lea", "display_name": "Léa"})
+	created := call(t, service, http.MethodPost, "/api/v1/users", admin, map[string]any{"username": "lea", "display_name": "Léa"})
 	var member struct {
 		Item struct {
 			ID         int64 `json:"id"`
@@ -67,7 +67,7 @@ func TestTheDeviceInvitesAndResetsLikeAServer(t *testing.T) {
 	for len(changed) > 0 {
 		<-changed
 	}
-	reset := call(t, service, http.MethodPost, "/api/v1/users/"+jsonNumber(member.Item.ID)+"/reset", root, nil)
+	reset := call(t, service, http.MethodPost, "/api/v1/users/"+jsonNumber(member.Item.ID)+"/reset", admin, nil)
 	var link struct {
 		Item struct {
 			Invitation struct {

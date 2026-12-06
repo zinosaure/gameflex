@@ -329,7 +329,16 @@ export function move(direction) {
 
     // Le conteneur qui défile : celui de l'élément en lumière, sinon celui de l'écran (ou du panneau
     // du dessus) — depuis un onglet, BAS fait encore défiler une liste sans commande (En direct).
-    const scroller = horizontal ? null : current.closest("[data-scroller]") || scopeScroller();
+    const own = horizontal ? null : current.closest("[data-scroller]");
+    const scroller = horizontal ? null : own || scopeScroller();
+
+    // EN HAUT ET EN BAS, ON RESTE DANS CE QUI DÉFILE tant qu'il y a quelque chose dans la direction ; l'en-tête d'un
+    // panneau (son bouton de fermeture, fixe) ne vient qu'au bout. Sinon, le panneau défilé, le bouton fixe se retrouvait
+    // plus près que les lignes passées hors de vue, et la croix y sautait — vu le 2026-12-06 dans l'engrenage d'un jeu
+    // Steam, dont la description est longue.
+    if (own && options.some((option) => own.contains(option.element))) {
+        options.splice(0, options.length, ...options.filter((option) => own.contains(option.element)));
+    }
 
     if (!options.length) {
         // Au haut de l'écran, HAUT entre dans l'en-tête — depuis une page (les Réglages en sont une couche), pas depuis
@@ -341,13 +350,21 @@ export function move(direction) {
 
         return;
     }
-    // LA MÊME RANGÉE D'ABORD : à droite d'une jaquette, la voisine de la rangée
-    // — pas un onglet de la barre qui déborde en diagonale (vu au téléviseur).
-    const sameRow = options.filter((option) => option.aligned);
+    // À GAUCHE ET À DROITE, LA MÊME RANGÉE D'ABORD : à droite d'une jaquette, la voisine de la rangée — pas un onglet de
+    // la barre qui déborde en diagonale (vu au téléviseur).
+    // EN HAUT ET EN BAS, LA RANGÉE LA PLUS PROCHE D'ABORD, puis, dans cette rangée, ce qui est aligné (le porteur,
+    // 2026-12-06 : « il faut vérifier les DPad navigation de tout les champs, selectbox, switch et bouton. […] dans le menu
+    // du streaming, il y a des switches qui ne sont pas accessibles avec la manette »). Préférer l'aligné où qu'il soit
+    // sautait ce qui ne l'était pas : la case d'un interrupteur est un point au bord droit, alignée seulement avec les
+    // lignes pleine largeur — depuis « Retour », un choix segmenté ou un lien du pied de page, la croix filait à la
+    // prochaine ligne pleine largeur, trois interrupteurs plus bas. Là où la croix va en haut et en bas, l'écran est une
+    // colonne de lignes (les réglages, les panneaux, le menu de la partie) ; la bibliothèque et les consoles gardent ces
+    // flèches pour changer de page.
+    const sameRow = horizontal ? options.filter((option) => option.aligned) : [];
     const pool = sameRow.length ? sameRow : options;
     const nearest = Math.min(...pool.map((option) => option.gap));
     const band = pool.filter((option) => option.gap <= nearest + 24);
-    band.sort((a, b) => a.offAxis - b.offAxis || a.gap - b.gap);
+    band.sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.offAxis - b.offAxis || a.gap - b.gap);
 
     if (scroller && scroller.closest("[data-nav-layer]")) {
         const frame = scroller.getBoundingClientRect();
@@ -361,12 +378,30 @@ export function move(direction) {
     focusElement(band[0].element);
 }
 
+const typing = (element) => element && (element.tagName === "TEXTAREA" || (element.tagName === "INPUT" && !["button", "checkbox", "radio"].includes(element.type)));
+
+// LE CLAVIER À L'ÉCRAN (shell/Keyboard.jsx) : l'événement qui l'ouvre sur un champ, et les champs où il écrit — du texte,
+// pas une case, une glissière ou un fichier.
+export const KEYBOARD_EVENT = "gameflex-edge:keyboard";
+const WRITABLE_TYPES = ["text", "password", "email", "search", "url", "tel", "number"];
+
+export const writable = (element) => Boolean(element) && !element.disabled && !element.readOnly
+    && (element.tagName === "TEXTAREA" || (element.tagName === "INPUT" && WRITABLE_TYPES.includes(element.type)));
+
 const activate = () => {
     const current = document.activeElement;
     playSound("enter");
     headerFocus = null;
 
     if (top().activate?.(current)) {
+        return;
+    }
+
+    // UN CHAMP DE TEXTE S'ÉCRIT AU CLAVIER À L'ÉCRAN (shell/Keyboard.jsx, chantier 93) : A l'ouvre. Seule la manette
+    // arrive ici dans un champ — un vrai clavier y écrit, et Entrée y garde son sens (onKeyDown).
+    if (writable(current)) {
+        window.dispatchEvent(new CustomEvent(KEYBOARD_EVENT, { detail: current }));
+
         return;
     }
 
@@ -432,7 +467,6 @@ const keyInput = () => {
     root().classList.remove("touch", "pointing");
 };
 
-const typing = (element) => element && (element.tagName === "TEXTAREA" || (element.tagName === "INPUT" && !["button", "checkbox", "radio"].includes(element.type)));
 
 function onKeyDown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || navigationSuspended) {
@@ -440,6 +474,7 @@ function onKeyDown(event) {
     }
     wakeAudio();
     keyboardUsed = true;
+    setNavigatingPad(null);
     setInputKind("keyboard");
     keyInput();
     const directions = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
@@ -503,6 +538,24 @@ export const suspendPads = (on) => {
 // manette ET le clavier vont au jeu, et plus rien n'a le focus — une touche Entrée du jeu
 // n'actionnerait pas un bouton de la page. Le menu ouvert, elle reprend.
 let navigationSuspended = false;
+
+// LA MANETTE QUI NAVIGUE (chantier 84 ; le porteur, 2026-12-02 : « le pad 1 peut déconnecter le pad 2 […] un bug ») :
+// la dernière manette dont un appui a servi à la navigation ; null à la souris, au doigt ou au clavier. Le menu de la
+// partie ne laisse rendre que la place de cette manette.
+let navigatingPad = null;
+const navigatingListeners = new Set();
+const setNavigatingPad = (index) => {
+    if (navigatingPad !== index) {
+        navigatingPad = index;
+        navigatingListeners.forEach((listener) => listener());
+    }
+};
+export const navigatingPadIndex = () => navigatingPad;
+export const onNavigatingPad = (listener) => {
+    navigatingListeners.add(listener);
+
+    return () => navigatingListeners.delete(listener);
+};
 export const suspendNavigation = (on) => {
     navigationSuspended = on;
 };
@@ -533,6 +586,7 @@ const padTick = () => {
 
             if (!held) {
                 padState.set(id, now + 380);
+                setNavigatingPad(pad.index);
                 actions[index]();
             } else if (Number(index) >= 12 && now >= held) {
                 padState.set(id, now + 110);
@@ -568,6 +622,7 @@ const startPads = () => {
 // (styles : `pointing`) ; au doigt, les aides des boutons disparaissent.
 function onPointerDown(event) {
     wakeAudio();
+    setNavigatingPad(null);
     root().classList.add("pointing");
 
     if (event.pointerType === "touch" && !root().classList.contains("tv")) {

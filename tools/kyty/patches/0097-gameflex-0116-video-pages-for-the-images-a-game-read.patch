@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:13:05 +0100
+Subject: [PATCH] gameflex 0116: video pages for the images a game reads as
+ typed buffers, and pages back from video memory move again
+
+An image the game reads as a typed buffer is written back into the guest memory before the read and reloaded after
+the game writes there; with the unified memory in the system RAM, both tiler passes cross the bus. That write-back is
+now noted as a GPU write, so such a range moves to the video pages like any other. And a page back from video memory
+(a level load touches the memory once) may move again 300 frames later, up to three returns; a range with pages still
+cooling is weighed again later instead of being marked tried. FF XVI, Rosaria at 1440p: the tiler's uploads and
+write-backs go from 12.3 to 7.0 ms a frame.
+---
+ .../host_gpu/renderer/cache/bufferCache.cpp   | 51 ++++++++++++++++---
+ .../host_gpu/renderer/cache/bufferCache.h     | 12 +++++
+ .../host_gpu/renderer/cache/textureCache.cpp  |  2 +
+ 3 files changed, 57 insertions(+), 8 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 27883cc6..bad4da62 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -472,7 +472,7 @@ bool BufferCache::SynchronizeBuffer(Buffer& buffer, uint64_t vaddr, uint64_t siz
+                                     bool is_texel_buffer) {
+ 	if (buffer.IsExternal()) {
+ 		return is_texel_buffer && (!is_written || m_texture_cache.ReloadsFromBufferWrite(vaddr, size)) &&
+-		       SynchronizeBufferFromImage(buffer, vaddr, size);
++		       SynchronizeFromImageNoted(buffer, vaddr, size);
+ 	}
+ 	std::vector<vk::BufferCopy> copies;
+ 	uint64_t                    total_size = 0;
+@@ -553,7 +553,7 @@ std::pair<Buffer*, uint64_t> BufferCache::ObtainBuffer(uint64_t vaddr, uint64_t
+ 			// An image newer than the memory under a texel read still lands in it first, and under a texel
+ 			// write that the image reloads from (ReloadsFromBufferWrite).
+ 			if (is_texel_buffer && (!is_written || m_texture_cache.ReloadsFromBufferWrite(vaddr, size))) {
+-				(void)SynchronizeBufferFromImage(buffer, vaddr, size);
++				(void)SynchronizeFromImageNoted(buffer, vaddr, size);
+ 			}
+ 			if (is_written) {
+ 				ForgetColorMetadataChecks(vaddr, size);
+@@ -1354,6 +1354,22 @@ void BufferCache::ForgetUnifiedRange(uint64_t vaddr, uint64_t size) {
+ // bindings and device addresses follow together. Its guest pages are closed to the CPU; whatever touches them on the
+ // CPU brings them back (ReturnFromVideo), and a page that came back stays in the guest's memory. The guest's
+ // memory keeps the CPU's own speed: the CPU reads video memory at a few MB/s.
++// GameFlex: an image the game reads as a typed buffer is written back into the guest memory before the read, and
++// reloaded from it after the game writes there: a render target read that way crosses the bus twice a frame when the
++// unified memory lives in the system RAM (FF XVI, ten 2560x1440 conversions a frame, 2026-12-01). Noted as a GPU write
++// like any other, such a range moves to the video pages after a few frames, and both conversions stay on the card.
++// Noted once the texture cache lock is released (MoveToVideo records and submits).
++bool BufferCache::SynchronizeFromImageNoted(Buffer& buffer, uint64_t vaddr, uint64_t size) {
++	m_synced_image_size = 0;
++	if (!SynchronizeBufferFromImage(buffer, vaddr, size)) {
++		return false;
++	}
++	if (m_video_enabled && m_synced_image_size != 0) {
++		NoteGpuWrite(m_synced_image_address, m_synced_image_size);
++	}
++	return true;
++}
++
+ void BufferCache::NoteGpuWrite(uint64_t vaddr, uint64_t size) {
+ 	if (size > VideoMaxRange || m_video_full) {
+ 		return;
+@@ -1378,13 +1394,22 @@ void BufferCache::NoteGpuWrite(uint64_t vaddr, uint64_t size) {
+ 		return;
+ 	}
+ 	range.tried = true;
+-	// The runs of pages that may move: not in video memory already, and never back from it.
++	// The runs of pages that may move: not in video memory already, and not back from it lately, nor too often (0116:
++	// a page back once stayed out for good, and a new level's targets often reuse the memory the previous one returned).
+ 	uint64_t run_begin = 0;
++	bool     cooling   = false;
+ 	for (auto page = begin; page <= end; page += VideoGranuleSize) {
+ 		bool movable = false;
+ 		if (page < end) {
+ 			const auto it = m_video_pages.find(page);
+-			movable       = it == m_video_pages.end() || (!it->second.resident && it->second.returns == 0);
++			movable       = it == m_video_pages.end() ||
++			          (!it->second.resident &&
++			           (it->second.returns == 0 ||
++			            (it->second.returns < VideoMaxReturns && frame >= it->second.returned_frame + VideoCooldownFrames)));
++			// Back lately but not too often: the range is weighed again once the page may move.
++			if (!movable && it != m_video_pages.end() && !it->second.resident && it->second.returns < VideoMaxReturns) {
++				cooling = true;
++			}
+ 		}
+ 		if (movable && run_begin == 0) {
+ 			run_begin = page;
+@@ -1393,6 +1418,10 @@ void BufferCache::NoteGpuWrite(uint64_t vaddr, uint64_t size) {
+ 			run_begin = 0;
+ 		}
+ 	}
++	if (cooling) {
++		range.tried  = false;
++		range.epochs = 0;
++	}
+ }
+ 
+ void BufferCache::MoveToVideo(uint64_t begin, uint64_t end) {
+@@ -1661,12 +1690,18 @@ void BufferCache::ReturnFromVideoNow(uint64_t vaddr, uint64_t size) {
+ 		}
+ 		m_video_any.store(!m_video_resident.Empty(), std::memory_order_release);
+ 	}
+-	uint64_t returned = 0;
++	uint64_t   returned = 0;
++	const auto frame    = static_cast<uint64_t>(m_scheduler.Context().GetGpu().GetFrameNum());
+ 	for (const auto& [from, to]: runs) {
+ 		for (auto page = from; page < to; page += VideoGranuleSize) {
+-			auto& state    = m_video_pages[page];
+-			state.resident = false;
+-			state.returns  = static_cast<uint8_t>(std::min(state.returns + 1, 255));
++			auto& state          = m_video_pages[page];
++			state.resident       = false;
++			state.returns        = static_cast<uint8_t>(std::min(state.returns + 1, 255));
++			state.returned_frame = frame;
++		}
++		// 0116: the ranges over these pages are weighed again from their next writes.
++		for (auto it = m_video_ranges.begin(); it != m_video_ranges.end();) {
++			it = it->first.first < to && from < it->first.second ? m_video_ranges.erase(it) : std::next(it);
+ 		}
+ 		returned += to - from;
+ 		m_page_manager.UpdatePageWatchers<false, true>(from, to - from);
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.h b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+index b75b7c84..873419f5 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.h
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+@@ -192,6 +192,9 @@ private:
+ 	void UploadCopies(std::span<const BufferUpload> uploads, std::span<vk::BufferCopy> copies,
+ 	                  uint64_t total_size);
+ 	[[nodiscard]] bool SynchronizeBufferFromImage(Buffer& buffer, uint64_t vaddr, uint64_t size);
++	// GameFlex: SynchronizeBufferFromImage, then, when the image landed in the unified memory, its range noted as a GPU
++	// write for the video pages (0116).
++	[[nodiscard]] bool SynchronizeFromImageNoted(Buffer& buffer, uint64_t vaddr, uint64_t size);
+ 	// Synchronous downloads publish before returning; asynchronous callers wait before reuse.
+ 	template <bool async>
+ 	[[nodiscard]] bool DownloadBufferMemory(Buffer& buffer, uint64_t vaddr, uint64_t size);
+@@ -294,12 +297,21 @@ private:
+ 		uint64_t slot     = 0;
+ 		uint8_t  returns  = 0;
+ 		bool     resident = false;
++		// GameFlex 0116: the frame of its last return; it may move again VideoCooldownFrames later.
++		uint64_t returned_frame = 0;
+ 	};
++	// GameFlex 0116: a page back from video memory moves again after this many frames, up to VideoMaxReturns returns:
++	// a level load touches the memory once, then the next level's targets work there every frame (FF XVI).
++	static constexpr uint64_t VideoCooldownFrames = 300;
++	static constexpr uint8_t  VideoMaxReturns     = 3;
+ 	void NoteGpuWrite(uint64_t vaddr, uint64_t size);
+ 	void MoveToVideo(uint64_t begin, uint64_t end);
+ 	void ReturnFromVideoNow(uint64_t vaddr, uint64_t size);
+ 	// A buffer over the imported guest memory that holds [offset, offset + size), and where.
+ 	[[nodiscard]] vk::Buffer BackingView(uint64_t offset, uint64_t size, uint64_t* view_offset);
++	// GameFlex: the guest range the last SynchronizeBufferFromImage wrote into the unified memory (0116).
++	uint64_t                                              m_synced_image_address = 0;
++	uint64_t                                              m_synced_image_size    = 0;
+ 	bool                                                  m_video_enabled   = false;
+ 	bool                                                  m_video_full      = false;
+ 	bool                                                  m_video_returning = false;
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 08e25ab8..1dc884fa 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1879,6 +1879,8 @@ bool BufferCache::SynchronizeBufferFromImage(Buffer& buffer, uint64_t vaddr, uin
+ 	if (buffer.IsExternal()) {
+ 		// Unified memory: the image lands in the guest memory, on the GPU.
+ 		RecordUnifiedGpuWrite(image.info.data.address, copy_size);
++		m_synced_image_address = image.info.data.address;
++		m_synced_image_size    = copy_size;
+ 	}
+ 	return true;
+ }

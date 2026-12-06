@@ -1,0 +1,126 @@
+From 9683898a40d4a2b6ec623c48dda656879f51f131 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 22:51:09 +0100
+Subject: [PATCH] gameflex 0189 (chantier 95): blocks of 32 MiB, so freed
+ images give the card its memory back, and a reserve that no longer spins. The
+ 0188 probe on FF VII Rebirth (dev, 61 lines of 10 s): Kyty freed 2.1 GiB of
+ images in 10 s and the card's use did not move by a MiB (7 957 MiB), 4 to 6
+ GiB held by VMA blocks of 256 MiB that still held something; the reserve,
+ never seeing the use go down, ran nearly every frame and freed 5 to 11 GiB of
+ textures every 10 s that came straight back; the game's resident texture
+ tables came in waves of up to 12 800 images (4 to 6.6 GiB) in 10 s; the last
+ line before the device was lost added up to 13.3 GiB for 12.3. VMA's
+ preferred block for the large heaps is now 32 MiB (KYTY_VMA_BLOCK_MIB); VMA
+ gives an allocation over half a block its own memory, so images over 16 MiB
+ free at once. The reserve frees images the last 30 frames did not use (8
+ before). The probe line starts with VMA's blocks on the card and what they
+ hold.
+
+---
+ src/graphics/host_gpu/graphicContext.h        |  3 ++
+ .../host_gpu/renderer/cache/textureCache.cpp  | 11 ++++++--
+ src/graphics/host_gpu/vma.cpp                 | 28 +++++++++++++++++++
+ 3 files changed, 39 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/host_gpu/graphicContext.h b/src/graphics/host_gpu/graphicContext.h
+index 45a91f30..6f5cc0a4 100644
+--- a/src/graphics/host_gpu/graphicContext.h
++++ b/src/graphics/host_gpu/graphicContext.h
+@@ -171,6 +171,9 @@ struct GraphicContext {
+ 	[[nodiscard]] uint64_t GetDeviceMemoryBudget() const;
+ 	// GameFlex (0188): the bytes an allocation holds, for the log of what holds the card's memory.
+ 	[[nodiscard]] uint64_t AllocationSize(VmaAllocation allocation) const;
++	// GameFlex (0189): VMA's own count on the card's heaps: the bytes allocated, the bytes of the blocks (and dedicated
++	// allocations) that hold them, and how many.
++	void GetDeviceAllocations(uint64_t& allocated, uint64_t& blocks, uint64_t& count) const;
+ 	[[nodiscard]] uint32_t GetHeapUsage(std::span<HeapUsage, VK_MAX_MEMORY_HEAPS> heaps) const;
+ 	[[nodiscard]] bool     CreateImage(const vk::ImageCreateInfo& info, VulkanImage& image);
+ 	void                   DeleteImage(VulkanImage& image);
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 2bd9c76b..e37225f2 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -2649,10 +2649,14 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 		kind.count++;
+ 		kind.bytes += bytes;
+ 	});
++	uint64_t allocated = 0, block_bytes = 0, block_count = 0;
++	m_graphics.GetDeviceAllocations(allocated, block_bytes, block_count);
+ 	constexpr double MiB    = 1024.0 * 1024.0;
+ 	const uint64_t   images = heap.bytes + targets.bytes + storage.bytes + textures.bytes + unregistered.bytes;
+ 	const auto&      p      = g_collection_probe;
+-	std::printf("[gameflex] video memory: Kyty %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB; images "
++	std::printf("[gameflex] video memory: VMA blocks %.0f MiB (%llu) holding %.0f MiB; ", block_bytes / MiB,
++	            static_cast<unsigned long long>(block_count), allocated / MiB);
++	std::printf("Kyty %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB; images "
+ 	            "%.0f MiB: in heaps %zu (%.0f MiB), targets %zu (%.0f MiB), storage %zu (%.0f MiB), textures %zu "
+ 	            "(%.0f MiB), unregistered %zu (%.0f MiB); the rest %.0f MiB; last 10 s: freed %llu (%.0f MiB, %llu "
+ 	            "copied back first) in %llu reserve passes from %llu candidates, kept: in heaps %llu, depth %llu, "
+@@ -2715,8 +2719,9 @@ void TextureCache::RunGarbageCollector() {
+ 		uint64_t age        = 16;
+ 		size_t   deletions  = 10;
+ 		if (to_reserve) {
+-			// Images the last 8 frames did not use, oldest first, until the reserve is free again.
+-			age       = 8;
++			// Images the last 30 frames did not use, oldest first, until the reserve is free again (8 under 0187
++			// and 0188: what was freed came back at once, the reserve ran nearly every frame).
++			age       = 30;
+ 			deletions = SIZE_MAX;
+ 		} else if (aggressive) {
+ 			age       = 160;
+diff --git a/src/graphics/host_gpu/vma.cpp b/src/graphics/host_gpu/vma.cpp
+index db6ad9cf..93010974 100644
+--- a/src/graphics/host_gpu/vma.cpp
++++ b/src/graphics/host_gpu/vma.cpp
+@@ -9,6 +9,7 @@
+ #endif
+ 
+ #define VMA_IMPLEMENTATION
++#include <cstdlib>
+ #include <vk_mem_alloc.h>
+ 
+ #if defined(__clang__)
+@@ -41,6 +42,17 @@ bool GraphicContext::CreateAllocator() {
+ 	info.pVulkanFunctions = &functions;
+ 	info.vulkanApiVersion = VULKAN_TARGET_API_VERSION;
+ 	info.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
++	// GameFlex (0189): blocks of 32 MiB instead of VMA's 256 (KYTY_VMA_BLOCK_MIB). A block goes back to the device only
++	// once all it holds is freed: with thousands of textures of mixed lifetimes in 256 MiB blocks, FF VII Rebirth freed
++	// 2 GiB of images in 10 s and the card's use did not move, 4 to 6 GiB held by blocks partly empty, until the card
++	// was full. VMA gives an allocation larger than half a block its own memory, so images over 16 MiB free at once.
++	{
++		const char* text = std::getenv("KYTY_VMA_BLOCK_MIB");
++		const long  mib  = text != nullptr ? std::strtol(text, nullptr, 10) : 32;
++		if (mib > 0) {
++			info.preferredLargeHeapBlockSize = static_cast<VkDeviceSize>(mib) << 20u;
++		}
++	}
+ 	if (memory_budget_ext_enabled) {
+ 		info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+ 	}
+@@ -112,6 +124,22 @@ uint64_t GraphicContext::GetDeviceMemoryUsage() const {
+ 	return unified ? usage - std::min(usage, unified_memory_bytes) : usage;
+ }
+ 
++void GraphicContext::GetDeviceAllocations(uint64_t& allocated, uint64_t& blocks, uint64_t& count) const {
++	allocated = blocks = count = 0;
++	if (allocator == nullptr) {
++		return;
++	}
++	VmaBudget budgets[VK_MAX_MEMORY_HEAPS] {};
++	vmaGetHeapBudgets(allocator, budgets);
++	for (uint32_t heap = 0; heap < physical_device_memory_properties.memoryHeapCount; heap++) {
++		if (physical_device_memory_properties.memoryHeaps[heap].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
++			allocated += budgets[heap].statistics.allocationBytes;
++			blocks += budgets[heap].statistics.blockBytes;
++			count += budgets[heap].statistics.blockCount;
++		}
++	}
++}
++
+ uint64_t GraphicContext::AllocationSize(VmaAllocation allocation) const {
+ 	if (allocator == nullptr || allocation == nullptr) {
+ 		return 0;
+-- 
+2.53.0
+

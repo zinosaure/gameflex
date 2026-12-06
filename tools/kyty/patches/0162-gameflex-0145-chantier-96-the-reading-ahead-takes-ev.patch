@@ -1,0 +1,166 @@
+From 20ef63269275c7723c8f031cfa838d94af008374 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 07:52:01 +0100
+Subject: [PATCH] gameflex 0145 (chantier 96): the reading ahead takes every
+ list of the queue the game has submitted already, not only the one starting:
+ a frame's new shaders are translated and built all at once on the compile
+ threads instead of list after list (Wukong's freeze: 3 of 16 processor
+ threads busy, the GPU thread waiting half the time); the perf log counts the
+ lists and readings
+
+---
+ src/common/gameflexWatchdog.h                 |  2 ++
+ .../command_processor/commandProcessor.h      |  2 +-
+ src/graphics/guest_gpu/graphicsRun.cpp        | 30 +++++++++++++++----
+ src/graphics/guest_gpu/graphicsRun.h          |  2 ++
+ .../presentation/performanceOverlay.cpp       | 12 ++++----
+ 5 files changed, 37 insertions(+), 11 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 9b716dd1..04900011 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -177,6 +177,8 @@ enum FlipQueueState : uint32_t {
+ inline std::atomic<uint64_t> g_inline_pipeline_ns {0};
+ inline std::atomic<uint64_t> g_inline_pipelines {0};
+ // The submitted buffers read ahead (chantier 96): the dispatches and draws handed over, the readings stopped short.
++inline std::atomic<uint64_t> g_prefetch_lists {0};
++inline std::atomic<uint64_t> g_prefetch_batches {0};
+ inline std::atomic<uint64_t> g_prefetch_dispatches {0};
+ inline std::atomic<uint64_t> g_prefetch_draws {0};
+ inline std::atomic<uint64_t> g_prefetch_stops {0};
+diff --git a/src/graphics/guest_gpu/command_processor/commandProcessor.h b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+index 945ed412..813c0ce8 100644
+--- a/src/graphics/guest_gpu/command_processor/commandProcessor.h
++++ b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+@@ -123,7 +123,7 @@ public:
+ 
+ 	// GameFlex (chantier 96): reads a submitted buffer ahead without running it, so the pipelines of its dispatches
+ 	// build on the compile threads while the GPU thread works through what comes before them.
+-	void Prefetch(std::span<const uint32_t> commands);
++	void Prefetch(std::span<const std::span<const uint32_t>> lists);
+ 	Pm4ProcessResult Process(Pm4Execution& execution, std::span<const uint32_t> commands);
+ 	void             ProcessIndirectBuffer(std::span<const uint32_t> commands, bool chain);
+ 
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 18bc31be..2bbec9b6 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -658,8 +658,23 @@ bool GuestGpu::Process(Submission& submission) {
+ 
+ 	switch (submission.type) {
+ 		case SubmissionType::Commands:
+-			if (!submission.execution.Started()) {
+-				cp.Prefetch(submission.commands);
++			if (!submission.execution.Started() && !submission.prefetched) {
++				// GameFlex (chantier 96): every list of this queue the game has submitted already is read ahead with
++				// this one, so that a frame's new shaders are translated and built all at once on the compile
++				// threads, not list after list (Wukong: 3 of 16 processor threads busy during its freeze).
++				std::vector<std::span<const uint32_t>> lists {submission.commands};
++				submission.prefetched = true;
++				{
++					Common::LockGuard lock(m_queue_mutex);
++					for (auto& queued: m_queues[submission.queue_id]) {
++						if (queued.type == SubmissionType::Commands && !queued.prefetched &&
++						    !queued.execution.Started()) {
++							queued.prefetched = true;
++							lists.push_back(queued.commands);
++						}
++					}
++				}
++				cp.Prefetch(lists);
+ 			}
+ 			complete =
+ 			    cp.Process(submission.execution, submission.commands) == Pm4ProcessResult::Complete;
+@@ -719,15 +734,16 @@ static bool IndirectDrawOffsets(IndirectDrawRegisters registers, ShaderIndirectO
+ // packet whose running depends on the GPU (predication, COND_EXEC, a branch): up to there the GPU thread meets the
+ // same registers, so a draw read ahead is one it will make. Indirect draws are left to the GPU thread (their instance
+ // count may be the GPU's). KYTY_PREFETCH=0 turns it off.
+-void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
++void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists) {
+ 	static const bool enabled = [] {
+ 		const char* value = std::getenv("KYTY_PREFETCH");
+ 		return value == nullptr || value[0] != '0';
+ 	}();
+-	if (!enabled || commands.empty() || commands.size() > UINT32_MAX ||
+-	    !m_renderer.GetPipelineCache().CanPrefetch()) {
++	if (!enabled || lists.empty() || !m_renderer.GetPipelineCache().CanPrefetch()) {
+ 		return;
+ 	}
++	Common::GameFlex::g_prefetch_batches.fetch_add(1, std::memory_order_relaxed);
++	Common::GameFlex::g_prefetch_lists.fetch_add(lists.size(), std::memory_order_relaxed);
+ 	struct Timed {
+ 		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+ 		~Timed() {
+@@ -806,7 +822,10 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		m_dispatch_indirect_args_base_addr = dispatch_args_base;
+ 		m_draw_indirect_args_base_addr     = draw_args_base;
+ 	};
++	// GameFlex: each list is read from the state the GPU thread has now (a later list's own registers come first).
+ 	const auto pass = [&] {
++	for (const auto& commands: lists) {
++	if (commands.empty() || commands.size() > UINT32_MAX) continue;
+ 	stack   = {{commands}};
+ 	packets = 0;
+ 	reading = true;
+@@ -998,6 +1017,7 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		Common::GameFlex::g_prefetch_stops.fetch_add(1, std::memory_order_relaxed);
+ 	}
+ 	restore();
++	}
+ 	};
+ 	// The new programs are translated on the compile threads first, all at once: a pixel program before the vertex
+ 	// programs that depend on it, hence up to three passes that only ask; then the pass that starts the pipelines.
+diff --git a/src/graphics/guest_gpu/graphicsRun.h b/src/graphics/guest_gpu/graphicsRun.h
+index 2b2f41b6..e07f47ef 100644
+--- a/src/graphics/guest_gpu/graphicsRun.h
++++ b/src/graphics/guest_gpu/graphicsRun.h
+@@ -70,6 +70,8 @@ private:
+ 		uint64_t                  called_ns = 0;
+ 		// GameFlex (0097): the suspend points admitted before this submission, on any queue (m_epoch).
+ 		uint64_t                  epoch = 0;
++		// GameFlex (chantier 96): read ahead already, with an earlier submission of its queue.
++		bool                      prefetched = false;
+ 	};
+ 
+ 	void              Enqueue(Submission submission);
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 5e2ecacc..822faf67 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -731,7 +731,7 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 	auto inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
+ 	auto read_ahead = [] {
+-		std::array<uint64_t, 23> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
++		std::array<uint64_t, 25> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_draws.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_stops.load(std::memory_order_relaxed)};
+ 		for (size_t i = 0; i < 6; i++) {
+@@ -751,6 +751,8 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		values[20] = Common::GameFlex::g_builds.load(std::memory_order_relaxed);
+ 		values[21] = Common::GameFlex::g_builds_ns.load(std::memory_order_relaxed);
+ 		values[22] = Common::GameFlex::g_builds_line_ns.load(std::memory_order_relaxed);
++		values[23] = Common::GameFlex::g_prefetch_lists.load(std::memory_order_relaxed);
++		values[24] = Common::GameFlex::g_prefetch_batches.load(std::memory_order_relaxed);
+ 		return values;
+ 	};
+ 	auto read = read_ahead();
+@@ -778,10 +780,10 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		const auto next_read = read_ahead();
+ 		const auto per_second = [&](size_t i) { return static_cast<double>(next_read[i] - read[i]) / period_seconds; };
+ 		std::snprintf(line, sizeof(line),
+-		              "[perf] read ahead per second: dispatches %.0f, draws %.0f, readings stopped short %.0f (unread %.0f, "
+-		              "predicated %.0f, flip %.0f, context %.0f, cond_exec %.0f, branch %.0f)\n",
+-		              per_second(0), per_second(1), per_second(2), per_second(3), per_second(4), per_second(5),
+-		              per_second(6), per_second(7), per_second(8));
++		              "[perf] read ahead per second: lists %.0f in %.0f readings, dispatches %.0f, draws %.0f, readings stopped "
++		              "short %.0f (unread %.0f, predicated %.0f, flip %.0f, context %.0f, cond_exec %.0f, branch %.0f)\n",
++		              per_second(23), per_second(24), per_second(0), per_second(1), per_second(2), per_second(3),
++		              per_second(4), per_second(5), per_second(6), per_second(7), per_second(8));
+ 		text += line;
+ 		std::snprintf(line, sizeof(line),
+ 		              "[perf] per second: reading ahead %.0f ms; translations ahead %.0f (%.0f ms), on the draw %.0f (%.0f ms)\n",
+-- 
+2.53.0
+

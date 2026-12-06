@@ -41,6 +41,9 @@ var downloadTickets ticket.Store
 func (server *Server) handleRetroMintDownloadTicket(w http.ResponseWriter, r *http.Request) {
 	consoleID := chi.URLParam(r, "consoleId")
 	ref := pathParam(r, "ref")
+	if refuseStoreDownload(w, consoleID) {
+		return
+	}
 
 	// UN JEU D'UN SERVEUR FÉDÉRÉ SE TÉLÉCHARGE AUSSI (chantier 14) : il ne
 	// passe plus par un cache pour se jouer ici, mais le bouton « télécharger »

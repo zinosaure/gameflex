@@ -1,0 +1,177 @@
+From 00abf82c816e8c14170aa3370dee601c492b0818 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 09:03:49 +0100
+Subject: [PATCH] gameflex 0151 (chantier 96): the perf log tells what the
+ builds are made of: graphics pipeline libraries created (pre-rasterization,
+ pixel, interfaces), links, monolithic and compute pipelines, with their time
+
+---
+ src/common/gameflexWatchdog.h                 | 10 +++++
+ .../host_gpu/renderer/pipeline/shaders.cpp    | 44 ++++++++++++++++++-
+ .../presentation/performanceOverlay.cpp       | 19 +++++++-
+ 3 files changed, 70 insertions(+), 3 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 7b3b7c22..28fbcbe5 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -204,6 +204,16 @@ inline std::atomic<uint64_t> g_inline_translations_ahead {0};
+ inline std::atomic<uint64_t> g_inline_translations_ahead_ns {0};
+ inline std::atomic<uint64_t> g_inline_translations {0};
+ inline std::atomic<uint64_t> g_inline_translations_ns {0};
++// What the builds are made of (chantier 96): graphics pipeline libraries created (pre-rasterization, pixel), the
++// links, the monolithic and compute pipelines, each with its time.
++inline std::atomic<uint64_t> g_library_counts[3] {};  // pre-rasterization, pixel, interface (vertex input, output)
++inline std::atomic<uint64_t> g_library_ns[3] {};
++inline std::atomic<uint64_t> g_links {0};
++inline std::atomic<uint64_t> g_links_ns {0};
++inline std::atomic<uint64_t> g_monolithic {0};
++inline std::atomic<uint64_t> g_monolithic_ns {0};
++inline std::atomic<uint64_t> g_computes {0};
++inline std::atomic<uint64_t> g_computes_ns {0};
+ inline std::atomic<uint64_t> g_builds {0};
+ inline std::atomic<uint64_t> g_builds_ns {0};
+ inline std::atomic<uint64_t> g_builds_line_ns {0};
+diff --git a/src/graphics/host_gpu/renderer/pipeline/shaders.cpp b/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
+index 87ec8092..63aad52b 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/shaders.cpp
+@@ -1,6 +1,7 @@
+ #include "common/assert.h"
+ #include "common/commandThreadProfile.h"
+ #include "common/common.h"
++#include "common/gameflexWatchdog.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+ #include "gpu_blit_shaders/gpu_mesh_indirect_spv.h"
+@@ -23,6 +24,7 @@
+ #include <array>
+ #include <atomic>
+ #include <bit>
++#include <chrono>
+ #include <condition_variable>
+ #include <map>
+ #include <mutex>
+@@ -609,6 +611,22 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 		}
+ 		const auto create_library = [&](vk::GraphicsPipelineLibraryFlagsEXT parts,
+ 		                                vk::GraphicsPipelineCreateInfo      info) -> vk::Pipeline {
++			const auto kind  = parts == vk::GraphicsPipelineLibraryFlagBitsEXT::ePreRasterizationShaders ? 0
++			                   : parts == vk::GraphicsPipelineLibraryFlagBitsEXT::eFragmentShader    ? 1
++			                                                                                         : 2;
++			const auto start = std::chrono::steady_clock::now();
++			struct Count {
++				int                                   kind;
++				std::chrono::steady_clock::time_point start;
++				~Count() {
++					Common::GameFlex::g_library_counts[kind].fetch_add(1, std::memory_order_relaxed);
++					Common::GameFlex::g_library_ns[kind].fetch_add(
++					    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++					                              std::chrono::steady_clock::now() - start)
++					                              .count()),
++					    std::memory_order_relaxed);
++				}
++			} count {kind, start};
+ 			vk::GraphicsPipelineLibraryCreateInfoEXT library_info {};
+ 			library_info.flags = parts;
+ 			library_info.pNext = info.pNext;
+@@ -705,8 +723,16 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 			vk::GraphicsPipelineCreateInfo link {};
+ 			link.pNext  = &linked;
+ 			link.layout = pipeline.pipeline_layout;
+-			if (graphics.device.createGraphicsPipelines(driver_cache, 1, &link, nullptr, &pipeline.pipeline) ==
+-			    vk::Result::eSuccess) {
++			const auto link_start = std::chrono::steady_clock::now();
++			const auto linked_ok  = graphics.device.createGraphicsPipelines(driver_cache, 1, &link, nullptr,
++			                                                                &pipeline.pipeline) == vk::Result::eSuccess;
++			Common::GameFlex::g_links.fetch_add(1, std::memory_order_relaxed);
++			Common::GameFlex::g_links_ns.fetch_add(
++			    static_cast<uint64_t>(
++			        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - link_start)
++			            .count()),
++			    std::memory_order_relaxed);
++			if (linked_ok) {
+ 				graphics.device.destroyShaderModule(tess_control_shader_module, nullptr);
+ 				graphics.device.destroyShaderModule(tess_eval_shader_module, nullptr);
+ 				graphics.device.destroyShaderModule(task_module, nullptr);
+@@ -722,9 +748,16 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 		pipeline_info.layout = pipeline.pipeline_layout;
+ 	}
+ 
++	const auto monolithic_start = std::chrono::steady_clock::now();
+ 	const auto result = graphics.device.createGraphicsPipelines(driver_cache, 1, &pipeline_info,
+ 	                                                            nullptr, &pipeline.pipeline);
+ 	EXIT_NOT_IMPLEMENTED(result != vk::Result::eSuccess);
++	Common::GameFlex::g_monolithic.fetch_add(1, std::memory_order_relaxed);
++	Common::GameFlex::g_monolithic_ns.fetch_add(
++	    static_cast<uint64_t>(
++	        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - monolithic_start)
++	            .count()),
++	    std::memory_order_relaxed);
+ 
+ 	graphics.device.destroyShaderModule(tess_control_shader_module, nullptr);
+ 	graphics.device.destroyShaderModule(tess_eval_shader_module, nullptr);
+@@ -759,9 +792,16 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
+ 	info.stage  = comp_shader_stage_info;
+ 	info.layout = pipeline.pipeline_layout;
+ 
++	const auto compute_start = std::chrono::steady_clock::now();
+ 	const auto result =
+ 	    graphics.device.createComputePipelines(driver_cache, 1, &info, nullptr, &pipeline.pipeline);
+ 	EXIT_NOT_IMPLEMENTED(result != vk::Result::eSuccess);
++	Common::GameFlex::g_computes.fetch_add(1, std::memory_order_relaxed);
++	Common::GameFlex::g_computes_ns.fetch_add(
++	    static_cast<uint64_t>(
++	        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - compute_start)
++	            .count()),
++	    std::memory_order_relaxed);
+ }
+ 
+ } // namespace Libs::Graphics
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index d02f68c0..91846404 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -731,7 +731,7 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 	auto inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
+ 	auto read_ahead = [] {
+-		std::array<uint64_t, 29> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
++		std::array<uint64_t, 43> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_draws.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_stops.load(std::memory_order_relaxed)};
+ 		for (size_t i = 0; i < 6; i++) {
+@@ -757,6 +757,16 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		values[26] = Common::GameFlex::g_inline_translations_ahead_ns.load(std::memory_order_relaxed);
+ 		values[27] = Common::GameFlex::g_inline_translations.load(std::memory_order_relaxed);
+ 		values[28] = Common::GameFlex::g_inline_translations_ns.load(std::memory_order_relaxed);
++		for (size_t i = 0; i < 3; i++) {
++			values[29 + i] = Common::GameFlex::g_library_counts[i].load(std::memory_order_relaxed);
++			values[32 + i] = Common::GameFlex::g_library_ns[i].load(std::memory_order_relaxed);
++		}
++		values[35] = Common::GameFlex::g_links.load(std::memory_order_relaxed);
++		values[36] = Common::GameFlex::g_links_ns.load(std::memory_order_relaxed);
++		values[37] = Common::GameFlex::g_monolithic.load(std::memory_order_relaxed);
++		values[38] = Common::GameFlex::g_monolithic_ns.load(std::memory_order_relaxed);
++		values[39] = Common::GameFlex::g_computes.load(std::memory_order_relaxed);
++		values[40] = Common::GameFlex::g_computes_ns.load(std::memory_order_relaxed);
+ 		return values;
+ 	};
+ 	auto read = read_ahead();
+@@ -804,6 +814,13 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              "draw %.0f (%.0f ms)\n",
+ 		              per_second(25), per_second(26) / 1e6, per_second(27), per_second(28) / 1e6);
+ 		text += line;
++		std::snprintf(line, sizeof(line),
++		              "[perf] per second: libraries made: pre-rasterization %.0f (%.0f ms), pixel %.0f (%.0f ms), interface "
++		              "%.0f (%.0f ms); links %.0f (%.0f ms); monolithic %.0f (%.0f ms); compute %.0f (%.0f ms)\n",
++		              per_second(29), per_second(32) / 1e6, per_second(30), per_second(33) / 1e6, per_second(31),
++		              per_second(34) / 1e6, per_second(35), per_second(36) / 1e6, per_second(37), per_second(38) / 1e6,
++		              per_second(39), per_second(40) / 1e6);
++		text += line;
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

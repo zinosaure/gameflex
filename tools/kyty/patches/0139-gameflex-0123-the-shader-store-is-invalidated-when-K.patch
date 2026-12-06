@@ -1,0 +1,57 @@
+From 499a7c9f068a447f1e5b11c2bbda286e1e7a76b3 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 11:50:22 +0100
+Subject: [PATCH 139/139] gameflex 0123: the shader store is invalidated when
+ KYTY_LOOP_GUARD / KYTY_LOOP_GUARD_HASHES change, after middletooth-glitch
+ 6fc29b6f
+
+---
+ .../renderer/pipeline/pipelineSerialization.cpp | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
+index c66982d1..ec139ef7 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
+@@ -10,8 +10,10 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstdlib>
+ #include <cstring>
+ #include <fmt/format.h>
++#include <string>
+ #include <ranges>
+ #include <string_view>
+ #include <xxhash.h>
+@@ -77,13 +79,26 @@ uint64_t StoreStamp() {
+ }
+ 
+ // What every record depends on besides its own fields; empty when the build is unknown.
++// Settings read while emitting SPIR-V; stored modules built under other values must not be reused,
++// or a changed KYTY_LOOP_GUARD / KYTY_LOOP_GUARD_HASHES would silently not apply to them (after
++// middletooth-glitch 6fc29b6f).
++uint64_t EmitterSettingsStamp() {
++	uint64_t stamp = 0;
++	for (const char* name: {"KYTY_LOOP_GUARD", "KYTY_LOOP_GUARD_HASHES"}) {
++		const char* value = std::getenv(name);
++		const auto  text  = std::string(name) + "=" + (value != nullptr ? value : "");
++		stamp             = XXH3_64bits_withSeed(text.data(), text.size(), stamp);
++	}
++	return stamp;
++}
++
+ std::vector<uint8_t> StoreHeader(const GraphicContext& graphics) {
+ 	const auto stamp = StoreStamp();
+ 	if (stamp == 0) {
+ 		return {};
+ 	}
+ 	Writer header;
+-	IoAll(header, stamp, SpirvProfile(graphics),
++	IoAll(header, stamp, EmitterSettingsStamp(), SpirvProfile(graphics),
+ 	      graphics.GetPhysicalDeviceProperties().limits.maxComputeSharedMemorySize);
+ 	return std::move(header.bytes);
+ }
+-- 
+2.53.0
+

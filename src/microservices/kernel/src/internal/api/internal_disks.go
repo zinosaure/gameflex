@@ -31,10 +31,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/consoles"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage/gamestatus"
@@ -174,6 +176,23 @@ func (server *Server) handleInternalDiskRescan(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"name": disk.Name, "rescanned": true})
 }
 
+// diskRoms — les jeux d'un disque pour une console, `query` cherché dans leurs titres. Ses jeux PC sont ceux qui y
+// sont installés, pas leurs sources (chantier 99, pcRomEntries).
+func diskRoms(disk docker.InternalDisk, consoleID, query string) ([]retro_files.RomEntry, error) {
+	if !consoles.HasInstalls(consoleID) || consoles.IsStore(consoleID) {
+		return retro_files.ListCatalog(disk.RomsDir(), consoleID, query)
+	}
+	needle := strings.ToLower(strings.TrimSpace(query))
+	found := []retro_files.RomEntry{}
+	for _, rom := range pcRomEntries(diskRoots(disk)) {
+		if needle == "" || strings.Contains(strings.ToLower(rom.Title), needle) {
+			found = append(found, rom)
+		}
+	}
+
+	return found, nil
+}
+
 // serveDiskRoms — les jeux d'UN disque pour UNE console : ce que montre la
 // liste quand son sélecteur désigne ce disque.
 func (server *Server) serveDiskRoms(w http.ResponseWriter, r *http.Request, name, consoleID, query string) {
@@ -181,7 +200,7 @@ func (server *Server) serveDiskRoms(w http.ResponseWriter, r *http.Request, name
 	if !ok {
 		return
 	}
-	roms, err := retro_files.ListCatalog(disk.RomsDir(), consoleID, query)
+	roms, err := diskRoms(disk, consoleID, query)
 	if err != nil {
 		writeErrorCode(w, http.StatusInternalServerError, "storage_failed", err.Error())
 
@@ -235,18 +254,24 @@ func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]
 		if hidden[disk.Name] {
 			continue
 		}
+		consoleIDs := []string{"pc"}
 		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
-			roms, err := retro_files.ListCatalog(disk.RomsDir(), summary.ID, "")
+			if !consoles.HasInstalls(summary.ID) {
+				consoleIDs = append(consoleIDs, summary.ID)
+			}
+		}
+		for _, consoleID := range consoleIDs {
+			roms, err := diskRoms(disk, consoleID, "")
 			if err != nil {
 				continue
 			}
 			for _, rom := range roms {
-				key := summary.ID + "/" + rom.Reference
+				key := consoleID + "/" + rom.Reference
 				if seen[key] {
 					continue
 				}
 				seen[key] = true
-				merged[summary.ID]++
+				merged[consoleID]++
 			}
 		}
 	}

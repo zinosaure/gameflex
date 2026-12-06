@@ -1,0 +1,117 @@
+From 227fea59289218553809647c318f920f013af27d Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:18:35 +0100
+Subject: [PATCH] gameflex 0130: APR reads keep the game's files open and land
+ straight in guest memory (pread), the bounce buffer only past a
+ write-protected page; one read used to open, seek, copy and close (GTA VI
+ loaded at ~12 MB/s)
+
+---
+ src/libs/libAmpr.cpp | 70 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 70 insertions(+)
+
+diff --git a/src/libs/libAmpr.cpp b/src/libs/libAmpr.cpp
+index 22f1ac59..a04ffd51 100644
+--- a/src/libs/libAmpr.cpp
++++ b/src/libs/libAmpr.cpp
+@@ -11,6 +11,10 @@
+ #include "loader/symbolDatabase.h"
+ 
+ #include <sys/mman.h>
++#include <cerrno>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <fcntl.h>
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
+@@ -1302,6 +1306,31 @@ static bool AdvanceCommandBuffer(uint64_t command_buffer, uint64_t record_size)
+ 	return true;
+ }
+ 
++#if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
++// GameFlex: one descriptor per game file, opened at its first read and kept for the session, with its size.
++static std::pair<int, uint64_t> HostReadDescriptor(const std::filesystem::path& host_path) {
++	static std::mutex                                                   mutex;
++	static std::unordered_map<std::string, std::pair<int, uint64_t>> files;
++	const auto                                                          key = Common::PathToString(host_path);
++	std::scoped_lock                                                    lock(mutex);
++	if (const auto found = files.find(key); found != files.end()) {
++		return found->second;
++	}
++	const int fd = ::open(key.c_str(), O_RDONLY | O_CLOEXEC);
++	if (fd < 0) {
++		return {-1, 0};
++	}
++	struct stat info {};
++	if (::fstat(fd, &info) != 0) {
++		::close(fd);
++		return {-1, 0};
++	}
++	const auto entry = std::pair<int, uint64_t> {fd, static_cast<uint64_t>(info.st_size)};
++	files.emplace(key, entry);
++	return entry;
++}
++#endif
++
+ static int ReadHostFileToGuest(const std::filesystem::path& host_path, uint64_t file_offset,
+                                uint64_t destination, uint64_t size, uint64_t* bytes_read) {
+ 	if (bytes_read == nullptr) {
+@@ -1342,6 +1371,46 @@ static int ReadHostFileToGuest(const std::filesystem::path& host_path, uint64_t
+ 		at = reinterpret_cast<uint64_t>(end);
+ 	}
+ 
++#if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
++	// GameFlex: the game's files stay open (opened once, their size kept), and each read lands straight in the guest's
++	// memory (pread): no open, seek and close per read, no bounce buffer. One APR read used to cost an open, a seek,
++	// a copy and a close: GTA VI loaded at ~12 MB/s. A page Kyty write-protects (GPU tracking) refuses the kernel's
++	// write (EFAULT): the rest of the read then goes through the buffer, whose copy the fault handler lets through.
++	{
++		const auto [fd, cached_size] = HostReadDescriptor(host_path);
++		if (fd < 0) {
++			LOGF("\tAPR read missing host file: %s\n", Common::PathToString(host_path).c_str());
++			return LibKernel::KERNEL_ERROR_ENOENT;
++		}
++		if (file_offset >= cached_size) {
++			return OK;
++		}
++		const auto direct_readable = std::min<uint64_t>(size, cached_size - file_offset);
++		while (*bytes_read < direct_readable) {
++			const auto got = ::pread(fd, reinterpret_cast<void*>(destination + *bytes_read),
++			                         static_cast<size_t>(direct_readable - *bytes_read),
++			                         static_cast<off_t>(file_offset + *bytes_read));
++			if (got > 0) {
++				*bytes_read += static_cast<uint64_t>(got);
++				continue;
++			}
++			if (got < 0 && errno == EINTR) {
++				continue;
++			}
++			break; // EFAULT (a protected page) or the end: the buffered path below goes on from here.
++		}
++		if (*bytes_read >= direct_readable) {
++			return OK;
++		}
++		file_offset += *bytes_read;
++		destination += *bytes_read;
++		size -= *bytes_read;
++	}
++	const uint64_t direct_done = *bytes_read;
++	*bytes_read                = 0;
++#else
++	const uint64_t direct_done = 0;
++#endif
+ 	Common::File file;
+ 	if (!file.Open(host_path, Common::File::Mode::Read)) {
+ 		LOGF("\tAPR read missing host file: %s\n", Common::PathToString(host_path).c_str());
+@@ -1381,6 +1450,7 @@ static int ReadHostFileToGuest(const std::filesystem::path& host_path, uint64_t
+ 	}
+ 
+ 	file.Close();
++	*bytes_read += direct_done;
+ 	return OK;
+ }
+ 
+-- 
+2.53.0
+

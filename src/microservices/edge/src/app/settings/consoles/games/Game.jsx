@@ -14,7 +14,7 @@ import { RadioRow } from "../../../bricks/RadioRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { useConfirm } from "../../../bricks/use-confirm.jsx";
-import { copyFederatedSheet, deleteRom, gamePatch } from "../../../libs/api.js";
+import { copyFederatedSheet, deleteInstall, deleteRom, gamePatch } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
 import { downloadOutcome, followDownload, queuedNotice, runDownload, useDownloads } from "../../../libs/downloads.js";
 import { isFavorite, setFavorite, useFavorites } from "../../../libs/favorites.js";
@@ -138,7 +138,26 @@ function LocalGame({ consoleId, slug, source, game }) {
             <DangerSection>
                 <NavRow id="gm-forget" icon="bi-eraser" label={t("gameAdmin.meta.forget")} help={t("gameAdmin.cacheHelp")} onOpen={page("forget", "gm-forget")} />
                 <GameReset consoleId={consoleId} reference={game.reference} game={gameSource} title={metadata?.title || game.title} />
-                <DangerRow id="gm-remove" label={t(disk ? "gameAdmin.removeFromDisk" : "gameAdmin.remove")} help={disk ? t("gameAdmin.removeDiskHelp", { name: disk }) : t("gameAdmin.removeHelp")}
+                {/* UN JEU PC EST SON INSTALLATION (chantier 99) : il se désinstalle ici, à son emplacement ; sa source reste dans
+                    Réglages › PC › Jeux à installer. */}
+                {console?.installs && !console?.store && (
+                    <DangerRow id="gm-uninstall" label={t("installs.uninstall")} help={t("installs.uninstallHelp")} question={t("installs.confirm", { name: game.title })}
+                        onConfirm={async () => {
+                            const answer = await deleteInstall(consoleId, game.title, disk || "");
+
+                            if (!answer.ok) {
+                                feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+
+                                return;
+                            }
+                            feedback.success(t("installs.uninstalled", { name: game.title }));
+                            refreshCounts();
+                            back(sourcePath(consoleId, slug));
+                        }} />
+                )}
+                {/* UN JEU STEAM se désinstalle dans Steam même (chantier 98) : GameFlex n'a pas de fichier à lui retirer. */}
+                {!(console?.installs && !console?.store) && <DangerRow id="gm-remove" label={t(disk ? "gameAdmin.removeFromDisk" : "gameAdmin.remove")}
+                    help={console?.store ? t("gameAdmin.storeRemoveHelp") : disk ? t("gameAdmin.removeDiskHelp", { name: disk }) : t("gameAdmin.removeHelp")} disabled={Boolean(console?.store)}
                     question={t("gameAdmin.removeConfirm", { name: game.title })} onConfirm={async () => {
                         // LA SUPPRESSION EST UNE TÂCHE SUIVIE (le porteur, 2026-11-17 : « La suppression des gros jeux
                         // c'est long ») : acceptée, la page revient à la liste et le dit ; sa progression est dans
@@ -156,7 +175,7 @@ function LocalGame({ consoleId, slug, source, game }) {
                             feedback.result(done.ok, t("consoles.removed", { name: game.title }), done.errorMessage || t("consoles.removeFailed"));
                             refreshCounts();
                         });
-                    }} />
+                    }} />}
             </DangerSection>
         </>
     );
@@ -252,8 +271,9 @@ function PeerGame({ consoleId, source, from, game, reload }) {
                 <Rows>
                     {running ? <DownloadRow entry={running} id="gm-download" label={t("gameAdmin.download")} />
                         : <NavRow id="gm-download" icon="bi-download" label={t("gameAdmin.download")}
-                            help={game.here ? t("gameAdmin.alreadyHereHelp") : t(size ? "gameAdmin.downloadHelp" : "gameAdmin.downloadHelpUnsized", { size, source: from })}
-                            disabled={Boolean(game.here)} opens="confirm" onOpen={ask} />}
+                            help={console?.store ? t("gameAdmin.storeDownloadHelp") : game.installedOnly ? t("gameAdmin.installedOnlyDownloadHelp")
+                                : game.here ? t("gameAdmin.alreadyHereHelp") : t(size ? "gameAdmin.downloadHelp" : "gameAdmin.downloadHelpUnsized", { size, source: from })}
+                            disabled={Boolean(game.here) || Boolean(console?.store) || Boolean(game.installedOnly)} opens="confirm" onOpen={ask} />}
                     <NavRow id="gm-copy-sheet" icon="bi-journal-arrow-down" label={t("gameAdmin.copySheet")}
                         help={game.here ? t("gameAdmin.copySheetHere") : failure !== null ? sheetRefusalOf(failure, from, t) : t("gameAdmin.copySheetHelp", { source: from })}
                         pending={copying} disabled={Boolean(game.here) || failure !== null || metadata === undefined} opens="confirm" onOpen={askSheet} />

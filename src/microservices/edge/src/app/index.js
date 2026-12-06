@@ -15,6 +15,7 @@ import { installInput } from "./libs/input.js";
 import { registerServiceWorker } from "./libs/push.js";
 import { applyLayout } from "./libs/layout.js";
 import Login from "./screens/access/Login.jsx";
+import RootSetup from "./screens/access/RootSetup.jsx";
 import Join from "./screens/access/Join.jsx";
 import Invite from "./screens/access/Invite.jsx";
 import Cast from "./screens/access/Cast.jsx";
@@ -25,6 +26,7 @@ import Settings from "./settings/Settings.jsx";
 import Play from "./screens/play/Play.jsx";
 import DesktopConsole from "./screens/desktop/Routes.jsx";
 import { Toast } from "./shell/Shell.jsx";
+import { Keyboard } from "./shell/Keyboard.jsx";
 import { lastTabPath } from "./libs/tabs.js";
 import Skeleton from "./skeleton/skeleton.js";
 
@@ -53,7 +55,7 @@ const CONSOLE_TABS = ["retrogaming", "streamex", "remoteplay"];
 
 function Screens() {
     const { t } = useTranslation();
-    const { status } = useAuth();
+    const { status, user } = useAuth();
     const { consoles } = useData();
     const plats = usePlatforms();
     const joining = useMatch("/join/:code");
@@ -96,6 +98,11 @@ function Screens() {
 
     if (status !== "in") {
         return <Login />;
+    }
+
+    // ROOT NE FAIT QUE CRÉER L'ADMIN (chantier 94) : la seule page qu'il voit.
+    if (user?.role_level === 0) {
+        return <RootSetup />;
     }
 
     if (!plats) {
@@ -144,6 +151,7 @@ function App() {
                             <Route path="/desktop/*" element={<DesktopConsole />} />
                         </Routes>
                         <Toast />
+                        <Keyboard />
                     </div>
                 </Skeleton>
             </BrowserRouter>
@@ -158,6 +166,7 @@ function App() {
                         <div id="app">
                             <Screens />
                             <Toast />
+                            <Keyboard />
                         </div>
                     </AuthenticatedData>
                 </AuthProvider>
@@ -170,7 +179,8 @@ function App() {
 function AuthenticatedData({ children }) {
     const { status, user } = useAuth();
 
-    if (status !== "in") {
+    // Root (chantier 94) ne charge rien : le kernel ne lui ouvre rien, il ne fait que créer l'admin (RootSetup.jsx).
+    if (status !== "in" || user?.role_level === 0) {
         return <DataProvider key="anonymous" idle>{children}</DataProvider>;
     }
 

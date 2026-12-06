@@ -42,6 +42,9 @@ export const CONSOLE_PADS = {
 	// leur image mappe comme celle de la Xbox 360 (profiles.go les range
 	// sous la même manette).
 	ports: XboxPad,
+	// LA CONSOLE PC (chantier 97) n'a pas de ligne ici : sa partie annonce toujours la manette que son préréglage dessine
+	// dans `pad` (xbox360, switch2, ps5 : leurs dessins ci-dessus), et le jeu voit toujours une Xbox 360
+	// (pc_controller.go) ; ce que chaque bouton lui envoie se mappe par jeu (pad-mapping.js).
 	// La Wii U emprunte la manette de la Switch, et ce n'est pas un
 	// à-peu-près : son GamePad porte les MÊMES boutons (A/B/X/Y aux mêmes
 	// positions, L/R, ZL/ZR, +/-, deux sticks cliquables), et surtout

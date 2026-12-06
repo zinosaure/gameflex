@@ -59,6 +59,10 @@
 # la version du fichier choisi. Présente dans le même dossier, elle remplace
 # celui de l'éditeur à GAMEFLEX_EMULATOR_BUILD_TARGET, et le panneau
 # Performance le dit ; absente, c'est celui de l'éditeur, et le journal le dit.
+# UNE CONSTRUCTION PLUS RÉCENTE PORTE UN SUFFIXE (`<nom>-p193` : le numéro de
+# notre construction) : le kernel ne remplace jamais un fichier présent, un
+# nouveau binaire sous le même nom n'atteindrait pas un serveur qui a l'ancien.
+# La plus haute l'emporte (`sort -V` : `<nom>` < `<nom>-p193` < `<nom>-p194`).
 set -eu
 
 dest=${1:?usage: unpack-emulator <dossier>}
@@ -155,8 +159,15 @@ case "$file" in
         mkdir -p "$dest"
         tar xzf "$source" -C "$dest"
         ;;
+    # Wine, l'« émulateur » de la console PC (chantier 97) : une archive .tar.xz
+    # dont la racine est son dossier (wine-<version>/bin/wine…), que run-pc.sh
+    # retrouve.
+    *.tar.xz)
+        mkdir -p "$dest"
+        tar xJf "$source" -C "$dest"
+        ;;
     *)
-        echo "[entry] ERROR: $file: unknown emulator format (expected .AppImage, .zip or .tar.gz)" >&2
+        echo "[entry] ERROR: $file: unknown emulator format (expected .AppImage, .zip, .tar.gz or .tar.xz)" >&2
         exit 1
         ;;
 esac
@@ -165,7 +176,10 @@ echo "[entry] emulator: $file unpacked in $(( $(date +%s) - started )) s"
 echo "${GAMEFLEX_EMULATOR_NAME:-emulator} $version" > /opt/emulator.txt
 
 if [ -n "${GAMEFLEX_EMULATOR_BUILD:-}" ]; then
-    build="${GAMEFLEX_EMULATOR_BUILD%%\**}$version${GAMEFLEX_EMULATOR_BUILD#*\*}"
+    base="${GAMEFLEX_EMULATOR_BUILD%%\**}$version${GAMEFLEX_EMULATOR_BUILD#*\*}"
+    # shellcheck disable=SC2012
+    build=$(cd "$dir" 2>/dev/null && ls -d -- "$base" "$base"-p* 2>/dev/null | sort -V | tail -n 1) || true
+    build=${build:-$base}
     if [ -f "$dir/$build" ]; then
         # -p : la date du fichier suit. Kyty marque son cache de shaders de
         # celle de son binaire (BuildStamp) : recopié à neuf, il le

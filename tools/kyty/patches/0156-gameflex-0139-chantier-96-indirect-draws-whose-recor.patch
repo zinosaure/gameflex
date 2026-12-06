@@ -1,0 +1,135 @@
+From 2bf935d3b19a1539ed1d7dbbe3e6fc42efa19c85 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 23:31:40 +0100
+Subject: [PATCH] gameflex 0139 (chantier 96): indirect draws whose records the
+ GPU reads are read ahead, and a direct draw after one takes its inherited
+ instance count as 1 (but a 4-vertex strip)
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp        | 49 ++++++++++++++++---
+ src/graphics/host_gpu/renderer/render.h       |  2 +-
+ src/graphics/host_gpu/renderer/renderDraw.cpp |  7 +--
+ 3 files changed, 46 insertions(+), 12 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 9a240dc7..5ea92efc 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -710,6 +710,8 @@ bool GuestGpu::Process(Submission& submission) {
+ 	return complete;
+ }
+ 
++static bool IndirectDrawOffsets(IndirectDrawRegisters registers, ShaderIndirectOffsets& offsets);
++
+ // GameFlex (chantier 96): the register writes are replayed on the processor's own state (the command buffer reads it),
+ // saved before and put back after; each dispatch's and each direct draw's pipeline is started on the compile threads;
+ // nothing else is done: no memory written, nothing waited for, no image touched. The reading stops at the first
+@@ -757,20 +759,23 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		}
+ 		return combination != 0 && m_prefetch_seen.insert(combination).second;
+ 	};
+-	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances) {
++	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances,
++	                      const DrawIndirectArgs& indirect = {}) {
++		if (instances == 0 && indirect.address == 0) {
++			// An instance count the GPU wrote (the last indirect draw's) is taken as 1: it changes the pipeline
++			// only for a 4-vertex strip (a quad per slice of a volume), left to the GPU thread.
++			instances = m_num_instances_addr != 0 ? 1u : m_num_instances;
++			if (m_num_instances_addr != 0 && count == 4u) {
++				return;
++			}
++		}
+ 		const auto& vs = m_sh_ctx.GetVs();
+ 		if (!first_seen({vs.es_regs.data_addr, vs.gs_regs.data_addr, vs.ls_regs.data_addr, vs.hs_regs.data_addr,
+ 		                 m_sh_ctx.GetPs().ps_regs.data_addr})) {
+ 			return;
+ 		}
+-		if (instances == 0) {
+-			if (m_num_instances_addr != 0) {
+-				return; // The GPU's count.
+-			}
+-			instances = m_num_instances;
+-		}
+ 		m_renderer.GetRenderExecutor().PrefetchDraw(CurrentBuffer(), indexed, count, instances, m_index_type_and_size,
+-		                                            indices);
++		                                            indices, indirect);
+ 		Common::GameFlex::g_prefetch_draws.fetch_add(1, std::memory_order_relaxed);
+ 	};
+ 	while (reading && !stack.empty() && packets++ < 1'000'000u) {
+@@ -897,6 +902,34 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 					draw(false, body[0], nullptr, 0);
+ 				}
+ 				break;
++			case Pm4::IT_DRAW_INDIRECT:
++			case Pm4::IT_DRAW_INDEX_INDIRECT:
++			case Pm4::IT_DRAW_INDIRECT_MULTI:
++			case Pm4::IT_DRAW_INDEX_INDIRECT_MULTI: {
++				// As DrawIndirectMulti, when the GPU reads the records itself (the shaders may read the offsets).
++				const bool multi   = opcode == Pm4::IT_DRAW_INDIRECT_MULTI || opcode == Pm4::IT_DRAW_INDEX_INDIRECT_MULTI;
++				const bool indexed = opcode == Pm4::IT_DRAW_INDEX_INDIRECT || opcode == Pm4::IT_DRAW_INDEX_INDIRECT_MULTI;
++				if ((multi ? length != 10u : length != 5u) || m_draw_indirect_args_base_addr == 0 ||
++				    (indexed && m_index_buffer_size == 0)) {
++					break;
++				}
++				const auto stride = multi ? body[7]
++				                          : (indexed ? sizeof(vk::DrawIndexedIndirectCommand) : sizeof(vk::DrawIndirectCommand));
++				const IndirectDrawRegisters registers {
++				    body[1] & 0xffffu, body[2] & 0xffffu,
++				    indexed && (body[multi ? 3 : 2] & (1u << 28u)) != 0 ? body[1] >> 16u : Pm4::SH_NOP,
++				    multi && (body[3] >> 31u) != 0 ? body[3] & 0xffffu : Pm4::SH_NOP};
++				DrawIndirectArgs records {m_draw_indirect_args_base_addr + body[0], multi ? std::max(body[4], 1u) : 1u,
++				                          static_cast<uint32_t>(stride)};
++				if (multi && ((body[3] >> 30u) & 0x1u) != 0) {
++					records.count_address = body[5] | (static_cast<uint64_t>(body[6]) << 32u);
++				}
++				if ((stride & 3u) != 0 || !IndirectDrawOffsets(registers, records.offsets)) {
++					break; // Drawn one by one from records the CPU reads: left to the GPU thread.
++				}
++				draw(indexed, indexed ? m_index_buffer_size : 0u, indexed ? index_address(0) : nullptr, 1u, records);
++				break;
++			}
+ 			case Pm4::IT_DISPATCH_DIRECT:
+ 				if (length == 5u && first_seen({m_sh_ctx.GetCs().cs_regs.data_addr})) {
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(body[3]));
+diff --git a/src/graphics/host_gpu/renderer/render.h b/src/graphics/host_gpu/renderer/render.h
+index 60f4143b..113c3795 100644
+--- a/src/graphics/host_gpu/renderer/render.h
++++ b/src/graphics/host_gpu/renderer/render.h
+@@ -155,7 +155,7 @@ public:
+ 	// A draw read ahead, likewise: its targets from the registers alone (no image found or created), its
+ 	// pipeline started on the compile threads. Draws that copy, resolve or decompress are left to the GPU thread.
+ 	void PrefetchDraw(CommandBuffer& buffer, bool indexed, uint32_t count, uint32_t instance_count,
+-	                  uint32_t index_type_and_size, const void* index_addr);
++	                  uint32_t index_type_and_size, const void* index_addr, const DrawIndirectArgs& indirect = {});
+ 	void PrefetchDispatch(const HW::Shader& sh_ctx, uint32_t thread_group_x, uint32_t thread_group_y,
+ 	                      uint32_t thread_group_z, uint32_t mode, bool async_compute, uint64_t indirect_args);
+ 	void DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr, uint32_t mode,
+diff --git a/src/graphics/host_gpu/renderer/renderDraw.cpp b/src/graphics/host_gpu/renderer/renderDraw.cpp
+index f5b4e4f6..b8b3982f 100644
+--- a/src/graphics/host_gpu/renderer/renderDraw.cpp
++++ b/src/graphics/host_gpu/renderer/renderDraw.cpp
+@@ -1444,9 +1444,10 @@ bool RenderExecutor::DrawIndex(CommandBuffer& buffer, const DrawIndexArgs& args)
+ }
+ 
+ void RenderExecutor::PrefetchDraw(CommandBuffer& buffer, bool indexed, uint32_t count, uint32_t instance_count,
+-                                  uint32_t index_type_and_size, const void* index_addr) {
++                                  uint32_t index_type_and_size, const void* index_addr,
++                                  const DrawIndirectArgs& indirect) {
+ 	auto& pipelines = m_context.GetPipelineCache();
+-	if (!pipelines.CanPrefetch() || count == 0 || instance_count == 0) {
++	if (!pipelines.CanPrefetch() || (indirect.address == 0 && (count == 0 || instance_count == 0))) {
+ 		return;
+ 	}
+ 	const auto& hw       = buffer.GetRegisters();
+@@ -1459,7 +1460,7 @@ void RenderExecutor::PrefetchDraw(CommandBuffer& buffer, bool indexed, uint32_t
+ 	}
+ 	Common::LockGuard lock(m_context.GetMutex());
+ 	auto&             state = m_prefetch_state;
+-	ResetDrawRenderState(state, {});
++	ResetDrawRenderState(state, indirect);
+ 	if (!GetDrawTopology(buffer.GetUserConfig(), state.topology)) {
+ 		return;
+ 	}
+-- 
+2.53.0
+

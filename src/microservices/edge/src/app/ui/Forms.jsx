@@ -126,8 +126,10 @@ export function NewPassword({ name, context, props = {} }) {
 // Skeleton passe nos `props` au champ de ses Text, Password, Select, Switch…, mais pas aux contrôles qu'il
 // dessine seul — les boutons de sa pagination, son choix de fichier, les cases d'un groupe. Ils reçoivent
 // `data-nav` ici, dès qu'ils paraissent ; un contrôle sorti exprès de la tabulation (tabindex -1) en reste
-// dehors. Une page des réglages l'est tout entière (SettingsPage.jsx) ; ailleurs, on enveloppe le formulaire.
-const REACHABLE = "button, a[href], input:not([type=hidden]), select, textarea";
+// dehors. Une page des réglages l'est tout entière (SettingsPage.jsx) ; ailleurs, on enveloppe le formulaire. La case
+// cachée d'un choix segmenté (`btn-check`, ChoiceRow) aussi : son étiquette porte la lumière, la case serait un arrêt
+// qu'on ne voit pas (l'audit de la croix du 2026-12-06).
+const REACHABLE = "button, a[href], input:not([type=hidden]):not(.btn-check), select, textarea";
 
 export function usePadReach(ref) {
     useEffect(() => {

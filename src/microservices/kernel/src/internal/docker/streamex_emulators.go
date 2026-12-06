@@ -81,6 +81,16 @@ var streamexEmulators = map[string][]streamexEmulator{
 		{core: "AstroHybrid (streamex)", params: "astrohybrid", image: "streamex-ports-astrohybrid", data: "/root/.local/share/astrohybrid", writeWatch: true},
 	},
 	"xbox360": {{core: "Xenia Canary (streamex)", params: "xenia", image: "streamex-xbox360"}},
+	// LA CONSOLE PC (chantier 97) : Wine, DXVK et VKD3D-Proton, trois archives que l'image déballe. Et Proton, le second
+	// (chantier 99) : GE-Proton, le Wine de Valve avec ses correctifs par jeu (protonfixes) et les codecs des vidéos, dans
+	// une image à part. Les deux jouent la même installation (installs/pc/<jeu>) : changer d'émulateur ne réinstalle rien.
+	"pc": {
+		{core: "Wine (streamex)", params: "wine", image: "streamex-pc"},
+		{core: "Proton (streamex)", params: "proton", image: "streamex-pc-proton"},
+	},
+	// STEAM (chantier 98) : le client Steam pour Linux, qui lance ses jeux par son propre Proton. Aucun paramètre
+	// d'émulateur : Steam a ses réglages à lui, dans Big Picture.
+	"steam": {{core: "Steam (streamex)", image: "streamex-steam"}},
 }
 
 // StreamexCores — les cœurs du registre que ce serveur fait tourner pour

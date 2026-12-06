@@ -5,7 +5,7 @@
 #                                afterwards: starts GameFlex
 #   ./launch.sh setup            answer the questions again (rewrites .env), then start
 #   ./launch.sh consoles ps3 switch
-#                                download recent consoles (ps3 ps4 ps5 switch switch2 wiiu xbox xbox360)
+#                                download recent consoles (ps3 ps4 ps5 switch switch2 wiiu xbox xbox360 pc steam)
 #   ./launch.sh wireguard        turn on the optional WireGuard VPN, to play away from home
 #                                without putting GameFlex on the Internet
 #   ./launch.sh update           download the latest version, with its docker-compose.yml
@@ -24,7 +24,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 RAW=https://raw.githubusercontent.com/zinosaure/gameflex/main
-CONSOLES="ps3 ps4 ps5 switch switch2 wiiu xbox xbox360"
+CONSOLES="ps3 ps4 ps5 switch switch2 wiiu xbox xbox360 pc steam"
 # The optional services, turned on the same way as the consoles (COMPOSE_PROFILES).
 EXTRAS="wireguard"
 
@@ -202,7 +202,7 @@ ask_password() {
     if [ -z "$password" ]; then
         password=$(make_secret | cut -c1-20)
         say "$what password generated: $password" >&2
-        say "Write it down: you sign in as $user with it." >&2
+        say "Write it down: $user signs in with it from your home network, to recover your administrator account." >&2
     fi
     printf '%s\n' "$password"
 }
@@ -229,7 +229,7 @@ setup() {
     address=${GAMEFLEX_PUBLIC_HOST:-$(ask "Address of this computer on your network" "$(detect_address)")}
     [ -n "$address" ] || fail "no address: set GAMEFLEX_PUBLIC_HOST, such as 192.168.1.50"
 
-    password=$(ask_password "Administrator" "$(get_setting GAMEFLEX_ROOT_USERNAME | sed 's/^$/root/')" "${GAMEFLEX_ROOT_PASSWORD:-}")
+    password=$(ask_password "Recovery" "$(get_setting GAMEFLEX_ROOT_USERNAME | sed 's/^$/root/')" "${GAMEFLEX_ROOT_PASSWORD:-}")
     profiles=${COMPOSE_PROFILES-$(ask "Recent consoles to download ($CONSOLES), separated by spaces" \
         "$(get_setting COMPOSE_PROFILES | tr ',' ' ')")}
 
@@ -275,18 +275,17 @@ start() {
     say "Downloading GameFlex (the first time takes a few minutes)…"
     docker compose pull
     docker compose up -d
-    local port address user
+    local port address
     port=$(get_setting GAMEFLEX_PORT)
     port=${port:-10200}
     address=$(get_setting GAMEFLEX_PUBLIC_HOST)
-    user=$(get_setting GAMEFLEX_ROOT_USERNAME)
-    user=${user:-root}
     for _ in $(seq 1 60); do
         curl -fs -o /dev/null "http://127.0.0.1:$port/" && break
         sleep 2
     done
     say ""
-    say "GameFlex is running. Open http://$address:$port and sign in as $user."
+    say "GameFlex is running. Open http://$address:$port from your home network: the first time, it asks"
+    say "you to create your administrator account — do it before GameFlex is reachable from the Internet."
     say "Next: put your games in $(get_setting GAMEFLEX_LIBRARY)/roms/<console>/ (see docs/library.md)."
 }
 

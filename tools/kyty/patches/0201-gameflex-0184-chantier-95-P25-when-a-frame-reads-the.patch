@@ -1,0 +1,330 @@
+From a1265989e35c5f9f5da740d7e0474793ab586b8c Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 19:28:20 +0100
+Subject: [PATCH] gameflex 0184 (chantier 95, P25): when a frame reads the
+ GPU's reference clock, in the perf log: how many values a frame asks the GPU
+ to write (RELEASE_MEM with the clock as its data, COPY_DATA from the clock),
+ the time from the first to the last next to the frame's, and the last frame's
+ marks in order (clock reads, labels, the suspend point, each with the command
+ buffer it was recorded in); and KYTY_CLOCK_AFTER_GPU=1, a diagnostic: the
+ command thread waits until the GPU has done everything recorded before such a
+ packet, so the value is the time the GPU got there instead of the time this
+ thread read the packet. FF VII Rebirth (Unreal 4, dynamic resolution) asks
+ for 34 clock values a frame, all by RELEASE_MEM: the frame's work is read in
+ 7 ms by the command thread while the GPU takes 56 ms to run it, so the game
+ sees a GPU far under its budget and renders at its largest size (2720x1530
+ for a 3840x2160 output). With the diagnostic it comes down to its smallest
+ (1920x1080) by itself: the GPU busy 40 ms a frame instead of 56 (draws 9.5 ms
+ instead of 14.4, dispatches 25.6 instead of 36.9), 19.8 frames a second
+ instead of 17.5 with the GPU idle 10 ms a frame behind the 34 waits. The
+ shader store stamp is unchanged (09493ac7).
+
+---
+ src/common/clockMarks.h                       | 171 ++++++++++++++++++
+ .../command_processor/commandProcessor.h      |   3 +
+ src/graphics/guest_gpu/graphicsRun.cpp        |  34 +++-
+ .../presentation/performanceOverlay.cpp       |   2 +
+ 4 files changed, 207 insertions(+), 3 deletions(-)
+ create mode 100644 src/common/clockMarks.h
+
+diff --git a/src/common/clockMarks.h b/src/common/clockMarks.h
+new file mode 100644
+index 00000000..8d44218b
+--- /dev/null
++++ b/src/common/clockMarks.h
+@@ -0,0 +1,171 @@
++#ifndef KYTY_COMMON_CLOCK_MARKS_H_
++#define KYTY_COMMON_CLOCK_MARKS_H_
++
++// GameFlex (chantier 95, P25): when a frame reads the GPU's reference clock. A game that scales its render size on
++// the GPU's time (Unreal's dynamic resolution) takes that time from clock values it asks the GPU to write around its
++// frame. The perf log writes, each period, how many a frame asks for (RELEASE_MEM with the clock as its data,
++// COPY_DATA from the clock), the time from the first to the last next to the frame's own, and the last frame's
++// marks in order: clock reads, labels, the suspend point, the flip, each with the command buffer it was recorded in.
++
++#include "common/commandThreadProfile.h"
++#include "common/timer.h"
++
++#include <cinttypes>
++#include <cstdint>
++#include <cstdio>
++#include <mutex>
++#include <string>
++
++namespace Common::ClockMarks {
++
++enum Kind : uint8_t {
++	ReleaseMemClock, // RELEASE_MEM, the reference clock as its data
++	CopyDataClock,   // COPY_DATA from the reference clock
++	Label,           // RELEASE_MEM, an immediate value
++	SuspendPoint,    // the game's suspend point, taken by the command thread
++	Flip,            // a flip: the end of the frame
++	KindCount
++};
++
++inline const char* Name(uint8_t kind) {
++	static const char* const names[KindCount] = {"release_mem clock", "copy_data clock", "label", "suspend point",
++	                                             "flip"};
++	return kind < KindCount ? names[kind] : "?";
++}
++
++struct Mark {
++	uint64_t ns      = 0;
++	uint64_t address = 0;
++	uint64_t tick    = 0; // the command buffer it was recorded in
++	uint8_t  kind    = 0;
++};
++
++constexpr uint32_t FrameMarks = 40; // the marks a frame keeps,
++constexpr uint32_t LabelMarks = 24; // labels only among the first ones
++
++struct Frame {
++	Mark     marks[FrameMarks] {};
++	uint32_t count = 0;
++	uint32_t kinds[KindCount] {};
++	uint64_t start_ns = 0; // the flip before
++	uint64_t first_ns = 0; // the first and the last clock read
++	uint64_t last_ns  = 0;
++};
++
++namespace Detail {
++inline Frame      g_frame; // the command thread's own
++inline std::mutex g_mutex;
++inline Frame      g_last; // the last whole frame
++inline uint64_t   g_frames = 0;
++inline uint64_t   g_frame_ns = 0;
++inline uint64_t   g_kinds[KindCount] {};
++inline uint64_t   g_spans   = 0; // frames with two clock reads or more,
++inline uint64_t   g_span_ns = 0; // and from their first to their last
++} // namespace Detail
++
++// On the command thread, while the perf log counts.
++inline void Note(Kind kind, uint64_t address, uint64_t tick) {
++	if (!CommandThreadProfile::Counting()) {
++		return;
++	}
++	auto&      frame = Detail::g_frame;
++	const auto now   = SteadyNs();
++	frame.kinds[kind]++;
++	if (kind == ReleaseMemClock || kind == CopyDataClock) {
++		if (frame.first_ns == 0) {
++			frame.first_ns = now;
++		}
++		frame.last_ns = now;
++	}
++	if (frame.count < (kind == Label ? LabelMarks : FrameMarks)) {
++		frame.marks[frame.count++] = {now, address, tick, kind};
++	}
++	if (kind != Flip) {
++		return;
++	}
++	if (frame.start_ns != 0) {
++		std::lock_guard lock(Detail::g_mutex);
++		Detail::g_frames++;
++		Detail::g_frame_ns += now - frame.start_ns;
++		for (uint8_t i = 0; i < KindCount; i++) {
++			Detail::g_kinds[i] += frame.kinds[i];
++		}
++		if (frame.kinds[ReleaseMemClock] + frame.kinds[CopyDataClock] >= 2) {
++			Detail::g_spans++;
++			Detail::g_span_ns += frame.last_ns - frame.first_ns;
++		}
++		Detail::g_last = frame;
++	}
++	frame          = {};
++	frame.start_ns = now;
++}
++
++// The period's lines, then forgets it.
++inline std::string Take() {
++	Frame    last;
++	uint64_t frames = 0;
++	uint64_t frame_ns = 0;
++	uint64_t kinds[KindCount] {};
++	uint64_t spans = 0;
++	uint64_t span_ns = 0;
++	{
++		std::lock_guard lock(Detail::g_mutex);
++		last     = Detail::g_last;
++		frames   = Detail::g_frames;
++		frame_ns = Detail::g_frame_ns;
++		spans    = Detail::g_spans;
++		span_ns  = Detail::g_span_ns;
++		for (uint8_t i = 0; i < KindCount; i++) {
++			kinds[i]           = Detail::g_kinds[i];
++			Detail::g_kinds[i] = 0;
++		}
++		Detail::g_last     = {};
++		Detail::g_frames   = 0;
++		Detail::g_frame_ns = 0;
++		Detail::g_spans    = 0;
++		Detail::g_span_ns  = 0;
++	}
++	if (frames == 0) {
++		return {};
++	}
++	const auto per_frame = [frames](uint64_t value) { return static_cast<double>(value) / static_cast<double>(frames); };
++	char       line[320];
++	std::snprintf(line, sizeof(line),
++	              "[perf] reference clock per frame: release_mem %.1f, copy_data %.1f; labels %.1f; suspend points "
++	              "%.1f; from the first read to the last %.2f ms (%.2f frames with two or more), of a %.2f ms frame\n",
++	              per_frame(kinds[ReleaseMemClock]), per_frame(kinds[CopyDataClock]), per_frame(kinds[Label]),
++	              per_frame(kinds[SuspendPoint]),
++	              spans != 0 ? static_cast<double>(span_ns) / 1e6 / static_cast<double>(spans) : 0.0, per_frame(spans),
++	              per_frame(frame_ns) / 1e6);
++	std::string text = line;
++	if (last.count == 0) {
++		return text;
++	}
++	// The buffers count from the frame's first mark: which marks share a submission.
++	const auto first_tick = last.marks[0].tick;
++	text += "[perf] reference clock, the last frame:";
++	uint32_t kept[KindCount] {};
++	for (uint32_t i = 0; i < last.count; i++) {
++		const auto& mark = last.marks[i];
++		kept[mark.kind]++;
++		if (mark.kind == SuspendPoint || mark.kind == Flip) {
++			std::snprintf(line, sizeof(line), " +%.2f ms %s (buffer %" PRIu64 ");",
++			              static_cast<double>(mark.ns - last.start_ns) / 1e6, Name(mark.kind), mark.tick - first_tick);
++		} else {
++			std::snprintf(line, sizeof(line), " +%.2f ms %s 0x%" PRIx64 " (buffer %" PRIu64 ");",
++			              static_cast<double>(mark.ns - last.start_ns) / 1e6, Name(mark.kind), mark.address,
++			              mark.tick - first_tick);
++		}
++		text += line;
++	}
++	uint32_t left_out = 0;
++	for (uint8_t i = 0; i < KindCount; i++) {
++		left_out += last.kinds[i] - kept[i];
++	}
++	std::snprintf(line, sizeof(line), " %u more left out\n", left_out);
++	return text + line;
++}
++
++} // namespace Common::ClockMarks
++
++#endif /* KYTY_COMMON_CLOCK_MARKS_H_ */
+diff --git a/src/graphics/guest_gpu/command_processor/commandProcessor.h b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+index 813c0ce8..d5ab3371 100644
+--- a/src/graphics/guest_gpu/command_processor/commandProcessor.h
++++ b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+@@ -3,6 +3,7 @@
+ 
+ #include "common/assert.h"
+ #include "common/emulatorConfig.h"
++#include "common/clockMarks.h"
+ #include "common/commandThreadProfile.h"
+ #include "graphics/guest_gpu/hardwareContext.h"
+ #include "graphics/guest_gpu/pssr.h"
+@@ -114,6 +115,8 @@ public:
+ 	// value it will hold, which work recorded after it sees in command order.
+ 	[[nodiscard]] uint64_t ReadGuestValue(const void* address, uint64_t size);
+ 	void WriteReferenceClock(uint64_t dst_address, uint32_t num_bytes);
++	// GameFlex (chantier 95, P25): the reference clock a packet writes at `address`, noted for the perf log.
++	[[nodiscard]] uint64_t ReadReferenceClock(Common::ClockMarks::Kind kind, uint64_t address);
+ 	void GetLodStats(volatile uint32_t* dst, uint32_t size, bool reset);
+ 	void DmaData(uint8_t dst_sel, uint64_t dst_address_or_offset, uint8_t src_sel,
+ 	             uint64_t src_address_or_offset_or_immediate, uint32_t num_bytes);
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 273fe392..048ebd96 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -421,13 +421,29 @@ uint64_t CommandProcessor::ReadGuestValue(const void* address, uint64_t size) {
+ 	return value;
+ }
+ 
++// GameFlex (chantier 95, P25): the clock is read when the command thread gets to the packet, while the GPU may be a
++// frame of work behind: between two such values a game sees this thread's time, not the GPU's. KYTY_CLOCK_AFTER_GPU=1
++// (a diagnostic) waits until the GPU has done everything recorded before the packet, so the value is the time the
++// GPU got there: what a game that scales its render size on the GPU's time does with the true one.
++uint64_t CommandProcessor::ReadReferenceClock(Common::ClockMarks::Kind kind, uint64_t address) {
++	static const bool after_gpu = [] {
++		const char* on = std::getenv("KYTY_CLOCK_AFTER_GPU");
++		return on != nullptr && on[0] == '1';
++	}();
++	if (after_gpu) {
++		GetScheduler().Finish();
++	}
++	Common::ClockMarks::Note(kind, address, GetScheduler().CurrentTick());
++	return Sync::ReadReferenceClock();
++}
++
+ void CommandProcessor::WriteReferenceClock(uint64_t dst_address, uint32_t num_bytes) {
+ 	if (dst_address == 0 || (num_bytes != sizeof(uint32_t) && num_bytes != sizeof(uint64_t)) ||
+ 	    (dst_address & (num_bytes - 1u)) != 0) {
+ 		EXIT("invalid reference-clock copy, dst=0x%016" PRIx64 " size=%u\n", dst_address,
+ 		     num_bytes);
+ 	}
+-	const auto value = Sync::ReadReferenceClock();
++	const auto value = ReadReferenceClock(Common::ClockMarks::CopyDataClock, dst_address);
+ 	std::memcpy(reinterpret_cast<void*>(dst_address), &value, num_bytes);
+ 	static std::atomic<uint32_t> clock_log_count {0};
+ 	if (clock_log_count.fetch_add(1) < 64) {
+@@ -707,6 +723,7 @@ bool GuestGpu::Process(Submission& submission) {
+ 			const auto taken     = Common::CommandThreadProfile::SuspendClock();
+ 			if (taken != 0) {
+ 				Common::CommandThreadProfile::NoteSuspendPointTaken(submission.called_ns, taken, QueuedBuffers(master));
++				Common::ClockMarks::Note(Common::ClockMarks::SuspendPoint, 0, scheduler.CurrentTick());
+ 				Common::CommandThreadProfile::RecalibrateClock();
+ 				scheduler.NoteCloseOperations();
+ 			}
+@@ -1722,11 +1739,20 @@ void CommandProcessor::ReleaseMem(uint32_t data_sel, uint32_t interrupt_selector
+ 		case 0: break;
+ 		case 1: {
+ 			const auto value = static_cast<uint32_t>(data);
++			Common::ClockMarks::Note(Common::ClockMarks::Label, reinterpret_cast<uint64_t>(address),
++			                         GetScheduler().CurrentTick());
+ 			write_label(&value, sizeof(value));
+ 			break;
+ 		}
+-		case 3: data = Sync::ReadReferenceClock(); [[fallthrough]];
+-		case 2: write_label(&data, sizeof(data)); break;
++		case 3:
++			data = ReadReferenceClock(Common::ClockMarks::ReleaseMemClock, reinterpret_cast<uint64_t>(address));
++			write_label(&data, sizeof(data));
++			break;
++		case 2:
++			Common::ClockMarks::Note(Common::ClockMarks::Label, reinterpret_cast<uint64_t>(address),
++			                         GetScheduler().CurrentTick());
++			write_label(&data, sizeof(data));
++			break;
+ 		case 5: {
+ 			GetScheduler().Finish();
+ 			const auto gds = static_cast<uint32_t>(data);
+@@ -1868,6 +1894,7 @@ void CommandProcessor::Flip(int handle, int index, int flip_mode, int64_t flip_a
+ 	auto  request = Sync::PrepareVideoOutFlip(command, handle, index, flip_mode, flip_arg);
+ 	GetScheduler().DeferPriorityOperation(
+ 	    [&renderer = m_renderer, request] { renderer.GetVideoOut().CompleteFlip(request); });
++	Common::ClockMarks::Note(Common::ClockMarks::Flip, 0, GetScheduler().CurrentTick());
+ 	GetScheduler().Flush(Common::CommandThreadProfile::Close::Flip);
+ }
+ 
+@@ -1877,6 +1904,7 @@ void CommandProcessor::PrepareCpuFlip(uint64_t request_id) {
+ 	m_renderer.GetVideoOut().PrepareFlip(request_id, command);
+ 	GetScheduler().DeferPriorityOperation(
+ 	    [this, request_id] { m_renderer.GetVideoOut().CompleteFlip(request_id); });
++	Common::ClockMarks::Note(Common::ClockMarks::Flip, 0, GetScheduler().CurrentTick());
+ 	GetScheduler().Flush(Common::CommandThreadProfile::Close::CpuFlip);
+ }
+ 
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 4c657371..0e637503 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -1,4 +1,5 @@
+ #include "graphics/presentation/performanceOverlay.h"
++#include "common/clockMarks.h"
+ #include "common/gameflexWatchdog.h"
+ #include "common/gpuSegments.h"
+ #include "common/imageTransfers.h"
+@@ -839,6 +840,7 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		text += Common::ImageTransfers::Take(period_seconds, 8);
+ 		text += Common::FaultOrigins::Take(period_seconds, 8);
+ 		text += Common::GpuSegments::Take(static_cast<double>(next_flips - flips), 14);
++		text += Common::ClockMarks::Take();
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

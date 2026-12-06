@@ -1,0 +1,32 @@
+{
+  "window_name": "Steam",
+  "games": {
+    "dir": "/opt/steam/.steam/debian-installation/steamapps",
+    "rules": [
+      {
+        "extension": ".acf"
+      }
+    ]
+  },
+  "launch": {
+    "bin": "/opt/steam-run/run-steam.sh",
+    "cwd": "/opt/steam-run",
+    "process_group": true,
+    "without_game": true
+  },
+  "stop": {
+    "mode": "pgroup"
+  },
+  "gamepad": {
+    "enabled": true,
+    "swap_xy_from_slot": -1
+  },
+  "tools": [
+    {
+      "name": "route_audio"
+    },
+    {
+      "name": "draw_cursor"
+    }
+  ]
+}

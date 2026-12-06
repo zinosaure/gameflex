@@ -27,7 +27,25 @@ func facadeTestToken(t *testing.T, username string) string {
 
 // testToken — un jeton comme le service d'identité en signe : EdDSA, la clé
 // tirée du secret de l'installation, une heure si les claims n'en disent rien.
+// SANS RANG, CELUI D'UN ADMIN (chantier 94) : le rang 0 est celui de root, à qui
+// le kernel n'ouvre rien ; un jeton de root se signe par rootTestToken.
 func testToken(t *testing.T, claims auth.Claims) string {
+	t.Helper()
+	if claims.RoleLevel == auth.RoleRoot {
+		claims.RoleLevel = auth.RoleAdmin
+	}
+
+	return signTestClaims(t, claims)
+}
+
+// rootTestToken — le jeton de root, tel quel (rang 0).
+func rootTestToken(t *testing.T, username string) string {
+	t.Helper()
+
+	return signTestClaims(t, auth.Claims{Username: username, RoleLevel: auth.RoleRoot})
+}
+
+func signTestClaims(t *testing.T, claims auth.Claims) string {
 	t.Helper()
 	private, _, err := sharedauth.KeyPair(facadeTestSecret)
 	if err != nil {

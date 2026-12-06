@@ -1,0 +1,89 @@
+From ccca3f6d2010e7e22a49a6963fec83612d7c0f06 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:35:48 +0100
+Subject: [PATCH] gameflex 0168 (chantier 96): a dispatch whose every write
+ goes nowhere (each buffer it writes null or without a record, each image it
+ writes null, no memory reached through an address of its own) is not built
+ nor recorded: Clair Obscur runs some of its compute shaders first with every
+ buffer unbound, and each first pass compiled a variant of its own on the
+ draw, 100 ms each (101 of the 172 variants of the owner's game)
+
+---
+ .../host_gpu/renderer/renderCompute.cpp       | 47 +++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/renderCompute.cpp b/src/graphics/host_gpu/renderer/renderCompute.cpp
+index 74bc7306..692749a4 100644
+--- a/src/graphics/host_gpu/renderer/renderCompute.cpp
++++ b/src/graphics/host_gpu/renderer/renderCompute.cpp
+@@ -285,6 +285,45 @@ static bool HasStorageWrites(const ShaderComputeInputInfo& input_info,
+ 	       });
+ }
+ 
++// GameFlex (chantier 96): a dispatch whose every write goes nowhere has no effect: each buffer it writes is null or
++// holds no record (out of bounds: the write is dropped), each image it writes is null, and it reaches no memory
++// through an address of its own (DMA, device addresses, GDS, image heap, ray queries). Its pipeline is not built and
++// it is not recorded. Clair Obscur runs some of its compute shaders first with every buffer unbound, then bound: each
++// first pass compiled a variant of its own on the draw, 100 ms each (101 of the 172 variants of the owner's game).
++static bool WritesNowhere(const ShaderComputeInputInfo& input_info) {
++	if (input_info.stage.module == nullptr || input_info.stage.resources == nullptr) {
++		return false;
++	}
++	const auto& program   = input_info.stage.module->info.info;
++	const auto& resources = *input_info.stage.resources;
++	if (program.uses_dma || program.uses_gds || program.uses_device_address || program.uses_image_heap ||
++	    program.ray_query || !program.address_bases.empty() || !program.user_address_bases.empty()) {
++		return false;
++	}
++	bool writes = false;
++	for (size_t i = 0; i < program.buffers.size(); i++) {
++		if (!program.buffers[i].written) continue;
++		writes = true;
++		if (i >= resources.buffers.size()) return false;
++		const auto r = DecodeNativeDescriptor<ShaderBufferResource>(resources.buffers[i]);
++		if (r.Base48() != 0 && r.GetSize() != 0) return false;
++	}
++	for (size_t i = 0; i < program.images.size(); i++) {
++		if (!program.images[i].written) continue;
++		writes = true;
++		if (i >= resources.images.size()) return false;
++		if (!DecodeNativeDescriptor<ShaderTextureResource>(resources.images[i]).IsNull()) return false;
++	}
++	if (writes) {
++		static std::atomic<uint32_t> noted {0};
++		if (noted.fetch_add(1, std::memory_order_relaxed) < 16) {
++			std::printf("[gameflex] dispatch skipped, every write goes nowhere: shader %016llx\n",
++			            static_cast<unsigned long long>(input_info.stage.module->info.shader_hash));
++		}
++	}
++	return writes;
++}
++
+ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group_x,
+                                     uint32_t thread_group_y, uint32_t thread_group_z, uint32_t mode,
+                                     bool async_compute) {
+@@ -370,6 +409,10 @@ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group
+ 		thread_group_y = input_info.workgroup_counts[1];
+ 		thread_group_z = input_info.workgroup_counts[2];
+ 	}
++	if (WritesNowhere(input_info)) {
++		ResetBindings();
++		return;
++	}
+ 
+ 	buffer.EndRendering();
+ 	auto& pipeline = m_context.GetPipelineCache().GetComputePipeline(input_info);
+@@ -562,6 +605,10 @@ void RenderExecutor::DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr,
+ 	input_info.indirect_args_address = args_addr;
+ 	m_context.GetImageHeap().BeginDraw();
+ 	if (!m_context.GetPipelineCache().GetComputeProgram(cs_regs, input_info)) return;
++	if (WritesNowhere(input_info)) {
++		ResetBindings();
++		return;
++	}
+ 	buffer.EndRendering();
+ 	auto& pipeline = m_context.GetPipelineCache().GetComputePipeline(input_info);
+ 	auto& bindings = m_compute_bindings;
+-- 
+2.53.0
+

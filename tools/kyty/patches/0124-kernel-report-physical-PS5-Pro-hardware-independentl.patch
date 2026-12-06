@@ -1,0 +1,79 @@
+From ba80ac1a9ed0b48c4f7b15b0ad0b2672c2665e31 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Thu, 26 Nov 2026 13:51:47 +0100
+Subject: [PATCH 124/131] kernel: report physical PS5 Pro hardware
+ independently of title mode
+
+(cherry picked from commit f22f62a7ae9753b4e5198f3964b9781ce63619f4)
+---
+ src/libs/libKernel.cpp | 20 ++++++++++++++++++++
+ tests/TrinityTests.cpp |  4 ++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/src/libs/libKernel.cpp b/src/libs/libKernel.cpp
+index 2692901d..5d038c94 100644
+--- a/src/libs/libKernel.cpp
++++ b/src/libs/libKernel.cpp
+@@ -1261,6 +1261,24 @@ static void* KYTY_SYSV_ABI KernelGetProcParam() {
+ 	return reinterpret_cast<void*>(rt->GetProcParam());
+ }
+ 
++int KYTY_SYSV_ABI KernelGetProsperoCompiledSdkVersion(uint32_t* version) {
++	PRINT_NAME();
++
++	if (version == nullptr) {
++		return KERNEL_ERROR_EINVAL;
++	}
++	// The procparam starts with its u64 size and holds the compiled SDK version at +0x14.
++	const auto param = Common::Singleton<Loader::RuntimeLinker>::Instance()->GetProcParam(); // NOLINT
++	*version = param != 0 && *reinterpret_cast<const uint64_t*>(param) >= 0x18
++	               ? *reinterpret_cast<const uint32_t*>(param + 0x14)
++	               : 0;
++	return OK;
++}
++
++static int KYTY_SYSV_ABI KernelIsTrinityHardware() {
++	return Config::Ps5ProEnabled();
++}
++
+ static int KYTY_SYSV_ABI KernelIsTrinityMode() {
+ 	return Loader::SystemContentIsTrinityMode() ? 1 : 0;
+ }
+@@ -3417,6 +3435,8 @@ LIB_DEFINE(InitLibKernel_1) {
+ 	LIB_FUNC("6Z83sYWFlA8", LibKernel::exit);
+ 	LIB_FUNC("8OnWXlgQlvo", LibKernel::KernelRtldThreadAtexitDecrement);
+ 	LIB_FUNC("959qrazPIrg", LibKernel::KernelGetProcParam);
++	LIB_FUNC("GGeRJk1XdWc", LibKernel::KernelGetProsperoCompiledSdkVersion);
++	LIB_FUNC("yu17wG8L5FI", LibKernel::KernelIsTrinityHardware);
+ 	LIB_FUNC("tU5e3f9gSiU", LibKernel::KernelIsTrinityMode);
+ 	LIB_FUNC("NH6xARDOVv8", LibKernel::KernelGetOperationMode);
+ 	LIB_FUNC("fTx66l5iWIA", FileSystem::KernelFsync);
+diff --git a/tests/TrinityTests.cpp b/tests/TrinityTests.cpp
+index d1434d21..3be3e390 100644
+--- a/tests/TrinityTests.cpp
++++ b/tests/TrinityTests.cpp
+@@ -33,10 +33,13 @@ TEST(Trinity, ModeQueriesPacketsAndMemoryAgree) {
+ 	Loader::SymbolDatabase symbols;
+ 	Libs::InitLibKernel_1(&symbols);
+ 	const auto* query = symbols.FindByNid("tU5e3f9gSiU", Loader::SymbolType::Func);
++	const auto* hardware = symbols.FindByNid("yu17wG8L5FI", Loader::SymbolType::Func);
+ 	const auto* operation = symbols.FindByNid("NH6xARDOVv8", Loader::SymbolType::Func);
+ 	ASSERT_NE(query, nullptr);
++	ASSERT_NE(hardware, nullptr);
+ 	ASSERT_NE(operation, nullptr);
+ 	const auto is_trinity = reinterpret_cast<int(KYTY_SYSV_ABI*)()>(query->vaddr);
++	const auto is_pro_hardware = reinterpret_cast<int(KYTY_SYSV_ABI*)()>(hardware->vaddr);
+ 	const auto operation_mode = reinterpret_cast<int(KYTY_SYSV_ABI*)(int*, int*)>(operation->vaddr);
+ 
+ 	struct CommandBuffer {
+@@ -66,6 +69,7 @@ TEST(Trinity, ModeQueriesPacketsAndMemoryAgree) {
+ 		std::filesystem::remove(path);
+ 		EXPECT_EQ(Loader::SystemContentIsTrinityMode(), test.expected);
+ 		EXPECT_EQ(is_trinity(), test.expected ? 1 : 0);
++		EXPECT_EQ(is_pro_hardware(), test.enabled ? 1 : 0);
+ 		int mode = -1, submode = -1;
+ 		EXPECT_EQ(operation_mode(&mode, &submode), 0);
+ 		EXPECT_EQ(mode, test.expected ? 3 : 2);
+-- 
+2.53.0
+

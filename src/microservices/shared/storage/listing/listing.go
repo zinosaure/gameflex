@@ -105,6 +105,9 @@ type Item struct {
 	// plusieurs. Absent : le serveur lui-même — sa bibliothèque, ses disques. Un appareil prend la
 	// première, ou en demande une autre (`?source=<id>`).
 	Sources []Source `json:"sources,omitempty"`
+	// InstalledOnly — pour un jeu PC (chantier 99) : il ne reste que son installation, sa source est partie. Il se
+	// joue, ne se télécharge pas (il n'a pas de fichiers à donner), et se désinstalle depuis Réglages › Jeux PC.
+	InstalledOnly bool `json:"installedOnly,omitempty"`
 }
 
 // Source — un endroit d'où un élément peut être servi (chantier 61).

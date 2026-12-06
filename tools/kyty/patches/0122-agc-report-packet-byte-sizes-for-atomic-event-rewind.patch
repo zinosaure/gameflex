@@ -1,0 +1,181 @@
+From 9d13704b41c49e7908fdf770282544f391812950 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Thu, 26 Nov 2026 08:52:59 +0100
+Subject: [PATCH 122/131] agc: report packet byte sizes for atomic, event,
+ rewind and parser stall commands
+
+(cherry picked from commit 30a7b130eb0bd528fe7f22c51b2ff20b9eba25f5)
+---
+ src/libs/agc.cpp          | 22 +++++++++++++++++++++-
+ src/libs/agc.h            |  7 ++++++-
+ src/libs/libAgcDriver.cpp |  5 +++++
+ tests/AgcTests.cpp        | 13 +++++++++++++
+ 4 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/src/libs/agc.cpp b/src/libs/agc.cpp
+index 68bbde69..e005e4be 100644
+--- a/src/libs/agc.cpp
++++ b/src/libs/agc.cpp
+@@ -2871,6 +2871,14 @@ uint64_t KYTY_SYSV_ABI AgcDcbEventWriteGetSize(uint8_t event_type) {
+ 	return (event_type & 0xfeu) == 0x38u ? 16u : 8u;
+ }
+ 
++uint64_t KYTY_SYSV_ABI AgcDcbAtomicMemGetSize() {
++	return 9 * sizeof(uint32_t);
++}
++
++uint64_t KYTY_SYSV_ABI AgcAcbAtomicMemGetSize() {
++	return AgcDcbAtomicMemGetSize();
++}
++
+ uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
+                                          const volatile void* /*address*/) {
+ 	if (buf == nullptr) {
+@@ -2889,6 +2897,10 @@ uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
+ 	return cmd;
+ }
+ 
++uint64_t KYTY_SYSV_ABI AgcAcbEventWriteGetSize() {
++	return 2 * sizeof(uint32_t);
++}
++
+ uint32_t* KYTY_SYSV_ABI AgcDcbAcquireMem(CommandBuffer* buf, uint8_t engine, uint32_t cb_db_op,
+                                          uint32_t gcr_cntl, const volatile void* base,
+                                          uint64_t size_bytes, uint32_t poll_cycles) {
+@@ -3024,6 +3036,10 @@ uint32_t* KYTY_SYSV_ABI AgcAcbRewind(CommandBuffer* buf, uint8_t initial_state,
+ 	return cmd;
+ }
+ 
++uint64_t KYTY_SYSV_ABI AgcAcbRewindGetSize() {
++	return AgcDcbRewindGetSize();
++}
++
+ uint32_t* KYTY_SYSV_ABI AgcAcbMemSemaphore(CommandBuffer* buf, const volatile void* address,
+                                            uint8_t mailbox, uint8_t signal_type, uint8_t op) {
+ 	EXIT_NOT_IMPLEMENTED(op != 6u && op != 7u);
+@@ -3214,6 +3230,10 @@ uint32_t* KYTY_SYSV_ABI AgcDcbStallCommandBufferParser(CommandBuffer* buf) {
+ 	return cmd;
+ }
+ 
++uint64_t KYTY_SYSV_ABI AgcDcbStallCommandBufferParserGetSize() {
++	return 2 * sizeof(uint32_t);
++}
++
+ uint32_t* KYTY_SYSV_ABI AgcDcbCopyData(CommandBuffer* buf, uint8_t dst, uint8_t dst_cache_policy,
+                                        uint64_t dst_address, uint8_t src, uint8_t src_cache_policy,
+                                        uint64_t src_address_or_immediate, uint8_t item_size,
+@@ -3345,7 +3365,7 @@ uint32_t KYTY_SYSV_ABI AgcDcbJumpGetSize() {
+ 	return 16;
+ }
+ 
+-uint32_t KYTY_SYSV_ABI AgcDcbRewindGetSize() {
++uint64_t KYTY_SYSV_ABI AgcDcbRewindGetSize() {
+ 	PRINT_NAME();
+ 
+ 	return 8;
+diff --git a/src/libs/agc.h b/src/libs/agc.h
+index 7bdc275d..fcdb5d4c 100644
+--- a/src/libs/agc.h
++++ b/src/libs/agc.h
+@@ -200,8 +200,11 @@ uint32_t* KYTY_SYSV_ABI AgcDcbAcquireMem(CommandBuffer* buf, uint8_t engine, uin
+                                          uint32_t gcr_cntl, const volatile void* base,
+                                          uint64_t size_bytes, uint32_t poll_cycles);
+ uint32_t KYTY_SYSV_ABI  AgcDcbAcquireMemGetSize();
++uint64_t KYTY_SYSV_ABI  AgcDcbAtomicMemGetSize();
++uint64_t KYTY_SYSV_ABI  AgcAcbAtomicMemGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
+                                          const volatile void* address);
++uint64_t KYTY_SYSV_ABI  AgcAcbEventWriteGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcAcbAcquireMem(CommandBuffer* buf, uint32_t gcr_cntl,
+                                          const volatile void* base, uint64_t size_bytes,
+                                          uint32_t poll_cycles);
+@@ -213,6 +216,7 @@ uint32_t* KYTY_SYSV_ABI AgcAcbJump(CommandBuffer* buf, uint8_t cache_policy,
+                                    const uint32_t* target, uint32_t size_in_dwords);
+ uint32_t KYTY_SYSV_ABI  AgcAcbJumpGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcAcbRewind(CommandBuffer* buf, uint8_t initial_state, uint8_t offload);
++uint64_t KYTY_SYSV_ABI  AgcAcbRewindGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcAcbWaitRegMem(CommandBuffer* buf, uint8_t size, uint8_t compare_function,
+                                          uint8_t cache_policy, const volatile void* address,
+                                          uint64_t reference, uint64_t mask, uint32_t poll_cycles);
+@@ -241,6 +245,7 @@ uint32_t* KYTY_SYSV_ABI AgcAcbSetMarker(CommandBuffer* buf, const char* str, uin
+ uint32_t* KYTY_SYSV_ABI AgcAcbPushMarker(CommandBuffer* buf, const char* str, uint32_t color);
+ uint32_t* KYTY_SYSV_ABI AgcAcbPopMarker(CommandBuffer* buf);
+ uint32_t* KYTY_SYSV_ABI AgcDcbStallCommandBufferParser(CommandBuffer* buf);
++uint64_t KYTY_SYSV_ABI  AgcDcbStallCommandBufferParserGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcDcbCopyData(CommandBuffer* buf, uint8_t dst, uint8_t dst_cache_policy,
+                                        uint64_t dst_address, uint8_t src, uint8_t src_cache_policy,
+                                        uint64_t src_address_or_immediate, uint8_t item_size,
+@@ -255,7 +260,7 @@ uint32_t* KYTY_SYSV_ABI AgcDcbDmaData(CommandBuffer* buf, uint8_t engine, uint8_
+ uint32_t* KYTY_SYSV_ABI AgcDcbJump(CommandBuffer* buf, uint8_t mode, uint8_t cache_policy,
+                                    const uint32_t* target, uint32_t size_in_dwords);
+ uint32_t KYTY_SYSV_ABI  AgcDcbJumpGetSize();
+-uint32_t KYTY_SYSV_ABI  AgcDcbRewindGetSize();
++uint64_t KYTY_SYSV_ABI  AgcDcbRewindGetSize();
+ uint32_t* KYTY_SYSV_ABI AgcDcbRewind(CommandBuffer* buf, uint32_t initial_state);
+ uint32_t* KYTY_SYSV_ABI AgcDcbCondExec(CommandBuffer* buf, const volatile uint32_t* address,
+                                        uint32_t num_dwords);
+diff --git a/src/libs/libAgcDriver.cpp b/src/libs/libAgcDriver.cpp
+index e83d0d5c..ce35361f 100644
+--- a/src/libs/libAgcDriver.cpp
++++ b/src/libs/libAgcDriver.cpp
+@@ -56,7 +56,9 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("hL7C0IRpWZI", AgcCbQueueEndOfPipeActionGetSize);
+ 	LIB_FUNC("T6xuVw0KUJo", AgcDebugRaiseException);
+ 	LIB_FUNC("JrtiDtKeS38", AgcAcbResetQueue);
++	LIB_FUNC("da1Sm8-QDoU", AgcAcbAtomicMemGetSize);
+ 	LIB_FUNC("cFazmnXpJOE", AgcAcbEventWrite);
++	LIB_FUNC("Y-5vneiBtzk", AgcAcbEventWriteGetSize);
+ 	LIB_FUNC("KT-hTp-Ch14", AgcAcbAcquireMem);
+ 	LIB_FUNC("ewobAQeMo5k", AgcAcbAcquireMemGetSize);
+ 	LIB_FUNC("qyM2bxYFPAk", AgcAcbCondExec);
+@@ -64,6 +66,7 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("e1DFTg+Sd8U", AgcAcbJump);
+ 	LIB_FUNC("b-oySn+G2tE", AgcAcbJumpGetSize);
+ 	LIB_FUNC("DwICrVxerkY", AgcAcbRewind);
++	LIB_FUNC("0ZOG0jc9nRg", AgcAcbRewindGetSize);
+ 	LIB_FUNC("htn36gPnBk4", AgcAcbWaitRegMem);
+ 	LIB_FUNC("q4VuU-QsLOE", AgcAcbMemSemaphore);
+ 	LIB_FUNC("idlaArvdXEs", AgcAcbWaitOnAddressGetSize);
+@@ -115,6 +118,7 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("C4l9fB17t8w", AgcDcbEventWriteGetSize);
+ 	LIB_FUNC("57labkp+rSQ", AgcDcbAcquireMem);
+ 	LIB_FUNC("-vnlTPPXPrw", AgcDcbAcquireMemGetSize);
++	LIB_FUNC("oz6zQq1JwCE", AgcDcbAtomicMemGetSize);
+ 	LIB_FUNC("1rZSWUv1IRc", AgcDcbCopyData);
+ 	LIB_FUNC("b5u0Jzm8TF8", AgcDcbCopyDataGetSize);
+ 	LIB_FUNC("WmAc2MEj6Io", AgcDcbDmaData);
+@@ -140,6 +144,7 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("+kSrjIVxKFE", AgcDcbPushMarker);
+ 	LIB_FUNC("H7uZqCoNuWk", AgcDcbPopMarker);
+ 	LIB_FUNC("u2T2DiA5hRI", AgcDcbStallCommandBufferParser);
++	LIB_FUNC("+u6dKSLWM2o", AgcDcbStallCommandBufferParserGetSize);
+ 	LIB_FUNC("3KDcnM3lrcU", AgcWaitRegMemPatchAddress);
+ 	LIB_FUNC("7nOoijNPvEU", AgcWaitRegMemPatchReference);
+ 	LIB_FUNC("n485EBnIWmk", AgcWaitRegMemPatchCompareFunction);
+diff --git a/tests/AgcTests.cpp b/tests/AgcTests.cpp
+index 6ea9eb43..3f920d6a 100644
+--- a/tests/AgcTests.cpp
++++ b/tests/AgcTests.cpp
+@@ -41,6 +41,19 @@ TEST(Agc, AcquireMemWritesBackInvalidatedGl2) {
+ 	}
+ }
+ 
++TEST(Agc, FixedPacketSizeExportsReturnBytes) {
++	Loader::SymbolDatabase symbols;
++	Libs::InitAgcDriver_1(&symbols);
++	using GetSize = uint64_t(KYTY_SYSV_ABI*)();
++	for (const auto [nid, bytes]: {std::pair {"da1Sm8-QDoU", 36u}, std::pair {"oz6zQq1JwCE", 36u},
++	                               std::pair {"Y-5vneiBtzk", 8u}, std::pair {"0ZOG0jc9nRg", 8u},
++	                               std::pair {"QIXCsbipds0", 8u}, std::pair {"+u6dKSLWM2o", 8u}}) {
++		const auto* symbol = symbols.Find({nid, "Agc", "Agc", Loader::SymbolType::Func});
++		ASSERT_NE(symbol, nullptr) << nid;
++		EXPECT_EQ(reinterpret_cast<GetSize>(symbol->vaddr)(), bytes) << nid;
++	}
++}
++
+ TEST(Agc, AcquireMemDbFlushIsGlobal) {
+ 	const auto* base = reinterpret_cast<const volatile void*>(0x12345600);
+ 	for (const auto [gcr, expected]: {std::pair {0x910au, 0x8101u}, std::pair {0x500bu, 0xc001u},
+-- 
+2.53.0
+

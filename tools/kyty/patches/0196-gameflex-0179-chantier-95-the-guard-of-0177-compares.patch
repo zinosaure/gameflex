@@ -1,0 +1,119 @@
+From 4ce7cfaec623908a9d71631d0bf7ac3f511c496f Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 09:25:07 +0100
+Subject: [PATCH 196/196] gameflex 0179 (chantier 95): the guard of 0177
+ compares the state's NUM_INTERP with the one the pixel shader was compiled
+ for (its own SPI_PS_IN_CONTROL, which the game sets with it, recorded by
+ AgcCreateShader: AgcShaderInterpolantCount), not with its input semantics:
+ those count more than the interpolants it reads (FF XVI at 1440p: PS
+ aee8a945b0f0ef15 has one, and NUM_INTERP 0), and the sixteen lines of 0177
+ were all spent before 17 s on draws the GPU thread compiles without a stop
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 19 +++++++++--------
+ src/libs/agc.cpp                       | 29 ++++++++++++++++----------
+ src/libs/agc.h                         |  6 +++---
+ 3 files changed, 31 insertions(+), 23 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 0c605feb..273fe392 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -862,19 +862,20 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		                 m_sh_ctx.GetPs().ps_regs.data_addr})) {
+ 			return;
+ 		}
+-		// GameFlex (chantier 95): a pixel shader that reads more interpolants than the state gives it
+-		// (SPI_PS_IN_CONTROL.NUM_INTERP) is left to the GPU thread: the reading paired the shader of one draw with the
+-		// registers of another (FF XVI at 1440p, 102.9 s: PS 4018375514486e54 reads 4, the reading gave it the 1 of
+-		// PS fdaba93e0abc7c14, and the recompiler stopped the emulator on "pixel input reference is out of range").
++		// GameFlex (chantier 95): a pixel shader compiled for more interpolants than the state gives it
++		// (SPI_PS_IN_CONTROL.NUM_INTERP, which the game sets with the shader) is left to the GPU thread: the reading
++		// paired the shader of one draw with the registers of another (FF XVI at 1440p, 102.9 s: PS 4018375514486e54
++		// reads 4, the reading gave it the 1 of PS fdaba93e0abc7c14, and the recompiler stopped the emulator on "pixel
++		// input reference is out of range").
+ 		if (const auto ps_address = m_sh_ctx.GetPs().ps_regs.data_addr; ps_address != 0) {
+-			const uint32_t reads = Agc::AgcShaderInputCount(ps_address);
+-			const uint32_t given = m_ctx.GetShaderRegisters().ps_in_control & 0x3fu;
+-			if (reads > given) {
++			const uint32_t compiled = Agc::AgcShaderInterpolantCount(ps_address);
++			const uint32_t given    = m_ctx.GetShaderRegisters().ps_in_control & 0x3fu;
++			if (compiled > given) {
+ 				static std::atomic<uint32_t> noted {0};
+ 				if (noted.fetch_add(1, std::memory_order_relaxed) < 16) {
+ 					std::printf("[gameflex] reading ahead: PS %016" PRIx64
+-					            " reads %u interpolants, the state gives %u: left to the GPU thread\n",
+-					            ShaderHashAt(ps_address), reads, given);
++					            " compiled for %u interpolants, the state gives %u: left to the GPU thread\n",
++					            ShaderHashAt(ps_address), compiled, given);
+ 				}
+ 				Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
+ 				return;
+diff --git a/src/libs/agc.cpp b/src/libs/agc.cpp
+index 0c17e115..699b44bb 100644
+--- a/src/libs/agc.cpp
++++ b/src/libs/agc.cpp
+@@ -597,15 +597,16 @@ static void patch_shader_register_address(ShaderRegister* regs, uint32_t num_reg
+ 	hi->value |= static_cast<uint32_t>((address >> 40u) & 0xffu);
+ }
+ 
+-// GameFlex (chantier 95): what each shader the game created reads, by its code's address, for the reading ahead
+-// (graphicsRun.cpp). The shader map holds it too, but shader.cpp is part of the shader cache's stamp.
+-static std::mutex                             g_shader_inputs_mutex;
+-static std::unordered_map<uint64_t, uint32_t> g_shader_inputs;
++// GameFlex (chantier 95): the interpolants each pixel shader the game created was compiled for, by its code's address,
++// for the reading ahead (graphicsRun.cpp). The shader map would be the place, but shader.cpp is part of the shader
++// cache's stamp.
++static std::mutex                             g_shader_interpolants_mutex;
++static std::unordered_map<uint64_t, uint32_t> g_shader_interpolants;
+ 
+-uint32_t AgcShaderInputCount(uint64_t code_address) {
+-	std::scoped_lock lock(g_shader_inputs_mutex);
+-	const auto       iter = g_shader_inputs.find(code_address);
+-	return iter != g_shader_inputs.end() ? iter->second : 0;
++uint32_t AgcShaderInterpolantCount(uint64_t code_address) {
++	std::scoped_lock lock(g_shader_interpolants_mutex);
++	const auto       iter = g_shader_interpolants.find(code_address);
++	return iter != g_shader_interpolants.end() ? iter->second : 0;
+ }
+ 
+ int KYTY_SYSV_ABI AgcCreateShader(Shader** dst, void* header, const volatile void* code) {
+@@ -658,9 +659,15 @@ int KYTY_SYSV_ABI AgcCreateShader(Shader** dst, void* header, const volatile voi
+ 	map.scratch_size_dwords = h->scratch_size_dw_per_thread;
+ 
+ 	ShaderMapUserData(base, map);
+-	{
+-		std::scoped_lock lock(g_shader_inputs_mutex);
+-		g_shader_inputs[base] = h->num_input_semantics;
++	// The pixel shader's own SPI_PS_IN_CONTROL, which the game sets with it (NUM_INTERP, bits 5:0). Its input
++	// semantics count more than the interpolants it reads (FF XVI: PS aee8a945b0f0ef15 has one, and NUM_INTERP 0).
++	if (map.type == Prospero::ShaderBinaryType::kPs) {
++		if (const auto* in_control =
++		        find_shader_register(h->cx_registers, h->num_cx_registers, Pm4::SPI_PS_IN_CONTROL);
++		    in_control != nullptr) {
++			std::scoped_lock lock(g_shader_interpolants_mutex);
++			g_shader_interpolants[base] = in_control->value & 0x3fu;
++		}
+ 	}
+ 
+ 	EXIT_NOT_IMPLEMENTED((base & 0xFFFF0000000000FFull) != 0);
+diff --git a/src/libs/agc.h b/src/libs/agc.h
+index 9475b889..c8e72dab 100644
+--- a/src/libs/agc.h
++++ b/src/libs/agc.h
+@@ -40,9 +40,9 @@ int KYTY_SYSV_ABI   AgcInit(uint32_t* state, uint32_t ver);
+ void* KYTY_SYSV_ABI AgcGetRegisterDefaults2(uint32_t ver);
+ void* KYTY_SYSV_ABI AgcGetRegisterDefaults2Internal(uint32_t ver);
+ int KYTY_SYSV_ABI   AgcCreateShader(Shader** dst, void* header, const volatile void* code);
+-// GameFlex (chantier 95): how many inputs the shader the game created at this code address reads (its input
+-// semantics); 0 when unknown.
+-uint32_t            AgcShaderInputCount(uint64_t code_address);
++// GameFlex (chantier 95): how many interpolants the pixel shader the game created at this code address was compiled
++// for (its own SPI_PS_IN_CONTROL.NUM_INTERP); 0 when unknown.
++uint32_t            AgcShaderInterpolantCount(uint64_t code_address);
+ int KYTY_SYSV_ABI   AgcGetFusedShaderSize(SizeAlign* dst, const Shader* front,
+                                                  const Shader* back);
+ int KYTY_SYSV_ABI   AgcFuseShaderHalves_0200(Shader* fused_result, const Shader* front,
+-- 
+2.53.0
+

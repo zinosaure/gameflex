@@ -1,0 +1,27 @@
+From 1bcbb8faf6fe5f6a7c92a2a0ad013e6d7f6ab12a Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:15:28 +0100
+Subject: [PATCH 101/131] shader: track descriptor-selected DWORD stores with
+ no vector address
+
+(cherry picked from commit dded5ed9a11f0f5ba5d89acac91931c4f314aeaf)
+---
+ src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index edf4623f..863b1a81 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -2969,7 +2969,7 @@ private:
+ 		const auto index = inst.Flags<MemoryFlags>().index;
+ 		if (index >= m_program.memory_info.size()) return false;
+ 		const auto& memory = m_program.memory_info[index];
+-		if (memory.kind != ResourceKind::Buffer || memory.typed || memory.idxen == memory.offen ||
++		if (memory.kind != ResourceKind::Buffer || memory.typed || (memory.idxen && memory.offen) ||
+ 		    (memory.idxen && (memory.offset != 0u || inst.Arg(2).Resolve() != Value(0u))) ||
+ 		    inst.Arg(3).Resolve() != Value(0u)) return false;
+ 		if (opcode == ValueOpcode::StoreBufferU32)
+-- 
+2.53.0
+

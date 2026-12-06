@@ -112,7 +112,7 @@ export function ImageSearch({ initial = "", search, confirmOf, onChoose, success
 
     return (
         <>
-            <Listing items={items} loading={answer === undefined} search={text} searchKey="is-search" placeholder={t("images.searchPlaceholder")}
+            <Listing items={items} loading={answer === undefined} search={text} searchKey="is-search" queried placeholder={t("images.searchPlaceholder")}
                 onSearch={(value) => {
                     typed.current = true;
                     setText(value);

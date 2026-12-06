@@ -34,6 +34,11 @@ connect a real controller, and comes back when you disconnect it.
 Connect a USB or Bluetooth controller: GameFlex maps it for you. It works in every game, as the
 console's controller.
 
+**Pairing a Bluetooth controller on a Linux PC:** the GameFlex app for a PC (the AppImage) pairs it
+from its home screen, **System › Bluetooth controllers**. Put the controller in pairing mode (hold
+its pairing button until its light blinks; on a PlayStation controller, Share and PS together), then
+choose it in the list. Any Bluetooth controller pairs, and connects by itself afterwards.
+
 To change the buttons, open **Settings › Gamepads**:
 
 1. In **Virtual controller**, choose the console controller you want to map, such as
@@ -49,8 +54,31 @@ back to the defaults. The settings are kept in this browser.
 **Rumble:** **Rumble**, in the same screen or in the game menu. It works on controllers that
 support it, and on the phone's own vibration otherwise.
 
+**A Windows game (PC):** the game always sees an Xbox controller, a keyboard and a mouse. In the game's **Information
+and settings › Preset**, the **Controller** section chooses the **Layout** drawn on screen (Xbox, Nintendo Switch 2 or
+PlayStation (DualSense)), then what each of its buttons, d-pad included, sends to the game: a controller button, a
+keyboard key, a mouse click or a wheel step, or **None**. With a real controller connected, it lists that controller's
+buttons instead, without the layout. The **Sticks** section makes each stick the controller's stick, the mouse, or four
+keys (W A S D on the left, the arrows on the right, each one changeable), and sets the **Mouse speed**. These choices
+are kept in this browser, for this game; **Danger › Reset the buttons** brings them back to the controller's own.
+
+**A Steam game:** the same **Controller** and **Sticks** sections in its **Preset**, without the layout: a Steam game
+always shows an Xbox controller.
+
+**Mouse mode (PC and Steam):** in the game menu, **Mouse mode** makes the right stick move the mouse, the right trigger
+left-click and the left trigger right-click, until you turn it off — for a launcher or a menu that only takes the mouse.
+
+**Touch and click (PC):** a touch or a click on the game screen clicks right there, and the mouse pointer shows in
+the picture. A Windows window, such as an installer or a launcher, takes keys and clicks but not the controller: touch
+its buttons, or map a button to **Enter**.
+
 **PlayStation:** the first PlayStation starts with its original digital pad, as most of its games
 expect. For a game that needs the sticks, turn on **DualShock controller** in the game menu.
+
+**Typing with a controller:** on a text field, press A: a keyboard opens at the bottom of the screen.
+Move on it with the D-pad and press A on a key. X deletes, Y adds a space, **?123** shows digits and
+signs, Start or **OK** finishes, and B closes it. A real keyboard, a finger or a mouse type in the
+field as usual.
 
 ## The keyboard
 

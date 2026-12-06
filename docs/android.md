@@ -62,11 +62,12 @@ opens its own page; the Back button comes back.
 
 ## First start
 
-1. In **Root account**, press **Reset the root password**, then **Generate**. Copy the password
-   shown: it is shown only once.
-2. Press the controller button at the top right and sign in as `root` with this password.
-3. In **Settings › Members**, create your own administrator account, and accounts for the people
-   who will play with you.
+1. Open GameFlex: the first time, it opens without a password and asks you to create your
+   administrator account. You play and set everything up with it.
+2. In **Settings › Members**, create accounts for the people who will play with you.
+
+**Root account** on the home screen holds the password of `root`, the recovery account: it signs in
+from the phone or its network only, and only creates administrator accounts, if you lose yours.
 
 ## Put your games on the phone
 

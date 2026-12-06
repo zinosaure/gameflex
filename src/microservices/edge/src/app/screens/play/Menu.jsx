@@ -8,7 +8,7 @@ import { canInvite, shareOrigin, streamHostOrigin } from "../../libs/server-base
 import { copyTextToClipboard, canShareLink, qrImage, shareLink } from "../../libs/share-link.js";
 import { deleteSaveSlot, fetchStateScreenshot, listMembers, listSaveSlots, playedHost, sendInvite } from "../../libs/api.js";
 import { dateTime, fact, formatDuration } from "../../libs/format.js";
-import { focusElement } from "../../libs/input.js";
+import { focusElement, navigatingPadIndex, onNavigatingPad } from "../../libs/input.js";
 import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../../engine/libs/gamepad-preferences.js";
 import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
 import { DEFAULT_PAD_OPACITY, setPadOpacity, usePadOpacity } from "../../engine/stream/onscreen/pad-opacity.js";
@@ -268,6 +268,9 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
         !isWatching && <InvisibleSticksRow key="invisible-sticks" id="pm-invisible-sticks" disabled={padHidden} onChange={then(setInvisibleSticks)} />,
         !isWatching && session.consoleId === "ps1" && <SwitchRow key="dualshock" id="pm-dualshock" label={t("play.dualShock.label")} help={t("play.dualShock.help")}
             checked={switches.isDualShockController} onChange={then((on) => set({ isDualShockController: on }))} />,
+        // LE MODE SOURIS, déclaré par la plateforme : un jeu PC ou Steam (KEYBOARD_MOUSE_CONSOLES, pad-mapping.js).
+        !isWatching && extra.mouseMode && <SwitchRow key="mouse-mode" id="pm-mouse-mode" label={t("play.mouseMode.label")} texts="enabled" help={t("play.mouseMode.help")}
+            checked={Boolean(switches.isMouseMode)} onChange={then((on) => set({ isMouseMode: on }))} />,
         !watchOnly && <SwitchRow key="rumble" id="pm-rumble" label={t("play.rumble.label")} texts="enabled" help={t("play.rumble.help")} checked={device.rumble} onChange={then(setRumbleEnabled)} />,
         // L'OPACITÉ (#758) : celle de « Modifier la disposition », pour la disposition en jeu ; la manette la suit aussitôt.
         !isWatching && (padOpacity.name || padOpacity.lastName) && <PadOpacityRow key="opacity" id="pm-pad-opacity" value={padOpacity.opacity ?? DEFAULT_PAD_OPACITY} onChange={setPadOpacity} />,
@@ -285,8 +288,11 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // "Manettes connectées" qui va lister les manettes et quand on clique sur une manette ça demande si on veut rendre la
     // place […] à condition que la manette connectée soit aussi attribuée à un slot. Cette liste devient active que si
     // manettes connectées > 1 ») : chacune, son numéro et ce qu'elle tient — sa place, en attente, sans place, désactivée.
-    // Aucune n'est prioritaire : la manette 1 peut rendre la sienne et laisser la 2 en jeu.
+    // Aucune n'est prioritaire : la manette 1 peut rendre la sienne et laisser la 2 en jeu. MAIS UNE MANETTE NE REND QUE
+    // SA PLACE (le porteur, 2026-12-02 : « le pad 1 peut déconnecter le pad 2 […] un bug ») : quand une manette parcourt
+    // le menu, les lignes des autres sont grisées ; à la souris ou au doigt, l'appareil les rend toutes.
     const connectedPads = useDevicePads();
+    const navPad = useSyncExternalStore(onNavigatingPad, navigatingPadIndex);
     const padRows = connectedPads.length === 0 ? [<EmptyRow key="none" icon="bi-controller" text={t("play.pads.none")} />] : connectedPads.map((entry) => {
         const seat = entry.number ? seats.pads.find((one) => one.pad === entry.number)?.slotId : null;
         const state = !entry.enabled ? t("play.pads.off") : seat ? t("play.players.place", { slot: seat, max: padsMax || "?" })
@@ -295,7 +301,7 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
 
         return (
             <NavRow key={entry.key} id={`pm-pad-${entry.number || entry.key}`} icon="bi-controller" label={label} help={[entry.name, fact(t("facts.state"), state)]}
-                opens="confirm" disabled={connectedPads.length < 2 || !seat}
+                opens="confirm" disabled={connectedPads.length < 2 || !seat || (navPad !== null && navPad !== entry.index)}
                 onOpen={() => ask({ title: t("play.pads.releaseTitle", { label }), message: t("play.pads.releaseMessage"), confirm: t("play.pads.release"),
                     onConfirm: () => act(() => sessionSend({ type: "releaseslot", pad: entry.number })) })} />
         );

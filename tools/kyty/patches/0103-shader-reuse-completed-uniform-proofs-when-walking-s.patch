@@ -1,0 +1,105 @@
+From abec7baa3930d92c86508bf9a429e7201a9f8f34 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:30:30 +0100
+Subject: [PATCH 103/131] shader: reuse completed uniform proofs when walking
+ shared SRT expressions
+
+(cherry picked from commit 715bfa422c99f6f14d5c72d6e45c6164cf057f8b)
+---
+ .../shader/recompiler/ir/passes/SrtWalker.cpp | 14 ++++++++--
+ tests/ScalarProvenanceTests.cpp               | 28 +++++++++++++------
+ 2 files changed, 31 insertions(+), 11 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/SrtWalker.cpp b/src/graphics/shader/recompiler/ir/passes/SrtWalker.cpp
+index c70491fb..a6475b4a 100644
+--- a/src/graphics/shader/recompiler/ir/passes/SrtWalker.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/SrtWalker.cpp
+@@ -207,14 +207,19 @@ private:
+ 			}
+ 		}
+ 		if (require_uniform && !m_active_mask.IsEmpty() && value == m_active_mask) return true;
+-		// Integer-only dependency checks do not depend on the active EXEC mask.
+-		if (!require_uniform && m_validated_dependencies.contains(inst)) return true;
++		auto& validated = require_uniform ? m_validated_uniform : m_validated_dependencies;
++		const bool cacheable = !require_uniform || m_active_mask.IsEmpty();
++		if (cacheable && validated.contains(inst)) return true;
+ 		if (!m_visiting.insert(inst).second) {
+ 			return !require_uniform;
+ 		}
++		const auto lane_reads = m_lane_reads;
+ 		const auto finish = [&](bool valid) {
+ 			m_visiting.erase(inst);
+-			if (valid && !require_uniform) m_validated_dependencies.insert(inst);
++			// A lane read can skip a cyclic operand under its own EXEC mask. Only
++			// reuse uniform proofs which traversed the whole unmasked expression.
++			if (valid && cacheable && (!require_uniform || lane_reads == m_lane_reads))
++				validated.insert(inst);
+ 			return valid;
+ 		};
+ 		const auto op = inst->GetOpcode();
+@@ -288,6 +293,7 @@ private:
+ 			return finish(Validate(invariant));
+ 		}
+ 		if (op == ValueOpcode::ReadFirstLane) {
++			++m_lane_reads;
+ 			if (inst->NumArgs() != 2 || inst->Arg(0).GetType() != Type::U32 ||
+ 			    inst->Arg(1).GetType() != Type::U1) {
+ 				return finish(false);
+@@ -358,6 +364,8 @@ private:
+ 	Value                           m_active_mask;
+ 	std::unordered_set<const Inst*> m_visiting;
+ 	std::unordered_set<const Inst*> m_validated_dependencies;
++	std::unordered_set<const Inst*> m_validated_uniform;
++	size_t                          m_lane_reads = 0;
+ };
+ 
+ // Emits one x86 function per plan. Each value, per EXEC-mask context, is a memoized thunk with a
+diff --git a/tests/ScalarProvenanceTests.cpp b/tests/ScalarProvenanceTests.cpp
+index b7e8b0ed..60aeb52d 100644
+--- a/tests/ScalarProvenanceTests.cpp
++++ b/tests/ScalarProvenanceTests.cpp
+@@ -581,14 +581,18 @@ void TestSharedIntegerRuntimeDependencies() {
+   const auto lane = fixture.Emit(ValueOpcode::LaneId);
+   const auto active =
+       fixture.Emit(ValueOpcode::IEqual32, {lane, Value(0u)});
+-  auto inactive = lane;
+-  for (uint32_t level = 0; level < 36; level++) {
+-    const auto left =
+-        fixture.Emit(ValueOpcode::IAdd32, {inactive, Value(1u)});
+-    const auto right =
+-        fixture.Emit(ValueOpcode::IMul32, {inactive, Value(3u)});
+-    inactive = fixture.Emit(ValueOpcode::BitwiseXor32, {left, right});
+-  }
++  const auto shared = [&](Value value) {
++    for (uint32_t level = 0; level < 36; level++) {
++      const auto left = fixture.Emit(ValueOpcode::IAdd32, {value, Value(1u)});
++      const auto right = fixture.Emit(ValueOpcode::IMul32, {value, Value(3u)});
++      value = fixture.Emit(ValueOpcode::BitwiseXor32, {left, right});
++    }
++    return value;
++  };
++  Check(ValidateRuntimeValue(fixture.program, shared(Value(42u)),
++                             RuntimeValueType::Integer),
++        "shared uniform integer dependencies were rejected");
++  const auto inactive = shared(lane);
+   const auto selected = fixture.Emit(
+       ValueOpcode::SelectU32, {active, Value(42u), inactive});
+   const auto first =
+@@ -616,6 +620,14 @@ void TestSharedIntegerRuntimeDependencies() {
+   selected.ResolveInstruction()->SetArg(2, mixed);
+   Check(!ValidateRuntimeValue(fixture.program, first, RuntimeValueType::Integer),
+         "shared integer dependencies hid a floating-point sibling");
++
++  const auto condition = fixture.Emit(ValueOpcode::IEqual32, {Value(0u), Value(1u)});
++  const auto cyclic = fixture.Emit(ValueOpcode::SelectU32, {condition, Value(1u), Value(0u)});
++  const auto masked = fixture.Emit(ValueOpcode::ReadFirstLane, {cyclic, condition});
++  cyclic.Instruction()->SetArg(2, masked);
++  Check(ValidateRuntimeValue(fixture.program, masked) &&
++            !ValidateRuntimeValue(fixture.program, fixture.Emit(ValueOpcode::IAdd32, {masked, cyclic})),
++        "a completed masked lane read hid a cycle in an unmasked use");
+ }
+ 
+ void TestConstantBufferBounds() {
+-- 
+2.53.0
+

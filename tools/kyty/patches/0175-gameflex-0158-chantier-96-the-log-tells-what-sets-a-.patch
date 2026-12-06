@@ -1,0 +1,134 @@
+From f35d5b3ca5d9cc1c8e5e5b403cb825de85d5d17b Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:12:22 +0100
+Subject: [PATCH] gameflex 0158 (chantier 96): the log tells what sets a known
+ shader's new variant apart from its first one: another program (user data
+ count, fixed state) or another module (push data start, each resource's
+ specialization) (Wukong: the compute shaders the reading ahead did not see
+ came twice each)
+
+---
+ .../renderer/pipeline/pipelineCache.cpp       | 93 +++++++++++++++++++
+ 1 file changed, 93 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 69b506ce..f3bab460 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -325,6 +325,68 @@ static void ReportSlowCompile(const char* what, std::chrono::steady_clock::time_
+ 	}
+ }
+ 
++// GameFlex (chantier 96): a known shader's new variant, and what tells it from the first one (Wukong: each compute
++// shader the reading ahead did not see was compiled twice, one variant after the other, on the GPU thread).
++static void ReportVariant(const char* stage, uint64_t hash, size_t variant, bool ahead, const std::string& difference) {
++	static std::atomic<uint32_t> reported {0};
++	if (reported.fetch_add(1, std::memory_order_relaxed) < 400) {
++		std::printf("[gameflex] variant %zu of %s %016llx (%s):%s\n", variant, stage,
++		            static_cast<unsigned long long>(hash), ahead ? "reading ahead" : "on the draw", difference.c_str());
++	}
++}
++
++static std::string VariantDifference(const ShaderRecompiler::IR::ResourceSpecialization& a, uint32_t a_push,
++                                     const ShaderRecompiler::IR::ResourceSpecialization& b, uint32_t b_push) {
++	std::string out;
++	const auto  add = [&](const std::string& what, uint64_t from, uint64_t to) {
++		 if (from != to) out += fmt::format(" {} {:#x}->{:#x};", what, from, to);
++	};
++	add("push data start", a_push, b_push);
++	add("buffers", a.buffers.size(), b.buffers.size());
++	add("images", a.images.size(), b.images.size());
++	add("samplers", a.samplers.size(), b.samplers.size());
++	for (size_t i = 0; i < std::min(a.buffers.size(), b.buffers.size()); i++) {
++		const auto& x = a.buffers[i];
++		const auto& y = b.buffers[i];
++		const auto  n = fmt::format("buffer {}", i);
++		add(n + " stride", x.packed_stride, y.packed_stride);
++		add(n + " format", static_cast<uint32_t>(x.descriptor_format), static_cast<uint32_t>(y.descriptor_format));
++		add(n + " swizzle", x.descriptor_swizzle, y.descriptor_swizzle);
++		add(n + " zero-stride bounds", x.zero_stride_oob, y.zero_stride_oob);
++		add(n + " scalar empty", x.scalar_empty, y.scalar_empty);
++		add(n + " indirect root", x.indirect_root, y.indirect_root);
++		add(n + " indirect offset", x.indirect_mapping_offset, y.indirect_mapping_offset);
++		add(n + " indirect search", x.indirect_search_iterations, y.indirect_search_iterations);
++	}
++	for (size_t i = 0; i < std::min(a.images.size(), b.images.size()); i++) {
++		const auto& x = a.images[i];
++		const auto& y = b.images[i];
++		const auto  n = fmt::format("image {}", i);
++		add(n + " numeric class", static_cast<uint32_t>(x.numeric_class), static_cast<uint32_t>(y.numeric_class));
++		add(n + " dimension", static_cast<uint32_t>(x.dimension), static_cast<uint32_t>(y.dimension));
++		add(n + " mips", x.mip_count, y.mip_count);
++		add(n + " conversion", static_cast<uint32_t>(x.conversion_format), static_cast<uint32_t>(y.conversion_format));
++		add(n + " swizzle", x.shader_swizzle, y.shader_swizzle);
++		add(n + " srgb", static_cast<uint32_t>(x.srgb_decode), static_cast<uint32_t>(y.srgb_decode));
++		add(n + " indirect root", x.indirect_root, y.indirect_root);
++		add(n + " indirect offset", x.indirect_mapping_offset, y.indirect_mapping_offset);
++		add(n + " indirect search", x.indirect_search_iterations, y.indirect_search_iterations);
++		add(n + " cube", x.cube, y.cube);
++		add(n + " skip degamma", x.skip_degamma, y.skip_degamma);
++		add(n + " fmask", x.fmask, y.fmask);
++		add(n + " heap", x.heap, y.heap);
++	}
++	for (size_t i = 0; i < std::min(a.samplers.size(), b.samplers.size()); i++) {
++		const auto& x = a.samplers[i];
++		const auto& y = b.samplers[i];
++		const auto  n = fmt::format("sampler {}", i);
++		add(n + " indirect root", x.indirect_root, y.indirect_root);
++		add(n + " indirect offset", x.indirect_mapping_offset, y.indirect_mapping_offset);
++		add(n + " indirect search", x.indirect_search_iterations, y.indirect_search_iterations);
++	}
++	return out.empty() ? std::string(" the function code only") : out;
++}
++
+ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& key,
+                                            ShaderRecompiler::CompileOptions       options,
+                                            ShaderRecompiler::TranslateResult      translated,
+@@ -370,6 +432,12 @@ ShaderModule& PipelineCache::AddModule(Program& program, const ProgramKey& key,
+ 	}
+ 	DumpShader(result.spirv, fmt::format("{}_{:016x}_{:016x}.spv", stage, key.hash, id));
+ 	ValidateShaderSpirv(stage, key.hash, result.spirv, profile.maintenance8);
++	if (!program.modules.empty()) {
++		const auto& first = program.modules.front();
++		ReportVariant(stage, key.hash, program.modules.size() + 1, m_scanning,
++		              VariantDifference(first.specialization, first.info.bindings.push_data_start_dword, specialization,
++		                                info.bindings.push_data_start_dword));
++	}
+ 	auto& module = program.modules.emplace_back(ShaderModule {
+ 	    .id             = id,
+ 	    .module         = CompileSPV(result.spirv, m_graphics.device),
+@@ -655,6 +723,31 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 		translated = ShaderRecompiler::TranslateProgram(params.code, options);
+ 	}
+ 	if (entry == m_program_cache.end()) {
++		// GameFlex (chantier 96): a known shader's program under another fixed state, for the log.
++		const auto known_state = [&](const auto& programs) -> const ProgramKey* {
++			if (programs.empty()) return nullptr;
++			const auto bucket = programs.bucket(m_lookup_key);
++			for (auto it = programs.begin(bucket); it != programs.end(bucket); ++it) {
++				if (it->first.hash == m_lookup_key.hash && it->first.stage == m_lookup_key.stage) return &it->first;
++			}
++			return nullptr;
++		};
++		const auto* known = known_state(m_program_cache);
++		if (known == nullptr) known = known_state(m_scan_programs);
++		if (known != nullptr) {
++			std::string difference;
++			if (known->user_data_count != m_lookup_key.user_data_count) {
++				difference += fmt::format(" user data {}->{};", known->user_data_count, m_lookup_key.user_data_count);
++			}
++			const auto size = std::max(known->static_state.size(), m_lookup_key.static_state.size());
++			for (size_t i = 0; i < size; i++) {
++				const auto from = i < known->static_state.size() ? known->static_state[i] : 0u;
++				const auto to   = i < m_lookup_key.static_state.size() ? m_lookup_key.static_state[i] : 0u;
++				if (from != to) difference += fmt::format(" state {} {:#x}->{:#x};", i, from, to);
++			}
++			ReportVariant(ShaderRecompiler::StageName(m_lookup_key.stage), m_lookup_key.hash, 0, m_scanning,
++			              " another program:" + difference);
++		}
+ 		auto retained = !source.calls.empty()
+ 		                    ? std::make_unique<ShaderRecompiler::ShaderSource>(std::move(source))
+ 		                    : nullptr;
+-- 
+2.53.0
+

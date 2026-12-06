@@ -39,6 +39,9 @@ people you choose.
 
 - **Fifty years of consoles in one place,** from the Atari 2600 to the PlayStation 5, behind one address, with the
   same accounts and the same saves.
+- **Your Windows games and your Steam library** (experimental). A PC console plays Windows games under Wine or
+  Proton, installed once for everyone; a Steam console plays the games of your Steam account, and your friends play
+  them from your server ([Consoles](docs/consoles.md)).
 - **Your real PS4 or PS5, from anywhere.** Remote Play goes through your GameFlex: no port to open on your router,
   and once the console is paired, every member you allow can play it.
 - **Nothing to install to play.** A web browser is enough: Windows, macOS, Linux, Android, iOS, a smart TV. The
@@ -164,13 +167,14 @@ runs it faster.
 | | Consoles |
 |---|---|
 | **Retro** | NES, Super Nintendo, Game Boy and Game Boy Color, Game Boy Advance, Virtual Boy, Nintendo 64, Nintendo DS, GameCube, Wii, Master System, Mega Drive / Genesis, Saturn, Dreamcast, PlayStation, PlayStation 2, PSP, Neo Geo, Neo Geo Pocket, Capcom CPS-1 and CPS-2, PC Engine, PC-FX, Atari 2600, 7800, Lynx and Jaguar, WonderSwan, ColecoVision, Vectrex, Commodore 64, Amstrad CPC, ZX Spectrum, Doom |
-| **Recent, with Streamex** | PlayStation 3, Xbox, and, still experimental, PlayStation 4, PlayStation 5, Nintendo Switch, Wii U and Xbox 360 |
+| **Recent, with Streamex** | PlayStation 3, Xbox, and, still experimental, PlayStation 4, PlayStation 5, Nintendo Switch, Wii U, Xbox 360, Windows games (PC) and Steam |
 | **Remote Play** | your own PlayStation 4 or PlayStation 5 |
 
 The full list, with the files each console needs, is in [Consoles](docs/consoles.md).
 
 Retro consoles run on [libretro](https://www.libretro.com) cores. Recent consoles run on their own
-Linux emulators: RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Cemu and Xenia Canary.
+Linux emulators: RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Cemu and Xenia Canary; Windows games run under Wine
+or Proton, and Steam is Valve's own Linux client.
 
 **Streamex** is what plays them: GameFlex's own engine for the recent consoles, the same skeleton in
 every console's image. It starts the console's emulator, captures its picture and sound, encodes the
@@ -189,8 +193,9 @@ the same skeleton.
 - **It is made for your home network.** To play away from home, turn on its WireGuard VPN, or put
   GameFlex behind an HTTPS proxy ([Play away from home](docs/remote-access.md)). Without the VPN,
   some networks block the video: GameFlex does not include a relay (TURN) server.
-- **The administrator password is yours.** GameFlex refuses to start without it; the setup
-  script can make one up and shows it to you once.
+- **You create your administrator account the first time you open GameFlex,** from your home
+  network. The recovery password of `root` stays in `.env`: GameFlex refuses to start without it,
+  and the setup script can make one up and shows it to you once.
 - **It is still in development, a personal project with no warranty.** Read the
   [disclaimer](DISCLAIMER.md).
 
@@ -209,7 +214,8 @@ should work, but has not been tried.
     Remake Intergrade, Final Fantasy XVI (with its patch, which GameFlex offers), Kingdom Hearts III,
     Tekken 8, Richman 11. They run at about 15 to 30 frames per
     second at 540p, depending on the game; big games take a few minutes to start the first time (their
-    shaders compile).
+    shaders compile). On the RX 6700 XT, Final Fantasy VII Rebirth also plays, with lighter lighting, at about 23
+    frames per second.
   - **PlayStation 4:** Final Fantasy VII Remake, Final Fantasy XV Pocket Edition, Grand Theft Auto
     V, Kingdom Hearts III, Kingdom Hearts HD 2.8 Final Chapter Prologue, Driveclub, FIFA 22, EA
     Sports FC 27 (it plays, with minor glitches), Sonic Mania Plus. FIFA 22 and FC 27 need their
@@ -217,6 +223,9 @@ should work, but has not been tried.
   - **PlayStation 3:** Final Fantasy XIII. **Switch:** Mini Metro, EA Sports FC 27. **Switch 2:** The
     Legend of Zelda: Ocarina of Time, with its saves. **Wii U:** New Super Mario Bros. U (as a disc
     image and extracted). **Xbox:** Dead or Alive 3. **Xbox 360:** Halo 3.
+  - **Windows games (PC),** on the RX 6700 XT: the Godot TPS Demo, under Wine and under Proton (about 109 frames
+    per second, also from an ISO), and SuperTuxKart, with a remapped button. **Steam:** AION 2, started from
+    GameFlex.
 
   Not yet playable: the Marvel games. Every game is different: see the
   known limitations in [Consoles](docs/consoles.md).

@@ -1,0 +1,49 @@
+From 3d9862648d5075b2d7fdaef92ce70444225df273 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 03:28:32 +0100
+Subject: [PATCH] gameflex 0172 (chantier 95, P18): a voice of a custom
+ submixer rack takes the submixer's own setup (its channels and flags):
+ Stranger of Paradise sets up its custom submixer voices so, 17 s in, and
+ stopped there; a voice of any other rack still stops, and the message says
+ which rack type
+
+---
+ src/libs/ngs2.cpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/src/libs/ngs2.cpp b/src/libs/ngs2.cpp
+index 2d47e017..c97ef76d 100644
+--- a/src/libs/ngs2.cpp
++++ b/src/libs/ngs2.cpp
+@@ -2934,15 +2934,23 @@ int KYTY_SYSV_ABI Ngs2VoiceControl(uintptr_t voice_handle, const Ngs2VoiceParamH
+ 				break;
+ 			}
+ 			case 0x2000: {
+-				EXIT_NOT_IMPLEMENTED(voice->rack->type != Ngs2RackType::Submixer);
++				// GameFlex (chantier 95, P18): Stranger of Paradise sets up the voices of its custom submixer
++				// racks with the submixer's own setup (channels and flags), 17 s in; any other rack still stops,
++				// and says which.
++				const auto type = voice->rack->type;
++				if (type != Ngs2RackType::Submixer && type != Ngs2RackType::CustomSubmixer) {
++					EXIT("submixer control 0x%08" PRIx32 " on a voice of rack type %u\n", param->id,
++					     static_cast<uint32_t>(type));
++				}
+ 				if ((param->id & 0xffffu) == 0) {
+ 					EXIT_NOT_IMPLEMENTED(param->size != sizeof(Ngs2SubmixerVoiceSetupParam));
+ 					const auto& setup =
+ 					    *reinterpret_cast<const Ngs2SubmixerVoiceSetupParam*>(param);
+-					EXIT_NOT_IMPLEMENTED(
+-					    setup.num_io_channels == 0 ||
+-					    setup.num_io_channels > voice->rack->option.submixer.max_channels ||
+-					    setup.flags != 0);
++					const auto max_channels = type == Ngs2RackType::Submixer
++					                              ? voice->rack->option.submixer.max_channels
++					                              : voice->rack->option.custom_submixer.max_channels;
++					EXIT_NOT_IMPLEMENTED(setup.num_io_channels == 0 ||
++					                     setup.num_io_channels > max_channels || setup.flags != 0);
+ 					voice->ResetSetupState();
+ 					voice->channels = setup.num_io_channels;
+ 				}
+-- 
+2.53.0
+

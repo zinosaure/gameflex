@@ -4,7 +4,7 @@
 #   /in/web                le bundle d'edge (src/microservices/edge/src/dist)
 #   /in/window             la fenêtre (cmd/desktop/window)
 #   /in/docs               les licences de GameFlex (public/ : LICENSE, LICENSE-BINARIES.md, les notices des tiers)
-#   /out                   où déposer GameFlex-x86_64.AppImage et son .zsync
+#   /out                   où déposer GameFlex-<architecture>.AppImage et son .zsync
 # et GAMEFLEX_VERSION, OWNER (uid:gid des fichiers rendus), GAMEFLEX_UPDATE_INFORMATION (l'adresse de mise à jour
 # inscrite dans l'AppImage ; vide, aucune).
 set -eu
@@ -32,7 +32,7 @@ mkdir -p "$app/usr/share/doc/gameflex"
 cp /in/docs/LICENSE /in/docs/LICENSE-BINARIES.md /in/docs/THIRD-PARTY-NOTICES.md /in/docs/THIRD-PARTY-LICENSES.txt "$app/usr/share/doc/gameflex/"
 cp -a /in/web "$app/usr/share/gameflex/web"
 mkdir -p "$app/usr/share/gameflex/window"
-cp /in/window/main.js /in/window/package.json "$app/usr/share/gameflex/window/"
+cp /in/window/main.js /in/window/guide.js /in/window/package.json "$app/usr/share/gameflex/window/"
 # Electron tel que publié (son LICENSE et LICENSES.chromium.html avec lui). Son chrome-sandbox ne sert pas : la fenêtre
 # part sans le bac à sable de Chromium (window.go dit pourquoi).
 cp -a /opt/electron "$app/usr/lib/gameflex/electron"
@@ -47,15 +47,17 @@ desktop-file-validate "$app/gameflex.desktop"
 
 # LA MISE À JOUR PAR DIFFÉRENCE (zsync) : l'adresse inscrite dans l'AppImage, que les outils des distributions lisent
 # (AppImageUpdate, Gear Lever), et le .zsync rendu à côté d'elle, à publier avec elle. Le nom de l'AppImage est sans
-# version : c'est celui de la Release (`releases/latest/download/GameFlex-x86_64.AppImage`), que le .zsync désigne.
-out=/out/GameFlex-x86_64.AppImage
+# version : c'est celui de la Release (`releases/latest/download/GameFlex-<architecture>.AppImage`), que le .zsync désigne.
+# L'architecture : celle de l'atelier (x86_64, ou aarch64 construit pour un Raspberry Pi).
+arch=$(uname -m)
+out=/out/GameFlex-$arch.AppImage
 rm -f "$out" "$out.zsync"
-set -- --no-appstream --runtime-file /opt/runtime-x86_64
+set -- --no-appstream --runtime-file /opt/runtime
 if [ -n "${GAMEFLEX_UPDATE_INFORMATION:-}" ]; then
-    set -- "$@" --updateinformation "$GAMEFLEX_UPDATE_INFORMATION" --file-url GameFlex-x86_64.AppImage
+    set -- "$@" --updateinformation "$GAMEFLEX_UPDATE_INFORMATION" --file-url GameFlex-$arch.AppImage
 fi
 # appimagetool écrit le .zsync dans le dossier courant.
 cd /out
-ARCH=x86_64 /opt/appimagetool/AppRun "$@" "$app" "$out"
+ARCH=$arch /opt/appimagetool/AppRun "$@" "$app" "$out"
 [ -z "${OWNER:-}" ] || chown "$OWNER" "$out" $( [ ! -f "$out.zsync" ] || echo "$out.zsync" )
 ls -l "$out"*

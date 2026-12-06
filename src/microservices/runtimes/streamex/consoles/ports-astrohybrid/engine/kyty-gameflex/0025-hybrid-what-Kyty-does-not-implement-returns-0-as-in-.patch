@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Mon, 30 Nov 2026 20:44:21 +0000
+Subject: [PATCH] hybrid: what Kyty does not implement returns 0, as in
+ kyty_emulator; the vblank event reaches the host
+
+A ported game that imports a graphics function Kyty does not implement at all stopped at load (undefined symbol): the Unreal games (FF VII Rebirth, Clair Obscur) import 27 that nobody names. kyty_emulator binds such an import to its unresolved import stub, which returns 0 and prints its first calls; the bridge does the same for the rows bound KYTY_GPU_BINDING_UNRESOLVED (the recipe lists them). The vblank event, which the Unreal games register, goes to the host as the flip does (ABI event kind 3) and once per handle to the Kyty proxy, whose pump delivers it as a vblank.
+---
+ src/hybrid/kytyGpuApi.h      |  1 +
+ src/hybrid/kytyGpuBridge.cpp | 70 ++++++++++++++++++++++++++++++++++--
+ 2 files changed, 68 insertions(+), 3 deletions(-)
+
+diff --git a/src/hybrid/kytyGpuApi.h b/src/hybrid/kytyGpuApi.h
+index 295bdf38..63889d41 100644
+--- a/src/hybrid/kytyGpuApi.h
++++ b/src/hybrid/kytyGpuApi.h
+@@ -49,6 +49,7 @@ typedef enum KytyGpuBinding {
+ 	KYTY_GPU_BINDING_KYTY_VERIFIED = 1, /* Kyty's HLE function; argument layout compared with AnyPS5's */
+ 	KYTY_GPU_BINDING_KYTY          = 2, /* Kyty's HLE function; game ABI, layout not yet compared */
+ 	KYTY_GPU_BINDING_BRIDGE        = 3, /* implemented by the bridge (host handles, AnyPS5 semantics) */
++	KYTY_GPU_BINDING_UNRESOLVED    = 4, /* not implemented by Kyty: returns 0, as kyty_emulator's unresolved imports */
+ } KytyGpuBinding;
+ 
+ typedef struct KytyGpuNidInfo {
+diff --git a/src/hybrid/kytyGpuBridge.cpp b/src/hybrid/kytyGpuBridge.cpp
+index 2cf1a71e..b79131aa 100644
+--- a/src/hybrid/kytyGpuBridge.cpp
++++ b/src/hybrid/kytyGpuBridge.cpp
+@@ -192,6 +192,29 @@ namespace {
+ 
+ // ---- Bridge implementations (System V, called by game code through the thunks) ----
+ 
++// UNRESOLVED IMPORTS (KYTY_GPU_BINDING_UNRESOLVED, GameFlex): what a ported game imports and Kyty does not implement at
++// all (kyty-gpu-unresolved.txt of the recipe: the Unreal engine imports 27 that nobody names). kyty_emulator binds such
++// an import to UnresolvedImportStub (runtimeLinker.cpp), which returns 0 and prints its first calls; the bridge does the
++// same. The thunk of row i enters with i in r11d (gen-linux-exports.py), which names the row in the log.
++extern "C" __attribute__((used)) uint64_t KytyGpuUnresolvedCall(uint32_t row) {
++	static std::atomic<uint32_t> calls {0};
++	if (calls.fetch_add(1, std::memory_order_relaxed) < 64 && row < g_row_count) {
++		Log(1, "unresolved import called: %s %s, returns 0 (Kyty does not implement it)", g_rows[row].library,
++		    g_rows[row].nid);
++	}
++	return 0;
++}
++extern "C" void KytyGpuUnresolvedStub();
++asm(".text\n"
++    ".globl KytyGpuUnresolvedStub\n"
++    ".hidden KytyGpuUnresolvedStub\n"
++    ".type KytyGpuUnresolvedStub, @function\n"
++    "KytyGpuUnresolvedStub:\n"
++    "\tmovl %r11d, %edi\n"
++    "\tjmp KytyGpuUnresolvedCall\n"
++    ".size KytyGpuUnresolvedStub, .-KytyGpuUnresolvedStub\n");
++
++
+ constexpr int SceAgcErrorInvalidArgument = static_cast<int>(0x8A6C0002u);
+ constexpr int SceVideoOutErrorInvalidEventQueue = static_cast<int>(0x80290012u);
+ 
+@@ -207,6 +230,9 @@ EventQueue::KernelEqueue g_proxy     = EventQueue::KERNEL_EQUEUE_INVALID;
+ std::mutex               g_proxy_mutex;
+ std::set<int>            g_proxy_eop;
+ std::set<int>            g_proxy_flip;
++std::set<int>            g_proxy_vblank;
++// Kyty's video out event ids (videoOut.cpp): a vblank reaches the host as a vblank, everything else as a flip.
++constexpr uintptr_t VideoOutEventVblank = 1;
+ std::thread              g_pump;
+ std::atomic<bool>        g_pump_stop {false};
+ 
+@@ -224,7 +250,8 @@ void Pump() {
+ 				g_host.deliver_event(g_host.user, KYTY_GPU_EVENT_EOP_INTERRUPT,
+ 				                     static_cast<int64_t>(event.ident), static_cast<uint64_t>(event.data));
+ 			} else if (event.filter == EventQueue::KERNEL_EVFILT_VIDEO_OUT) {
+-				g_host.deliver_event(g_host.user, KYTY_GPU_EVENT_FLIP, static_cast<int64_t>(event.ident),
++				const auto kind = event.ident == VideoOutEventVblank ? KYTY_GPU_EVENT_VBLANK : KYTY_GPU_EVENT_FLIP;
++				g_host.deliver_event(g_host.user, kind, static_cast<int64_t>(event.ident),
+ 				                     static_cast<uint64_t>(event.data));
+ 			}
+ 		}
+@@ -456,6 +483,33 @@ int KYTY_SYSV_ABI BridgeVideoOutDeleteFlipEvent(int64_t equeue, int handle) {
+ 	return g_host.delete_gpu_event(g_host.user, equeue, KYTY_GPU_EVENT_FLIP, handle);
+ }
+ 
++// The vblank (GameFlex), which the Unreal games register: as the flip, on the game's queue by the host (ABI kind 3,
++// AnyPS5's correction 0007) and once per handle on the Kyty proxy, which keeps it.
++int KYTY_SYSV_ABI BridgeVideoOutAddVblankEvent(int64_t equeue, int handle, void* udata) {
++	if (g_host.add_gpu_event == nullptr || g_host.deliver_event == nullptr) {
++		Log(2, "sceVideoOutAddVblankEvent: the host registered no GPU event callbacks");
++		return SceVideoOutErrorInvalidEventQueue;
++	}
++	const int added = g_host.add_gpu_event(g_host.user, equeue, KYTY_GPU_EVENT_VBLANK, handle, udata);
++	if (added != 0 || g_proxy == EventQueue::KERNEL_EQUEUE_INVALID) {
++		return added;
++	}
++	std::lock_guard lock(g_proxy_mutex);
++	if (g_proxy_vblank.insert(handle).second &&
++	    Libs::VideoOut::VideoOutAddVblankEvent(g_proxy, handle, nullptr) != 0) {
++		Log(2, "sceVideoOutAddVblankEvent: Kyty refused the proxy registration for handle %d", handle);
++	}
++	return added;
++}
++
++int KYTY_SYSV_ABI BridgeVideoOutDeleteVblankEvent(int64_t equeue, int handle) {
++	if (g_host.delete_gpu_event == nullptr) {
++		Log(2, "sceVideoOutDeleteVblankEvent: the host registered no delete_gpu_event callback");
++		return SceVideoOutErrorInvalidEventQueue;
++	}
++	return g_host.delete_gpu_event(g_host.user, equeue, KYTY_GPU_EVENT_VBLANK, handle);
++}
++
+ void* BridgeFunction(const char* name) {
+ 	if (std::strcmp(name, "BridgeAgcDriverAddEqEvent") == 0) {
+ 		return reinterpret_cast<void*>(&BridgeAgcDriverAddEqEvent);
+@@ -469,6 +523,12 @@ void* BridgeFunction(const char* name) {
+ 	if (std::strcmp(name, "BridgeVideoOutDeleteFlipEvent") == 0) {
+ 		return reinterpret_cast<void*>(&BridgeVideoOutDeleteFlipEvent);
+ 	}
++	if (std::strcmp(name, "BridgeVideoOutAddVblankEvent") == 0) {
++		return reinterpret_cast<void*>(&BridgeVideoOutAddVblankEvent);
++	}
++	if (std::strcmp(name, "BridgeVideoOutDeleteVblankEvent") == 0) {
++		return reinterpret_cast<void*>(&BridgeVideoOutDeleteVblankEvent);
++	}
+ 	return nullptr;
+ }
+ 
+@@ -501,11 +561,15 @@ int ApiInit(const KytyGpuHostCallbacks* host) {
+ 	Libs::LibGen5::InitVideoOut_1(&symbols);
+ 	Libs::InitLibKernel_1_Mem(&symbols);
+ 
+-	uint32_t missing = 0;
++	uint32_t missing    = 0;
++	uint32_t unresolved = 0;
+ 	for (uint32_t i = 0; i < g_row_count; ++i) {
+ 		void* target = nullptr;
+ 		if (g_rows[i].binding == KYTY_GPU_BINDING_BRIDGE) {
+ 			target = BridgeFunction(g_rows[i].function);
++		} else if (g_rows[i].binding == KYTY_GPU_BINDING_UNRESOLVED) {
++			target = reinterpret_cast<void*>(&KytyGpuUnresolvedStub);
++			++unresolved;
+ 		} else if (const auto* record = symbols.FindByNid(g_rows[i].nid, Loader::SymbolType::Func);
+ 		           record != nullptr) {
+ 			target = reinterpret_cast<void*>(record->vaddr);
+@@ -526,7 +590,7 @@ int ApiInit(const KytyGpuHostCallbacks* host) {
+ 		return KYTY_GPU_E_UNKNOWN_NID;
+ 	}
+ 	g_state.store(State::Initialized);
+-	Log(0, "init: %u graphics NIDs bound (Kyty %s)", g_row_count, KYTY_GIT_VERSION);
++	Log(0, "init: %u graphics NIDs bound, %u of them returning 0 (Kyty %s)", g_row_count, unresolved, KYTY_GIT_VERSION);
+ 	return KYTY_GPU_OK;
+ }
+ 
+-- 
+2.47.3
+

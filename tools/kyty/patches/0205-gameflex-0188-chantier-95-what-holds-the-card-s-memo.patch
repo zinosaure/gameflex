@@ -1,0 +1,225 @@
+From ef33ee518c6d732ac31b2e651b70f62f6bfc5aac Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 22:27:25 +0100
+Subject: [PATCH] gameflex 0188 (chantier 95): what holds the card's memory, in
+ the game's log, and the reserve no longer copies images back. FF VII Rebirth
+ on the dev with a 4 GiB reserve under 0187: the card went full anyway
+ entering Nibelheim (11.8 to 12.0 GiB for 25 s, 8 to 14 frames a second), then
+ the game stopped on a guest fault (a write through an index read from memory
+ that held what looks like pixels). Every 10 s while the card is half full or
+ more, a line ([gameflex] video memory) gives Kyty's use, the budget and the
+ reserve line; the images by kind and by their allocations (in resident heaps,
+ targets, storage, textures, unregistered) and the rest (buffers, Kyty's own);
+ and what the collection freed (how many copied back to the guest's memory
+ first, reserve passes, candidates) and kept (in heaps, depth, not copied
+ back). It prints with or without the perf log. The reserve now frees only the
+ images it need not copy back first: an image copied back over memory the game
+ has used again since is the suspect of the fault. KYTY_RESERVE_COPY_BACK=1
+ copies them back and frees them, as 0187 did.
+
+---
+ src/graphics/host_gpu/graphicContext.h        |  2 +
+ .../host_gpu/renderer/cache/textureCache.cpp  | 92 ++++++++++++++++++-
+ .../host_gpu/renderer/cache/textureCache.h    |  2 +
+ src/graphics/host_gpu/vma.cpp                 |  9 ++
+ 4 files changed, 101 insertions(+), 4 deletions(-)
+
+diff --git a/src/graphics/host_gpu/graphicContext.h b/src/graphics/host_gpu/graphicContext.h
+index 014561d6..45a91f30 100644
+--- a/src/graphics/host_gpu/graphicContext.h
++++ b/src/graphics/host_gpu/graphicContext.h
+@@ -169,6 +169,8 @@ struct GraphicContext {
+ 	// GameFlex (0187): the budget of the heaps GetDeviceMemoryUsage counts, as the driver gives it, less the
+ 	// imported memory where it sits in them.
+ 	[[nodiscard]] uint64_t GetDeviceMemoryBudget() const;
++	// GameFlex (0188): the bytes an allocation holds, for the log of what holds the card's memory.
++	[[nodiscard]] uint64_t AllocationSize(VmaAllocation allocation) const;
+ 	[[nodiscard]] uint32_t GetHeapUsage(std::span<HeapUsage, VK_MAX_MEMORY_HEAPS> heaps) const;
+ 	[[nodiscard]] bool     CreateImage(const vk::ImageCreateInfo& info, VulkanImage& image);
+ 	void                   DeleteImage(VulkanImage& image);
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 5ca67c97..2bd9c76b 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -20,6 +20,7 @@
+ #include "kernel/memory.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <dlfcn.h>
+@@ -2599,6 +2600,75 @@ static uint64_t VideoMemoryReserve() {
+ 	return reserve;
+ }
+ 
++// GameFlex (0188): the reserve frees only the images it need not copy back to the guest's memory first (the others
++// stay); KYTY_RESERVE_COPY_BACK=1 copies them back and frees them, as 0187 did. FF VII Rebirth stopped on a guest
++// fault entering a new scene with a 4 GiB reserve under 0187: an image copied back over memory the game had used again
++// since is the suspect.
++static bool ReserveCopiesBack() {
++	static const bool copies = [] {
++		const char* text = std::getenv("KYTY_RESERVE_COPY_BACK");
++		return text != nullptr && text[0] == '1';
++	}();
++	return copies;
++}
++
++// GameFlex (0188): what the collection did since the last line of LogVideoMemory (under m_lock).
++struct CollectionProbe {
++	uint64_t freed = 0, freed_bytes = 0, copied_back = 0, reserve_passes = 0, kept_heap = 0, kept_depth = 0,
++	         kept_not_copied = 0, candidates = 0;
++};
++static CollectionProbe g_collection_probe;
++
++// GameFlex (0188): every 10 s while the card is half full or more, a line in the game's log on what holds the card's
++// memory (images by kind, by their allocations; the rest is buffers and Kyty's own) and what the collection freed and
++// had to keep, with or without the perf log.
++void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
++	using Clock = std::chrono::steady_clock;
++	static Clock::time_point last = Clock::now();
++	const auto               now  = Clock::now();
++	if (now - last < std::chrono::seconds(10)) {
++		return;
++	}
++	last = now;
++	if (budget == 0 || m_total_used_memory < budget / 2) {
++		g_collection_probe = {};
++		return;
++	}
++	struct Kind {
++		size_t   count = 0;
++		uint64_t bytes = 0;
++	};
++	Kind heap, targets, storage, textures, unregistered;
++	m_slot_images.ForEach([&](ImageId, const Image& image) {
++		const auto bytes = m_graphics.AllocationSize(image.backing.allocation);
++		Kind&      kind  = !image.registered ? unregistered
++		                   : image.heap_refs.load(std::memory_order_relaxed) != 0u ? heap
++		                   : image.usage.render_target || image.info.IsDepth()   ? targets
++		                   : image.usage.storage                                 ? storage
++		                                                                         : textures;
++		kind.count++;
++		kind.bytes += bytes;
++	});
++	constexpr double MiB    = 1024.0 * 1024.0;
++	const uint64_t   images = heap.bytes + targets.bytes + storage.bytes + textures.bytes + unregistered.bytes;
++	const auto&      p      = g_collection_probe;
++	std::printf("[gameflex] video memory: Kyty %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB; images "
++	            "%.0f MiB: in heaps %zu (%.0f MiB), targets %zu (%.0f MiB), storage %zu (%.0f MiB), textures %zu "
++	            "(%.0f MiB), unregistered %zu (%.0f MiB); the rest %.0f MiB; last 10 s: freed %llu (%.0f MiB, %llu "
++	            "copied back first) in %llu reserve passes from %llu candidates, kept: in heaps %llu, depth %llu, "
++	            "not copied back %llu\n",
++	            m_total_used_memory / MiB, budget / MiB, reserve_line / MiB, images / MiB, heap.count, heap.bytes / MiB,
++	            targets.count, targets.bytes / MiB, storage.count, storage.bytes / MiB, textures.count,
++	            textures.bytes / MiB, unregistered.count, unregistered.bytes / MiB,
++	            (m_total_used_memory > images ? m_total_used_memory - images : 0) / MiB,
++	            static_cast<unsigned long long>(p.freed), p.freed_bytes / MiB,
++	            static_cast<unsigned long long>(p.copied_back), static_cast<unsigned long long>(p.reserve_passes),
++	            static_cast<unsigned long long>(p.candidates), static_cast<unsigned long long>(p.kept_heap),
++	            static_cast<unsigned long long>(p.kept_depth), static_cast<unsigned long long>(p.kept_not_copied));
++	std::fflush(stdout);
++	g_collection_probe = {};
++}
++
+ void TextureCache::RunGarbageCollector() {
+ 	std::scoped_lock lock {m_lock};
+ 	const uint64_t   tick = m_gc_tick++;
+@@ -2635,6 +2705,7 @@ void TextureCache::RunGarbageCollector() {
+ 		}
+ 	}
+ 	const bool over_reserve = reserve_line != 0 && m_total_used_memory >= reserve_line;
++	LogVideoMemory(m_graphics.CanReportMemoryUsage() ? m_graphics.GetDeviceMemoryBudget() : 0, reserve_line);
+ 	if (!over_reserve && m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+@@ -2659,22 +2730,32 @@ void TextureCache::RunGarbageCollector() {
+ 		// Deleting depth recursively deletes its stencil association, so finish LRU traversal
+ 		// first.
+ 		m_lru_cache.ForEachItemBelow(tick - age, [&](ImageId id) { candidates.push_back(id); });
++		g_collection_probe.candidates += candidates.size();
+ 		for (const auto id: candidates) {
+ 			if (deletions == 0 || (to_reserve && m_total_used_memory < reserve_line)) {
+ 				break;
+ 			}
+ 			auto owner = m_slot_images.try_get(id);
+-			if (owner == nullptr || !owner->registered || owner->depth_id) {
++			if (owner == nullptr || !owner->registered) {
++				continue;
++			}
++			if (owner->depth_id) {
++				g_collection_probe.kept_depth++;
+ 				continue;
+ 			}
+ 			if (owner->heap_refs.load(std::memory_order_relaxed) != 0u) {
+ 				// Resident heaps sample it without touching it.
+ 				TouchImage(*owner);
++				g_collection_probe.kept_heap++;
+ 				continue;
+ 			}
+-			if (owner->SafeToDownload() &&
+-			    (!pressured || owner->info.HasStencil() || !DownloadImageMemory(id))) {
+-				continue;
++			if (owner->SafeToDownload()) {
++				if (!pressured || owner->info.HasStencil() || (to_reserve && !ReserveCopiesBack()) ||
++				    !DownloadImageMemory(id)) {
++					g_collection_probe.kept_not_copied++;
++					continue;
++				}
++				g_collection_probe.copied_back++;
+ 			}
+ 			--deletions;
+ 			const auto freed = owner->AccountedSize();
+@@ -2682,6 +2763,8 @@ void TextureCache::RunGarbageCollector() {
+ 			Common::DebugCounters::Add(Common::DebugCounters::Counter::TextureEvictions);
+ 			Common::GameFlex::g_texture_evictions.fetch_add(1, std::memory_order_relaxed);
+ 			Common::GameFlex::g_texture_evicted_bytes.fetch_add(freed, std::memory_order_relaxed);
++			g_collection_probe.freed++;
++			g_collection_probe.freed_bytes += freed;
+ 			if (to_reserve) {
+ 				continue;
+ 			}
+@@ -2697,6 +2780,7 @@ void TextureCache::RunGarbageCollector() {
+ 	};
+ 	if (over_reserve) {
+ 		Common::GameFlex::g_reserve_collections.fetch_add(1, std::memory_order_relaxed);
++		g_collection_probe.reserve_passes++;
+ 		collect(true, true);
+ 	}
+ 	if (m_total_used_memory < m_trigger_gc_memory) {
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.h b/src/graphics/host_gpu/renderer/cache/textureCache.h
+index 037717e9..0de07f53 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.h
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.h
+@@ -106,6 +106,8 @@ public:
+ 	// The tick of the latest write-back pending over the range's pages, or 0 when none is.
+ 	[[nodiscard]] uint64_t WriteBackTick(uint64_t address, uint64_t size);
+ 	void RunGarbageCollector();
++	// GameFlex (0188): the line of the game's log on what holds the card's memory.
++	void LogVideoMemory(uint64_t budget, uint64_t reserve_line);
+ 
+ private:
+ 	struct MetaDataInfo {
+diff --git a/src/graphics/host_gpu/vma.cpp b/src/graphics/host_gpu/vma.cpp
+index 951bf58d..db6ad9cf 100644
+--- a/src/graphics/host_gpu/vma.cpp
++++ b/src/graphics/host_gpu/vma.cpp
+@@ -112,6 +112,15 @@ uint64_t GraphicContext::GetDeviceMemoryUsage() const {
+ 	return unified ? usage - std::min(usage, unified_memory_bytes) : usage;
+ }
+ 
++uint64_t GraphicContext::AllocationSize(VmaAllocation allocation) const {
++	if (allocator == nullptr || allocation == nullptr) {
++		return 0;
++	}
++	VmaAllocationInfo info {};
++	vmaGetAllocationInfo(allocator, allocation, &info);
++	return info.size;
++}
++
+ uint64_t GraphicContext::GetDeviceMemoryBudget() const {
+ 	if (!CanReportMemoryUsage() || allocator == nullptr) {
+ 		return 0;
+-- 
+2.53.0
+

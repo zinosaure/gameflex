@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gameflex/consoles"
+	"gameflex/emuparams"
 	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
@@ -27,10 +28,22 @@ import (
 )
 
 var (
-	ErrInvalidUsername     = errors.New("invalid username")
-	ErrUnsupportedConsole  = errors.New("unsupported console")
-	ErrGameNotFound        = errors.New("game not found")
+	ErrInvalidUsername    = errors.New("invalid username")
+	ErrUnsupportedConsole = errors.New("unsupported console")
+	ErrGameNotFound       = errors.New("game not found")
+	// ErrChoicesRefused — un choix du préréglage que celui du jeu n'offre pas (chantier 95, docker.CheckLaunchChoices).
+	ErrChoicesRefused      = errors.New("launch choices refused")
 	ErrConsoleLimitReached = errors.New("console session limit reached")
+	// ErrInstallAdminOnly — une installation de jeu PC demandée par qui n'est pas administrateur (chantier 99 ; le
+	// porteur, 2026-12-06 : « C'est l'admin qui doit décider ou pas de l'installer »).
+	ErrInstallAdminOnly = errors.New("only an administrator installs this game, from Settings › PC")
+	// ErrNotInstalled — un jeu PC qui n'est installé nulle part : il ne se joue pas avant (Réglages › PC).
+	ErrNotInstalled = errors.New("this game is not installed: an administrator installs it from Settings › PC")
+	// ErrUpdateNeedsInstall — une mise à jour de jeu PC (chantier 99, correctif A) demandée là où il n'est pas installé
+	// par son installateur : elle s'exécute dans son installation, il en faut une.
+	ErrUpdateNeedsInstall = errors.New("this game is not installed here by its installer: its update has nothing to update")
+	// ErrUpdateNotFound — une mise à jour qui n'est pas dans le dossier updates de sa source.
+	ErrUpdateNotFound = errors.New("this update is not in the game's updates folder")
 )
 
 // unplayableError — le jeu est là, mais rien dedans ne se lance (#431). Un
@@ -55,8 +68,8 @@ type Session struct {
 	// (« Reprendre » au lieu de « Jouer » grisé). GameID, lui, est l'identifiant
 	// court du catalogue de la console. Vide : inconnue (launchReference).
 	Reference string `json:"reference,omitempty"`
-	// Pad — la console dont le jeu lit la manette (consoles.PadOf) : la sienne, ou celle qu'un port déclare (Astro
-	// Bot, sur la console des ports : la DualSense). La page dessine celle-là.
+	// Pad — la console dont le jeu lit la manette (docker.SessionPad) : la sienne, celle qu'un port déclare (Astro
+	// Bot, sur la console des ports : la DualSense), ou celle qu'un jeu PC choisit. La page dessine celle-là.
 	Pad string `json:"pad,omitempty"`
 }
 
@@ -242,8 +255,18 @@ func (manager *Manager) sessionFromAdopted(adopted docker.AdoptedSession) *Sessi
 		Game:      adopted.Game,
 		Console:   adopted.Console,
 		Reference: adopted.Reference,
-		Pad:       consoles.PadOf(adopted.Console, adopted.Core),
+		Pad:       adoptedPad(adopted),
 	}
+}
+
+// adoptedPad — la manette d'une partie retrouvée : celle de son étiquette (docker.SessionPad au lancement), sinon celle
+// que son cœur donne.
+func adoptedPad(adopted docker.AdoptedSession) string {
+	if adopted.Pad != "" {
+		return adopted.Pad
+	}
+
+	return consoles.PadOf(adopted.Console, adopted.Core)
 }
 
 // LaunchSettings — le flux qu'un lancement demande, choisi dans CE navigateur
@@ -262,6 +285,19 @@ type LaunchSettings struct {
 	// la version en service (chantier 53), sinon le dernier déposé. Vide :
 	// l'image prend le dernier déposé d'elle-même.
 	EmulatorFile string
+	// Choices — ce que le préréglage de la fiche change pour ce lancement (chantier 95) : revalidé avant tout
+	// (docker.CheckLaunchChoices), puis posé par-dessus la fiche du jeu.
+	Choices emuparams.Choices
+	// MayInstall — qui lance est administrateur : il peut lancer l'installateur d'un jeu PC (chantier 99), depuis
+	// Réglages › PC.
+	MayInstall bool
+	// Install — ce lancement installe le jeu PC (son installateur, dans une partie) à l'emplacement InstallOn : vide,
+	// le dossier de ce serveur ; sinon un disque interne présent (Réglages › PC, la pré-installation).
+	Install   bool
+	InstallOn string
+	// InstallUpdate — ce lancement installe cette mise à jour du jeu PC (chantier 99, correctif A ; son nom dans le
+	// dossier updates de sa source, storage.PCUpdates) dans son installation à InstallOn, au lieu de son installateur.
+	InstallUpdate string
 }
 
 // normalizeLaunchSettings revalidates what the form sent, with the table and
@@ -313,11 +349,34 @@ func (manager *Manager) Launch(
 	// LA BIBLIOTHÈQUE PRINCIPALE D'ABORD, PUIS LES DISQUES INTERNES dans
 	// l'ordre de leur nom (chantier 23) : un jeu a la même référence partout,
 	// et se joue depuis le premier endroit qui l'a.
-	gamesHostDir := ""
-	game, err := gameCatalog.Resolve(gameIdentifier)
-	gamePath := gameCatalog.Path(game)
-	if err != nil {
+	//
+	// SANS JEU, UNE BOUTIQUE SEULE (chantier 98) : Steam en Big Picture, où l'on se connecte et installe ses jeux. Une
+	// console sans jeu n'a rien à lancer.
+	var (
+		game          catalog.Game
+		gamePath      string
+		gamesHostDir  string
+		withoutSource bool
+		installsOn    string
+		err           error
+	)
+	if strings.TrimSpace(gameIdentifier) == "" && consoles.IsStore(console) {
+		game.Title = consoles.NameOf(console)
+	} else if game, err = gameCatalog.Resolve(gameIdentifier); err == nil {
+		gamePath = gameCatalog.Path(game)
+	} else {
 		game, gamesHostDir, gamePath, err = manager.resolveOnDisks(ctx, console, gameIdentifier)
+		// UN JEU PC INSTALLÉ, SA SOURCE PARTIE (chantier 99 ; le porteur : un jeu installé reste jouable sans elle) :
+		// il se lance depuis son installation — sauf un jeu sans installateur, qui se lance depuis sa source.
+		if err != nil && console == "pc" && !settings.Install {
+			if installed, installation, ok := docker.InstalledPCGame(manager.pcPlaces(ctx), gameIdentifier); ok {
+				if installation.Portable {
+					return nil, unplayableError(fmt.Sprintf("« %s » se lance depuis sa source, qui n'est plus là", installation.Name))
+				}
+				game, withoutSource, err = installed, true, nil
+				installsOn = installation.Place.Disk
+			}
+		}
 		if err != nil {
 			// LE JEU EST LÀ, mais rien dedans ne se lance : le dire, au lieu
 			// d'un « game not found » qui ment (#431, un paquet PS5).
@@ -330,6 +389,19 @@ func (manager *Manager) Launch(
 		}
 	}
 
+	// UN JEU PC SE JOUE INSTALLÉ (chantier 99) : depuis le premier emplacement qui a son installation, ou, pour
+	// l'installer, à celui que l'administrateur a choisi. Ce que lance sa source (storage.PCProgramOf : où est le
+	// programme dans une ISO) est lu ici et suivi par run-pc.sh : l'installateur pour une installation, ou un jeu
+	// installé par lui (qui lance alors ce qu'il a laissé) ; le programme même pour un jeu sans installateur. Une ISO
+	// sans ISO 9660, ou sans rien à lancer, le dit avant toute partie.
+	var program storage.PCProgram
+	var pcUpdate string
+	if console == "pc" && !withoutSource {
+		if program, installsOn, pcUpdate, err = manager.pcProgram(ctx, game, gamePath, settings); err != nil {
+			return nil, err
+		}
+	}
+
 	// UN PORT NE JOUE QUE LES JEUX QU'IL ACCEPTE (chantier 91) : choisi dans le préréglage (« … - ports »), il
 	// doit reconnaître cette copie, à son identifiant et à sa version — sinon le dire, plutôt que de lancer un port
 	// qui ne la lira pas.
@@ -337,6 +409,13 @@ func (manager *Manager) Launch(
 		if port, ok := storage.PortOf(console, gamePath); !ok || port.Core != wanted.Core {
 			return nil, unplayableError(fmt.Sprintf("« %s » n'accepte pas cette copie de « %s »", wanted.Core, gameIdentifier))
 		}
+	}
+
+	// LES CHOIX DU PRÉRÉGLAGE, REVALIDÉS AVANT DE RIEN ARRÊTER (chantier 95) : un choix que le préréglage du jeu
+	// n'offre pas refuse le lancement, la partie précédente du joueur intacte.
+	engine, gameID := gameEngine(console, gamePath, game.RelPath), storage.GameTitleID(gamePath)
+	if err := manager.dockerHandler.CheckLaunchChoices(ctx, console, settings.Core, engine, gameID, settings.Choices); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrChoicesRefused, err)
 	}
 
 	// Stop the player's previous session BEFORE spawning the new one so the
@@ -348,6 +427,11 @@ func (manager *Manager) Launch(
 	// The user's OWN previous session was just stopped above, so a relaunch
 	// never trips its own console's limit.
 	if maximum, limited := config.CurrentLive().Limits()[console]; limited && manager.runningCount(console) >= maximum {
+		return nil, ErrConsoleLimitReached
+	}
+	// UNE BOUTIQUE, UNE PARTIE À LA FOIS (chantier 98) : deux clients Steam dans le même dossier se l'abîmeraient, et
+	// un compte Steam ne joue qu'à un jeu à la fois.
+	if consoles.IsStore(console) && manager.runningCount(console) > 0 {
 		return nil, ErrConsoleLimitReached
 	}
 
@@ -375,9 +459,15 @@ func (manager *Manager) Launch(
 		Core:           settings.Core,
 		EmulatorFile:   settings.EmulatorFile,
 		GamesHostDir:   gamesHostDir,
-		Engine:         gameEngine(console, gamePath, game.RelPath),
-		GameID:         storage.GameTitleID(gamePath),
+		Engine:         engine,
+		GameID:         gameID,
+		Choices:        settings.Choices,
 		Reference:      launchReference(console, gameIdentifier, game),
+		PC:             program,
+		PCInstall:      console == "pc" && settings.Install,
+		PCUpdate:       pcUpdate,
+		WithoutSource:  withoutSource,
+		InstallsOn:     installsOn,
 	}
 
 	announce("container.creating", spec.ContainerBase)
@@ -433,7 +523,7 @@ func (manager *Manager) Launch(
 		GameID:    game.ID,
 		Console:   console,
 		Reference: spec.Reference,
-		Pad:       consoles.PadOf(console, settings.Core),
+		Pad:       docker.SessionPad(console, settings.Core, settings.Choices),
 	}
 
 	manager.sessions.register(session)
@@ -454,6 +544,79 @@ func (manager *Manager) RequiredEmulators(ctx context.Context) []docker.Required
 // InternalDisks — les disques internes de cette machine (chantier 23).
 func (manager *Manager) InternalDisks(ctx context.Context) []docker.InternalDisk {
 	return manager.dockerHandler.InternalDisks(ctx)
+}
+
+// pcPlaces — les emplacements des jeux PC : ce serveur, puis ses disques internes présents (docker.PCPlaces).
+func (manager *Manager) pcPlaces(ctx context.Context) []docker.PCPlace {
+	return docker.PCPlaces(config.StorageDir, manager.dockerHandler.InternalDisks(ctx))
+}
+
+// pcProgram — ce que lance la source `gamePath` d'un jeu PC, et l'emplacement de son installation (Launch).
+//
+// Une mise à jour (settings.InstallUpdate, correctif A) rend aussi son programme, relatif au dossier des jeux de la
+// partie (`<dossier de la source>/updates/<nom>`) : elle s'exécute dans l'installation, à la place de l'installateur.
+func (manager *Manager) pcProgram(ctx context.Context, game catalog.Game, gamePath string, settings LaunchSettings) (storage.PCProgram, string, string, error) {
+	program, err := storage.PCProgramOf(gamePath)
+	if err != nil {
+		return program, "", "", unplayableError(fmt.Sprintf("« %s » ne se lance pas : %v", game.Title, err))
+	}
+	places := manager.pcPlaces(ctx)
+	if settings.Install {
+		if !settings.MayInstall {
+			return program, "", "", ErrInstallAdminOnly
+		}
+		place, ok := docker.PCPlaceNamed(places, settings.InstallOn)
+		if !ok {
+			return program, "", "", fmt.Errorf("%w: %s", docker.ErrInstallsDiskAbsent, settings.InstallOn)
+		}
+		if name := strings.TrimSpace(settings.InstallUpdate); name != "" {
+			update, err := pcUpdate(game, gamePath, place, name)
+			if err != nil {
+				return program, "", "", err
+			}
+			program.Installer = true
+
+			return program, place.Disk, update, nil
+		}
+		// DÉJÀ INSTALLÉ À CET EMPLACEMENT : l'installateur repasse dans la même installation (le porteur, 2026-12-06 :
+		// « quand on veut réinstaller un jeu sur le même emplacement, ça demande une confirmation avant d'ouvrir le
+		// streamex installation » ; la confirmation est dans la page). Le registre et ce qu'il y a déjà restent ; un
+		// installateur qui ne refait pas de raccourci laisse le jeu installé tel qu'il était (run-pc.sh).
+		// Choisi pour être installé : son programme est l'installateur, quoi qu'en dise son nom.
+		program.Installer = true
+
+		return program, place.Disk, "", nil
+	}
+	installation, found := docker.FindPCInstallation(places, game.RelPath)
+	if !found {
+		return program, "", "", ErrNotInstalled
+	}
+	program.Installer = !installation.Portable
+
+	return program, installation.Place.Disk, "", nil
+}
+
+// pcUpdate — la mise à jour `name` du jeu PC `game` (sa source en `gamePath`) pour son installation à `place` : son
+// chemin relatif au dossier des jeux. Il faut le jeu installé là par son installateur (un jeu sans installateur se
+// lance depuis sa source), et la mise à jour dans le dossier updates de sa source (storage.PCUpdates : son nom seul,
+// jamais un chemin).
+func pcUpdate(game catalog.Game, gamePath string, place docker.PCPlace, name string) (string, error) {
+	if installation, ok := docker.PCInstallationOf(place, game.RelPath); !ok || !installation.Installed || installation.Portable {
+		return "", ErrUpdateNeedsInstall
+	}
+	relPath := filepath.ToSlash(game.RelPath)
+	folder, _, inFolder := strings.Cut(relPath, "/")
+	if !inFolder {
+		return "", ErrUpdateNotFound
+	}
+	sourceDir := filepath.Join(strings.TrimSuffix(gamePath, filepath.FromSlash(relPath)), folder)
+	for _, update := range storage.PCUpdates(sourceDir) {
+		if update == name {
+			return folder + "/" + storage.PCUpdatesDir + "/" + update, nil
+		}
+	}
+
+	return "", ErrUpdateNotFound
 }
 
 // resolveOnDisks — un jeu streamex cherché sur les disques internes présents,
@@ -487,6 +650,10 @@ func (manager *Manager) resolveOnDisks(ctx context.Context, console, identifier 
 // le voit. Un jeu rangé à plat dans le dossier de la console (un `.pkg` posé
 // là) n'a pas de dossier à lui : pas de moteur — comme un `.pkg` dans son
 // dossier, qui n'a pas encore de fichiers à montrer.
+// GameEngine — le moteur que le lancement de ce jeu reconnaîtra (gameEngine), pour la fiche qui montre son préréglage
+// (chantier 95) ; `relPath` : sa référence dans la bibliothèque.
+func GameEngine(console, path, relPath string) string { return gameEngine(console, path, relPath) }
+
 func gameEngine(console, path, relPath string) string {
 	dir := path
 	if info, err := os.Stat(path); err != nil {

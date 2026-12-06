@@ -1,0 +1,494 @@
+From 202c414e078221ef6f7cf05ed47673037f12ad9f Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 19:46:30 +0100
+Subject: [PATCH] gameflex 0185 (chantier 95, P25): the GPU writes the
+ reference clock itself. The console writes that clock at the end of the pipe,
+ when the GPU has done everything before the packet (RELEASE_MEM with the
+ clock as its data, COPY_DATA from the clock): between two such values a game
+ reads the GPU's time, and Unreal scales its render size on it. Kyty read the
+ clock when the command thread got to the packet, the GPU a frame of work
+ behind: FF VII Rebirth saw 7 ms for a frame the GPU took 56 ms to run and
+ stayed at its largest size (2720x1530 for a 3840x2160 output). With unified
+ memory and a device clock in shaders (VK_KHR_shader_clock), a one-invocation
+ compute pass now writes the device's clock at the label, behind a barrier
+ that lets everything recorded before finish first
+ (BufferCache::WriteGuestClock, clock_label.comp): the clock the game's
+ shaders read (S_MEMREALTIME), brought to the console's 100 MHz the same way;
+ RADV compiles it to s_memrealtime. Without either, the clock is still the one
+ the command thread reads. The diagnostic of 0184 (KYTY_CLOCK_AFTER_GPU) is
+ gone. The perf log reads the values back once written: the clock advanced 5
+ 001 ms between packets read 5 002 ms apart, and a frame's 34 values span 40.3
+ ms, the GPU's own busy time (40.2 ms). FF VII Rebirth in the game comes down
+ to 1920x1080 by itself: 24.6 frames a second instead of 17.5, the GPU busy 40
+ ms a frame instead of 56 (draws 9.5 ms instead of 14.4, dispatches 25.7
+ instead of 36.9), the 34 clock passes within Kyty's own (4.9 ms instead of
+ 4.6), same lighting, no error. FF XVI asks for 4 clock values a frame and
+ keeps its render size (960x540): 6.1 frames a second in this run for 6.5
+ under 0183, every step of its command thread slower by the same share with
+ the same work a frame, the first period identical. The shader store stamp is
+ unchanged (09493ac7): the buffer cache and Kyty's own shaders are outside it.
+
+---
+ CMakeLists.txt                                | 15 ++++
+ src/common/clockMarks.h                       | 78 ++++++++++++++++++-
+ src/common/gpuSegments.h                      |  4 +-
+ .../command_processor/commandProcessor.h      |  5 +-
+ src/graphics/guest_gpu/graphicsRun.cpp        | 45 +++++++----
+ .../host_gpu/renderer/cache/bufferCache.cpp   | 78 +++++++++++++++++++
+ .../host_gpu/renderer/cache/bufferCache.h     |  8 ++
+ .../host_gpu/shaders/clock_label.comp         | 30 +++++++
+ 8 files changed, 242 insertions(+), 21 deletions(-)
+ create mode 100644 src/graphics/host_gpu/shaders/clock_label.comp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 134fcdb7..b16860a5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -310,6 +310,21 @@ add_custom_command(
+ 	VERBATIM
+ )
+ list(APPEND kyty_emulator_src "${occlusion_dumps_shader_header}")
++
++set(clock_label_shader_source "${gpu_tiler_shader_dir}/clock_label.comp")
++set(clock_label_shader_spv "${gpu_tiler_generated_dir}/clock_label.spv")
++set(clock_label_shader_header "${gpu_tiler_generated_dir}/clock_label_spv.h")
++add_custom_command(
++	OUTPUT "${clock_label_shader_header}"
++	COMMAND ${CMAKE_COMMAND} -E make_directory "${gpu_tiler_generated_dir}"
++	COMMAND "${KYTY_GLSLANG_VALIDATOR}" -V --target-env vulkan1.3 -Os
++	        -o "${clock_label_shader_spv}" "${clock_label_shader_source}"
++	COMMAND ${CMAKE_COMMAND} -DINPUT=${clock_label_shader_spv} -DOUTPUT=${clock_label_shader_header}
++	        -DSYMBOL=CLOCK_LABEL_SPV -P "${KYTY_SOURCE_DIR}/embed_spirv.cmake"
++	DEPENDS "${clock_label_shader_source}"
++	VERBATIM
++)
++list(APPEND kyty_emulator_src "${clock_label_shader_header}")
+ list(APPEND kyty_emulator_src ${gpu_tiler_shader_headers})
+ 
+ set(gpu_blit_generated_dir "${PROJECT_BINARY_DIR}/gpu_blit_shaders")
+diff --git a/src/common/clockMarks.h b/src/common/clockMarks.h
+index 8d44218b..4446098f 100644
+--- a/src/common/clockMarks.h
++++ b/src/common/clockMarks.h
+@@ -6,10 +6,14 @@
+ // frame. The perf log writes, each period, how many a frame asks for (RELEASE_MEM with the clock as its data,
+ // COPY_DATA from the clock), the time from the first to the last next to the frame's own, and the last frame's
+ // marks in order: clock reads, labels, the suspend point, the flip, each with the command buffer it was recorded in.
++// And, for the values the GPU writes itself (BufferCache::WriteGuestClock), read back once written: how far that
++// clock advanced between packets the command thread read a known time apart (its rate), and how long a frame's
++// values span on it (what the game sees of the GPU's time).
+ 
+ #include "common/commandThreadProfile.h"
+ #include "common/timer.h"
+ 
++#include <algorithm>
+ #include <cinttypes>
+ #include <cstdint>
+ #include <cstdio>
+@@ -47,6 +51,7 @@ struct Frame {
+ 	Mark     marks[FrameMarks] {};
+ 	uint32_t count = 0;
+ 	uint32_t kinds[KindCount] {};
++	uint32_t by_gpu   = 0; // clock reads the GPU writes itself
+ 	uint64_t start_ns = 0; // the flip before
+ 	uint64_t first_ns = 0; // the first and the last clock read
+ 	uint64_t last_ns  = 0;
+@@ -61,16 +66,65 @@ inline uint64_t   g_frame_ns = 0;
+ inline uint64_t   g_kinds[KindCount] {};
+ inline uint64_t   g_spans   = 0; // frames with two clock reads or more,
+ inline uint64_t   g_span_ns = 0; // and from their first to their last
++inline uint64_t   g_by_gpu  = 0;
++inline uint64_t   g_frame_id = 0; // the command thread's own
++// The values read back (NoteValue), in ticks of the reference clock (100 MHz).
++struct Values {
++	uint64_t count       = 0;
++	uint64_t first_value = 0; // the period's first and last, with when their packets were read
++	uint64_t first_ns    = 0;
++	uint64_t last_value  = 0;
++	uint64_t last_ns     = 0;
++	uint64_t spans       = 0; // frames with two values or more,
++	uint64_t span_ticks  = 0; // and from their lowest to their highest
++	uint64_t frame       = 0; // the frame being read back
++	uint64_t frame_count = 0;
++	uint64_t frame_min   = 0;
++	uint64_t frame_max   = 0;
++};
++inline Values g_values;
+ } // namespace Detail
+ 
++// The frame the command thread records.
++[[nodiscard]] inline uint64_t CurrentFrame() noexcept {
++	return Detail::g_frame_id;
++}
++
++// A clock value the GPU wrote, read back: `frame` and `recorded_ns` from when its packet was read.
++inline void NoteValue(uint64_t frame, uint64_t value, uint64_t recorded_ns) {
++	std::lock_guard lock(Detail::g_mutex);
++	auto&           values = Detail::g_values;
++	if (values.count == 0) {
++		values.first_value = value;
++		values.first_ns    = recorded_ns;
++	}
++	values.last_value = value;
++	values.last_ns    = recorded_ns;
++	values.count++;
++	if (frame != values.frame || values.frame_count == 0) {
++		if (values.frame_count >= 2) {
++			values.spans++;
++			values.span_ticks += values.frame_max - values.frame_min;
++		}
++		values.frame       = frame;
++		values.frame_count = 0;
++		values.frame_min   = value;
++		values.frame_max   = value;
++	}
++	values.frame_count++;
++	values.frame_min = std::min(values.frame_min, value);
++	values.frame_max = std::max(values.frame_max, value);
++}
++
+ // On the command thread, while the perf log counts.
+-inline void Note(Kind kind, uint64_t address, uint64_t tick) {
++inline void Note(Kind kind, uint64_t address, uint64_t tick, bool by_gpu = false) {
+ 	if (!CommandThreadProfile::Counting()) {
+ 		return;
+ 	}
+ 	auto&      frame = Detail::g_frame;
+ 	const auto now   = SteadyNs();
+ 	frame.kinds[kind]++;
++	frame.by_gpu += by_gpu ? 1u : 0u;
+ 	if (kind == ReleaseMemClock || kind == CopyDataClock) {
+ 		if (frame.first_ns == 0) {
+ 			frame.first_ns = now;
+@@ -94,8 +148,10 @@ inline void Note(Kind kind, uint64_t address, uint64_t tick) {
+ 			Detail::g_spans++;
+ 			Detail::g_span_ns += frame.last_ns - frame.first_ns;
+ 		}
++		Detail::g_by_gpu += frame.by_gpu;
+ 		Detail::g_last = frame;
+ 	}
++	Detail::g_frame_id++;
+ 	frame          = {};
+ 	frame.start_ns = now;
+ }
+@@ -108,6 +164,8 @@ inline std::string Take() {
+ 	uint64_t kinds[KindCount] {};
+ 	uint64_t spans = 0;
+ 	uint64_t span_ns = 0;
++	uint64_t by_gpu = 0;
++	Detail::Values values;
+ 	{
+ 		std::lock_guard lock(Detail::g_mutex);
+ 		last     = Detail::g_last;
+@@ -124,6 +182,12 @@ inline std::string Take() {
+ 		Detail::g_frame_ns = 0;
+ 		Detail::g_spans    = 0;
+ 		Detail::g_span_ns  = 0;
++		by_gpu             = Detail::g_by_gpu;
++		Detail::g_by_gpu   = 0;
++		values             = Detail::g_values;
++		Detail::g_values.count      = 0;
++		Detail::g_values.spans      = 0;
++		Detail::g_values.span_ticks = 0;
+ 	}
+ 	if (frames == 0) {
+ 		return {};
+@@ -138,6 +202,18 @@ inline std::string Take() {
+ 	              spans != 0 ? static_cast<double>(span_ns) / 1e6 / static_cast<double>(spans) : 0.0, per_frame(spans),
+ 	              per_frame(frame_ns) / 1e6);
+ 	std::string text = line;
++	if (by_gpu != 0) {
++		// 100 000 ticks of the reference clock a millisecond.
++		std::snprintf(line, sizeof(line),
++		              "[perf] reference clock written by the GPU: %.1f a frame; its values advanced %.1f ms between "
++		              "packets read %.1f ms apart; a frame's values span %.2f ms\n",
++		              per_frame(by_gpu),
++		              values.count >= 2 ? static_cast<double>(values.last_value - values.first_value) / 1e5 : 0.0,
++		              values.count >= 2 ? static_cast<double>(values.last_ns - values.first_ns) / 1e6 : 0.0,
++		              values.spans != 0 ? static_cast<double>(values.span_ticks) / 1e5 / static_cast<double>(values.spans)
++		                                : 0.0);
++		text += line;
++	}
+ 	if (last.count == 0) {
+ 		return text;
+ 	}
+diff --git a/src/common/gpuSegments.h b/src/common/gpuSegments.h
+index 9c5f0bc1..871973bf 100644
+--- a/src/common/gpuSegments.h
++++ b/src/common/gpuSegments.h
+@@ -51,11 +51,13 @@ enum OwnPass : uint64_t {
+ 	OwnDepth16,        // a 16-bit depth image converted
+ 	OwnColorTransform, // a color image converted to or from the host's format
+ 	OwnColorClear,     // the fast-clear metadata of a color target checked
++	OwnClock,          // the reference clock written to the game's memory
+ };
+ 
+ inline const char* OwnName(uint64_t key) {
+ 	static const char* const names[] = {"?",           "ray tracing",     "query results", "GPU faults",
+-	                                    "upscaling",   "depth 16",        "color transform", "color clear check"};
++	                                    "upscaling",   "depth 16",        "color transform", "color clear check",
++	                                    "clock"};
+ 	return key < sizeof(names) / sizeof(names[0]) ? names[key] : "?";
+ }
+ 
+diff --git a/src/graphics/guest_gpu/command_processor/commandProcessor.h b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+index d5ab3371..9acfa178 100644
+--- a/src/graphics/guest_gpu/command_processor/commandProcessor.h
++++ b/src/graphics/guest_gpu/command_processor/commandProcessor.h
+@@ -115,8 +115,9 @@ public:
+ 	// value it will hold, which work recorded after it sees in command order.
+ 	[[nodiscard]] uint64_t ReadGuestValue(const void* address, uint64_t size);
+ 	void WriteReferenceClock(uint64_t dst_address, uint32_t num_bytes);
+-	// GameFlex (chantier 95, P25): the reference clock a packet writes at `address`, noted for the perf log.
+-	[[nodiscard]] uint64_t ReadReferenceClock(Common::ClockMarks::Kind kind, uint64_t address);
++	// GameFlex (chantier 95, P25): the reference clock a packet writes at `address`, by the GPU when it gets there;
++	// false when it cannot, the caller then writes the clock it reads. Noted for the perf log.
++	[[nodiscard]] bool WriteGpuClock(Common::ClockMarks::Kind kind, uint64_t address, uint32_t num_bytes);
+ 	void GetLodStats(volatile uint32_t* dst, uint32_t size, bool reset);
+ 	void DmaData(uint8_t dst_sel, uint64_t dst_address_or_offset, uint8_t src_sel,
+ 	             uint64_t src_address_or_offset_or_immediate, uint32_t num_bytes);
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 048ebd96..d3ac40fd 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -421,20 +421,26 @@ uint64_t CommandProcessor::ReadGuestValue(const void* address, uint64_t size) {
+ 	return value;
+ }
+ 
+-// GameFlex (chantier 95, P25): the clock is read when the command thread gets to the packet, while the GPU may be a
+-// frame of work behind: between two such values a game sees this thread's time, not the GPU's. KYTY_CLOCK_AFTER_GPU=1
+-// (a diagnostic) waits until the GPU has done everything recorded before the packet, so the value is the time the
+-// GPU got there: what a game that scales its render size on the GPU's time does with the true one.
+-uint64_t CommandProcessor::ReadReferenceClock(Common::ClockMarks::Kind kind, uint64_t address) {
+-	static const bool after_gpu = [] {
+-		const char* on = std::getenv("KYTY_CLOCK_AFTER_GPU");
+-		return on != nullptr && on[0] == '1';
+-	}();
+-	if (after_gpu) {
+-		GetScheduler().Finish();
+-	}
+-	Common::ClockMarks::Note(kind, address, GetScheduler().CurrentTick());
+-	return Sync::ReadReferenceClock();
++// GameFlex (chantier 95, P25): the console writes the reference clock at the end of the pipe, when the GPU has done
++// everything before the packet: between two such values a game reads the GPU's time (Unreal scales its render size
++// on it). Read here, when the command thread gets to the packet, the clock gives that thread's time while the GPU
++// is a frame of work behind: FF VII Rebirth saw 7 ms for a frame the GPU took 56 ms to run, and stayed at its largest
++// render size. The GPU writes its own clock when it gets there (BufferCache::WriteGuestClock); only without unified
++// memory or a device clock in shaders is the clock still the one this thread reads. True when the GPU writes it.
++bool CommandProcessor::WriteGpuClock(Common::ClockMarks::Kind kind, uint64_t address, uint32_t num_bytes) {
++	const bool written = GuestRange {address, num_bytes}.Valid() &&
++	                     m_renderer.GetBufferCache().WriteGuestClock(address, num_bytes);
++	Common::ClockMarks::Note(kind, address, GetScheduler().CurrentTick(), written);
++	// The perf log reads the value back once the GPU has written it: how fast that clock runs, and how long a
++	// frame's values span on it.
++	if (written && num_bytes == sizeof(uint64_t) && Common::CommandThreadProfile::Counting()) {
++		GetScheduler().DeferOperation([address, frame = Common::ClockMarks::CurrentFrame(), recorded = Common::SteadyNs()] {
++			uint64_t value = 0;
++			std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(value));
++			Common::ClockMarks::NoteValue(frame, value, recorded);
++		});
++	}
++	return written;
+ }
+ 
+ void CommandProcessor::WriteReferenceClock(uint64_t dst_address, uint32_t num_bytes) {
+@@ -443,7 +449,10 @@ void CommandProcessor::WriteReferenceClock(uint64_t dst_address, uint32_t num_by
+ 		EXIT("invalid reference-clock copy, dst=0x%016" PRIx64 " size=%u\n", dst_address,
+ 		     num_bytes);
+ 	}
+-	const auto value = ReadReferenceClock(Common::ClockMarks::CopyDataClock, dst_address);
++	if (WriteGpuClock(Common::ClockMarks::CopyDataClock, dst_address, num_bytes)) {
++		return;
++	}
++	const auto value = Sync::ReadReferenceClock();
+ 	std::memcpy(reinterpret_cast<void*>(dst_address), &value, num_bytes);
+ 	static std::atomic<uint32_t> clock_log_count {0};
+ 	if (clock_log_count.fetch_add(1) < 64) {
+@@ -1745,8 +1754,10 @@ void CommandProcessor::ReleaseMem(uint32_t data_sel, uint32_t interrupt_selector
+ 			break;
+ 		}
+ 		case 3:
+-			data = ReadReferenceClock(Common::ClockMarks::ReleaseMemClock, reinterpret_cast<uint64_t>(address));
+-			write_label(&data, sizeof(data));
++			if (!WriteGpuClock(Common::ClockMarks::ReleaseMemClock, reinterpret_cast<uint64_t>(address), sizeof(data))) {
++				data = Sync::ReadReferenceClock();
++				write_label(&data, sizeof(data));
++			}
+ 			break;
+ 		case 2:
+ 			Common::ClockMarks::Note(Common::ClockMarks::Label, reinterpret_cast<uint64_t>(address),
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 929b02cf..60346328 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -8,6 +8,7 @@
+ #include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
++#include "gpu_tiler_shaders/clock_label_spv.h"
+ #include "graphics/guest_gpu/graphicsRun.h"
+ #include "graphics/host_gpu/graphicContext.h"
+ #include "graphics/host_gpu/renderer/cache/textureCache.h"
+@@ -277,6 +278,28 @@ BufferCache::BufferCache(GraphicContext& graphics, CommandScheduler& scheduler,
+ 	if (m_graphics.unified_memory_import) {
+ 		ImportUnifiedMemory();
+ 	}
++	// GameFlex (chantier 95, P25): the pass that writes the device's clock at a label.
++	if (m_unified_memory && m_graphics.device_clock_period_ps != 0u) {
++		const vk::DescriptorSetLayoutBinding binding {0, vk::DescriptorType::eStorageBuffer, 1,
++		                                              vk::ShaderStageFlagBits::eCompute, nullptr};
++		vk::DescriptorSetLayoutCreateInfo layout_info {};
++		layout_info.flags        = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR;
++		layout_info.bindingCount = 1;
++		layout_info.pBindings    = &binding;
++		RequireVulkanSuccess(m_graphics.device.createDescriptorSetLayout(&layout_info, nullptr, &m_clock_descriptors),
++		                     "create clock-label descriptor layout");
++		const vk::PushConstantRange  push {vk::ShaderStageFlagBits::eCompute, 0, 3 * sizeof(uint32_t)};
++		vk::PipelineLayoutCreateInfo pipeline_layout_info {};
++		pipeline_layout_info.setLayoutCount         = 1;
++		pipeline_layout_info.pSetLayouts            = &m_clock_descriptors;
++		pipeline_layout_info.pushConstantRangeCount = 1;
++		pipeline_layout_info.pPushConstantRanges    = &push;
++		RequireVulkanSuccess(m_graphics.device.createPipelineLayout(&pipeline_layout_info, nullptr, &m_clock_layout),
++		                     "create clock-label pipeline layout");
++		m_clock_pipeline =
++		    CreateComputePipeline(m_graphics.device, CLOCK_LABEL_SPV, m_clock_layout, "create clock-label pipeline");
++		SetVulkanObjectNameF(m_graphics.device, m_clock_pipeline, "Clock Label");
++	}
+ 	if (!m_graphics.CanReportMemoryUsage()) {
+ 		return;
+ 	}
+@@ -292,6 +315,11 @@ BufferCache::BufferCache(GraphicContext& graphics, CommandScheduler& scheduler,
+ }
+ 
+ BufferCache::~BufferCache() {
++	if (m_clock_pipeline) {
++		m_graphics.device.destroyPipeline(m_clock_pipeline, nullptr);
++		m_graphics.device.destroyPipelineLayout(m_clock_layout, nullptr);
++		m_graphics.device.destroyDescriptorSetLayout(m_clock_descriptors, nullptr);
++	}
+ 	if (m_unified_memory) {
+ 		// GameFlex (0114): the video pages and the views of the imported memory used to copy them back.
+ 		for (const auto& [index, view]: m_backing_views) {
+@@ -1796,6 +1824,56 @@ bool BufferCache::WriteGuestMemory(uint64_t vaddr, const void* data, uint64_t si
+ 	return true;
+ }
+ 
++bool BufferCache::WriteGuestClock(uint64_t vaddr, uint64_t size) {
++	if (!m_clock_pipeline || (size != 4u && size != 8u) || (vaddr & 3u) != 0) {
++		return false;
++	}
++	const auto id = UnifiedWindow(vaddr, size);
++	if (!id) {
++		return false;
++	}
++	auto&      buffer  = m_slot_buffers[id];
++	const auto offset  = buffer.Offset(vaddr);
++	auto&      command = m_scheduler.Current();
++	command.EndRendering();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnClock);
++	const auto native = command.Handle();
++	// The console writes the clock at the end of the pipe: everything recorded before is done when the pass reads it.
++	vk::MemoryBarrier before {};
++	before.srcAccessMask = vk::AccessFlagBits::eMemoryWrite;
++	before.dstAccessMask = vk::AccessFlagBits::eShaderWrite;
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eComputeShader, {}, 1,
++	                       &before, 0, nullptr, 0, nullptr);
++	const auto alignment =
++	    std::max<uint64_t>(m_graphics.physical_device_properties.limits.minStorageBufferOffsetAlignment, 4);
++	const auto                     base = offset / alignment * alignment;
++	const vk::DescriptorBufferInfo info {buffer.Handle(), base, offset - base + size};
++	vk::WriteDescriptorSet         write {};
++	write.dstBinding      = 0;
++	write.descriptorCount = 1;
++	write.descriptorType  = vk::DescriptorType::eStorageBuffer;
++	write.pBufferInfo     = &info;
++	// The device clock ticks at the timestamp period, the console's at 100 MHz (as S_MEMREALTIME in the game's
++	// shaders): 1 GHz is divided by 10, under 150 MHz stays.
++	const auto                    period = m_graphics.device_clock_period_ps;
++	const std::array<uint32_t, 3> params {static_cast<uint32_t>((offset - base) / sizeof(uint32_t)),
++	                                      static_cast<uint32_t>(size / sizeof(uint32_t)), (10000u + period / 2u) / period};
++	native.bindPipeline(vk::PipelineBindPoint::eCompute, m_clock_pipeline);
++	native.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, m_clock_layout, 0, 1, &write);
++	native.pushConstants(m_clock_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(params), params.data());
++	native.dispatch(1, 1, 1);
++	// A label written before at this address is no longer the value work recorded after sees.
++	m_pending_guest_writes.erase(vaddr);
++	RecordUnifiedGpuWrite(vaddr, size);
++	vk::MemoryBarrier after {};
++	after.srcAccessMask = vk::AccessFlagBits::eShaderWrite;
++	after.dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite | vk::AccessFlagBits::eHostRead;
++	native.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
++	                       vk::PipelineStageFlagBits::eAllCommands | vk::PipelineStageFlagBits::eHost, {}, 1, &after, 0,
++	                       nullptr, 0, nullptr);
++	return true;
++}
++
+ std::pair<Buffer*, uint64_t> BufferCache::UnifiedGpuWriteTarget(uint64_t vaddr, uint64_t size) {
+ 	if (!IsUnified()) {
+ 		return {nullptr, 0};
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.h b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+index 200ec4da..b0f62254 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.h
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+@@ -88,6 +88,10 @@ public:
+ 	// Writes guest memory in command order (a label, WRITE_DATA): false outside unified memory,
+ 	// where the caller writes it itself.
+ 	bool WriteGuestMemory(uint64_t vaddr, const void* data, uint64_t size);
++	// GameFlex (chantier 95, P25): the console's reference clock as an end-of-pipe value of 4 or 8 bytes: the GPU
++	// writes its own clock at vaddr when it gets there, once everything recorded before is done. False when it
++	// cannot (no unified memory, no device clock in shaders): the caller writes the clock it reads itself.
++	bool WriteGuestClock(uint64_t vaddr, uint64_t size);
+ 	// Unified memory: the buffer and offset through which GPU work writes [vaddr, vaddr + size) of
+ 	// the guest's memory, recorded as GPU-written; nullptr outside unified memory.
+ 	[[nodiscard]] std::pair<Buffer*, uint64_t> UnifiedGpuWriteTarget(uint64_t vaddr, uint64_t size);
+@@ -235,6 +239,10 @@ private:
+ 	uint64_t m_gc_tick            = 0;
+ 	vk::DeviceMemory                                  m_unified_memory {};
+ 	uint8_t*                                          m_unified_base = nullptr;
++	// GameFlex (chantier 95, P25): the pass that writes the device's clock at a label (WriteGuestClock).
++	vk::DescriptorSetLayout m_clock_descriptors {};
++	vk::PipelineLayout      m_clock_layout {};
++	vk::Pipeline            m_clock_pipeline {};
+ 	// Labels the GPU writes, by address.
+ 	struct PendingGuestWriteEntry {
+ 		uint64_t size  = 0;
+diff --git a/src/graphics/host_gpu/shaders/clock_label.comp b/src/graphics/host_gpu/shaders/clock_label.comp
+new file mode 100644
+index 00000000..b0a82c4f
+--- /dev/null
++++ b/src/graphics/host_gpu/shaders/clock_label.comp
+@@ -0,0 +1,30 @@
++#version 450
++#extension GL_ARB_gpu_shader_int64 : require
++#extension GL_EXT_shader_realtime_clock : require
++
++// GameFlex (chantier 95, P25): the console's reference clock as an end-of-pipe value. The GPU writes its own clock
++// when it gets here, behind a barrier that lets everything recorded before finish first: the value is the time the
++// GPU ended that work, not the time the command thread read the packet. The device clock is the one the game's
++// shaders read (S_MEMREALTIME), brought to the console's 100 MHz the same way.
++layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
++
++layout(std430, binding = 0) buffer label_buf {
++    uint words[];
++};
++
++layout(push_constant) uniform params_block {
++    uint slot;    // the label's first word
++    uint count;   // one word or two
++    uint divisor; // device ticks in a tick of the reference clock
++} params;
++
++void main() {
++    uint64_t clock = clockRealtimeEXT();
++    if (params.divisor > 1u) {
++        clock /= uint64_t(params.divisor);
++    }
++    words[params.slot] = uint(clock);
++    if (params.count > 1u) {
++        words[params.slot + 1u] = uint(clock >> 32u);
++    }
++}
+-- 
+2.53.0
+

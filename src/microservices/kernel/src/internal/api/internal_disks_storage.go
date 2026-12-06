@@ -40,11 +40,12 @@ import (
 	"gameflex/storage/remote"
 )
 
-// diskRoots — les sections d'un disque interne, rangées comme le dossier.
+// diskRoots — les sections d'un disque interne, rangées comme le dossier ; ses jeux PC sont ceux qui y sont installés
+// (installs/, chantier 99).
 func diskRoots(disk docker.InternalDisk) libraryRoots {
 	return libraryRoots{
 		Roms: disk.RomsDir(), Cores: disk.Section("cores"), Bios: disk.Section("bios"),
-		Patches: disk.Section("patches"), Params: disk.Dir,
+		Patches: disk.Section("patches"), Params: disk.Dir, Installs: disk.Dir,
 	}
 }
 

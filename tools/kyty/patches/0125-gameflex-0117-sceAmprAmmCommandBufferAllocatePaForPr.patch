@@ -1,0 +1,85 @@
+From cf443ea2323cbd9e571579d08e436bebc99ad9c5 Mon Sep 17 00:00:00 2001
+From: GameFlex <gameflex@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 02:47:58 +0100
+Subject: [PATCH 125/131] gameflex 0117:
+ sceAmprAmmCommandBufferAllocatePaForPrt backs a PRT range with automatic
+ pages (after upstream c9122a1c); GTA VI faulted on the range right after the
+ call
+
+---
+ src/libs/libAmpr.cpp | 38 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/src/libs/libAmpr.cpp b/src/libs/libAmpr.cpp
+index 062a36e3..22f1ac59 100644
+--- a/src/libs/libAmpr.cpp
++++ b/src/libs/libAmpr.cpp
+@@ -578,6 +578,7 @@ enum class AmmCommandKind : uint32_t {
+ 	MapDirect,
+ 	MapAsPrt,
+ 	RemapIntoPrt,
++	AllocatePaForPrt,
+ 	Unmap,
+ };
+ 
+@@ -1023,7 +1024,9 @@ static int ExecuteAmmMapCommand(const CommandBufferState::AmmMapCommand& command
+ 		return LibKernel::KERNEL_ERROR_EINVAL;
+ 	}
+ 
+-	if (command.kind == AmmCommandKind::MapAuto) {
++	// GameFlex (0117, after upstream c9122a1c): allocatePaForPrt backs a PRT range with automatic pages. Our
++	// MapAutomaticMemory maps over the reserved fragments of a span, which a PRT range is here.
++	if (command.kind == AmmCommandKind::MapAuto || command.kind == AmmCommandKind::AllocatePaForPrt) {
+ 		return LibKernel::Memory::MapAutomaticMemory(command.va, command.size, command.type,
+ 		                                             NormalizeAmmProtection(command.prot));
+ 	}
+@@ -2275,6 +2278,38 @@ static int KYTY_SYSV_ABI AmmCommandBufferMapAsPrt(void* command_buffer, uint64_t
+ 	           : LibKernel::KERNEL_ERROR_EBUSY;
+ }
+ 
++// GameFlex (0117): sceAmprAmmCommandBufferAllocatePaForPrt, from upstream c9122a1c (nmzik): physical pages for an
++// AMM range mapped as PRT. GTA VI writes to such a range right after this call; without it, the write faults.
++static int KYTY_SYSV_ABI AmmCommandBufferAllocatePaForPrt(void* command_buffer, uint64_t va, uint64_t size,
++                                                          int32_t type, int32_t prot) {
++	PRINT_NAME();
++
++	if (command_buffer == nullptr || !ValidateAmmMapArgs(va, size) || type < 11 || type > 20 ||
++	    (prot & ~0x3f3) != 0) {
++		return LibKernel::KERNEL_ERROR_EINVAL;
++	}
++	// CPU, AMPR and ACP writes also grant the corresponding read access.
++	prot |= (prot >> 1) & 0x141;
++	const uint32_t record[] = {
++	    0x326u | static_cast<uint32_t>(type) << 27u | static_cast<uint32_t>(prot) << 12u,
++	    static_cast<uint32_t>(va >> 14u),
++	    0x40000000u | static_cast<uint32_t>((size >> 12u) & 0x1ffffffcu) | static_cast<uint32_t>((va >> 46u) & 3u),
++	    0x3fbu};
++	CommandBufferState::AmmMapCommand command {};
++	command.kind = AmmCommandKind::AllocatePaForPrt;
++	command.va   = va;
++	command.size = size;
++	command.type = type;
++	command.prot = prot;
++
++	auto* written = AppendCommandRecord(reinterpret_cast<uint64_t>(command_buffer), command, sizeof(record));
++	if (written == nullptr) {
++		return LibKernel::KERNEL_ERROR_EBUSY;
++	}
++	std::memcpy(written, record, sizeof(record));
++	return OK;
++}
++
+ static int KYTY_SYSV_ABI AmmCommandBufferRemapIntoPrt(void* command_buffer, uint64_t va,
+                                                       uint64_t old_va, uint64_t size, int32_t prot,
+                                                       int32_t prot_mask) {
+@@ -2526,6 +2561,7 @@ LIB_DEFINE(InitAmpr_1) {
+ 	LIB_FUNC("8TBE+9XCZbI", Ampr::AmmCommandBufferMapDirect);
+ 	LIB_FUNC("kOfZlhbVAkc", Ampr::AmmCommandBufferMapDirectWithGpuMaskId);
+ 	LIB_FUNC("ZJCgt+aPHAU", Ampr::AmmCommandBufferMapAsPrt);
++	LIB_FUNC("d3lKWPM6odc", Ampr::AmmCommandBufferAllocatePaForPrt);
+ 	LIB_FUNC("0Xo9g4goDXU", Ampr::AmmCommandBufferRemapIntoPrt);
+ 	LIB_FUNC("3A2X6OCHtnA", Ampr::AmmCommandBufferUnmapToPrt);
+ 	LIB_FUNC("M-VFI2DJWQA", Ampr::AmmCommandBufferUnmap);
+-- 
+2.53.0
+

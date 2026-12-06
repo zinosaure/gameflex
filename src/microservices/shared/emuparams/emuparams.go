@@ -169,6 +169,14 @@ type param struct {
 	// de langue (« fr ») : la page montre celle de son utilisateur, l'anglais
 	// pour ce qui manque (le porteur, 2026-11-06, #641).
 	Translations map[string]ParamText `json:"translations,omitempty"`
+	// PerGame — le paramètre a un sens jeu par jeu (la résolution de la console,
+	// la mémoire unifiée…) : la fiche d'un jeu le propose au lancement (chantier 95,
+	// gameform.go). Comme les textes, il vient de la liste livrée.
+	PerGame bool `json:"perGame,omitempty"`
+	// Engine — le moteur de jeu (engineNames : « unreal »…) auquel le paramètre est propre (la hauteur de rendu
+	// d'Unreal Engine) : le préréglage d'un jeu ne le montre que pour un jeu de ce moteur, dans sa propre section
+	// (le porteur, 2026-12-04). Vide : commun à tous les jeux de l'émulateur. Il vient de la liste livrée.
+	Engine string `json:"engine,omitempty"`
 }
 
 // ParamText — les textes d'un paramètre dans une langue : son libellé, sa

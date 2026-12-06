@@ -1,0 +1,567 @@
+From b0fa927537adcd1ea17a96a004a26e60dcdbe055 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 22:59:23 +0100
+Subject: [PATCH] gameflex 0135 (chantier 96, P2): direct draws are read ahead
+ too: their targets from the registers alone (no image found or created),
+ their pipeline started on the compile threads, the draw waiting for it
+ instead of building it; the reading stops at the first packet the GPU decides
+ (predication, COND_EXEC, branch, driver packet); the perf log counts what is
+ read ahead
+
+---
+ src/common/gameflexWatchdog.h                 |   4 +
+ src/graphics/guest_gpu/graphicsRun.cpp        | 141 +++++++++++++++---
+ .../host_gpu/renderer/colorRenderTarget.cpp   |   8 +-
+ .../host_gpu/renderer/depthRenderTarget.cpp   |   6 +-
+ .../renderer/pipeline/pipelineCache.cpp       |  45 ++++--
+ .../renderer/pipeline/pipelineCache.h         |   7 +-
+ src/graphics/host_gpu/renderer/render.h       |   8 +
+ src/graphics/host_gpu/renderer/renderDraw.cpp |  48 +++++-
+ .../presentation/performanceOverlay.cpp       |  15 +-
+ 9 files changed, 243 insertions(+), 39 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 703ffcca..f2912c1e 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -176,6 +176,10 @@ enum FlipQueueState : uint32_t {
+ // The pipelines the command thread built itself, and the time it took (the perf log's per-second line).
+ inline std::atomic<uint64_t> g_inline_pipeline_ns {0};
+ inline std::atomic<uint64_t> g_inline_pipelines {0};
++// The submitted buffers read ahead (chantier 96): the dispatches and draws handed over, the readings stopped short.
++inline std::atomic<uint64_t> g_prefetch_dispatches {0};
++inline std::atomic<uint64_t> g_prefetch_draws {0};
++inline std::atomic<uint64_t> g_prefetch_stops {0};
+ inline std::atomic<uint64_t> g_flips_reserved {0};
+ inline std::atomic<uint64_t> g_flips_presented {0};
+ inline std::atomic<uint32_t> g_flip_queue_state {FlipQueueUnseen};
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index ba2679b4..d5d4ecaf 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -708,19 +708,30 @@ bool GuestGpu::Process(Submission& submission) {
+ 	return complete;
+ }
+ 
+-// GameFlex (chantier 96): the register writes a dispatch depends on are replayed on copies of the state, each
+-// dispatch's pipeline is started on the compile threads, and nothing else is done: no memory written, nothing waited
+-// for, no image touched. Predication and branches are not followed; a dispatch read with other values than the GPU
+-// thread will meet only costs a pipeline nobody uses. KYTY_PREFETCH=0 turns it off.
++// GameFlex (chantier 96): the register writes are replayed on the processor's own state (the command buffer reads it),
++// saved before and put back after; each dispatch's and each direct draw's pipeline is started on the compile threads;
++// nothing else is done: no memory written, nothing waited for, no image touched. The reading stops at the first
++// packet whose running depends on the GPU (predication, COND_EXEC, a branch): up to there the GPU thread meets the
++// same registers, so a draw read ahead is one it will make. Indirect draws are left to the GPU thread (their instance
++// count may be the GPU's). KYTY_PREFETCH=0 turns it off.
+ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 	static const bool enabled = [] {
+ 		const char* value = std::getenv("KYTY_PREFETCH");
+ 		return value == nullptr || value[0] != '0';
+ 	}();
+-	if (!enabled || commands.empty() || commands.size() > UINT32_MAX) {
++	if (!enabled || commands.empty() || commands.size() > UINT32_MAX ||
++	    !m_renderer.GetPipelineCache().CanPrefetch()) {
+ 		return;
+ 	}
++	const auto ctx                = m_ctx;
++	const auto saved_ctx          = m_saved_ctx;
++	const auto ucfg               = m_ucfg;
+ 	const auto sh_ctx             = m_sh_ctx;
++	const auto index_type         = m_index_type_and_size;
++	const auto index_size         = m_index_buffer_size;
++	const auto index_base         = m_index_base_addr;
++	const auto num_instances      = m_num_instances;
++	const auto num_instances_addr = m_num_instances_addr;
+ 	const auto dispatch_args_base = m_dispatch_indirect_args_base_addr;
+ 	const auto draw_args_base     = m_draw_indirect_args_base_addr;
+ 	struct Cursor {
+@@ -729,7 +740,23 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 	};
+ 	std::vector<Cursor> stack {{commands}};
+ 	uint32_t            packets = 0;
+-	while (!stack.empty() && packets++ < 1'000'000u) {
++	bool                reading = true;
++	const auto          index_address = [&](uint32_t first_index) -> const void* {
++		 const uint64_t size = m_index_type_and_size == 0 ? 2 : m_index_type_and_size == 1 ? 4 : 1;
++		 return reinterpret_cast<const void*>(m_index_base_addr + first_index * size);
++	};
++	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances) {
++		if (instances == 0) {
++			if (m_num_instances_addr != 0) {
++				return; // The GPU's count.
++			}
++			instances = m_num_instances;
++		}
++		m_renderer.GetRenderExecutor().PrefetchDraw(CurrentBuffer(), indexed, count, instances, m_index_type_and_size,
++		                                            indices);
++		Common::GameFlex::g_prefetch_draws.fetch_add(1, std::memory_order_relaxed);
++	};
++	while (reading && !stack.empty() && packets++ < 1'000'000u) {
+ 		auto& cursor = stack.back();
+ 		if (cursor.offset_dw >= cursor.commands.size()) {
+ 			stack.pop_back();
+@@ -744,65 +771,131 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 			continue;
+ 		}
+ 		const auto length = KYTY_PM4_LEN(header);
+-		if (remaining < 2 || length < 2 || length > remaining) {
+-			break; // Not a packet the reader understands: the GPU thread will say.
++		if (remaining < 2 || length < 2 || length > remaining || (header & 1u) != 0) {
++			break; // A packet the reader does not follow, or a predicated one.
+ 		}
+ 		cursor.offset_dw += length;
+-		if ((header & 1u) != 0) {
+-			continue; // Predicated: whether it runs is known only when the GPU thread meets it.
+-		}
+-		const auto opcode = (header >> 8u) & 0xffu;
++		const auto  opcode = (header >> 8u) & 0xffu;
++		const auto* body   = packet + 1;
++		const auto  run    = [&] { g_cp_op_func[opcode](*this, header & ~1u, body, remaining, total_dw); };
+ 		switch (opcode) {
+ 			case Pm4::IT_SET_SH_REG:
+ 			case Pm4::IT_SET_SH_REG_INDIRECT:
++			case Pm4::IT_SET_CONTEXT_REG:
++			case Pm4::IT_SET_CONTEXT_REG_INDIRECT:
++			case Pm4::IT_SET_UCONFIG_REG_INDIRECT:
+ 			case Pm4::IT_SET_BASE:
+-				g_cp_op_func[opcode](*this, header & ~1u, packet + 1, remaining, total_dw);
++			case Pm4::IT_CLEAR_STATE:
++			case Pm4::IT_INDEX_TYPE:
++			case Pm4::IT_INDEX_BASE:
++			case Pm4::IT_INDEX_BUFFER_SIZE:
++			case Pm4::IT_NUM_INSTANCES: run(); break;
++			case Pm4::IT_SET_UCONFIG_REG:
++			case Pm4::IT_SET_UCONFIG_REG_INDEX:
++				// The driver's own packets (flips, waits for a flip, queue resets) ride on a user data register.
++				if ((KYTY_PM4_R(header) == 1u || IsAsyncComputeQueue()) && body[0] == Pm4::SQ_THREAD_TRACE_USERDATA_2) {
++					reading = false;
++					break;
++				}
++				run();
++				break;
++			case Pm4::IT_NOP:
++				if (KYTY_PM4_R(header) == Pm4::R_CONTEXT_STATE) {
++					const auto operation = body[0];
++					const bool push      = operation == static_cast<uint32_t>(ContextStateOperation::Push) ||
++					                  operation == static_cast<uint32_t>(ContextStateOperation::PushClear);
++					const bool pop = operation == static_cast<uint32_t>(ContextStateOperation::Pop);
++					if (operation > static_cast<uint32_t>(ContextStateOperation::PushClear) ||
++					    (push && m_saved_ctx.has_value()) || (pop && !m_saved_ctx.has_value())) {
++						reading = false;
++						break;
++					}
++					ApplyContextStateOperation(static_cast<ContextStateOperation>(operation));
++				}
+ 				break;
++			case Pm4::IT_COND_EXEC:
++			case Pm4::IT_SET_PREDICATION: reading = false; break;
+ 			case Pm4::IT_INDIRECT_BUFFER: {
+ 				if (length != 4u) {
+-					break; // A branch: not followed.
++					reading = false; // A branch.
++					break;
+ 				}
+-				const auto* target = reinterpret_cast<const uint32_t*>((packet[1] & ~0x3u) |
+-				                                                       (static_cast<uint64_t>(packet[2]) << 32u));
+-				const auto  size   = packet[3] & 0xfffffu;
++				const auto* target = reinterpret_cast<const uint32_t*>((body[0] & ~0x3u) |
++				                                                       (static_cast<uint64_t>(body[1]) << 32u));
++				const auto  size   = body[2] & 0xfffffu;
+ 				if (target == nullptr || size == 0) {
+ 					break;
+ 				}
+-				if ((packet[3] & (1u << 20u)) != 0) {
++				if ((body[2] & (1u << 20u)) != 0) {
+ 					stack.back() = {{target, size}}; // A chain does not come back.
+ 				} else {
+ 					stack.push_back({{target, size}});
+ 				}
+ 				break;
+ 			}
++			case Pm4::IT_DRAW_INDEX_2:
++				if (header == 0xc0042700u && body[3] <= body[0]) {
++					draw(true, body[3],
++					     reinterpret_cast<const void*>(body[1] | (static_cast<uint64_t>(body[2]) << 32u)), 0);
++				}
++				break;
++			case Pm4::IT_DRAW_INDEX_OFFSET_2:
++				if (header == 0xc0033500u && body[2] <= body[0]) {
++					draw(true, body[2], index_address(body[1]), 0);
++				}
++				break;
++			case Pm4::IT_DRAW_INDEX_MULTI_INST:
++				if (header == 0xc0073a00u && body[0] != 0 && body[6] <= body[3]) {
++					draw(true, body[6],
++					     reinterpret_cast<const void*>(body[4] | (static_cast<uint64_t>(body[5]) << 32u)), body[0]);
++				}
++				break;
++			case Pm4::IT_DRAW_INDEX_AUTO:
++				if (header == 0xc0012d00u) {
++					draw(false, body[0], nullptr, 0);
++				}
++				break;
+ 			case Pm4::IT_DISPATCH_DIRECT:
+ 				if (length == 5u) {
+-					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(packet[4]));
+-					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, packet[1], packet[2], packet[3], packet[4],
++					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(body[3]));
++					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, body[0], body[1], body[2], body[3],
+ 					                                               IsAsyncComputeQueue(), 0);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add(1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			case Pm4::IT_DISPATCH_INDIRECT: {
+ 				uint64_t address = 0;
+ 				uint32_t mode    = 0;
+ 				if (header == 0xc0021600u) {
+-					address = packet[1] | (static_cast<uint64_t>(packet[2]) << 32u);
+-					mode    = packet[3];
++					address = body[0] | (static_cast<uint64_t>(body[1]) << 32u);
++					mode    = body[2];
+ 				} else if (header == 0xc0011600u && m_dispatch_indirect_args_base_addr != 0) {
+-					address = m_dispatch_indirect_args_base_addr + packet[1];
+-					mode    = packet[2];
++					address = m_dispatch_indirect_args_base_addr + body[0];
++					mode    = body[1];
+ 				}
+ 				if (address != 0 && (address & 3u) == 0) {
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(mode));
+ 					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, 0, 0, 0, mode, IsAsyncComputeQueue(),
+ 					                                               address);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add(1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			}
+ 			default: break;
+ 		}
+ 	}
++	if (!stack.empty()) {
++		Common::GameFlex::g_prefetch_stops.fetch_add(1, std::memory_order_relaxed);
++	}
++	m_ctx                              = ctx;
++	m_saved_ctx                        = saved_ctx;
++	m_ucfg                             = ucfg;
+ 	m_sh_ctx                           = sh_ctx;
++	m_index_type_and_size              = index_type;
++	m_index_buffer_size                = index_size;
++	m_index_base_addr                  = index_base;
++	m_num_instances                    = num_instances;
++	m_num_instances_addr               = num_instances_addr;
+ 	m_dispatch_indirect_args_base_addr = dispatch_args_base;
+ 	m_draw_indirect_args_base_addr     = draw_args_base;
+ }
+diff --git a/src/graphics/host_gpu/renderer/colorRenderTarget.cpp b/src/graphics/host_gpu/renderer/colorRenderTarget.cpp
+index 7ae35217..f9db22a8 100644
+--- a/src/graphics/host_gpu/renderer/colorRenderTarget.cpp
++++ b/src/graphics/host_gpu/renderer/colorRenderTarget.cpp
+@@ -73,7 +73,7 @@ void RenderExecutor::ResolveRenderColorTarget(CommandBuffer& buffer, RenderColor
+ 	auto&      buffer_cache  = m_context.GetBufferCache();
+ 	auto&      continued     = m_continued_targets[rt_slot];
+ 	const auto tick          = m_context.GetCommandScheduler().CurrentTick();
+-	if (continued.valid && continued.tick == tick && continued.breaks == m_chain_breaks &&
++	if (!m_prefetching && continued.valid && continued.tick == tick && continued.breaks == m_chain_breaks &&
+ 	    continued.textures == texture_cache.Epoch() && continued.transfers == buffer_cache.Transfers() &&
+ 	    continued.mask == mask && continued.exact_format == exact_format && continued.registers == rt) {
+ 		r = continued.info;
+@@ -258,6 +258,12 @@ void RenderExecutor::ResolveRenderColorTarget(CommandBuffer& buffer, RenderColor
+ 	desc.view_info.usage       = vk::ImageUsageFlagBits::eColorAttachment;
+ 	r.guest_mip_level          = mip;
+ 	r.guest_array_layer        = view.base_layer;
++	if (m_prefetching) {
++		// Read ahead: what the pipeline key takes from the target, no image found or created.
++		r.image_id       = ImageId {0};
++		r.export_mapping = target_format.export_mapping;
++		return;
++	}
+ 	r.image_id                 = texture_cache.FindImage(r.desc, exact_format);
+ 	r.export_mapping           = target_format.export_mapping;
+ 	BindRenderTarget(r.image_id);
+diff --git a/src/graphics/host_gpu/renderer/depthRenderTarget.cpp b/src/graphics/host_gpu/renderer/depthRenderTarget.cpp
+index f05a1569..fdb2dc48 100644
+--- a/src/graphics/host_gpu/renderer/depthRenderTarget.cpp
++++ b/src/graphics/host_gpu/renderer/depthRenderTarget.cpp
+@@ -315,7 +315,7 @@ void RenderExecutor::ResolveRenderDepthTarget(CommandBuffer& buffer, RenderDepth
+ 	auto&      cache        = m_context.GetTextureCache();
+ 	auto&      buffer_cache = m_context.GetBufferCache();
+ 	auto&      continued    = m_continued_depth;
+-	const bool continues    = continued.valid &&
++	const bool continues    = !m_prefetching && continued.valid &&
+ 	                       continued.tick == m_context.GetCommandScheduler().CurrentTick() &&
+ 	                       continued.breaks == m_chain_breaks && continued.textures == cache.Epoch() &&
+ 	                       continued.transfers == buffer_cache.Transfers() && continued.registers == z;
+@@ -361,6 +361,10 @@ void RenderExecutor::ResolveRenderDepthTarget(CommandBuffer& buffer, RenderDepth
+ 		BindRenderTarget(r.image_id);
+ 		return;
+ 	}
++	if (m_prefetching) {
++		r.image_id = ImageId {0}; // Read ahead: no image found or created.
++		return;
++	}
+ 	r.image_id = cache.FindImage(r.desc);
+ 	BindRenderTarget(r.image_id);
+ 	continued = {z,
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 912e0c7c..bf1ec38d 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -528,7 +528,7 @@ void PipelineCache::BuildPipelines(std::stop_token stop) {
+ 			CreatePipelineInternal(m_graphics, build.pipeline, *build.compute, m_driver_cache);
+ 			lock.lock();
+ 			m_built_compute.emplace_back(build.compute->id, build.pipeline);
+-			m_built_compute_ready.notify_all();
++			m_built_ready.notify_all();
+ 			continue;
+ 		}
+ 		{
+@@ -541,6 +541,7 @@ void PipelineCache::BuildPipelines(std::stop_token stop) {
+ 		NotifyShaderCompiled();
+ 		lock.lock();
+ 		m_built.push_back(std::move(build));
++		m_built_ready.notify_all();
+ 	}
+ }
+ 
+@@ -765,7 +766,7 @@ void PipelineCache::WriteDriverCache() const {
+ 
+ void PipelineCache::GetGraphicsPrograms(const CommandBuffer& command, DrawRenderState& state) {
+ 	Common::CommandThreadProfile::Scope ctp_profile(Common::CommandThreadProfile::Cause::Programs);
+-	m_defer_translation = m_compile_aside && state.deferrable;
++	m_defer_translation = m_compile_aside && state.deferrable && !m_scanning;
+ 	// Every way out ends the deferral: a dropped draw must not defer the next compute shader.
+ 	struct DeferralEnd {
+ 		bool& deferring;
+@@ -1096,15 +1097,25 @@ const ShaderModule* PipelineCache::GetComputeProgram(const HW::ComputeShaderInfo
+ 	return module;
+ }
+ 
++void PipelineCache::BeginPrefetch() {
++	EXIT_IF(m_scanning);
++	std::swap(m_program_cache, m_scan_programs);
++	m_scanning = true;
++}
++
++void PipelineCache::EndPrefetch() {
++	EXIT_IF(!m_scanning);
++	m_scanning = false;
++	std::swap(m_program_cache, m_scan_programs);
++}
++
+ void PipelineCache::PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderComputeInputInfo& input_info) {
+ 	if (m_builders.empty()) {
+ 		return;
+ 	}
+-	std::swap(m_program_cache, m_scan_programs);
+-	m_scanning          = true;
+-	const auto* module  = GetComputeProgram(regs, input_info);
+-	m_scanning          = false;
+-	std::swap(m_program_cache, m_scan_programs);
++	BeginPrefetch();
++	const auto* module = GetComputeProgram(regs, input_info);
++	EndPrefetch();
+ 	if (module == nullptr || m_compute_pipelines.contains(module->id) ||
+ 	    !m_compute_prefetching.insert(module->id).second) {
+ 		return;
+@@ -1287,7 +1298,7 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		}
+ 	}
+ 
+-	if (m_compile_aside && state.deferrable) {
++	if ((m_compile_aside && state.deferrable) || m_scanning) {
+ 		auto found = m_graphics_pipelines.find(key);
+ 		if (found == m_graphics_pipelines.end()) {
+ 			CollectBuiltPipelines();
+@@ -1306,6 +1317,22 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		return nullptr;
+ 	}
+ 
++	// GameFlex (chantier 96): read ahead, it is on its way on the compile threads.
++	if (!m_building.empty() && m_building.contains(key)) {
++		const auto start = std::chrono::steady_clock::now();
++		{
++			std::unique_lock lock(m_build_mutex);
++			m_built_ready.wait(lock, [&] {
++				return std::ranges::any_of(m_built, [&](const auto& built) { return built.key == key; });
++			});
++		}
++		CollectBuiltPipelines();
++		ReportSlowCompile("graphics pipeline waited for", start, XXH3_64bits(&key, sizeof(key)));
++		if (auto found = m_graphics_pipelines.find(key); found != m_graphics_pipelines.end()) {
++			return &found->second;
++		}
++	}
++
+ 	auto [iter, inserted] = m_graphics_pipelines.try_emplace(key);
+ 	auto& pipeline        = iter->second;
+ 	if (!inserted) {
+@@ -1347,7 +1374,7 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
+ 			const auto start = std::chrono::steady_clock::now();
+ 			{
+ 				std::unique_lock lock(m_build_mutex);
+-				m_built_compute_ready.wait(lock, [&] {
++				m_built_ready.wait(lock, [&] {
+ 					return std::ranges::any_of(m_built_compute, [&](const auto& built) { return built.first == module.id; });
+ 				});
+ 			}
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+index 34cbcad3..9aa58566 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+@@ -222,6 +222,11 @@ public:
+ 	// guest memory as it is, nothing waited for, nothing stored) and its pipeline built on the compile threads,
+ 	// for the dispatch to find ready or to wait for instead of building it on the GPU thread.
+ 	void PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderComputeInputInfo& input_info);
++	// Around a draw read ahead: its programs are translated apart, and GetGraphicsPipeline starts its pipeline on the
++	// compile threads (never on the GPU thread) and returns null. Only with compile threads (KYTY_COMPILE_ASIDE).
++	[[nodiscard]] bool CanPrefetch() const noexcept { return !m_builders.empty(); }
++	void BeginPrefetch();
++	void EndPrefetch();
+ 
+ private:
+ 	friend struct PipelineCacheTestAccess;
+@@ -311,7 +316,7 @@ private:
+ 	bool                                  m_scanning = false;
+ 	std::unordered_set<uint64_t>          m_compute_prefetching;
+ 	std::vector<std::pair<uint64_t, Pipeline>> m_built_compute;
+-	std::condition_variable_any           m_built_compute_ready;
++	std::condition_variable_any           m_built_ready; // A build done, compute or graphics.
+ 	void CollectBuiltComputePipelines();
+ 	// Declared last, so they join before the rest is destroyed.
+ 	std::vector<std::jthread>             m_builders;
+diff --git a/src/graphics/host_gpu/renderer/render.h b/src/graphics/host_gpu/renderer/render.h
+index 119eb9e5..60f4143b 100644
+--- a/src/graphics/host_gpu/renderer/render.h
++++ b/src/graphics/host_gpu/renderer/render.h
+@@ -152,6 +152,10 @@ public:
+ 	                    uint32_t thread_group_z, uint32_t mode, bool async_compute);
+ 	// GameFlex (chantier 96): a dispatch read ahead in a submitted buffer, its pipeline started on the compile
+ 	// threads (PipelineCache::PrefetchCompute). The thread group counts of an indirect one are read as they are.
++	// A draw read ahead, likewise: its targets from the registers alone (no image found or created), its
++	// pipeline started on the compile threads. Draws that copy, resolve or decompress are left to the GPU thread.
++	void PrefetchDraw(CommandBuffer& buffer, bool indexed, uint32_t count, uint32_t instance_count,
++	                  uint32_t index_type_and_size, const void* index_addr);
+ 	void PrefetchDispatch(const HW::Shader& sh_ctx, uint32_t thread_group_x, uint32_t thread_group_y,
+ 	                      uint32_t thread_group_z, uint32_t mode, bool async_compute, uint64_t indirect_args);
+ 	void DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr, uint32_t mode,
+@@ -286,6 +290,10 @@ private:
+ 	GraphicsBindings                     m_graphics_bindings;
+ 	// The current draw's targets; PrepareDrawRenderState resolves them again for each draw.
+ 	DrawTargets                           m_targets;
++	// GameFlex (chantier 96): a draw read ahead (PrefetchDraw) has its own state and targets.
++	bool                                  m_prefetching = false;
++	DrawRenderState                       m_prefetch_state {};
++	DrawTargets                           m_prefetch_targets;
+ 	PreparedBindings                     m_compute_bindings;
+ 	std::vector<ImageId>                  m_bound_images;
+ 	std::vector<vk::DescriptorImageInfo>  m_descriptor_images;
+diff --git a/src/graphics/host_gpu/renderer/renderDraw.cpp b/src/graphics/host_gpu/renderer/renderDraw.cpp
+index 0d504a7e..f5b4e4f6 100644
+--- a/src/graphics/host_gpu/renderer/renderDraw.cpp
++++ b/src/graphics/host_gpu/renderer/renderDraw.cpp
+@@ -890,7 +890,7 @@ bool RenderExecutor::PrepareDrawRenderState(CommandBuffer& buffer, const DrawCal
+ 	                         &ShaderVertexInputInfo::stage)) {
+ 		return false;
+ 	}
+-	auto& targets       = m_targets;
++	auto& targets       = m_prefetching ? m_prefetch_targets : m_targets;
+ 	targets.color_count = 0;
+ 	for (uint32_t slot = 0; slot < RENDER_COLOR_ATTACHMENTS_MAX; slot++) {
+ 		if ((state.mrt_mask & (1u << slot)) != 0) {
+@@ -926,7 +926,9 @@ bool RenderExecutor::PrepareDrawRenderState(CommandBuffer& buffer, const DrawCal
+ 	}
+ 
+ 	if (targets.color_count == 0 && !targets.depth.image_id && !state.ps_active) {
+-		LogFramebufferSkip(draw.Name(), targets.depth, buffer, draw.index_count, 0);
++		if (!m_prefetching) {
++			LogFramebufferSkip(draw.Name(), targets.depth, buffer, draw.index_count, 0);
++		}
+ 		return false;
+ 	}
+ 
+@@ -1441,6 +1443,48 @@ bool RenderExecutor::DrawIndex(CommandBuffer& buffer, const DrawIndexArgs& args)
+ 	return emit.has_value();
+ }
+ 
++void RenderExecutor::PrefetchDraw(CommandBuffer& buffer, bool indexed, uint32_t count, uint32_t instance_count,
++                                  uint32_t index_type_and_size, const void* index_addr) {
++	auto& pipelines = m_context.GetPipelineCache();
++	if (!pipelines.CanPrefetch() || count == 0 || instance_count == 0) {
++		return;
++	}
++	const auto& hw       = buffer.GetRegisters();
++	const auto& override = hw.GetDepthRenderOverride();
++	const auto  mode     = hw.GetColorControl().mode;
++	// Metadata operations, resolves and depth copies are done by the GPU thread without these pipelines.
++	if ((mode != static_cast<uint8_t>(CbColorMode::Disable) && mode != static_cast<uint8_t>(CbColorMode::Normal)) ||
++	    override.force_z_dirty || override.force_stencil_dirty || !DrawHasValidVertexShader(buffer.GetShaders())) {
++		return;
++	}
++	Common::LockGuard lock(m_context.GetMutex());
++	auto&             state = m_prefetch_state;
++	ResetDrawRenderState(state, {});
++	if (!GetDrawTopology(buffer.GetUserConfig(), state.topology)) {
++		return;
++	}
++	if (indexed) {
++		DrawIndexBufferSource index_source {};
++		index_source.address = reinterpret_cast<uint64_t>(index_addr);
++		switch (static_cast<Prospero::IndexType>(index_type_and_size)) {
++			case Prospero::IndexType::kIndex16: index_source.guest_element_size = 2; break;
++			case Prospero::IndexType::kIndex32: index_source.guest_element_size = 4; break;
++			case Prospero::IndexType::kIndex8: index_source.guest_element_size = 1; break;
++			default: return;
++		}
++		index_source.size              = static_cast<uint64_t>(count) * index_source.guest_element_size;
++		state.primitive_restart_enable = ResolvePrimitiveRestart(buffer, index_source);
++	}
++	const DrawCallInfo draw {indexed, count, instance_count};
++	m_prefetching = true;
++	pipelines.BeginPrefetch();
++	if (PrepareDrawRenderState(buffer, draw, state)) {
++		(void)pipelines.GetGraphicsPipeline(buffer, state, m_prefetch_targets);
++	}
++	pipelines.EndPrefetch();
++	m_prefetching = false;
++}
++
+ // NOLINTNEXTLINE(readability-function-cognitive-complexity)
+ bool RenderExecutor::DrawAuto(CommandBuffer& buffer, const DrawAutoArgs& args) {
+ 	KYTY_PROFILER_FUNCTION();
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 64c37515..a314fa17 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -730,6 +730,12 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto faults_os = page_faults();
+ 	auto inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 	auto inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
++	auto read_ahead = [] {
++		return std::array<uint64_t, 3> {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
++		                                Common::GameFlex::g_prefetch_draws.load(std::memory_order_relaxed),
++		                                Common::GameFlex::g_prefetch_stops.load(std::memory_order_relaxed)};
++	};
++	auto read = read_ahead();
+ 	for (;;) {
+ 		std::this_thread::sleep_for(std::chrono::seconds(period_seconds));
+ 		const auto next_totals = Common::CommandThreadProfile::Read();
+@@ -747,10 +753,17 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		text += line;
+ 		const auto next_inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 		const auto next_inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
+-		std::snprintf(line, sizeof(line), "[perf] pipelines built by the command thread per second: %.1f, %.0f ms\n",
++		std::snprintf(line, sizeof(line), "[perf] pipelines the command thread built or waited for, per second: %.1f, %.0f ms\n",
+ 		              static_cast<double>(next_inline_n - inline_n) / period_seconds,
+ 		              static_cast<double>(next_inline_ns - inline_ns) / 1e6 / period_seconds);
+ 		text += line;
++		const auto next_read = read_ahead();
++		std::snprintf(line, sizeof(line), "[perf] read ahead per second: dispatches %.0f, draws %.0f, readings stopped short %.0f\n",
++		              static_cast<double>(next_read[0] - read[0]) / period_seconds,
++		              static_cast<double>(next_read[1] - read[1]) / period_seconds,
++		              static_cast<double>(next_read[2] - read[2]) / period_seconds);
++		text += line;
++		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+ 		faults    = next_faults;
+-- 
+2.53.0
+

@@ -1,0 +1,92 @@
+{
+  "enabled": true,
+  "name": "PC (Windows)",
+  "description": "Settings of Wine, which runs Windows games, with DXVK and VKD3D-Proton, which translate their Direct3D for the graphics processor, applied when a game starts.",
+  "translations": {
+    "fr": {
+      "description": "Les réglages de Wine, qui fait tourner les jeux Windows, avec DXVK et VKD3D-Proton, qui traduisent leur Direct3D pour le processeur graphique, appliqués au démarrage d'un jeu."
+    }
+  },
+  "system": "Wine",
+  "requirements": [],
+  "params": {
+    "controller": {
+      "type": "select",
+      "label": "Layout",
+      "description": "The controller drawn on screen. The game always sees an Xbox controller.",
+      "config": "Environment > GAMEFLEX_PC_CONTROLLER",
+      "perGame": true,
+      "value": "xbox",
+      "options": {
+        "xbox": "Xbox",
+        "switch": "Nintendo Switch 2",
+        "playstation": "PlayStation (DualSense)"
+      },
+      "translations": {
+        "fr": {
+          "label": "Disposition",
+          "description": "La manette dessinée à l'écran. Le jeu voit toujours une manette Xbox."
+        }
+      }
+    },
+    "windowsVersion": {
+      "type": "select",
+      "label": "Windows version",
+      "description": "The version of Windows the game sees. An old game that refuses to start, or a recent one that asks for Windows 11, may need another.",
+      "config": "Environment > GAMEFLEX_PC_WINDOWS",
+      "perGame": true,
+      "value": "win10",
+      "options": {
+        "win11": "Windows 11",
+        "win10": "Windows 10",
+        "win81": "Windows 8.1",
+        "win8": "Windows 8",
+        "win7": "Windows 7",
+        "vista": "Windows Vista",
+        "winxp": "Windows XP"
+      },
+      "translations": {
+        "fr": {
+          "label": "Version de Windows",
+          "description": "La version de Windows que voit le jeu. Un ancien jeu qui refuse de démarrer, ou un récent qui demande Windows 11, peut en vouloir une autre."
+        }
+      }
+    },
+    "frameRate": {
+      "type": "select",
+      "label": "Frame rate limit",
+      "description": "Holds the game to at most this many images per second: steadier, and lighter on the graphics processor. Off: the game decides.",
+      "config": "Environment > GAMEFLEX_PC_FRAME_RATE",
+      "perGame": true,
+      "value": "auto",
+      "options": {
+        "auto": "Off",
+        "30": "30",
+        "60": "60",
+        "120": "120"
+      },
+      "translations": {
+        "fr": {
+          "label": "Cadence maximale",
+          "description": "Tient le jeu à ce nombre d'images par seconde au plus : plus régulier, et moins de travail pour le processeur graphique. Désactivée : le jeu décide.",
+          "options": {
+            "auto": "Désactivée"
+          }
+        }
+      }
+    },
+    "performanceOverlay": {
+      "type": "switch",
+      "label": "Performance overlay",
+      "description": "Shows images per second, the time of each image and the load of the processor and graphics processor over the game.",
+      "config": "Environment > GAMEFLEX_PC_HUD",
+      "value": false,
+      "translations": {
+        "fr": {
+          "label": "Affichage des performances",
+          "description": "Affiche par-dessus le jeu les images par seconde, le temps de chaque image et la charge du processeur et du processeur graphique."
+        }
+      }
+    }
+  }
+}

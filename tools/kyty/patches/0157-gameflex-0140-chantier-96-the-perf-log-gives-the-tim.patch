@@ -1,0 +1,116 @@
+From 02f0fb301b5d381872890df9dfcc9eb4709732ec Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 23:38:30 +0100
+Subject: [PATCH] gameflex 0140 (chantier 96): the perf log gives the time
+ spent reading ahead and the translations done ahead and on the draw
+
+---
+ src/common/gameflexWatchdog.h                         |  6 ++++++
+ src/graphics/guest_gpu/graphicsRun.cpp                | 11 +++++++++++
+ .../host_gpu/renderer/pipeline/pipelineCache.cpp      |  9 +++++++++
+ src/graphics/presentation/performanceOverlay.cpp      | 11 ++++++++++-
+ 4 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 0251d8f1..5e310cd0 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -182,6 +182,12 @@ inline std::atomic<uint64_t> g_prefetch_draws {0};
+ inline std::atomic<uint64_t> g_prefetch_stops {0};
+ // Why: not understood or out of budget, a predicated register write, a flip, the context stack, COND_EXEC, a branch.
+ inline std::atomic<uint64_t> g_prefetch_stop_reasons[6] {};
++// The time the GPU thread spent reading ahead, and the programs it translated meanwhile and on the draw itself.
++inline std::atomic<uint64_t> g_prefetch_ns {0};
++inline std::atomic<uint64_t> g_translations_ahead {0};
++inline std::atomic<uint64_t> g_translations_ahead_ns {0};
++inline std::atomic<uint64_t> g_translations {0};
++inline std::atomic<uint64_t> g_translations_ns {0};
+ inline std::atomic<uint64_t> g_flips_reserved {0};
+ inline std::atomic<uint64_t> g_flips_presented {0};
+ inline std::atomic<uint32_t> g_flip_queue_state {FlipQueueUnseen};
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 5ea92efc..da99584b 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -28,6 +28,7 @@
+ #include <array>
+ #include <atomic>
+ #include <cstdio>
++#include <chrono>
+ #include <cstdlib>
+ #include <deque>
+ #include <memory>
+@@ -727,6 +728,16 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 	    !m_renderer.GetPipelineCache().CanPrefetch()) {
+ 		return;
+ 	}
++	struct Timed {
++		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
++		~Timed() {
++			Common::GameFlex::g_prefetch_ns.fetch_add(
++			    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++			                              std::chrono::steady_clock::now() - start)
++			                              .count()),
++			    std::memory_order_relaxed);
++		}
++	} timed;
+ 	const auto ctx                = m_ctx;
+ 	const auto saved_ctx          = m_saved_ctx;
+ 	const auto ucfg               = m_ucfg;
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 09b4ef87..d2a69ded 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -306,6 +306,15 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 
+ 	const auto* stage = ShaderRecompiler::StageName(key.stage);
+ 	ReportSlowCompile(stage, compile_start, key.hash);
++	{
++		const auto ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++		                                          std::chrono::steady_clock::now() - compile_start)
++		                                          .count());
++		(m_scanning ? Common::GameFlex::g_translations_ahead : Common::GameFlex::g_translations)
++		    .fetch_add(1, std::memory_order_relaxed);
++		(m_scanning ? Common::GameFlex::g_translations_ahead_ns : Common::GameFlex::g_translations_ns)
++		    .fetch_add(ns, std::memory_order_relaxed);
++	}
+ 	DumpShader(result.spirv, fmt::format("{}_{:016x}_{:016x}.spv", stage, key.hash, id));
+ 	ValidateShaderSpirv(stage, key.hash, result.spirv, profile.maintenance8);
+ 	auto& module = program.modules.emplace_back(ShaderModule {
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index a4fd7ef2..d6dd1a0a 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -731,12 +731,17 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 	auto inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
+ 	auto read_ahead = [] {
+-		std::array<uint64_t, 9> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
++		std::array<uint64_t, 14> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_draws.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_stops.load(std::memory_order_relaxed)};
+ 		for (size_t i = 0; i < 6; i++) {
+ 			values[3 + i] = Common::GameFlex::g_prefetch_stop_reasons[i].load(std::memory_order_relaxed);
+ 		}
++		values[9]  = Common::GameFlex::g_prefetch_ns.load(std::memory_order_relaxed);
++		values[10] = Common::GameFlex::g_translations_ahead.load(std::memory_order_relaxed);
++		values[11] = Common::GameFlex::g_translations_ahead_ns.load(std::memory_order_relaxed);
++		values[12] = Common::GameFlex::g_translations.load(std::memory_order_relaxed);
++		values[13] = Common::GameFlex::g_translations_ns.load(std::memory_order_relaxed);
+ 		return values;
+ 	};
+ 	auto read = read_ahead();
+@@ -769,6 +774,10 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              per_second(0), per_second(1), per_second(2), per_second(3), per_second(4), per_second(5),
+ 		              per_second(6), per_second(7), per_second(8));
+ 		text += line;
++		std::snprintf(line, sizeof(line),
++		              "[perf] per second: reading ahead %.0f ms; translations ahead %.0f (%.0f ms), on the draw %.0f (%.0f ms)\n",
++		              per_second(9) / 1e6, per_second(10), per_second(11) / 1e6, per_second(12), per_second(13) / 1e6);
++		text += line;
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

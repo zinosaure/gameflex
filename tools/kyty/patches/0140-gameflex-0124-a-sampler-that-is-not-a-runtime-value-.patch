@@ -1,0 +1,72 @@
+From 978dedfb5cb29666bff7590beb19d8ee459d1af2 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:03:27 +0100
+Subject: [PATCH] gameflex 0124: a sampler that is not a runtime value falls
+ back to a fixed bilinear clamp S# instead of stopping the emulator
+ (KYTY_SAMPLER_FALLBACK=0 restores the stop), after middletooth-glitch
+ 7cf2fad4 and d84ddcac (GTA VI)
+
+---
+ .../recompiler/ir/passes/ResourceTracking.cpp | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index a9ec2ac5..ee2d09f7 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -6,7 +6,9 @@
+ #include "graphics/shader/recompiler/ir/passes/SrtWalker.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <bit>
++#include <cinttypes>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -4275,6 +4277,27 @@ private:
+ 			                [](Value word) { return word.Resolve().GetType() == Type::U32; })) {
+ 				return false;
+ 			}
++			if (expected == ValueOpcode::GetSamplerResource && SamplerFallbackEnabled()) {
++				// GameFlex, after middletooth-glitch 7cf2fad4 / d84ddcac: a sampler the program picks
++				// at run time (GTA VI: from a sampler table by a GPU-computed index) cannot be bound as
++				// a Vulkan sampler. Rather than stop the emulator, sample with a fixed bilinear
++				// clamp-to-edge S#; the texture is still resolved normally, only the filtering and
++				// addressing are approximated. KYTY_SAMPLER_FALLBACK=0 restores the stop.
++				static constexpr std::array<uint32_t, 4> FallbackSampler = {0x00000092u, 0x00fff000u,
++				                                                              0x05500000u, 0x00000000u};
++				descriptor.dword_count = 4;
++				for (uint32_t i = 0; i < 4u; i++) descriptor.dwords[i] = Value(FallbackSampler[i]);
++				for (uint32_t i = 4; i < descriptor.dwords.size(); i++) descriptor.dwords[i] = Value {};
++				if (const auto found = m_resolved_handles.find({reinterpret_cast<uintptr_t>(handle), pc});
++				    found != m_resolved_handles.end()) {
++					found->second.source = descriptor;
++				}
++				std::printf("Shader 0x%016" PRIx64 " pc=0x%08x: sampler dword %u is not a runtime value; "
++				            "using a fallback bilinear clamp sampler\n",
++				            m_program.shader_hash, pc, bad_dword);
++				source = InternSource(descriptor);
++				return true;
++			}
+ 			Fail(pc, fmt::format("{} dword {} is not a valid runtime value",
+ 			                     ValueOpcodeName(expected), bad_dword));
+ 		}
+@@ -4282,6 +4305,14 @@ private:
+ 		return true;
+ 	}
+ 
++	static bool SamplerFallbackEnabled() {
++		static const bool enabled = [] {
++			const char* value = std::getenv("KYTY_SAMPLER_FALLBACK");
++			return value == nullptr || value[0] != '0';
++		}();
++		return enabled;
++	}
++
+ 	void ValidateAddressHandle(Value value, uint32_t pc) const {
+ 		const auto* handle = value.Resolve().TryInstruction();
+ 		if (handle == nullptr || handle->GetOpcode() != ValueOpcode::GetAddressResource) {
+-- 
+2.53.0
+

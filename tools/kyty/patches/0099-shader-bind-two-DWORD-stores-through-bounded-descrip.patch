@@ -1,0 +1,114 @@
+From 7c8a25bb08fdd0dc54973cd283e05c0df003c1c7 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:11:04 +0100
+Subject: [PATCH 099/131] shader: bind two-DWORD stores through bounded
+ descriptor tables
+
+(cherry picked from commit 2c551f7ac73f130d81197dde64489c58e407347b)
+---
+ .../ir/passes/ResourceMaterialization.cpp     |  3 +-
+ .../recompiler/ir/passes/ResourceTracking.cpp |  5 ++-
+ tests/ShaderRecompilerComputeTests.cpp        | 36 +++++++++++++++++++
+ 3 files changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+index 69e86c71..cd7ea6be 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+@@ -266,7 +266,8 @@ bool NormalizeIndirectBuffer(DescriptorValue& value, bool indexed, const BufferR
+ 		    (descriptor.Base48() & (alignment - 1u)) != 0u)
+ 			return SpecializationFail("indirect formatted buffers require aligned full-format records");
+ 	} else if ((!indexed && descriptor.Stride() != 1u) ||
+-	           (indexed && resource.max_byte_extent != 1u && descriptor.Stride() != 4u)) {
++	           (indexed && resource.max_byte_extent != 1u &&
++	            descriptor.Stride() != resource.max_byte_extent)) {
+ 		return SpecializationFail("indirect buffer stores require exact linear DWORD or byte bounds");
+ 	}
+ 	return true;
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index bc9e310a..29062ad8 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -2962,7 +2962,8 @@ private:
+ 
+ 	bool IndirectBufferAccess(const Inst& inst) const {
+ 		const auto opcode = inst.GetOpcode();
+-		if (opcode != ValueOpcode::StoreBufferU32 && opcode != ValueOpcode::StoreBufferU8 &&
++		if (opcode != ValueOpcode::StoreBufferU32 && opcode != ValueOpcode::StoreBufferU32x2 &&
++		    opcode != ValueOpcode::StoreBufferU8 &&
+ 		    opcode != ValueOpcode::StoreBufferU32x4 && opcode != ValueOpcode::LoadBufferU32x2 &&
+ 		    opcode != ValueOpcode::LoadBufferU32x3 && opcode != ValueOpcode::LoadBufferU32x4) return false;
+ 		const auto index = inst.Flags<MemoryFlags>().index;
+@@ -2974,6 +2975,8 @@ private:
+ 		if (opcode == ValueOpcode::StoreBufferU32)
+ 			return !memory.formatted || (memory.idxen && memory.data_bits == 32u && memory.data_dwords == 1u);
+ 		if (!memory.idxen) return false;
++		if (opcode == ValueOpcode::StoreBufferU32x2)
++			return !memory.formatted && memory.data_bits == 32u && memory.data_dwords == 2u;
+ 		if (opcode == ValueOpcode::StoreBufferU8)
+ 			return !memory.formatted && memory.data_bits == 8u;
+ 		if (opcode == ValueOpcode::StoreBufferU32x4)
+diff --git a/tests/ShaderRecompilerComputeTests.cpp b/tests/ShaderRecompilerComputeTests.cpp
+index bb306d13..d3bfa0c6 100644
+--- a/tests/ShaderRecompilerComputeTests.cpp
++++ b/tests/ShaderRecompilerComputeTests.cpp
+@@ -36978,6 +36978,40 @@ TestCase BufferLoadDwordGpuSelectedDescriptors() {
+   return BufferLoadsGpuSelectedDescriptors(1u);
+ }
+ 
++TestCase BufferStoreDwordx2WorkgroupDescriptors() {
++  TestCase test;
++  test.name = "BufferStoreDwordx2WorkgroupDescriptors";
++  test.has_user_data = test.has_compute_info = true;
++  test.user_data[0] = 128u;
++  test.compute_info.workgroup_register = 10u;
++  test.compute_info.group_id[0] = true;
++  test.compute_info.wave_size = test.compute_info.threads_num[0] = 32u;
++  test.compute_info.threads_num[1] = test.compute_info.threads_num[2] = 1u;
++  test.compute_info.thread_ids_num = 1u;
++  test.dispatch_x = 3u;
++  auto &code = test.code;
++  code = {EncodeSopc(0x0a, 10, InlineU32(2)), 0u, // Group 2 skips the table.
++          EncodeSop2(0x31, 4, 10, 255), 0x2a0u,
++          EncodeSmem0(0x02, 12), EncodeSmem1(0u, 4), EncodeSopp(0x0c, 0),
++          EncodeVop1(0x01, 2, 10), EncodeVop1(0x01, 3, InlineU32(7)),
++          EncodeMubuf0(0x1d, 0, true, false), EncodeMubuf1(2, 3, 0)};
++  code[1] = EncodeSopp(0x04, code.size() - 2u);
++  AppendEnd(&code);
++  test.initial.assign(2064u, 0xdeadbeefu);
++  for (u32 row = 0; row < 2u; ++row) {
++    const u32 output = 4096u * (row + 1u);
++    const std::array descriptor{output, 8u << 16u, 2u, 0x5204u};
++    std::copy(descriptor.begin(), descriptor.end(),
++              test.initial.begin() + (test.user_data[0] + 0x2a0u + row * 16u) / 4u);
++    test.storage_buffer_ranges.emplace_back(output, row == 0u ? 16u : 12u);
++  }
++  test.expected = test.initial;
++  for (const auto &[output, bytes] : test.storage_buffer_ranges)
++    for (u32 word = 0; word < bytes / 4u; ++word)
++      test.expected[output / 4u + word] = word % 2u == 0u ? output / 4096u - 1u : 7u;
++  return test;
++}
++
+ TestCase BufferLoadGpuSelectedDescriptors(u32 wave, ShaderOpcode load) {
+   using O = ShaderOpcode;
+   const bool formatted = load == O::BUFFER_LOAD_FORMAT_X;
+@@ -49826,6 +49860,7 @@ std::vector<TestCase> MakeCases() {
+   AddCase(BufferLoadDwordx4ZeroesOnlyOutOfBoundsTail);
+   AddCase(BufferLoadsGpuSelectedDescriptors);
+   AddCase(BufferLoadDwordGpuSelectedDescriptors);
++  AddCase(BufferStoreDwordx2WorkgroupDescriptors);
+   AddCase(BufferLoadDwordx3GpuSelectedDescriptors);
+   AddCase(BufferLoadFormatXGpuSelectedDescriptors);
+   AddCase(BufferLoadFormatXGpuSelectedDescriptors64);
+@@ -58091,6 +58126,7 @@ int main(int argc, char **argv) {
+     RunCase(&vulkan, ScalarBufferFromLoopReadlane(32));
+     RunCase(&vulkan, ScalarBufferFromLoopReadlane(64));
+     CheckBoundedFormattedBufferCopy(vulkan);
++    RunCase(&vulkan, BufferStoreDwordx2WorkgroupDescriptors());
+     CheckFiniteBufferSelection(vulkan);
+     CheckIndirectBufferStore(vulkan);
+     CheckBoundedRecordBufferAccess(vulkan);
+-- 
+2.53.0
+

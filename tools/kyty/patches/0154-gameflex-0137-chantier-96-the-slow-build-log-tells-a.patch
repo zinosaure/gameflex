@@ -1,0 +1,76 @@
+From 019c2a97aa6559d474a632ab5afb555ad1075976 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 23:17:18 +0100
+Subject: [PATCH] gameflex 0137 (chantier 96): the slow-build log tells a
+ pipeline whose shaders were read ahead with another state (or another compute
+ module) from one never read ahead
+
+---
+ .../host_gpu/renderer/pipeline/pipelineCache.cpp  | 15 +++++++++++++--
+ .../host_gpu/renderer/pipeline/pipelineCache.h    |  3 +++
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index bf1ec38d..09b4ef87 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -1116,6 +1116,7 @@ void PipelineCache::PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderCom
+ 	BeginPrefetch();
+ 	const auto* module = GetComputeProgram(regs, input_info);
+ 	EndPrefetch();
++	m_prefetched_compute_hashes.insert(m_lookup_key.hash);
+ 	if (module == nullptr || m_compute_pipelines.contains(module->id) ||
+ 	    !m_compute_prefetching.insert(module->id).second) {
+ 		return;
+@@ -1298,6 +1299,9 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		}
+ 	}
+ 
++	if (m_scanning) {
++		m_prefetched_stage_sets.insert(XXH3_64bits(key.stage_ids.data(), sizeof(key.stage_ids)));
++	}
+ 	if ((m_compile_aside && state.deferrable) || m_scanning) {
+ 		auto found = m_graphics_pipelines.find(key);
+ 		if (found == m_graphics_pipelines.end()) {
+@@ -1352,7 +1356,10 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
+ 		const auto start = std::chrono::steady_clock::now();
+ 		CreatePipelineInternal(m_graphics, pipeline, key, stages, m_driver_cache);
+-		ReportSlowCompile("graphics pipeline", start, XXH3_64bits(&key, sizeof(key)));
++		ReportSlowCompile(m_prefetched_stage_sets.contains(XXH3_64bits(key.stage_ids.data(), sizeof(key.stage_ids)))
++		                      ? "graphics pipeline (its shaders read ahead with another state)"
++		                      : "graphics pipeline (not read ahead)",
++		                  start, XXH3_64bits(&key, sizeof(key)));
+ 	}
+ 	NotifyShaderCompiled();
+ 	StorePipeline(key);
+@@ -1399,7 +1406,11 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
+ 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
+ 		const auto start = std::chrono::steady_clock::now();
+ 		CreatePipelineInternal(m_graphics, pipeline, module, m_driver_cache);
+-		ReportSlowCompile("compute pipeline", start, module.id);
++		// m_lookup_key is this dispatch's program: GetComputeProgram has just looked it up.
++		ReportSlowCompile(m_prefetched_compute_hashes.contains(m_lookup_key.hash)
++		                      ? "compute pipeline (its shader read ahead, another module)"
++		                      : "compute pipeline (not read ahead)",
++		                  start, m_lookup_key.hash);
+ 	}
+ 	NotifyShaderCompiled();
+ 	CheckpointDriverCache();
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+index 9aa58566..41de28ea 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+@@ -315,6 +315,9 @@ private:
+ 	std::unordered_map<ProgramKey, Program, ProgramKeyHash> m_scan_programs;
+ 	bool                                  m_scanning = false;
+ 	std::unordered_set<uint64_t>          m_compute_prefetching;
++	// What was read ahead, to tell a key read differently from one never read (the slow-build log).
++	std::unordered_set<uint64_t>          m_prefetched_stage_sets;
++	std::unordered_set<uint64_t>          m_prefetched_compute_hashes;
+ 	std::vector<std::pair<uint64_t, Pipeline>> m_built_compute;
+ 	std::condition_variable_any           m_built_ready; // A build done, compute or graphics.
+ 	void CollectBuiltComputePipelines();
+-- 
+2.53.0
+

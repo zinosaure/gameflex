@@ -23,19 +23,27 @@ import SettingsPage, { NotFound } from "../../SettingsPage.jsx";
 import { consolePath, paramsLabel } from "../../Consoles.jsx";
 import { reasonOf } from "../Required.jsx";
 
-// Les textes d'un émulateur dans la langue de la page (son fichier les porte en anglais, et ses traductions).
+// Les textes d'un paramètre dans la langue de la page (son fichier les porte en anglais, et ses traductions) ; le
+// préréglage d'un jeu, dans sa fiche, les prend aussi (GameSettings.jsx, chantier 95).
+export const paramInLanguage = (param, language) => {
+    const own = param?.translations?.[language] || {};
+
+    return {
+        ...param,
+        label: own.label || param.label,
+        description: own.description || param.description,
+        options: param.options && param.options.map((option) => ({ ...option, label: own.options?.[option.value] || option.label })),
+    };
+};
+
+// Les textes d'un émulateur dans la langue de la page.
 const inLanguage = (emulator, language) => {
     const own = (item) => item?.translations?.[language] || {};
 
     return {
         ...emulator,
         description: own(emulator).description || emulator.description,
-        params: (emulator.params || []).map((param) => ({
-            ...param,
-            label: own(param).label || param.label,
-            description: own(param).description || param.description,
-            options: param.options && param.options.map((option) => ({ ...option, label: own(param).options?.[option.value] || option.label })),
-        })),
+        params: (emulator.params || []).map((param) => paramInLanguage(param, language)),
         presets: (emulator.presets || []).map((preset) => ({ ...preset, name: own(preset).name || preset.name, description: own(preset).description || preset.description })),
     };
 };

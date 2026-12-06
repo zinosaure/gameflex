@@ -1,0 +1,118 @@
+From 8842a5e5a4dde62f655cfdc799c4ca3e09a25ce3 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:24:06 +0100
+Subject: [PATCH] gameflex 0147 (chantier 96): the lists read ahead together
+ are read in turn, each from the state the one before it leaves, as they will
+ run (each started from the GPU thread's state, and a later list's programs
+ got keys the draws did not have); the perf log counts the translations the
+ GPU thread made itself, reading ahead and on the draw
+
+---
+ src/common/gameflexWatchdog.h                        |  5 +++++
+ src/graphics/guest_gpu/graphicsRun.cpp               |  5 +++--
+ .../host_gpu/renderer/pipeline/pipelineCache.cpp     | 12 ++++++++++++
+ src/graphics/presentation/performanceOverlay.cpp     | 11 ++++++++++-
+ 4 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 04900011..7b3b7c22 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -199,6 +199,11 @@ inline std::atomic<uint64_t> g_translation_line_ns {0};
+ inline std::atomic<uint64_t> g_translation_jobs_here {0};
+ inline std::atomic<uint64_t> g_translation_jobs_here_ns {0};
+ inline std::atomic<uint64_t> g_translation_wait_ns {0};
++// Translations the GPU thread made itself in GetProgram (not asked ahead), while reading ahead or on the draw.
++inline std::atomic<uint64_t> g_inline_translations_ahead {0};
++inline std::atomic<uint64_t> g_inline_translations_ahead_ns {0};
++inline std::atomic<uint64_t> g_inline_translations {0};
++inline std::atomic<uint64_t> g_inline_translations_ns {0};
+ inline std::atomic<uint64_t> g_builds {0};
+ inline std::atomic<uint64_t> g_builds_ns {0};
+ inline std::atomic<uint64_t> g_builds_line_ns {0};
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 8ad72b96..37f2f27c 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -823,7 +823,8 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		m_dispatch_indirect_args_base_addr = dispatch_args_base;
+ 		m_draw_indirect_args_base_addr     = draw_args_base;
+ 	};
+-	// GameFlex: each list is read from the state the GPU thread has now (a later list's own registers come first).
++	// GameFlex: the lists are read in turn, each from the state the one before it leaves (as they will run); the
++	// state the GPU thread has now comes back after the last one.
+ 	const auto pass = [&] {
+ 	for (const auto& commands: lists) {
+ 	if (commands.empty() || commands.size() > UINT32_MAX) continue;
+@@ -1017,8 +1018,8 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	if (!requesting && !collecting && !stack.empty()) {
+ 		Common::GameFlex::g_prefetch_stops.fetch_add(1, std::memory_order_relaxed);
+ 	}
+-	restore();
+ 	}
++	restore();
+ 	};
+ 	// The new programs are translated on the compile threads first, all at once: a pixel program before the vertex
+ 	// programs that depend on it, hence up to three passes that only ask; then the pass that starts the pipelines.
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 44037b05..17598213 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -581,6 +581,18 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 		}
+ 	}
+ 	auto* current = entry == m_program_cache.end() ? &source : entry->second.call_source.get();
++	struct CountInline {
++		bool                                  counting;
++		bool                                  ahead;
++		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
++		~CountInline() {
++			if (!counting) return;
++			(ahead ? Common::GameFlex::g_inline_translations_ahead : Common::GameFlex::g_inline_translations)
++			    .fetch_add(1, std::memory_order_relaxed);
++			(ahead ? Common::GameFlex::g_inline_translations_ahead_ns : Common::GameFlex::g_inline_translations_ns)
++			    .fetch_add(NsSince(start), std::memory_order_relaxed);
++		}
++	} count_inline {!translated_aside, m_scanning};
+ 	if (translated_aside) {
+ 	} else if (current != nullptr) {
+ 		if (!current->calls.empty()) {
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 822faf67..d02f68c0 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -731,7 +731,7 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto inline_ns = Common::GameFlex::g_inline_pipeline_ns.load(std::memory_order_relaxed);
+ 	auto inline_n  = Common::GameFlex::g_inline_pipelines.load(std::memory_order_relaxed);
+ 	auto read_ahead = [] {
+-		std::array<uint64_t, 25> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
++		std::array<uint64_t, 29> values {Common::GameFlex::g_prefetch_dispatches.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_draws.load(std::memory_order_relaxed),
+ 		                                Common::GameFlex::g_prefetch_stops.load(std::memory_order_relaxed)};
+ 		for (size_t i = 0; i < 6; i++) {
+@@ -753,6 +753,10 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		values[22] = Common::GameFlex::g_builds_line_ns.load(std::memory_order_relaxed);
+ 		values[23] = Common::GameFlex::g_prefetch_lists.load(std::memory_order_relaxed);
+ 		values[24] = Common::GameFlex::g_prefetch_batches.load(std::memory_order_relaxed);
++		values[25] = Common::GameFlex::g_inline_translations_ahead.load(std::memory_order_relaxed);
++		values[26] = Common::GameFlex::g_inline_translations_ahead_ns.load(std::memory_order_relaxed);
++		values[27] = Common::GameFlex::g_inline_translations.load(std::memory_order_relaxed);
++		values[28] = Common::GameFlex::g_inline_translations_ns.load(std::memory_order_relaxed);
+ 		return values;
+ 	};
+ 	auto read = read_ahead();
+@@ -795,6 +799,11 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              per_second(14), per_second(15) / 1e6, per_second(16) / 1e6, per_second(17), per_second(18) / 1e6,
+ 		              per_second(19) / 1e6, per_second(20), per_second(21) / 1e6, per_second(22) / 1e6);
+ 		text += line;
++		std::snprintf(line, sizeof(line),
++		              "[perf] per second: translations the GPU thread made itself: reading ahead %.0f (%.0f ms), on the "
++		              "draw %.0f (%.0f ms)\n",
++		              per_second(25), per_second(26) / 1e6, per_second(27), per_second(28) / 1e6);
++		text += line;
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

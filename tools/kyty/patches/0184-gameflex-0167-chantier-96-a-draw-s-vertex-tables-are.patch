@@ -1,0 +1,72 @@
+From e185ed440ec359122cf75e4b6524605e3457fbb2 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:35:48 +0100
+Subject: [PATCH] gameflex 0167 (chantier 96): a draw's vertex tables are read
+ through the guest's backing, not dereferenced: the user data a draw read
+ ahead finds can still be another draw's or a table the GPU has not written
+ yet (FF XVI at 1440p under 0164 and 0165: a vertex table at
+ 0x0004dfac0000008a stopped the emulator at 103 and 107 s); a table out of the
+ guest memory leaves the vertex inputs empty, the draw itself reads them again
+ with its own user data. Touches shader/: the shader store's stamp changes
+
+---
+ src/graphics/shader/shader.cpp | 32 +++++++++++++++++++++++++++++++-
+ 1 file changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/shader/shader.cpp b/src/graphics/shader/shader.cpp
+index c49e2e19..f35918b7 100644
+--- a/src/graphics/shader/shader.cpp
++++ b/src/graphics/shader/shader.cpp
+@@ -16,10 +16,12 @@
+ #include "graphics/shader/recompiler/frontend/decode/ShaderDecoder.h"
+ #include "graphics/shader/shaderCompiler.h"
+ #include "graphics/shader/shaderVertexMetadata.h"
++#include "kernel/memory.h"
+ #include "libs/errno.h"
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <bit>
+ #include <cstdio>
+ #include <cstring>
+@@ -331,7 +333,35 @@ static bool ShaderGetStaticVertexInputInfo(uint64_t shader_addr, const HW::UserS
+ 			     shader_addr);
+ 			return false;
+ 		}
+-		ShaderApplyAttribSemantics(info, metadata.input_semantics, attrib, buffer);
++		// GameFlex (chantier 96): the tables are read through the guest's backing, not dereferenced: the user data a
++		// draw read ahead finds can still be another draw's, or a table the GPU has not written yet (FF XVI at 1440p:
++		// 0x0004dfac0000008a). A table out of the guest memory leaves the vertex inputs empty instead of stopping the
++		// emulator; the draw itself reads them again with its own user data.
++		uint32_t attrib_copy[256] {};
++		uint32_t buffer_copy[ShaderVertexInputInfo::RES_MAX * 4] {};
++		uint32_t attrib_count = 0;
++		for (const auto& in: metadata.input_semantics) {
++			attrib_count = std::max<uint32_t>(attrib_count, in.semantic + 1u);
++		}
++		bool readable = attrib_count == 0u || Libs::LibKernel::Memory::TryReadBacking(reinterpret_cast<uint64_t>(attrib), attrib_copy,
++		                                                        uint64_t {attrib_count} * 4u);
++		uint32_t buffer_count = 0;
++		for (const auto& in: metadata.input_semantics) {
++			buffer_count = std::max<uint32_t>(buffer_count, (attrib_copy[in.semantic] & 0x1fu) + 1u);
++		}
++		readable = readable && (buffer_count == 0u || Libs::LibKernel::Memory::TryReadBacking(reinterpret_cast<uint64_t>(buffer), buffer_copy,
++		                                                               uint64_t {buffer_count} * 16u));
++		if (!readable) {
++			static std::atomic<uint32_t> noted {0};
++			if (noted.fetch_add(1, std::memory_order_relaxed) < 16) {
++				LOGF("ShaderGetVertexInputInfo(): vertex tables out of the guest memory shader=0x%016" PRIx64
++				     " attrib=0x%016" PRIx64 " buffer=0x%016" PRIx64 "\n",
++				     shader_addr, reinterpret_cast<uint64_t>(attrib), reinterpret_cast<uint64_t>(buffer));
++			}
++			info.has_dynamic_vertex_fetch = false;
++			return true;
++		}
++		ShaderApplyAttribSemantics(info, metadata.input_semantics, attrib_copy, buffer_copy);
+ 		ShaderDetectBuffers(info);
+ 	}
+ 	return true;
+-- 
+2.53.0
+

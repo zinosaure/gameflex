@@ -221,11 +221,18 @@ export function BackgroundThumb({ consoleId, name, server = null }) {
     return <Thumb url={image?.url || null} fit="cover" />;
 }
 
-// L'image d'un emplacement pris, en grand : sa page (« Aperçu ») et sa recherche (« L'image actuelle »).
+// L'image d'un emplacement, en grand : sa page (« Aperçu », qui dit « Aucune image » d'un emplacement vide, comme celle
+// d'une image d'un jeu) et sa recherche (« L'image actuelle »).
 export function SlotPreview({ consoleId, name, server = null }) {
-    const image = useImage(consoleBackgroundPath(consoleId, name, 1280, server));
+    const { t } = useTranslation();
+    const image = useImage(name ? consoleBackgroundPath(consoleId, name, 1280, server) : null);
 
-    return <div className="ratio ratio-16x9 rounded-4 overflow-hidden bg-body-secondary">{image ? <img className="object-fit-cover" src={image.url} alt="" /> : <span></span>}</div>;
+    return (
+        <div className="ratio ratio-16x9 rounded-4 overflow-hidden bg-body-secondary">
+            {image ? <img className="object-fit-cover" src={image.url}
+                alt="" /> : <span className="d-flex align-items-center justify-content-center small text-body-tertiary">{name ? "" : t("appearance.noImage")}</span>}
+        </div>
+    );
 }
 
 // LA LISTE DES CONSOLES DES RÉGLAGES, UNE SEULE : Réglages › Consoles, et les jeux par console d'un disque interne ou

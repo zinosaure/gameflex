@@ -1,0 +1,38 @@
+From aaaab39427a8312efd77dd259c6cb38018cc02cf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:01:48 +0300
+Subject: [PATCH 144/144] KYTY_WQM_ACTIVE: also cover wave32 pixel shaders
+ (S_WQM_B32 exec_lo)
+
+3ae47cf keeps only ballot-visible lanes in the whole-quad EXEC of S_WQM_B64 exec, so
+waterfall loops in pixel shaders can clear every lane they pick. Wave32 pixel shaders
+write their single EXEC word with S_WQM_B32 and were left out; GTA VI's v48 GPU hang
+was in such a shader (PS 0xcd297b2e03dd8ee4, wave32, 7 loops).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KTb7f3zBJELhvTCLpLMnM8
+---
+ .../shader/recompiler/frontend/translate/Control.cpp       | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/shader/recompiler/frontend/translate/Control.cpp b/src/graphics/shader/recompiler/frontend/translate/Control.cpp
+index e4deaac8..b3977f60 100644
+--- a/src/graphics/shader/recompiler/frontend/translate/Control.cpp
++++ b/src/graphics/shader/recompiler/frontend/translate/Control.cpp
+@@ -340,7 +340,12 @@ void Translator::S_WQM(const Decoder::Instruction& inst, bool wide) {
+ 		result            = ir.ConstructU64(lo, hi);
+ 	}
+ 	if (!wide) {
+-		const auto low = ir.CompositeExtract(result, 0);
++		auto low = IR::U32(ir.CompositeExtract(result, 0));
++		// Same as above for wave32 pixel shaders, whose EXEC is one word (S_WQM_B32 exec_lo).
++		if (wqm_active && program.stage == ShaderType::Pixel && program.wave_size == 32u &&
++		    inst.dst.kind == Decoder::OperandKind::ExecLo) {
++			low = ir.BitwiseAnd(low, BallotMask(IR::U1(IR::Value(true)))[0]);
++		}
+ 		const bool destination_is_mask = IsExecOrVcc(inst.dst);
+ 		const bool destination_is_exec = inst.dst.kind == Decoder::OperandKind::ExecLo ||
+ 		                                 inst.dst.kind == Decoder::OperandKind::ExecHi;
+-- 
+2.53.0
+

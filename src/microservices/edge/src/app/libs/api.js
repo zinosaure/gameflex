@@ -309,6 +309,11 @@ export async function credential(path, options = {}) {
 // `serverName`, Réglages › Configuration du serveur), pour les appels qui peuvent commencer une double authentification.
 const issued = (path) => `${path}?issuer=${encodeURIComponent(capabilities().serverName || "")}`;
 
+// LE PREMIER LANCEMENT (chantier 94) : tant qu'aucun admin n'existe, une page locale entre sur root sans mot de passe, le
+// temps de le créer (RootSetup.jsx). `firstLaunchState` dit si l'entrée est ouverte ; `firstLaunch` rend la session.
+export const firstLaunchState = () => credential("/auth/first");
+export const firstLaunch = () => credential("/auth/first", { method: "POST" });
+
 export const login = (username, password) => credential(issued("/auth/login"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -506,6 +511,16 @@ export const rescanListing = () => kernel("/retrogaming/listing/rescan", { metho
 // Le cache du dossier (#448) : ce que le premier lancement d'un jeu installe, par console.
 export const fetchCache = () => kernel("/retrogaming/storage/cache");
 export const deleteCacheEntry = (consoleId, name) => kernel(`/retrogaming/storage/cache?consoleId=${encodeURIComponent(consoleId)}&name=${encodeURIComponent(name)}`, { method: "DELETE" });
+// Les installations des jeux PC (chantier 99), hors du cache ; un jeu Steam se désinstalle dans Steam même.
+export const fetchInstalls = (consoleId) => kernel(`/retrogaming/storage/installs/${encodeURIComponent(consoleId)}`);
+// `disk` : l'emplacement d'une installation PC, vide pour ce serveur.
+export const deleteInstall = (consoleId, name, disk = "") => kernel(`/retrogaming/storage/installs/${encodeURIComponent(consoleId)}?${new URLSearchParams({ name, ...(disk ? { disk } : {}) })}`,
+    { method: "DELETE" });
+// Les jeux PC (chantier 99) : leurs sources, installées ou non ; les emplacements où installer, et leur place ; un jeu
+// sans installateur, marqué installé à un emplacement.
+export const fetchPendingInstalls = () => kernel("/retrogaming/storage/installs/pc/pending");
+export const fetchInstallsPlaces = () => kernel("/retrogaming/storage/installs/pc/places");
+export const markPCPortable = (reference, source, disk) => kernel("/retrogaming/storage/installs/pc/portable", jsonBody("POST", { reference, source, disk }));
 
 // Les sauvegardes, par compte : la place qu'elles prennent, les emporter, les reprendre.
 // Les journaux de cette machine (storage/Logs.jsx) : la liste, les 100 dernières lignes d'un
@@ -540,6 +555,11 @@ export const removeMetadataService = (service) => credential(`/metadata-services
 export const fetchMetadataSettings = () => credential("/metadata-services/settings");
 export const saveMetadataSettings = (settings) => credential("/metadata-services/settings", jsonBody("PUT", settings));
 // GOOGLE CAST (cast.go du service des comptes) : l'identifiant du récepteur — lu par tout compte, réglé par un administrateur.
+// LE COMPTE STEAM DU SERVEUR (chantier 98) : `{account}`, son nom public, vide sans compte connecté (steam_api.go).
+export const fetchSteamAccount = () => kernel("/steam");
+// L'emplacement de Steam (chantier 99) : choisi à sa première configuration, changé ensuite sans rien déplacer.
+export const fetchSteamPlace = () => kernel("/steam/place");
+export const saveSteamPlace = (disk) => kernel("/steam/place", jsonBody("PUT", { disk }));
 export const fetchCastSettings = () => credential("/cast");
 export const saveCastSettings = (applicationId) => credential("/cast", jsonBody("PUT", { application_id: applicationId }));
 
@@ -877,6 +897,12 @@ export const deleteRom = (consoleId, reference,
 // identifiant, son dossier `patches/<console>/<id>/`, celui installé ici (ou null), et chaque source qui l'a (un disque
 // interne, un serveur fédéré), avec la raison de celle qui ne répond pas. `game` : la source du jeu (romSource).
 export const gamePatch = (consoleId, reference, game) => kernel(withGameSource(`/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/patch`, game));
+// LE PRÉRÉGLAGE D'UN JEU (chantier 95), que sa fiche montre avant « Jouer » : `{emulator, game, patched, name, description,
+// params, mods}` — les champs que ce jeu peut changer pour un lancement de ce cœur (la résolution de la console…), à la
+// valeur qu'il lancerait, et les modifications du correctif de code de sa fiche. Un jeu d'ici ; 404 `no_preset` quand
+// GameFlex ne règle pas son émulateur. `game` : la source du jeu (romSource).
+export const gamePreset = (consoleId, reference, core, game) => kernel(withGameSource(
+    `/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/preset${core ? `?core=${encodeURIComponent(core)}` : ""}`, game));
 const emulatorPath = (consoleId, emulator) => `${STORAGE}/params/${encodeURIComponent(consoleId)}/${encodeURIComponent(emulator)}`;
 export const writeEmulatorParams = (consoleId, emulator, { enabled, values, preset = "", engines }) => kernel(emulatorPath(consoleId, emulator), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled, values, preset, ...(engines ? { engines } : {}) }),

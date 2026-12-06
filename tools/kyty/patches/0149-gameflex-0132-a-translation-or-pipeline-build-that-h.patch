@@ -1,0 +1,82 @@
+From 0b721c8cca11c2b4a8a82e7b3e94e6c9a13b996f Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:48:19 +0100
+Subject: [PATCH] gameflex 0132: a translation or pipeline build that held its
+ thread 50 ms or more goes to the log with the thread's name (Wukong's
+ freezes: RADV compiling on Thread_Gpu)
+
+---
+ .../renderer/pipeline/pipelineCache.cpp       | 20 +++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index b03fe2f6..5e08852d 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -34,6 +34,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
++#include <pthread.h>
+ #include <sys/resource.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+@@ -257,6 +258,19 @@ ShaderModule* PipelineCache::Program::FindModule(const ShaderRecompiler::IR::Srt
+ 	return nullptr;
+ }
+ 
++// GameFlex: a translation or a pipeline that held its thread 50 ms or more, in the log with that thread's name: on
++// Thread_Gpu the game gets no image meanwhile (2026-12-02, Wukong's freezes are RADV compiling on that thread).
++static void ReportSlowCompile(const char* what, std::chrono::steady_clock::time_point start, uint64_t hash) {
++	static std::atomic<uint32_t> reported {0};
++	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
++	if (ms >= 50 && reported.fetch_add(1, std::memory_order_relaxed) < 400) {
++		char thread[16] {};
++		pthread_getname_np(pthread_self(), thread, sizeof(thread));
++		std::printf("[gameflex] %s: %lld ms, %016llx, on %s\n", what, static_cast<long long>(ms),
++		            static_cast<unsigned long long>(hash), thread);
++	}
++}
++
+ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& key,
+                                            ShaderRecompiler::CompileOptions       options,
+                                            ShaderRecompiler::TranslateResult      translated,
+@@ -264,6 +278,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::ShadersCompiled,
+ 	                                         Common::DebugCounters::Counter::ShaderCompileNs,
+ 	                                         Common::DebugCounters::Peak::ShaderCompileNs);
++	const auto compile_start = std::chrono::steady_clock::now();
+ 	const auto profile = SpirvProfile(m_graphics);
+ 	options.profile    = &profile;
+ 	auto result = ShaderRecompiler::CompileProgram(std::move(translated), options,
+@@ -279,6 +294,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	const auto id = XXH3_64bits(inputs.bytes.data(), inputs.bytes.size());
+ 
+ 	const auto* stage = ShaderRecompiler::StageName(key.stage);
++	ReportSlowCompile(stage, compile_start, key.hash);
+ 	DumpShader(result.spirv, fmt::format("{}_{:016x}_{:016x}.spv", stage, key.hash, id));
+ 	ValidateShaderSpirv(stage, key.hash, result.spirv, profile.maintenance8);
+ 	auto& module = program.modules.emplace_back(ShaderModule {
+@@ -1242,7 +1258,9 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::PipelinesCreated,
+ 		                                         Common::DebugCounters::Counter::PipelineCreateNs,
+ 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
++		const auto start = std::chrono::steady_clock::now();
+ 		CreatePipelineInternal(m_graphics, pipeline, key, stages, m_driver_cache);
++		ReportSlowCompile("graphics pipeline", start, XXH3_64bits(&key, sizeof(key)));
+ 	}
+ 	NotifyShaderCompiled();
+ 	StorePipeline(key);
+@@ -1271,7 +1289,9 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
+ 		Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::PipelinesCreated,
+ 		                                         Common::DebugCounters::Counter::PipelineCreateNs,
+ 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
++		const auto start = std::chrono::steady_clock::now();
+ 		CreatePipelineInternal(m_graphics, pipeline, module, m_driver_cache);
++		ReportSlowCompile("compute pipeline", start, module.id);
+ 	}
+ 	NotifyShaderCompiled();
+ 	CheckpointDriverCache();
+-- 
+2.53.0
+

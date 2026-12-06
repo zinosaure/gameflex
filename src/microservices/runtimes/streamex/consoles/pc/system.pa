@@ -1,0 +1,9 @@
+# Configuration PulseAudio minimale pour le conteneur PC (mode --system).
+#
+# - auth-anonymous=1 : pas de cookie d'authentification.
+# - sink null pc_sink : Wine y envoie le son du jeu, streamex capture son monitor.
+
+load-module module-null-sink sink_name=pc_sink sink_properties=device.description=GameFlexPC
+load-module module-native-protocol-unix auth-anonymous=1
+set-default-sink pc_sink
+set-default-source pc_sink.monitor

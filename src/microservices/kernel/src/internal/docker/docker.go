@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"gameflex/consoles"
+	"gameflex/emuparams"
 	"gameflex/logfile"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -32,8 +34,10 @@ import (
 
 	sharedauth "gameflex/auth"
 	"gameflex/kernel/internal/auth"
+	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/config"
 	"gameflex/sessionstatus"
+	"gameflex/storage"
 	"gameflex/storage/installs"
 )
 
@@ -83,7 +87,10 @@ const (
 	labelKind      = "gameflex.kind"
 	labelReference = "gameflex.reference"
 	labelCore      = "gameflex.core"
-	labelBios      = "gameflex.bios"
+	// labelPad — la manette de la partie (SessionPad : celle de sa console, d'un port, ou celle qu'un jeu PC choisit) : une
+	// partie retrouvée après un redémarrage du kernel garde le dessin choisi au lancement.
+	labelPad  = "gameflex.pad"
+	labelBios = "gameflex.bios"
 )
 
 // isRetroContainer — the compose.service label ("retro-<console>") has been
@@ -223,10 +230,29 @@ type SpawnSpec struct {
 	// GameID — l'identifiant du jeu (storage.GameTitleID) : ses réglages passent
 	// par-dessus ceux de son moteur. Vide : aucun.
 	GameID string
+	// Choices — ce que le préréglage de la fiche change pour ce lancement (chantier 95), par-dessus la fiche du jeu ;
+	// déjà revalidé (CheckLaunchChoices).
+	Choices emuparams.Choices
 	// Reference — la référence du jeu dans la bibliothèque (storage.RomID),
 	// gardée sur le conteneur (labelReference) : la page reconnaît la fiche du
 	// jeu en cours, même après un redémarrage du kernel. Vide : inconnue.
 	Reference string
+	// PC — ce que lance la source d'un jeu PC (chantier 99, storage.PCProgramOf), lu par le manager au lancement :
+	// run-pc.sh le suit (GAMEFLEX_PC_INSTALLER, GAMEFLEX_PC_EXECUTABLE) sans refaire la règle.
+	PC storage.PCProgram
+	// PCInstall — cette partie installe le jeu PC (Réglages › PC) : son installateur s'exécute, même si le jeu est
+	// déjà installé à cet emplacement — une réinstallation, que la page fait confirmer (GAMEFLEX_PC_INSTALL).
+	PCInstall bool
+	// PCUpdate — cette partie installe une mise à jour du jeu PC (chantier 99, correctif A) : son programme, relatif au
+	// dossier des jeux (`<dossier de la source>/updates/<nom>`), qui s'exécute dans l'installation à la place de
+	// l'installateur (GAMEFLEX_PC_UPDATE).
+	PCUpdate string
+	// WithoutSource — un jeu PC qui ne reste que par son installation (chantier 99, docker.InstalledPCGame) : ni
+	// dossier de jeu monté, ni jeu donné à streamex ; run-pc.sh lance ce que l'installateur a laissé.
+	WithoutSource bool
+	// InstallsOn — l'emplacement de l'installation d'un jeu PC (chantier 99, PCPlace.Disk) : vide, le dossier de ce
+	// serveur ; sinon le disque interne où elle est, ou où elle se fait.
+	InstallsOn string
 }
 
 // gamesDir — le dossier de jeux monté sur /opt/game : celui du disque interne
@@ -279,6 +305,8 @@ type AdoptedSession struct {
 	Reference string
 	// Core — l'émulateur de la partie (labelCore) : la manette d'un port en dépend (consoles.PadOf).
 	Core string
+	// Pad — la manette choisie au lancement (labelPad) ; vide, celle que Core donne (consoles.PadOf).
+	Pad  string
 	Port int
 	// StartedAt — la création du conteneur, c'est-à-dire le lancement de la
 	// partie : une partie retrouvée après un redémarrage du kernel garde sa
@@ -324,6 +352,9 @@ func (dockerClient *Client) CheckImages(ctx context.Context) {
 		"GAMEFLEX_PS5_IMAGE":               dockerClient.config.PS5Image,
 		"GAMEFLEX_WIIU_IMAGE":              dockerClient.config.WiiUImage,
 		"GAMEFLEX_XBOX360_IMAGE":           dockerClient.config.Xbox360Image,
+		"GAMEFLEX_PC_IMAGE":                dockerClient.config.PCImage,
+		"GAMEFLEX_PC_PROTON_IMAGE":         dockerClient.config.PCProtonImage,
+		"GAMEFLEX_STEAM_IMAGE":             dockerClient.config.SteamImage,
 		"GAMEFLEX_PORTS_ASTROHYBRID_IMAGE": dockerClient.config.PortsAstroHybridImage,
 	}
 
@@ -559,8 +590,12 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 // sa maison, la forêt Kokiri se charge, et le noyau tue Lichii (OOM du
 // cgroup) — 6,8 Go de tas, 5,9 Go de mémoire partagée en mémoire vive et
 // 1,9 Go déjà poussés en swap, la partie coupée net au bout de 8 minutes.
+//
+// La console PC a les mêmes 20 Go (chantier 97) : un jeu PC récent en demande 16 de mémoire vive, plus Wine et les
+// caches de DXVK et VKD3D-Proton. Steam aussi (chantier 98) : ses jeux sont des jeux PC, sous Proton, et le client tient
+// à côté son navigateur (Big Picture).
 func sessionMemoryLimit(console string) int64 {
-	if sessionRendersWithKyty(console) || console == "switch2" {
+	if sessionRendersWithKyty(console) || console == "switch2" || console == "pc" || console == "steam" {
 		return 20 * 1024 * 1024 * 1024
 	}
 	return 12 * 1024 * 1024 * 1024
@@ -606,6 +641,17 @@ func sessionImage(cfg config.Config, console, core string) string {
 	}
 	if console == "xbox360" {
 		return cfg.Xbox360Image
+	}
+	if console == "pc" {
+		// Proton, le second émulateur du PC, a son image (chantier 99).
+		if emulator, ok := streamexEmulatorFor(console, core); ok && emulator.image == "streamex-pc-proton" {
+			return cfg.PCProtonImage
+		}
+
+		return cfg.PCImage
+	}
+	if console == "steam" {
+		return cfg.SteamImage
 	}
 	return cfg.SwitchImage
 }
@@ -709,6 +755,41 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	if sessionImage(cfg, spec.Console, spec.Core) == "" {
 		return 0, "", fmt.Errorf("%w: %s", ErrImageNotInstalled, spec.Console)
 	}
+	// L'EMPLACEMENT DE L'INSTALLATION D'UN JEU PC (chantier 99) : le dossier de ce serveur, ou un disque interne.
+	// Débranché, rien ne s'y lance.
+	// STEAM À SON EMPLACEMENT (config.SteamOn), de même.
+	installsHost := cfg.StorageHostDir
+	switch spec.Console {
+	case "pc":
+		installsHost, err = dockerClient.installsHostRootOn(ctx, cfg.StorageHostDir, spec.InstallsOn)
+	case "steam":
+		installsHost, err = dockerClient.installsHostRootOn(ctx, cfg.StorageHostDir, config.SteamOn())
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	// Le préfixe Wine, le profil du compte et les caches de shaders du jeu PC lancé, que les montages demandent
+	// existants (pcGameDirs).
+	if spec.Console == "pc" {
+		prefix, profile, shaders := pcGameDirs(config.SavesDir, InstallsRootOn(config.StorageDir, spec.InstallsOn), spec)
+		for _, dir := range []string{prefix, profile, shaders} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return 0, "", fmt.Errorf("create save dir: %w", err)
+			}
+		}
+		// L'installation garde le nom de sa source : sa référence de bibliothèque en vient (chantier 99).
+		if source := pcSource(spec.GameRelPath); source != "" {
+			if err := os.WriteFile(filepath.Join(prefix, PCSourceFile), []byte(source+"\n"), 0o644); err != nil {
+				slog.Warn("pc source not kept", "prefix", prefix, "error", err)
+			}
+		}
+	}
+	// Le dossier de Steam, que le montage demande existant (SteamHome).
+	if spec.Console == "steam" {
+		if err := os.MkdirAll(SteamHome(SteamRoot(config.StorageDir)), 0o755); err != nil {
+			return 0, "", fmt.Errorf("create steam dir: %w", err)
+		}
+	}
 	// Places de manette DU CONTENEUR : le plafond général
 	// (STREAMEX_MAX_PLAYERS). Les places de la PARTIE, elles, viennent du
 	// registre partagé (`manager.Seats`, posé dans spec.Seats) et vont à la
@@ -740,9 +821,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	bitrate := streamDefaultBitrate
 	if spec.Console == "ps3" {
 		bitrate = streamPS3DefaultBitrate
-	} else if spec.Console == "xbox" || spec.Console == "xbox360" || spec.Console == "ps4" || spec.Console == "ps5" {
+	} else if spec.Console == "xbox" || spec.Console == "xbox360" || spec.Console == "ps4" || spec.Console == "ps5" || spec.Console == "pc" || spec.Console == "steam" {
 		// La Xbox 360, la PS4 et la PS5 émulées partagent le débit par défaut
-		// de la Xbox : même famille de rendu 3D, même besoin.
+		// de la Xbox : même famille de rendu 3D, même besoin. Les jeux PC aussi,
+		// et ceux de Steam.
 		bitrate = streamXboxDefaultBitrate
 	}
 	if spec.Bitrate > 0 {
@@ -751,7 +833,6 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 
 	environment := []string{
 		"STREAMEX_SESSION_ID=" + spec.SessionID,
-		"STREAMEX_GAME_PATH=/opt/game/" + spec.GameRelPath,
 		"STREAMEX_MAX_PLAYERS=" + strconv.Itoa(maxPlayers),
 		// chantier-4: what it takes for this container to own its session —
 		// who it belongs to, how many pads, and the key that verifies a
@@ -764,6 +845,30 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		"STREAMEX_RESOLUTION=" + spec.Resolution,
 		"STREAMEX_FPS=" + strconv.Itoa(spec.FPS),
 		"STREAMEX_BITRATE=" + bitrate,
+	}
+	// LE JEU, QUAND LA PARTIE EN A UN : la partie Steam sans jeu, celle où l'on se connecte (chantier 98), n'en a pas ;
+	// streamex lance alors Steam seul, en Big Picture (adapter.json, `without_game`).
+	//
+	// UN JEU PC SANS SA SOURCE (chantier 99) n'en a pas non plus : streamex lance run-pc.sh seul (`without_game`), qui
+	// lance le jeu installé. Avec sa source, run-pc.sh reçoit ce qu'elle lance, décidé ici (storage.PCProgramOf).
+	if spec.GameRelPath != "" && !spec.WithoutSource {
+		environment = append(environment, "STREAMEX_GAME_PATH="+containerGamePath(spec))
+	}
+	if spec.Console == "pc" && !spec.WithoutSource {
+		installer := "0"
+		if spec.PC.Installer {
+			installer = "1"
+		}
+		environment = append(environment, "GAMEFLEX_PC_INSTALLER="+installer)
+		if spec.PCInstall {
+			environment = append(environment, "GAMEFLEX_PC_INSTALL=1")
+		}
+		if spec.PCUpdate != "" {
+			environment = append(environment, "GAMEFLEX_PC_UPDATE=/opt/game/"+spec.PCUpdate)
+		}
+		if spec.PC.InImage != "" {
+			environment = append(environment, "GAMEFLEX_PC_EXECUTABLE="+spec.PC.InImage)
+		}
 	}
 	environment = append(environment, sessionKeys(cfg, spec.SessionID)...)
 	// Chantier 21 — la langue de la page : streamex la donne à l'écriture des
@@ -801,18 +906,11 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	if spec.EmulatorFile != "" {
 		environment = append(environment, "GAMEFLEX_EMULATOR_CHOSEN="+spec.EmulatorFile)
 	}
-	// Les paramètres de l'émulateur, s'il en a (emulator_params.go, #347).
-	var patchDirs []string
-	for _, disk := range dockerClient.InternalDisks(ctx) {
-		// Un disque absent n'apporte rien.
-		if !disk.Present {
-			continue
-		}
-		patchDirs = append(patchDirs, disk.Section("patches"))
-	}
-	if entry, ok := emulatorParamsEnv(config.StorageDir, patchDirs, spec.Console, spec.Core, spec.Engine, spec.GameID); ok {
+	// Les paramètres de l'émulateur, s'il en a (emulator_params.go, #347), et les choix du préréglage de ce lancement.
+	if entry, ok := emulatorParamsEnv(config.StorageDir, dockerClient.patchDirs(ctx), spec.Console, spec.Core, spec.Engine, spec.GameID, spec.Choices); ok {
 		environment = append(environment, entry)
 	}
+	pad := SessionPad(spec.Console, spec.Core, spec.Choices)
 
 	// Essayé le 2026-09-09 et ÉCARTÉ pour la PS4 : STREAMEX_CAPTURE_MODE=desktop
 	// ne change rien, parce que la capture lit DÉJÀ la racine dans les deux
@@ -1059,8 +1157,52 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 			},
 		}
 	}
+	if spec.Console == "pc" {
+		prefix, profile, shaders := pcGameDirs(cfg.SavesHostDir(), installsHost, spec)
+		mounts = []mount.Mount{
+			{
+				// LE PRÉFIXE WINE DE CE JEU, À TOUS LES COMPTES : le C: de Windows, son registre, et ce que
+				// l'installateur du jeu y a posé. run-pc.sh le crée au premier lancement, y pose les DLL de DXVK et de
+				// VKD3D-Proton, et y installe le jeu.
+				Type:   mount.TypeBind,
+				Source: prefix,
+				Target: "/opt/prefix",
+			},
+			{
+				// LE PROFIL WINDOWS DE CE COMPTE pour ce jeu : Documents, AppData, Saved Games, où un jeu range ses
+				// sauvegardes et ses réglages. Le dossier de l'utilisateur de Wine, dans le préfixe, est un lien vers
+				// lui (run-pc.sh).
+				Type:   mount.TypeBind,
+				Source: profile,
+				Target: "/opt/profile",
+			},
+			{
+				// Les caches de shaders de DXVK, de VKD3D-Proton et de Mesa : sans eux, chaque partie recompile.
+				Type:   mount.TypeBind,
+				Source: shaders,
+				Target: "/opt/shaders",
+			},
+		}
+		// SA SOURCE, en lecture seule, quand elle est là : un jeu installé s'en passe (WithoutSource).
+		if !spec.WithoutSource {
+			mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: spec.gamesDir(cfg, "pc"), Target: "/opt/game", ReadOnly: true})
+		}
+	}
 
 	// UN PORT MONTE LES SIENS, à la place de ceux de l'émulateur de sa console (chantier 91, portMounts).
+	if spec.Console == "steam" {
+		mounts = []mount.Mount{
+			{
+				// LE DOSSIER DE STEAM, À TOUT LE SERVEUR (chantier 98) : le client, qui s'y télécharge au premier
+				// lancement et s'y met à jour, Proton, la bibliothèque (steamapps/, les préfixes des jeux compris) et
+				// le jeton de connexion du compte. Un seul compte Steam par serveur : un seul dossier.
+				Type:   mount.TypeBind,
+				Source: SteamHome(installsHost),
+				Target: steamContainerHome,
+			},
+		}
+	}
+
 	if emulator, ok := streamexEmulatorFor(spec.Console, spec.Core); ok {
 		if _, port := consoles.PortByCore(emulator.core); port {
 			mounts = portMounts(cfg, spec, emulator)
@@ -1079,10 +1221,11 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		// GameFlex on-screen pads would hide. Written once at startup (see
 		// internal/docker/profiles), mounted read-only per console.
 		//
-		// LA MANETTE QUE LE JEU LIT : celle de sa console, ou celle qu'un port déclare (Astro Bot : la DualSense).
+		// LA MANETTE QUE LE JEU LIT : celle de sa console, celle qu'un port déclare (Astro Bot : la DualSense), ou celle
+		// qu'un jeu PC choisit (SessionPad).
 		mounts = append(mounts, mount.Mount{
 			Type:     mount.TypeBind,
-			Source:   filepath.Join(cfg.ProfilesHostDir, consoles.PadOf(spec.Console, spec.Core)+".json"),
+			Source:   filepath.Join(cfg.ProfilesHostDir, pad+".json"),
 			Target:   "/opt/profile.json",
 			ReadOnly: true,
 		})
@@ -1139,6 +1282,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 				labelPort:      strconv.Itoa(candidatePort),
 				labelCore:      spec.Core,
 				labelReference: spec.Reference,
+				labelPad:       pad,
 
 				// Explicit compose project/service labels: the streamex
 				// images carry their OWN compose project's labels (they are
@@ -1252,6 +1396,12 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 			hostConfig.CapAdd = []string{"SYS_PTRACE"}
 			hostConfig.SecurityOpt = []string{"seccomp=" + userfaultfdSeccomp}
 		}
+		if spec.Console == "pc" {
+			pcRights(spec, hostConfig)
+		}
+		if spec.Console == "steam" {
+			steamRights(hostConfig, apparmorRestrictsUserns(procUsernsRestriction))
+		}
 
 		return containerConfig, hostConfig
 	})
@@ -1323,6 +1473,7 @@ func (dockerClient *Client) AdoptExisting(ctx context.Context) ([]AdoptedSession
 			Owner:     labels[labelOwner],
 			Reference: labels[labelReference],
 			Core:      labels[labelCore],
+			Pad:       labels[labelPad],
 			Port:      port,
 			StartedAt: time.Unix(listed.Created, 0),
 		})
@@ -1992,4 +2143,139 @@ func (dockerClient *Client) ContainerMemory(ctx context.Context, containerName s
 		used = 0
 	}
 	return used, payload.MemoryStats.Limit
+}
+
+// pcGameDirs — les dossiers d'un jeu PC (chantier 97), sous `savesRoot` et `storageRoot` (la vue du kernel pour les
+// créer, celle de l'hôte pour les monter) :
+//   - le préfixe Wine, À TOUS LES COMPTES : `installs/pc/<jeu>/` (le porteur, 2026-12-05 : « une seule installation
+//     pour tous » ; hors du cache depuis le chantier 99 : il ne se refait pas seul) ; un jeu s'y installe une fois ;
+//   - le profil Windows du compte : `saves/<compte>/streamex/pc/profiles/<jeu>/` (ses sauvegardes, ses réglages) ;
+//   - les caches de shaders du compte : `saves/<compte>/streamex/pc/shaders/<jeu>/`.
+//
+// Chaque jeu a les siens : deux jeux qui partageraient un préfixe se marcheraient dessus (leurs DLL, leurs réglages
+// de Wine).
+func pcGameDirs(savesRoot, storageRoot string, spec SpawnSpec) (prefix, profile, shaders string) {
+	game := pcGame(spec.GameRelPath)
+
+	return installs.InstalledDir(storageRoot, "pc", game),
+		streamexSaveDir(savesRoot, spec.Username, "pc", "profiles", game),
+		streamexSaveDir(savesRoot, spec.Username, "pc", "shaders", game)
+}
+
+// PCSourceFile, PCInstalledFile — LES DEUX FICHIERS QUI DISENT UNE INSTALLATION PC (chantier 99), dans son préfixe :
+//   - sa source : le nom de son entrée sous roms/pc (son dossier, son exécutable ou son ISO), posé par le kernel à
+//     chaque lancement ; la référence de bibliothèque du jeu en vient (storage.RomID), sa source présente ou non ;
+//   - le jeu installé : la cible du raccourci que son installateur a créé, posée par run-pc.sh à la fin de
+//     l'installation. Sans lui, le préfixe est celui d'une installation inachevée ;
+//   - le jeu sans installateur (PCPortableFile) : posé par le kernel quand un administrateur le dit (Réglages › Jeux
+//     PC, MarkPCPortable) — le jeu se lance depuis sa source, son Windows est ce préfixe.
+const (
+	PCSourceFile    = ".gameflex-source"
+	PCInstalledFile = ".gameflex-game"
+	PCPortableFile  = ".gameflex-portable"
+)
+
+// pcSource — l'entrée d'un jeu PC sous roms/pc : le premier segment de son chemin, extension comprise. Vide pour un
+// chemin vide ou qui remonterait.
+func pcSource(relPath string) string {
+	source, _, _ := strings.Cut(strings.Trim(filepath.ToSlash(relPath), "/"), "/")
+	if source == "." || source == ".." {
+		return ""
+	}
+
+	return source
+}
+
+// pcGame — le nom d'un jeu PC pour ses dossiers : son dossier sous roms/pc (le premier segment de son chemin), ou son
+// exécutable ou son ISO sans l'extension quand il est posé seul. « jeu » pour un chemin vide ou qui remonterait.
+func pcGame(relPath string) string {
+	relPath = strings.Trim(filepath.ToSlash(relPath), "/")
+	game, _, folder := strings.Cut(relPath, "/")
+	if ext := strings.ToLower(filepath.Ext(game)); !folder && (ext == ".exe" || ext == ".iso") {
+		game = strings.TrimSuffix(game, filepath.Ext(game))
+	}
+	if game == "" || game == "." || game == ".." {
+		return "jeu"
+	}
+
+	return game
+}
+
+// pcRights — les droits d'une partie PC (chantier 97). SYS_ADMIN, pour le bac à sable de Wine (sandbox.sh) : un
+// utilisateur sans droits, dans un espace de noms réseau à lui, que le profil seccomp de Docker n'ouvre qu'avec ce droit ;
+// Wine ne l'a jamais. Une ISO demande en plus de quoi la monter (run-pc.sh, en lecture seule, sur un périphérique loop) :
+// /dev/loop-control, le droit de créer et d'ouvrir les périphériques loop (bloc 7), et AppArmor levé (le profil par
+// défaut de Docker interdit tout montage). Le périphérique se libère seul à l'arrêt (montage en autoclear).
+func pcRights(spec SpawnSpec, hostConfig *container.HostConfig) {
+	hostConfig.CapAdd = append(hostConfig.CapAdd, "SYS_ADMIN")
+	if !pcGameIsISO(spec) {
+		return
+	}
+	hostConfig.Devices = append(hostConfig.Devices, container.DeviceMapping{
+		PathOnHost:        "/dev/loop-control",
+		PathInContainer:   "/dev/loop-control",
+		CgroupPermissions: "rwm",
+	})
+	hostConfig.DeviceCgroupRules = append(hostConfig.DeviceCgroupRules, "b 7:* rmw")
+	hostConfig.SecurityOpt = append(hostConfig.SecurityOpt, "apparmor=unconfined")
+}
+
+// steamContainerHome — le dossier de Steam dans le conteneur d'une partie Steam (GAMEFLEX_STEAM_HOME de l'image).
+const steamContainerHome = "/opt/steam"
+
+// containerGamePath — où le conteneur voit le jeu de la partie : sous /opt/game, ou, pour un jeu Steam (chantier 98,
+// S3), son manifeste dans le dossier de Steam, là où l'adaptateur de Steam cherche ses jeux (adapter.json, games.dir).
+func containerGamePath(spec SpawnSpec) string {
+	if consoles.IsStore(spec.Console) {
+		return path.Join(catalog.SteamLibrary(steamContainerHome), spec.GameRelPath)
+	}
+
+	return "/opt/game/" + spec.GameRelPath
+}
+
+// SteamHome — le dossier de Steam (chantier 98), sous `storageRoot` (la vue du kernel pour le créer, celle de l'hôte
+// pour le monter) : installs/steam/, à tout le serveur (hors du cache depuis le chantier 99 : ses jeux ne se refont pas
+// seuls).
+func SteamHome(storageRoot string) string {
+	return installs.InstalledDir(storageRoot, "steam")
+}
+
+// SteamRoot — la racine sous laquelle vit Steam (SteamHome), vue du kernel : `serverRoot`, ou le disque interne de son
+// emplacement (config.SteamOn, chantier 99).
+func SteamRoot(serverRoot string) string {
+	return InstallsRootOn(serverRoot, config.SteamOn())
+}
+
+// procUsernsRestriction — le réglage d'Ubuntu qui retire les espaces de noms d'utilisateurs aux programmes sans profil
+// AppArmor ; absent ailleurs.
+const procUsernsRestriction = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+
+// apparmorRestrictsUserns — le système retire-t-il les espaces de noms d'utilisateurs aux programmes sans profil
+// AppArmor (Ubuntu depuis la 23.10) ? Lu au lancement : le réglage peut changer sans que le kernel redémarre.
+func apparmorRestrictsUserns(path string) bool {
+	value, err := os.ReadFile(path)
+
+	return err == nil && strings.TrimSpace(string(value)) == "1"
+}
+
+// steamRights — les droits d'une partie Steam (chantier 98, mesurés au banc : docs/reports/2026-12-06-steam). Steam
+// fait tourner le client et ses jeux dans son propre conteneur (pressure-vessel, par bwrap), qui crée des espaces de
+// noms d'utilisateurs, y monte des dossiers et change de racine (pivot_root) :
+//   - AppArmor : le profil par défaut de Docker interdit tout montage. Là où le système retire les espaces de noms aux
+//     programmes sans profil (`restricted`, Ubuntu), le profil `steam`, que le paquet AppArmor du système fournit avec
+//     ce réglage (sans contrainte, plus le droit aux espaces de noms) ; ailleurs, aucun profil ;
+//   - seccomp : le filtre par défaut de Docker refuse pivot_root ;
+//   - AUCUNE CAPACITÉ AJOUTÉE : bwrap refuse d'en avoir, et Steam tourne sous l'utilisateur 1000, sans capacité, avec
+//     no_new_privs (run-steam.sh).
+func steamRights(hostConfig *container.HostConfig, restricted bool) {
+	profile := "apparmor=unconfined"
+	if restricted {
+		profile = "apparmor=steam"
+	}
+	hostConfig.SecurityOpt = append(hostConfig.SecurityOpt, profile, "seccomp=unconfined")
+}
+
+// pcGameIsISO — le jeu PC lancé est-il une ISO, que run-pc.sh monte avant Wine (chantier 97) ?
+func pcGameIsISO(spec SpawnSpec) bool {
+	return spec.Console == "pc" && !spec.WithoutSource && strings.EqualFold(filepath.Ext(spec.GameRelPath), ".iso")
 }

@@ -107,6 +107,12 @@ import CastApplication from "../settings/cast/Application.jsx";
 import Metadata from "../settings/Metadata.jsx";
 import MetadataService from "../settings/metadata/Service.jsx";
 import RemotePlay from "../settings/RemotePlay.jsx";
+import PcGames from "../settings/PcGames.jsx";
+import PcPending from "../settings/pc-games/Pending.jsx";
+import PcPendingGame from "../settings/pc-games/PendingGame.jsx";
+import PcInstalled from "../settings/pc-games/Installed.jsx";
+import Steam from "../settings/pc-games/Steam.jsx";
+import SteamSetup from "../settings/pc-games/steam/Setup.jsx";
 import RemotePlayBackground from "../settings/remote-play/Background.jsx";
 import RemotePlayDevice from "../settings/remote-play/Device.jsx";
 import RemotePlayNew from "../settings/remote-play/New.jsx";
@@ -146,6 +152,12 @@ export const SETTINGS_ROUTES = [
     { entry: "gamepads", path: "gamepads/connected", page: ConnectedPads },
     { entry: "gamepads", path: "gamepads/connected/:key", page: ConnectedPad },
     { entry: "invite", path: "invite", page: InvitePage },
+    { entry: "pcGames", path: "pc-games", page: PcGames },
+    { entry: "pcGames", path: "pc-games/pending", page: PcPending },
+    { entry: "pcGames", path: "pc-games/pending/:reference", page: PcPendingGame },
+    { entry: "pcGames", path: "pc-games/installed", page: PcInstalled },
+    { entry: "pcGames", path: "pc-games/steam", page: Steam },
+    { entry: "pcGames", path: "pc-games/steam/setup", page: SteamSetup },
     { entry: "remotePlay", path: "remote-play", page: RemotePlay },
     { entry: "remotePlay", path: "remote-play/new", page: RemotePlayNew },
     { entry: "remotePlay", path: "remote-play/:deviceId", page: RemotePlayDevice },

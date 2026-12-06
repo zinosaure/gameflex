@@ -25,10 +25,12 @@ import { useEffect, useState } from "react";
 // La manette clipsée du porteur (GameSir, étiquettes Nintendo) n'est reconnue Nintendo
 // que si son id le dit ; sinon elle reçoit les étiquettes Xbox.
 
+// `l1`, `r1`, `l3`, `r3` (les gâchettes hautes et le clic des sticks) : pour le mappage des boutons d'un jeu PC
+// (engine/stream/streamex/pad-mapping.js), qui nomme tous les boutons de la manette.
 export const GLYPHS = {
-    playstation: { a: "✕", b: "○", x: "□", y: "△", l2: "L2", r2: "R2", select: "Create", start: "Options", home: "PS" },
-    nintendo: { a: "B", b: "A", x: "Y", y: "X", l2: "ZL", r2: "ZR", select: "−", start: "+", home: "Home" },
-    xbox: { a: "A", b: "B", x: "X", y: "Y", l2: "LT", r2: "RT", select: "View", start: "Menu", home: "Guide" },
+    playstation: { a: "✕", b: "○", x: "□", y: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", select: "Create", start: "Options", l3: "L3", r3: "R3", home: "PS" },
+    nintendo: { a: "B", b: "A", x: "Y", y: "X", l1: "L", r1: "R", l2: "ZL", r2: "ZR", select: "−", start: "+", l3: "LS", r3: "RS", home: "Home" },
+    xbox: { a: "A", b: "B", x: "X", y: "Y", l1: "LB", r1: "RB", l2: "LT", r2: "RT", select: "View", start: "Menu", l3: "LS", r3: "RS", home: "Guide" },
     keyboard: { a: "Entrée", b: "Échap", x: "X", y: "Y", l2: "Q", r2: "E", select: "M", start: "S" },
 };
 

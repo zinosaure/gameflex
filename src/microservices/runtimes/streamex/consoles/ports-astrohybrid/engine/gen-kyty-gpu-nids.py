@@ -8,7 +8,11 @@
 # Les lignes existantes restent à leur numéro. Une fonction qui prend une file d'événements du noyau
 # (KernelEqueue) ou un de ses événements (KernelEvent) ne se lie pas à Kyty : ces objets sont ceux d'AnyPS5. Elle
 # passe par une fonction du pont, Bridge<nom> dans kytyGpuBridge.cpp, quand il y en a une ; sinon elle n'est pas
-# exportée, et le jeu qui l'importe le dit au chargement (gameflex_port.py coverage la nomme avant).
+# exportée, et le jeu qui l'importe le dit au chargement (gameflex_port.py coverage la nomme avant). Une fonction qui ne
+# fait que lire un événement (const KernelEvent*) se lie à Kyty : la structure est celle de la console des deux côtés.
+#
+# Ce qu'un jeu porté importe et que Kyty ne réalise pas du tout se liste dans kyty-gpu-unresolved.txt : le pont le lie à
+# une fonction qui rend 0, comme Kyty seul (le moteur Unreal en importe 27 que personne ne nomme).
 #
 # Les fonctions du noyau sont autre chose : la mémoire reste servie par le libkernel d'AnyPS5, qui en renvoie une
 # partie à Kyty, par leur NID (KytyGpuExport<...>("NID") dans ses sources). Chacune de celles-là est exportée aussi :
@@ -31,12 +35,23 @@ LIBRARIES = {"Graphics5": "libSceAgc.prx", "Graphics5Driver": "libSceAgcDriver.p
              "AgcDriver": "libSceAgcDriver.prx", "VideoOut": "libSceVideoOut.prx"}
 TABLES = ["libs/libAgcDriver.cpp", "libs/libVideoOut.cpp"]
 
-# Les fonctions qui reçoivent un objet du noyau, d'après leurs déclarations dans les en-têtes de Kyty.
+# Les fonctions qui reçoivent un objet du noyau, d'après leurs déclarations dans les en-têtes de Kyty. Un événement que
+# la fonction ne fait que LIRE (const KernelEvent*) n'en est pas un : c'est la structure de la console, la même chez
+# AnyPS5 (identifiant, filtre, données), et ses lecteurs (sceAgcDriverGetEqEventType…) se lient à Kyty.
 declaration = re.compile(r"\b(\w+)\s*\(([^;{}()]*(?:\([^)]*\)[^;{}()]*)*)\)\s*;")
+
+
+def takes_kernel_object(parameters):
+    if re.search(r"\bKernelEqueue\b", parameters):
+        return True
+    return any(not parameters[:event.start()].rstrip().endswith("const")
+               for event in re.finditer(r"(?:\w+::)*KernelEvent\b", parameters))
+
+
 kernel_objects = set()
 for header in list((source / "graphics").rglob("*.h")) + list((source / "libs").rglob("*.h")):
     for name, parameters in declaration.findall(header.read_text(errors="ignore")):
-        if re.search(r"\bKernel(Equeue|Event)\b", parameters):
+        if takes_kernel_object(parameters):
             kernel_objects.add(name)
 
 bridge_source = (source / "hybrid/kytyGpuBridge.cpp").read_text()
@@ -80,7 +95,19 @@ for path in TABLES:
             continue
         added.append((nid, library, name, "KYTY_GPU_BINDING_KYTY"))
 
-lines = ["// AstroBot.registry.json (tools/hybrid/gen_kyty_gpu_exports.py d'AstroHybrid), complétée par",
+# Ce que Kyty ne réalise pas et qu'un jeu porté importe (kyty-gpu-unresolved.txt) : lié à la fonction du pont qui rend 0
+# et note son premier appel, comme Kyty seul le fait pour un import qu'il ne connaît pas.
+for line in (pathlib.Path(__file__).parent / "kyty-gpu-unresolved.txt").read_text().splitlines():
+    fields = line.split("#")[0].split()
+    if not fields:
+        continue
+    library, nid = fields[0], fields[1]
+    if nid in known:
+        continue
+    known.add(nid)
+    added.append((nid, library, "unresolved", "KYTY_GPU_BINDING_UNRESOLVED"))
+
+lines =["// AstroBot.registry.json (tools/hybrid/gen_kyty_gpu_exports.py d'AstroHybrid), complétée par",
          "// gen-kyty-gpu-nids.py de GameFlex : toutes les fonctions graphiques de Kyty. Ne pas modifier."]
 lines += [f'KYTY_GPU_NID({index}, "{nid}", "{library}", "{function}", {binding})'
           for index, nid, library, function, binding in rows]

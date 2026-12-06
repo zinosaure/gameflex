@@ -1,0 +1,180 @@
+From fa2e60f9a817e800d3028d95d0ef9d08ff1bedb2 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 09:13:32 +0100
+Subject: [PATCH 195/196] gameflex 0178 (chantier 95, P17): color metadata only
+ the CPU writes, read from the guest memory with a first code no binding
+ decodes as a clear (0xff once expanded), is not read again at each binding
+ until it may have changed: a GPU write (ForgetColorMetadataChecks),
+ WRITE_DATA, a copy through the CPU, a WAIT_REG_MEM a CPU-written value lets
+ pass, or the next list of commands (begun or taken up again); FF XVI at 1440p
+ spent 21% of its command thread in MaterializeColorClear, 15.5% reading one
+ byte a slice at every texture's binding through the backing (ReturnFromVideo,
+ the backing's maps)
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp        |  6 +++++
+ .../host_gpu/renderer/cache/bufferCache.cpp   | 18 +++++++++++++
+ .../host_gpu/renderer/cache/bufferCache.h     |  8 ++++++
+ .../host_gpu/renderer/cache/textureCache.cpp  | 26 +++++++++++++++++--
+ 4 files changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 8a6fbc76..0c605feb 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -322,6 +322,8 @@ void CommandProcessor::WaitRegMem(uint32_t func, const T* addr, T ref, T mask, u
+ 	auto& buffers = m_renderer.GetBufferCache();
+ 	if (TestWaitRegMemValue(*addr, ref, mask, func)) {
+ 		buffers.GuestWaitPassed(reinterpret_cast<uint64_t>(addr));
++		// GameFlex (chantier 95): a value the CPU wrote lets the list go on: what it wrote before is read again.
++		buffers.ForgetUnchangedColorMetadata();
+ 		return;
+ 	}
+ 	{
+@@ -397,6 +399,8 @@ void CommandProcessor::WriteData(uint64_t dst, const uint32_t* src, uint32_t dw_
+ 	// readers on the CP's side (the SRT walker, indirect registers) must see the value, unified
+ 	// memory or not. Completion labels can be reused immediately; memcpy may write a destination
+ 	// twice.
++	m_renderer.GetBufferCache().ForgetUnchangedColorMetadata(
++	    dst, write_one_address ? sizeof(uint32_t) : uint64_t {dw_num} * sizeof(uint32_t));
+ 	auto* output = reinterpret_cast<volatile uint32_t*>(dst);
+ 	for (uint32_t i = 0; i < dw_num; i++) {
+ 		*output = src[i];
+@@ -660,6 +664,8 @@ bool GuestGpu::Process(Submission& submission) {
+ 
+ 	switch (submission.type) {
+ 		case SubmissionType::Commands:
++			// GameFlex (chantier 95): a list begun or taken up again after a wait: the game may have written meanwhile.
++			m_renderer.GetBufferCache().ForgetUnchangedColorMetadata();
+ 			if (!submission.execution.Started() && !submission.prefetched) {
+ 				// GameFlex (chantier 96): every list of this queue the game has submitted already is read ahead with
+ 				// this one, so that a frame's new shaders are translated and built all at once on the compile
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 90bb7fd5..b8901bd1 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -683,6 +683,7 @@ void BufferCache::CopyBuffer(uint64_t dst_vaddr, uint64_t src_vaddr, uint64_t si
+ 	}
+ 	if (!IsUnified() && src_memory && dst_memory && !IsRegionGpuModified(dst_vaddr, size) &&
+ 	    !IsRegionGpuModified(src_vaddr, size) && !m_texture_cache.FindImageFromRange(src_vaddr, size)) {
++		ForgetUnchangedColorMetadata(dst_vaddr, size);
+ 		std::memcpy(reinterpret_cast<void*>(dst_vaddr), reinterpret_cast<const void*>(src_vaddr),
+ 		            size);
+ 		return;
+@@ -747,6 +748,23 @@ void BufferCache::ForgetColorMetadataChecks(uint64_t vaddr, uint64_t size) {
+ 	for (auto& checked: m_checked_color_metadata) {
+ 		checked.Subtract(vaddr, size);
+ 	}
++	m_unchanged_color_metadata.Subtract(vaddr, size);
++}
++
++void BufferCache::MarkColorMetadataUnchanged(uint64_t vaddr, uint64_t size) {
++	m_unchanged_color_metadata.Add(vaddr, size);
++}
++
++bool BufferCache::IsColorMetadataUnchanged(uint64_t vaddr, uint64_t size) const {
++	return m_unchanged_color_metadata.Contains(vaddr, size);
++}
++
++void BufferCache::ForgetUnchangedColorMetadata() {
++	m_unchanged_color_metadata = {};
++}
++
++void BufferCache::ForgetUnchangedColorMetadata(uint64_t vaddr, uint64_t size) {
++	m_unchanged_color_metadata.Subtract(vaddr, size);
+ }
+ 
+ bool BufferCache::IsRegionGpuModified(uint64_t vaddr, uint64_t size) {
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.h b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+index 873419f5..200ec4da 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.h
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.h
+@@ -137,6 +137,13 @@ public:
+ 	// until a GPU write or download.
+ 	void               MarkColorMetadataChecked(uint64_t vaddr, uint64_t size, uint32_t keys);
+ 	[[nodiscard]] bool IsColorMetadataChecked(uint64_t vaddr, uint64_t size, uint32_t keys) const;
++	// GameFlex (chantier 95): color metadata only the CPU writes, read from the guest memory with a first code no binding
++	// decodes as a clear, stays so until a write the GPU thread makes or sees (a GPU write, WRITE_DATA, a copy), a wait
++	// that a CPU write let pass (WAIT_REG_MEM), or the next list of commands (TextureCache::MaterializeColorClear).
++	void               MarkColorMetadataUnchanged(uint64_t vaddr, uint64_t size);
++	[[nodiscard]] bool IsColorMetadataUnchanged(uint64_t vaddr, uint64_t size) const;
++	void               ForgetUnchangedColorMetadata();
++	void               ForgetUnchangedColorMetadata(uint64_t vaddr, uint64_t size);
+ 	void               ProcessFaultBuffer();
+ 	// Uploads the CPU-dirty bytes of the queued ranges `mapped` covers behind one barrier pair.
+ 	void SynchronizeBda(const RangeSet& mapped);
+@@ -212,6 +219,7 @@ private:
+ 	RangeSet                                          m_gpu_modified_ranges;
+ 	// One per TileManager::ColorClearSlots key slot.
+ 	std::array<RangeSet, 8>                           m_checked_color_metadata;
++	RangeSet                                          m_unchanged_color_metadata;
+ 	PageManager&                                      m_page_manager;
+ 	MemoryTracker                                     m_memory_tracker;
+ 	std::mutex                                        m_bda_sync_mutex;
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index b570e3d5..2113e8bf 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -41,6 +41,15 @@ constexpr uint64_t NumFramesBeforeRemoval = 16;
+ // Largest GPU-written tiled image (in texels) that is written back to guest memory on submit.
+ constexpr uint64_t SmallTiledReadbackTexels = 64 * 64;
+ 
++// GameFlex (chantier 95): a metadata code some binding decodes as a clear (DecodeColorClear): the DCC clear codes, and a
++// render target's register clear (0x20 for DCC, 0 for CMASK).
++[[nodiscard]] bool MayDecodeAsColorClear(ImageMetadataKind kind, uint8_t code) {
++	if (kind == ImageMetadataKind::Cmask) {
++		return code == 0;
++	}
++	return code == 0x00 || code == 0x20 || code == 0x40 || code == 0x80 || code == 0xc0;
++}
++
+ [[nodiscard]] bool DecodeColorClear(const TextureCache::ImageDesc& desc, uint8_t code,
+                                   vk::ClearColorValue& clear) {
+ 	const auto& metadata = desc.info.metadata;
+@@ -1262,8 +1271,9 @@ void TextureCache::MaterializeColorClear(ImageId id, const ImageDesc& desc,
+ 	const auto run = [&](uint32_t slice) { return viewed.address + slice_size * slice; };
+ 	// Unified memory has no GPU-modified pages: a range the GPU wrote takes the same GPU check, in
+ 	// command order. Read by the CPU now, its codes could predate the fill that writes them.
+-	if (m_buffer_cache.IsRegionGpuModified(viewed.address, viewed.size) ||
+-	    m_buffer_cache.IsUnifiedGpuWritten(viewed.address, viewed.size)) {
++	const bool gpu_written = m_buffer_cache.IsRegionGpuModified(viewed.address, viewed.size) ||
++	                         m_buffer_cache.IsUnifiedGpuWritten(viewed.address, viewed.size);
++	if (gpu_written) {
+ 		std::array<vk::ClearAttachment, TileManager::ColorClearSlots> clears {};
+ 		uint32_t keys = 0;
+ 		for (uint32_t key = 0; key < clears.size(); key++) {
+@@ -1338,12 +1348,21 @@ void TextureCache::MaterializeColorClear(ImageId id, const ImageDesc& desc,
+ 	}
+ 	for (uint32_t slice = 0; slice < count; slice++) {
+ 		const auto address = run(slice);
++		// GameFlex (chantier 95): metadata only the CPU writes, read before with a first code no binding decodes as a
++		// clear (0xff once expanded), is not read again until it may have changed (BufferCache::
++		// IsColorMetadataUnchanged): FF XVI read one byte a slice at each texture's binding, a sixth of its command thread.
++		if (!gpu_written && m_buffer_cache.IsColorMetadataUnchanged(address, mip.size)) {
++			continue;
++		}
+ 		uint8_t code = 0;
+ 		if (!LibKernel::Memory::TryReadBacking(address, &code, sizeof(code))) {
+ 			EXIT("TextureCache: failed to read color metadata backing\n");
+ 		}
+ 		vk::ClearValue clear {};
+ 		if (!DecodeColorClear(desc, code, clear.color)) {
++			if (!gpu_written && !MayDecodeAsColorClear(desc.info.metadata.kind, code)) {
++				m_buffer_cache.MarkColorMetadataUnchanged(address, mip.size);
++			}
+ 			continue;
+ 		}
+ 		std::array<uint8_t, MetadataBlockSize> block;
+@@ -1382,6 +1401,9 @@ void TextureCache::MaterializeColorClear(ImageId id, const ImageDesc& desc,
+ 				const auto size = std::min<uint64_t>(block.size(), mip.size - offset);
+ 				LibKernel::Memory::WriteBacking(address + offset, block.data(), size);
+ 			}
++			if (!gpu_written) {
++				m_buffer_cache.MarkColorMetadataUnchanged(address, mip.size);
++			}
+ 		}
+ 	}
+ }
+-- 
+2.53.0
+

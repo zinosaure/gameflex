@@ -1,0 +1,74 @@
+From df981dcce4a3cbfb8f6341d52968b9de7bee1808 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:46:03 +0100
+Subject: [PATCH] gameflex 0157 (chantier 96): the reading ahead reads
+ predicated packets and the packets a COND_EXEC may skip as if they ran, and
+ follows both buffers of a branch (INDIRECT_BUFFER of 14 dwords), 'then'
+ first; it stopped at each (Wukong in play: about 350 readings a second
+ stopped short, and the dispatches after them were compiled on the GPU thread,
+ 70 to 90 ms each)
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 34 ++++++++++++++++++--------
+ 1 file changed, 24 insertions(+), 10 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 88c1b8f2..60ad5260 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -852,14 +852,12 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		}
+ 		cursor.offset_dw += length;
+ 		const auto opcode = (header >> 8u) & 0xffu;
++		// GameFlex: a predicated packet (the GPU may skip it) is read as if it ran: reading ahead only prepares
++		// shaders, and one prepared for nothing costs less than one compiled on the draw (Wukong in play: 206 readings
++		// a second stopped at a predicated register write, and the dispatches after them were compiled on the GPU
++		// thread).
+ 		if ((header & 1u) != 0) {
+-			// Predicated: a draw or a dispatch the GPU may skip is not read ahead; a register write stops the reading.
+-			if (opcode >= Pm4::IT_SET_CONTEXT_REG || opcode == Pm4::IT_SET_SH_REG_INDIRECT ||
+-			    opcode == Pm4::IT_SET_UCONFIG_REG_INDIRECT || opcode == Pm4::IT_INDIRECT_BUFFER) {
+-				Common::GameFlex::g_prefetch_stop_reasons[1].fetch_add(1, std::memory_order_relaxed);
+-				break;
+-			}
+-			continue;
++			Common::GameFlex::g_prefetch_stop_reasons[1].fetch_add(1, std::memory_order_relaxed);
+ 		}
+ 		const auto* body   = packet + 1;
+ 		const auto  run    = [&] { g_cp_op_func[opcode](*this, header & ~1u, body, remaining, total_dw); };
+@@ -911,13 +909,29 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 				}
+ 				break;
+ 			case Pm4::IT_COND_EXEC:
++				// GameFlex: the packets it may skip are read as if they ran (see a predicated packet).
+ 				Common::GameFlex::g_prefetch_stop_reasons[4].fetch_add(1, std::memory_order_relaxed);
+-				reading = false;
+ 				break;
+ 			case Pm4::IT_INDIRECT_BUFFER: {
+-				if (length != 4u) {
++				if (length == 14u) {
++					// GameFlex: a branch (CpOpBranch) chains to its "then" buffer or its "else" one, on a value the GPU
++					// may not have written yet: both are read, "then" first; the rest of this buffer does not run.
+ 					Common::GameFlex::g_prefetch_stop_reasons[5].fetch_add(1, std::memory_order_relaxed);
+-					reading = false; // A branch.
++					const auto* then_buffer = reinterpret_cast<const uint32_t*>(
++					    (body[7] & 0xfffffffcu) | (static_cast<uint64_t>(body[8]) << 32u));
++					const auto  then_dw     = body[9] & 0xfffffu;
++					const auto* else_buffer = reinterpret_cast<const uint32_t*>(
++					    (body[10] & 0xfffffffcu) | (static_cast<uint64_t>(body[11]) << 32u));
++					const auto  else_dw     = body[12] & 0xfffffu;
++					const bool  has_else    = (body[0] & 0x3u) == 2u && else_buffer != nullptr && else_dw != 0;
++					stack.pop_back();
++					if (has_else) stack.push_back({{else_buffer, else_dw}});
++					if (then_buffer != nullptr && then_dw != 0) stack.push_back({{then_buffer, then_dw}});
++					break;
++				}
++				if (length != 4u) {
++					Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++					reading = false; // Not a buffer the reader understands.
+ 					break;
+ 				}
+ 				const auto* target = reinterpret_cast<const uint32_t*>((body[0] & ~0x3u) |
+-- 
+2.53.0
+

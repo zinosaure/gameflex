@@ -1,0 +1,60 @@
+From 23f156ca5376fa8a30a99acbc52a89a18dcbc408 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 08:58:04 +0100
+Subject: [PATCH] gameflex 0121: the colour-grading table's layered quad takes
+ the built-in vertex stage on GPUs with mesh shaders too (RADV on RDNA2 fills
+ it wrong from the mesh stage: Kingdom Hearts III dark on an RX 6700 XT);
+ KYTY_LAYERED_QUAD=0 keeps the mesh stage
+
+---
+ .../renderer/pipeline/pipelineCache.cpp       | 26 +++++++++++++------
+ 1 file changed, 18 insertions(+), 8 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 6a98f7f1..231fa62c 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -763,22 +763,32 @@ void PipelineCache::GetGraphicsPrograms(const CommandBuffer& command, DrawRender
+ 			Log::WriteToConsoleAndLog(fmt::format("Mesh draws dropped: {}\n", count + 1));
+ 		}
+ 	};
+-	if (mesh_active && !m_graphics.mesh_shader_enabled) {
++	if (mesh_active) {
+ 		// All but a table a pixel shader computes slice by slice, whose every texel it needs: without
+ 		// its colour-grading table (one quad per slice of a cube), an Unreal game turns black. Its
+ 		// vertices do nothing but cover the target, so a built-in vertex stage can stand in for them.
++		// GameFlex: also on a GPU with mesh shaders. RADV on RDNA2 (RX 6700 XT) fills the table wrong
++		// from the mesh stage (the slice it writes), and Kingdom Hearts III, Black Myth: Wukong come
++		// out dark; RDNA3 and the phone's path were right. KYTY_LAYERED_QUAD=0 keeps the mesh stage.
++		static const bool always = [] {
++			const char* value = std::getenv("KYTY_LAYERED_QUAD");
++			return value == nullptr || value[0] != '0';
++		}();
+ 		const auto& target = context.GetRenderTarget(0);
+ 		const auto  slices = state.layered_quad_instances;
+-		if (slices == 0 || !pixel_active || color_output_mask != 1u ||
+-		    context.GetDepthControl().z_enable || target.attrib2.width + 1 != slices ||
+-		    target.attrib2.height + 1 != slices ||
+-		    target.view.last_array_slice_index + 1 < slices) {
++		const bool  quad   = slices != 0 && pixel_active && color_output_mask == 1u &&
++		                  !context.GetDepthControl().z_enable && target.attrib2.width + 1 == slices &&
++		                  target.attrib2.height + 1 == slices &&
++		                  target.view.last_array_slice_index + 1 >= slices;
++		if (!quad && !m_graphics.mesh_shader_enabled) {
+ 			drop_mesh_draw();
+ 			return;
+ 		}
+-		state.layered_quad = true;
+-		vertex_info[0]     = {};
+-		mesh_active        = false;
++		if (quad && (always || !m_graphics.mesh_shader_enabled)) {
++			state.layered_quad = true;
++			vertex_info[0]     = {};
++			mesh_active        = false;
++		}
+ 	}
+ 	if (mesh_active) {
+ 		auto& mesh = vertex_info[0].mesh;
+-- 
+2.53.0
+

@@ -1,0 +1,77 @@
+From 4cab6076e1524843dcd309c6bbe68f63f49d9fe7 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 09:25:21 +0100
+Subject: [PATCH] gameflex 0194 (chantier 95): the depth-only draws into a
+ depth image of a given size left out. KYTY_SKIP_DEPTH_TARGETS (sizes such as
+ 4096x2048 separated by commas; absent, none): a draw with no color target, a
+ depth image of one of those sizes, and not a rectangle list (a game clears
+ its depth with one) is not made, a degraded picture for a game too slow to
+ play, usually its shadow maps, which keep their cleared value. FF VII Rebirth
+ at Kalm under 0193 with its four heaviest computations left out (23.3 frames
+ a second): its shadows are drawn into a 2040x2040 view of a 4096x2048 depth
+ image, 5.6 ms of the card's 43 a frame. The shader store stamp is unchanged.
+
+---
+ src/graphics/host_gpu/renderer/renderDraw.cpp | 39 +++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/src/graphics/host_gpu/renderer/renderDraw.cpp b/src/graphics/host_gpu/renderer/renderDraw.cpp
+index fd71201e..4985885b 100644
+--- a/src/graphics/host_gpu/renderer/renderDraw.cpp
++++ b/src/graphics/host_gpu/renderer/renderDraw.cpp
+@@ -861,6 +861,42 @@ static void ResetDrawRenderState(DrawRenderState& state, const DrawIndirectArgs&
+ 	state.layered_quad           = false;
+ }
+ 
++// GameFlex (chantier 95, P29): the depth-only draws a game makes into a depth image of a given size are left out
++// (KYTY_SKIP_DEPTH_TARGETS, sizes such as 4096x2048 separated by commas): a degraded picture for a game too slow to
++// play, usually its shadow maps. Rectangle lists still draw (a game clears its depth with one), so the image keeps
++// its cleared value. FF VII Rebirth draws its shadows into a 4096x2048 depth image, 5.6 ms of the card a frame.
++static bool LeftOutDepthOnly(const DrawTargets& targets, const CommandBuffer& buffer) {
++	static const std::vector<std::pair<uint32_t, uint32_t>> sizes = [] {
++		std::vector<std::pair<uint32_t, uint32_t>> list;
++		if (const char* declared = std::getenv("KYTY_SKIP_DEPTH_TARGETS"); declared != nullptr) {
++			for (const char* at = declared; *at != '\0';) {
++				char*      end    = nullptr;
++				const auto width  = std::strtoul(at, &end, 10);
++				if (end == at || (*end != 'x' && *end != 'X')) {
++					break;
++				}
++				const char* next   = end + 1;
++				const auto  height = std::strtoul(next, &end, 10);
++				if (end == next) {
++					break;
++				}
++				list.emplace_back(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
++				at = *end == ',' ? end + 1 : end;
++			}
++			std::printf("[gameflex] depth-only draws left out: %zu depth image sizes\n", list.size());
++		}
++		return list;
++	}();
++	if (sizes.empty() || targets.color_count != 0 || !targets.depth.image_id ||
++	    Prospero::IsRectList(buffer.GetUserConfig().GetPrimType())) {
++		return false;
++	}
++	const auto& extent = targets.depth.desc.info.extent;
++	return std::ranges::any_of(sizes, [&](const auto& size) {
++		return size.first == extent.width && size.second == extent.height;
++	});
++}
++
+ bool RenderExecutor::PrepareDrawRenderState(CommandBuffer& buffer, const DrawCallInfo& draw,
+                                             DrawRenderState& state) {
+ 	m_context.GetImageHeap().BeginDraw();
+@@ -932,6 +968,9 @@ bool RenderExecutor::PrepareDrawRenderState(CommandBuffer& buffer, const DrawCal
+ 		}
+ 		return false;
+ 	}
++	if (LeftOutDepthOnly(targets, buffer)) {
++		return false;
++	}
+ 
+ 	return true;
+ }
+-- 
+2.53.0
+

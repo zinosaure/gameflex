@@ -1,5 +1,5 @@
 import { readToken } from "../../../../libs/api.js";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStreamexStreamingConnection } from "./use-streamex-streaming-connection.js";
 import { absoluteApiUrl } from "../../../../libs/server-base.js";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
@@ -13,6 +13,7 @@ import { markActivity } from "../../shared/activity-store.js";
 import { CONSOLE_GAMEPAD_ORDER } from "../controllers/index.js";
 import { useStreamexPhysicalInput } from "./use-streamex-physical-input.js";
 import { keysOfText } from "../keyboard-text.js";
+import { createPadTranslator, mappedProfile, KEYBOARD_MOUSE_CONSOLES, padMappingOf, withMouseMode } from "../pad-mapping.js";
 
 // Une touche tapée par l'entrée « Clavier » : tenue ce temps-là, puis lâchée
 // ce temps-là avant la suivante — plus qu'une image à 30 images/s.
@@ -50,7 +51,14 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	// from !isWatching during a loan only (#274).
 	const { isWatching = false, drivesPad = !isWatching, onPadPress = null } = options;
 	const token = readToken();
-	const [profileButtons, setProfileButtons] = useState([]);
+	// LE PROFIL DE LA CONSOLE (/profile.json), LE MAPPAGE DU JEU retenu par ce navigateur (pad-mapping.js, vide pour
+	// tout jeu qui n'en a pas), et le mode souris du menu de la partie : le profil que les manettes lisent en découle.
+	const pad = session.pad || session.consoleId;
+	const [profile, setProfile] = useState([]);
+	const [mapping, setMapping] = useState({});
+	const [mouseMode, setMouseMode] = useState(false);
+	const effectiveMapping = useMemo(() => (mouseMode ? withMouseMode(mapping, pad) : mapping), [mapping, mouseMode, pad]);
+	const profileButtons = useMemo(() => mappedProfile(profile, effectiveMapping), [profile, effectiveMapping]);
 	// The page says when to connect (onConnect): once this tab's gateway
 	// viewer exists, or after its deadline (StreamingShell's gate).
 	const [connectRequested, setConnectRequested] = useState(false);
@@ -112,9 +120,10 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 
 		fetch(absoluteApiUrl(`/api/v1/streamex/${session.id}/profile.json`))
 			.then((response) => response.json())
-			.then((profile) => {
+			.then((answer) => {
 				if (!cancelled) {
-					setProfileButtons(profile.buttons || []);
+					setProfile(answer.buttons || []);
+					setMapping(padMappingOf(session.consoleId, session.reference, pad));
 				}
 			})
 			.catch(() => { });
@@ -122,21 +131,26 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [session.id]);
+	}, [session.id, session.consoleId, session.reference, pad]);
 
 	// P6 — the pads only send on CHANGE (no continuous neutral polling —
 	// see controllers/Xbox.jsx's own stick/button state guards), so a
 	// stamp here is a real human touch; the shell drains the store onto
 	// the façade WS at most once a minute.
-	const sendInput = useCallback(
-		(payload, options) => {
-			// Only the tab holding the priority drives the pad (C2-P4d).
-			// A RELEASE ("ku,") always goes through, even from a tab that
-			markActivity();
-			sendMessage(payload, options);
-		},
-		[sendMessage],
-	);
+	//
+	// Tout passe par la TRADUCTION du mappage (pad-mapping.js createPadTranslator) : un clic, la molette, un stick qui
+	// bouge la souris ou tient des touches. Sans mappage, elle laisse tout passer tel quel.
+	const sendMessageRef = useRef(sendMessage);
+	sendMessageRef.current = sendMessage;
+	const translatorRef = useRef(null);
+	translatorRef.current ??= createPadTranslator((payload, options) => sendMessageRef.current(payload, options));
+	useEffect(() => translatorRef.current.configure(effectiveMapping), [effectiveMapping]);
+	// La page quittée, rien ne reste tenu : ni touche, ni clic, ni souris qui glisse.
+	useEffect(() => () => translatorRef.current.reset(), []);
+	const sendInput = useCallback((payload, options) => {
+		markActivity();
+		translatorRef.current.send(payload, options);
+	}, []);
 
 	// LE CLAVIER DU TÉLÉPHONE (#420). Un téléphone n'a pas de clavier à
 	// brancher, et la fenêtre « Create Profile » de Xenia ne se remplit qu'au
@@ -361,6 +375,10 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 			// L'entrée « Clavier » du menu (#420) — celui qui tient une
 			// manette seulement, comme la souris.
 			keyboard: drivesPad ? { typeText } : null,
+			// LE MODE SOURIS d'un jeu PC ou Steam (le porteur, 2026-12-05 : « un mode souris où le stick droit bouge la
+			// souris » ; KEYBOARD_MOUSE_CONSOLES), allumé depuis le menu de la partie : le stick droit bouge la souris, la
+			// gâchette droite clique à gauche, la gauche à droite (withMouseMode).
+			mouseMode: drivesPad && KEYBOARD_MOUSE_CONSOLES.has(session.consoleId) ? { set: setMouseMode } : null,
 		},
 	};
 }

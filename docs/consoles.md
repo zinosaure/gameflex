@@ -89,14 +89,38 @@ quickly.
 | Nintendo Wii U *(experimental)* | `wiiu` | [Cemu](https://cemu.info) | `.wux` `.wud` `.wua` (a file, or in a folder named after the game), or an extracted game (a folder with `code/`, `content/` and `meta/`) | `keys.txt` (required) |
 | Xbox | `xbox` | [xemu](https://xemu.app) | `.iso` in XISO format (a file, or in a folder) | `mcpx_1.0.bin`, `Complex_4627.bin`, and the hard disk image `xbox_hdd.qcow2` |
 | Xbox 360 *(experimental)* | `xbox360` | [Xenia Canary](https://github.com/xenia-canary/xenia-canary) | `.iso` (a file, or in a folder) | none |
+| PC (Windows) *(experimental)* | `pc` | [Wine](https://github.com/Kron4ek/Wine-Builds) with [DXVK](https://github.com/doitsujin/dxvk) and [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton), or [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) | a folder per game: the game as installed, or its setup program (`.exe`); `.iso` | none |
 
 **PlayStation 4 packages.** A `.pkg` is unpacked the first time you play it. It takes a while, and
 the unpacked game takes as much space again. Keep your games unpacked when you can: put the
 unpacked folder, with its `eboot.bin`, in `roms/ps4/`. **Settings › Cache** shows the unpacked
 copies and lets you delete them.
 
+**PC games.** Put each game in its own folder, in `roms/pc/<game>/`. A game that needs installing
+appears in **Settings › PC › Games to install**: choose where to install it, then follow its setup
+program in a session. It is installed in `installs/pc/<game>/` of that place, never in `roms/`, and
+joins the library when the session ends. Its updates go in an `updates` folder next to the setup
+program (`roms/pc/<game>/updates/`): each one installs from the same page, over the installed game.
+Wine and Proton play the same installation: changing the emulator of a game reinstalls nothing. The
+game runs without network access.
+
 **Wii U graphic packs.** Some games need a graphic pack to run well. Put each pack in its own
 folder, in `patches/wiiu/<pack name>/` (the folder holds a `rules.txt`).
+
+## Steam
+
+Steam is not emulated: GameFlex runs **Steam for Linux**, in Big Picture mode, with your server's
+Steam account. Add the `steam` profile, then open **Settings › PC › Steam**: choose where to keep
+Steam and its games, and sign in within Steam itself (GameFlex never sees your password). The first
+time, Steam downloads itself from Valve.
+
+The games Steam installs join the library: install them from Steam (**Open Steam**). A game you own
+but have not installed with Steam is not listed. Steam's own rules apply to its games: Steam may
+need to be online, and a game may stay locked to its account.
+
+| Store | ID |
+|---|---|
+| Steam | `steam` |
 
 ## Remote Play
 

@@ -1,0 +1,305 @@
+From ac72851cc136c912251efe693751d840b9a98b77 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:04:31 +0100
+Subject: [PATCH] gameflex 0146 (chantier 96): while reading ahead, the draws'
+ new modules are put aside, then compiled all together on several threads
+ (CompileProgram, the SPIR-V), and a later pass starts the pipelines; the
+ vertex programs of a draw whose pixel module is not there yet are asked in
+ the same pass (they do not depend on it): the GPU thread translated and
+ compiled them one by one in the last pass
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp        |  22 ++--
+ .../renderer/pipeline/pipelineCache.cpp       | 100 +++++++++++++++++-
+ .../renderer/pipeline/pipelineCache.h         |  17 +++
+ 3 files changed, 130 insertions(+), 9 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 2bbec9b6..8ad72b96 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -773,6 +773,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	uint32_t            packets    = 0;
+ 	bool                reading    = true;
+ 	bool                requesting = false; // A pass that only asks for translations (PipelineCache).
++	bool                collecting = false; // A pass that puts the new modules aside (PipelineCache).
+ 	const auto          index_address = [&](uint32_t first_index) -> const void* {
+ 		 const uint64_t size = m_index_type_and_size == 0 ? 2 : m_index_type_and_size == 1 ? 4 : 1;
+ 		 return reinterpret_cast<const void*>(m_index_base_addr + first_index * size);
+@@ -785,7 +786,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		for (const auto address: shaders) {
+ 			combination = combination * 0x9E3779B97F4A7C15ull + ShaderHashAt(address);
+ 		}
+-		if (requesting) {
++		if (requesting || collecting) {
+ 			return combination != 0 && !m_prefetch_seen.contains(combination);
+ 		}
+ 		return combination != 0 && m_prefetch_seen.insert(combination).second;
+@@ -807,7 +808,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		}
+ 		m_renderer.GetRenderExecutor().PrefetchDraw(CurrentBuffer(), indexed, count, instances, m_index_type_and_size,
+ 		                                            indices, indirect);
+-		Common::GameFlex::g_prefetch_draws.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
++		Common::GameFlex::g_prefetch_draws.fetch_add((requesting || collecting) ? 0 : 1, std::memory_order_relaxed);
+ 	};
+ 	const auto restore = [&] {
+ 		m_ctx                              = ctx;
+@@ -986,7 +987,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(body[3]));
+ 					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, body[0], body[1], body[2], body[3],
+ 					                                               IsAsyncComputeQueue(), 0);
+-					Common::GameFlex::g_prefetch_dispatches.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add((requesting || collecting) ? 0 : 1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			case Pm4::IT_DISPATCH_INDIRECT: {
+@@ -1003,17 +1004,17 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(mode));
+ 					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, 0, 0, 0, mode, IsAsyncComputeQueue(),
+ 					                                               address);
+-					Common::GameFlex::g_prefetch_dispatches.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add((requesting || collecting) ? 0 : 1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			}
+ 			default: break;
+ 		}
+ 	}
+-	if (!requesting && !stack.empty() && reading) {
++	if (!requesting && !collecting && !stack.empty() && reading) {
+ 		Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed); // The packet budget.
+ 	}
+-	if (!requesting && !stack.empty()) {
++	if (!requesting && !collecting && !stack.empty()) {
+ 		Common::GameFlex::g_prefetch_stops.fetch_add(1, std::memory_order_relaxed);
+ 	}
+ 	restore();
+@@ -1032,6 +1033,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		}
+ 		pipelines.WaitTranslations();
+ 	}
++	// GameFlex: the draws' new modules are compiled all together on several threads (the GPU thread made them one by
++	// one), then the pass that starts the pipelines.
++	collecting = true;
++	pipelines.BeginModuleRequests();
++	pass();
++	collecting = false;
++	if (pipelines.EndModuleRequests() != 0) {
++		pipelines.CompilePendingModules();
++	}
+ 	pass();
+ }
+ 
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 1cd4762a..44037b05 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -288,6 +288,22 @@ uint64_t NsSince(std::chrono::steady_clock::time_point start) {
+ }
+ } // namespace
+ 
++// GameFlex (chantier 96): a module put aside while reading ahead, with copies of what CompileProgram reads.
++struct PipelineCache::PendingModule {
++	Program*                                     program = nullptr; // Its node does not move.
++	ProgramKey                                   key;
++	ShaderRecompiler::CompileOptions             options;
++	std::vector<uint32_t>                        user_data;
++	ShaderVertexInputInfo                        vertex;
++	ShaderPixelInputInfo                         pixel;
++	ShaderComputeInputInfo                       compute;
++	ShaderRecompiler::TranslateResult            translated;
++	ShaderRecompiler::IR::ResourceSpecialization specialization;
++	ShaderRecompiler::IR::PushData::Window       push_data;
++	ShaderRecompiler::CompileResult              result;
++	uint64_t                                     compile_ns = 0;
++};
++
+ // GameFlex: a translation or a pipeline that held its thread 50 ms or more, in the log with that thread's name: on
+ // Thread_Gpu the game gets no image meanwhile (2026-12-02, Wukong's freezes are RADV compiling on that thread).
+ static void ReportSlowCompile(const char* what, std::chrono::steady_clock::time_point start, uint64_t hash) {
+@@ -318,13 +334,23 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	options.profile    = &profile;
+ 	auto result = ShaderRecompiler::CompileProgram(std::move(translated), options,
+ 	                                               program.specialization, push_data);
++	return AddModule(program, key, options, std::move(result), program.specialization, NsSince(compile_start));
++}
++
++ShaderModule& PipelineCache::AddModule(Program& program, const ProgramKey& key,
++                                       const ShaderRecompiler::CompileOptions& options,
++                                       ShaderRecompiler::CompileResult         result,
++                                       const ShaderRecompiler::IR::ResourceSpecialization& specialization,
++                                       uint64_t compile_ns) {
++	const auto compile_start = std::chrono::steady_clock::now() - std::chrono::nanoseconds(compile_ns);
++	const auto profile       = SpirvProfile(m_graphics);
+ 	auto info = std::move(result.program).TakeCompiledInfo();
+ 
+ 	// The same inputs give the same module id across runs.
+ 	const auto function_code = program.FunctionCode();
+ 	ShaderRecompiler::IR::Writer inputs;
+ 	ShaderRecompiler::IR::IoAll(inputs, key.stage, key.hash, key.user_data_count, key.static_state,
+-	                            info.bindings.push_data_start_dword, program.specialization);
++	                            info.bindings.push_data_start_dword, specialization);
+ 	inputs.Raw(function_code.data(), function_code.size_bytes()); // Last, so it needs no size.
+ 	const auto id = XXH3_64bits(inputs.bytes.data(), inputs.bytes.size());
+ 
+@@ -345,7 +371,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
+ 	    .id             = id,
+ 	    .module         = CompileSPV(result.spirv, m_graphics.device),
+ 	    .info           = std::move(info),
+-	    .specialization = program.specialization,
++	    .specialization = specialization,
+ 	    .function_code  = {function_code.begin(), function_code.end()},
+ 	});
+ 	if (!m_scanning) {
+@@ -522,6 +548,12 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 			}
+ 			return nullptr;
+ 		}
++		// GameFlex (chantier 96): the pass that puts modules aside translates nothing itself (a vertex program whose
++		// pixel module is put aside gets another key there); the pass after it does, if still needed.
++		if (m_collecting_modules && job == nullptr) {
++			input_info.stage = {};
++			return nullptr;
++		}
+ 		if (job != nullptr) {
+ 			{
+ 				std::unique_lock lock(m_build_mutex);
+@@ -578,10 +610,62 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 			return bind(*module);
+ 		}
+ 	}
++	// GameFlex (chantier 96): while reading ahead, put aside to be compiled with the others on several threads
++	// (CompilePendingModules); a later pass reads the draw again. Not a program with calls: its source changes.
++	if (m_collecting_modules && entry->second.call_source == nullptr) {
++		auto& program = entry->second;
++		const auto same = [&](const std::unique_ptr<PendingModule>& pending) {
++			return pending->program == &program && pending->specialization == program.specialization &&
++			       pending->push_data.begin == push_data.begin && pending->push_data.end == push_data.end;
++		};
++		if (std::ranges::none_of(m_pending_modules, same)) {
++			auto pending            = std::make_unique<PendingModule>();
++			pending->program        = &program;
++			pending->key            = entry->first;
++			pending->options        = options;
++			pending->user_data.assign(options.user_data.begin(), options.user_data.end());
++			pending->options.user_data = pending->user_data;
++			if constexpr (std::is_same_v<InputInfo, ShaderVertexInputInfo>) {
++				pending->vertex                    = input_info;
++				pending->options.input_info.vertex = &pending->vertex;
++			} else if constexpr (std::is_same_v<InputInfo, ShaderPixelInputInfo>) {
++				pending->pixel                    = input_info;
++				pending->options.input_info.pixel = &pending->pixel;
++			} else {
++				pending->compute                    = input_info;
++				pending->options.input_info.compute = &pending->compute;
++			}
++			pending->translated     = std::move(translated);
++			pending->specialization = program.specialization;
++			pending->push_data      = push_data;
++			m_pending_modules.push_back(std::move(pending));
++		}
++		input_info.stage = {};
++		return nullptr;
++	}
+ 	return bind(CompileModule(entry->second, entry->first, options, std::move(translated),
+ 	                          push_data));
+ }
+ 
++void PipelineCache::CompilePendingModules() {
++	if (m_pending_modules.empty()) return;
++	const auto profile = SpirvProfile(m_graphics);
++	Common::ParallelFor(m_pending_modules.size(), [&](size_t i) {
++		auto&      pending = *m_pending_modules[i];
++		const auto start   = std::chrono::steady_clock::now();
++		auto       options = pending.options;
++		options.profile    = &profile;
++		pending.result     = ShaderRecompiler::CompileProgram(std::move(pending.translated), options,
++		                                                      pending.specialization, pending.push_data);
++		pending.compile_ns = NsSince(start);
++	});
++	for (auto& pending: m_pending_modules) {
++		AddModule(*pending->program, pending->key, pending->options, std::move(pending->result), pending->specialization,
++		          pending->compile_ns);
++	}
++	m_pending_modules.clear();
++}
++
+ PipelineCache::PipelineCache(GraphicContext&                         graphics,
+                              ShaderRecompiler::IR::ImageHeapSource* image_heap)
+     : m_graphics(graphics), m_image_heap(image_heap),
+@@ -1142,12 +1226,19 @@ void PipelineCache::GetGraphicsPrograms(const CommandBuffer& command, DrawRender
+ 	ShaderRecompiler::IR::PushData::Window push_data {
+ 	    .begin = ShaderRecompiler::IR::PushData::GraphicsDrawDwords(mesh_active, object_primitive_id,
+ 	                                                                last_stage.user_clip_planes)};
++	// GameFlex (chantier 96): while reading ahead, a vertex program does not depend on the pixel module: it is asked
++	// or put aside in the same pass, not translated by the GPU thread in the last one.
++	bool pixel_missing = false;
+ 	if (pixel_active) {
+ 		const auto* pixel_module = GetProgram(pixel_params, pixel_info, push_data);
+ 		// Compiled aside, its turn has not come: no vertex stage means the draw is skipped.
+-		if (pixel_module == nullptr) {
++		if (pixel_module == nullptr && (!(m_requesting || m_collecting_modules) || state.layered_quad)) {
+ 			return;
+ 		}
++		pixel_missing = pixel_module == nullptr;
++	}
++	if (pixel_active && !pixel_missing) {
++		const auto* pixel_module = pixel_info.stage.module;
+ 		for (const auto& output: pixel_module->info.info.outputs) {
+ 			if (output.kind == ShaderRecompiler::IR::StageOutputKind::Mrt ||
+ 			    output.kind == ShaderRecompiler::IR::StageOutputKind::ObjectPrimitiveId) {
+@@ -1183,6 +1274,9 @@ void PipelineCache::GetGraphicsPrograms(const CommandBuffer& command, DrawRender
+ 			return;
+ 		}
+ 	}
++	if (pixel_missing) {
++		vertex_info[0].stage = {};
++	}
+ }
+ 
+ const ShaderModule* PipelineCache::GetComputeProgram(const HW::ComputeShaderInfo& regs,
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+index 19c68f3c..a350e923 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+@@ -37,6 +37,7 @@ class CommandBuffer;
+ 
+ namespace ShaderRecompiler {
+ struct CompileOptions;
++struct CompileResult;
+ struct ShaderSource;
+ struct TranslateResult;
+ } // namespace ShaderRecompiler
+@@ -235,6 +236,14 @@ public:
+ 	void BeginTranslationRequests() { m_request_translations = 0; m_requesting = true; }
+ 	[[nodiscard]] uint32_t EndTranslationRequests() { m_requesting = false; return m_request_translations; }
+ 	void WaitTranslations();
++	// While reading ahead, a draw's new modules are only put aside; then they are all compiled at once on several
++	// threads, and a later pass starts the pipelines.
++	void BeginModuleRequests() { m_collecting_modules = true; }
++	[[nodiscard]] uint32_t EndModuleRequests() {
++		m_collecting_modules = false;
++		return static_cast<uint32_t>(m_pending_modules.size());
++	}
++	void CompilePendingModules();
+ 
+ private:
+ 	friend struct PipelineCacheTestAccess;
+@@ -352,6 +361,14 @@ private:
+ 	                            ShaderRecompiler::CompileOptions       options,
+ 	                            ShaderRecompiler::TranslateResult      translated,
+ 	                            ShaderRecompiler::IR::PushData::Window push_data);
++	// The module CompileProgram made, added to its program (and stored). `compile_ns`: CompileProgram's time.
++	ShaderModule& AddModule(Program& program, const ProgramKey& key, const ShaderRecompiler::CompileOptions& options,
++	                        ShaderRecompiler::CompileResult result,
++	                        const ShaderRecompiler::IR::ResourceSpecialization& specialization, uint64_t compile_ns);
++	// GameFlex (chantier 96): a module put aside while reading ahead (pipelineCache.cpp).
++	struct PendingModule;
++	std::vector<std::unique_ptr<PendingModule>> m_pending_modules;
++	bool                                        m_collecting_modules = false;
+ 	void BuildPipelines(std::stop_token stop);
+ 	void CollectBuiltPipelines();
+ 	void InitializeDriverCache();
+-- 
+2.53.0
+

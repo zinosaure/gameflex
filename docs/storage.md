@@ -33,6 +33,10 @@ Your games don't all fit on one disk? Add others, as many as you like.
    `./launch.sh update` keeps these lines when it brings a new `docker-compose.yml`.
 3. Restart: `docker compose up -d`.
 
+**On the GameFlex app for a Linux PC (the AppImage),** no volume line: on its home screen, **Storage ›
+Disks › Add a disk** offers the plugged-in disks (a USB drive, an external disk, an SD card) that
+the PC has mounted. Choose one: its name and folder fill in.
+
 **What you should see:** the disk in **Settings › Resources**, with its number of games. Open it
 to see its games; **Rescan the disk** finds what you added to it by hand. Its games show in the
 library of their console, next to the others.

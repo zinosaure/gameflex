@@ -210,11 +210,12 @@ export default function SettingsPage({ title, parent = "/settings", enter = null
                 <div className="lcol px-0 flex-grow-1" data-scroller>
                     {/* LE LIEU DES BOUTONS (libs/ui.js, ButtonPlace) : tout ce qui est dans la boîte est « dans les
                         Réglages » — primary pour valider, danger pour ce qui est désactivé ou dangereux. La barre du
-                        haut, la même sur chaque écran, reste un écran. */}
+                        haut, la même sur chaque écran, reste un écran. `data-button-place` le dit au clavier à
+                        l'écran (shell/Keyboard.jsx), rendu hors de cet arbre. */}
                     <ButtonPlace.Provider value="settings">
                         {/* LES VALEURS EN PASTILLES, DANS LES RÉGLAGES SEULEMENT (globals/backoffice.js). */}
                         <InSettings.Provider value>
-                            <div ref={box} className="settings-box w-100 mx-auto">
+                            <div ref={box} className="settings-box w-100 mx-auto" data-button-place="settings">
                                 <PageHeader title={title} onBack={goBack} trail={parent ? trail : []} enter={enter} remote={remote?.name || ""} />
                                 {children}
                                 {guides && <GuideSection guides={guides} />}

@@ -25,6 +25,8 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// L'admin d'abord (chantier 94 : root ne fait que le créer), avant d'écouter les changements de l'annuaire.
+	admin := administrator(t, service)
 	changed := make(chan struct{}, 8)
 	service.OnAccountsChanged(func() { changed <- struct{}{} })
 	waitChange := func(what string) {
@@ -36,8 +38,7 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 		}
 	}
 
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
-	created := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
+	created := call(t, service, http.MethodPost, "/api/v1/users", admin, map[string]any{
 		"username": "marc", "display_name": "Marc", "role_level": 1,
 	})
 	if created.Code != http.StatusCreated {
@@ -73,7 +74,7 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 	}
 
 	// LE SERVEUR QUI OUVRE LA SESSION PRÉSENTE SON ACCÈS (chantier 66) : un jeton de catalogue d'ici.
-	issued := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", root, map[string]any{"label": "Serveur de Marc"})
+	issued := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", admin, map[string]any{"label": "Serveur de Marc"})
 	if issued.Code != http.StatusCreated {
 		t.Fatalf("accès délivré : %d %s", issued.Code, issued.Body.String())
 	}
@@ -114,7 +115,7 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 		t.Fatalf("la session d'un administrateur, ouverte par son jeton : rang %d (%v), attendu 2", role, err)
 	}
 
-	if deleted := call(t, service, http.MethodDelete, "/api/v1/users/2", root, nil); deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
+	if deleted := call(t, service, http.MethodDelete, "/api/v1/users/3", admin, nil); deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
 		t.Fatalf("suppression : %d %s", deleted.Code, deleted.Body.String())
 	}
 	waitChange("suppression")
@@ -138,40 +139,40 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
-	added := call(t, service, http.MethodPost, "/api/v1/server-registry", root, map[string]any{
+	admin := administrator(t, service)
+	added := call(t, service, http.MethodPost, "/api/v1/server-registry", admin, map[string]any{
 		"link": "https://ami.example", "token": "jeton-du-lien", "hostname": "Chez l'ami",
 	})
 	if added.Code != http.StatusCreated {
 		t.Fatalf("ajout du serveur : %d %s", added.Code, added.Body.String())
 	}
 
-	if _, err := service.FederatedAccountToken("root", 1); !errors.Is(err, ErrNoFederatedAccount) {
+	if _, err := service.FederatedAccountToken("gino", 1); !errors.Is(err, ErrNoFederatedAccount) {
 		t.Fatalf("avant d'avoir collé quoi que ce soit : %v", err)
 	}
-	if err := service.SetFederatedAccountToken("root", 99, "jeton"); !errors.Is(err, ErrNoFederatedAccount) {
+	if err := service.SetFederatedAccountToken("gino", 99, "jeton"); !errors.Is(err, ErrNoFederatedAccount) {
 		t.Fatalf("un serveur inconnu : %v", err)
 	}
 	for _, pasted := range []string{"premier-jeton", "second-jeton"} {
-		if err := service.SetFederatedAccountToken("root", 1, pasted); err != nil {
+		if err := service.SetFederatedAccountToken("gino", 1, pasted); err != nil {
 			t.Fatal(err)
 		}
-		if kept, err := service.FederatedAccountToken("root", 1); err != nil || kept != pasted {
+		if kept, err := service.FederatedAccountToken("gino", 1); err != nil || kept != pasted {
 			t.Fatalf("gardé : %q (%v), attendu %q", kept, err, pasted)
 		}
 	}
-	if err := service.ForgetFederatedAccountToken("root", 1); err != nil {
+	if err := service.ForgetFederatedAccountToken("gino", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.FederatedAccountToken("root", 1); !errors.Is(err, ErrNoFederatedAccount) {
+	if _, err := service.FederatedAccountToken("gino", 1); !errors.Is(err, ErrNoFederatedAccount) {
 		t.Fatalf("oublié : %v", err)
 	}
 
 	// Le serveur retiré emporte les jetons qu'on avait pour lui.
-	if err := service.SetFederatedAccountToken("root", 1, "jeton"); err != nil {
+	if err := service.SetFederatedAccountToken("gino", 1, "jeton"); err != nil {
 		t.Fatal(err)
 	}
-	if removed := call(t, service, http.MethodDelete, "/api/v1/server-registry/1", root, nil); removed.Code != http.StatusNoContent {
+	if removed := call(t, service, http.MethodDelete, "/api/v1/server-registry/1", admin, nil); removed.Code != http.StatusNoContent {
 		t.Fatalf("retrait du serveur : %d %s", removed.Code, removed.Body.String())
 	}
 	var left int
@@ -180,13 +181,13 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 	}
 
 	// Le membre supprimé emporte les siens.
-	created := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
+	created := call(t, service, http.MethodPost, "/api/v1/users", admin, map[string]any{
 		"username": "marc", "display_name": "Marc", "role_level": 2,
 	})
 	if created.Code != http.StatusCreated {
 		t.Fatalf("création : %d %s", created.Code, created.Body.String())
 	}
-	if again := call(t, service, http.MethodPost, "/api/v1/server-registry", root, map[string]any{
+	if again := call(t, service, http.MethodPost, "/api/v1/server-registry", admin, map[string]any{
 		"link": "https://ami.example", "token": "jeton-du-lien", "hostname": "Chez l'ami",
 	}); again.Code != http.StatusCreated {
 		t.Fatalf("nouvel ajout du serveur : %d %s", again.Code, again.Body.String())
@@ -194,7 +195,7 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 	if err := service.SetFederatedAccountToken("marc", 2, "jeton-de-marc"); err != nil {
 		t.Fatal(err)
 	}
-	if deleted := call(t, service, http.MethodDelete, "/api/v1/users/2", root, nil); deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
+	if deleted := call(t, service, http.MethodDelete, "/api/v1/users/3", admin, nil); deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
 		t.Fatalf("suppression : %d %s", deleted.Code, deleted.Body.String())
 	}
 	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM federated_accounts`).Scan(&left); err != nil || left != 0 {

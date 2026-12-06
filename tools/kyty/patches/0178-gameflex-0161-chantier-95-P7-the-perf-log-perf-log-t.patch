@@ -1,0 +1,367 @@
+From 50a0b079733de1b09698505a228b433ecf95f8f6 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:40:56 +0100
+Subject: [PATCH] gameflex 0161 (chantier 95, P7): the perf log (--perf-log)
+ tells which images Kyty reloaded from the guest memory (detiled when tiled)
+ or wrote back to it in the period, what made them stale (a CPU write, a GPU
+ fill or copy, the emulator's own writes, a shader's buffer write) or why they
+ went back (a buffer read, a format change, the readback queue), with their
+ size, format and bytes: FF XVI spends a third of a 1440p frame detiling (70
+ passes), the probe that names them
+
+---
+ src/common/emulatorConfig.cpp                 |   2 +
+ src/common/imageTransfers.h                   | 121 ++++++++++++++++++
+ .../host_gpu/renderer/cache/bufferCache.cpp   |   3 +
+ .../host_gpu/renderer/cache/textureCache.cpp  |  25 +++-
+ src/graphics/host_gpu/renderer/image/image.h  |   2 +
+ .../host_gpu/renderer/renderContext.cpp       |   3 +
+ .../presentation/performanceOverlay.cpp       |   2 +
+ 7 files changed, 157 insertions(+), 1 deletion(-)
+ create mode 100644 src/common/imageTransfers.h
+
+diff --git a/src/common/emulatorConfig.cpp b/src/common/emulatorConfig.cpp
+index f13149a5..c83bdc86 100644
+--- a/src/common/emulatorConfig.cpp
++++ b/src/common/emulatorConfig.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
++#include "common/imageTransfers.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -30,6 +31,7 @@ void Load(const ConfigOptions& cfg) {
+ 
+ 	*g_config = cfg;
+ 	Common::DebugCounters::SetEnabled(cfg.perf_overlay_enabled || cfg.perf_log_seconds != 0);
++	Common::ImageTransfers::g_enabled = cfg.perf_log_seconds != 0;
+ }
+ 
+ uint32_t GetScreenWidth() {
+diff --git a/src/common/imageTransfers.h b/src/common/imageTransfers.h
+new file mode 100644
+index 00000000..4f03d55f
+--- /dev/null
++++ b/src/common/imageTransfers.h
+@@ -0,0 +1,121 @@
++#ifndef KYTY_COMMON_IMAGE_TRANSFERS_H_
++#define KYTY_COMMON_IMAGE_TRANSFERS_H_
++
++// GameFlex (chantier 95, P7): the images Kyty reloads from the guest memory (detiled when tiled) and those it writes
++// back to it, by what made them stale or why they go back, with their size and format. The perf log (--perf-log)
++// writes each period's busiest; nothing is counted without it.
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <map>
++#include <mutex>
++#include <string>
++#include <tuple>
++#include <vector>
++
++namespace Common::ImageTransfers {
++
++enum Source : uint8_t {
++	New,          // an image's first contents
++	CpuWrite,     // a CPU write fault on its pages
++	GpuFill,      // a GPU fill over its memory
++	GpuCopy,      // a GPU copy into its memory
++	HostIo,       // the emulator wrote its memory (file reads, memory calls)
++	BufferWrite,  // a shader wrote its memory as a buffer
++	Other,
++	BufferRead,   // write-back: the GPU reads its memory as a buffer
++	FormatChange, // write-back: the same memory taken in another format
++	Queued,       // write-back: the readback queue (small tiled targets, storage images)
++	SourceCount
++};
++
++inline const char* Name(uint8_t source) {
++	static const char* const names[SourceCount] = {"new",   "cpu-write",   "gpu-fill",      "gpu-copy",
++	                                               "host-io", "buffer-write", "other",       "buffer-read",
++	                                               "format-change", "queued"};
++	return source < SourceCount ? names[source] : "?";
++}
++
++inline std::atomic<bool> g_enabled {false};
++// What the invalidation or the write-back running on this thread is for (Scope).
++inline thread_local uint8_t t_source = Other;
++
++struct Scope {
++	explicit Scope(Source source): previous(t_source) { t_source = source; }
++	~Scope() { t_source = previous; }
++	Scope(const Scope&)            = delete;
++	Scope& operator=(const Scope&) = delete;
++	uint8_t previous;
++};
++
++struct Key {
++	uint8_t  write_back;
++	uint8_t  source;
++	uint8_t  tiled;
++	uint32_t width;
++	uint32_t height;
++	uint32_t format;
++	bool     operator<(const Key& other) const {
++		return std::tie(write_back, source, tiled, width, height, format) <
++		       std::tie(other.write_back, other.source, other.tiled, other.width, other.height, other.format);
++	}
++};
++
++struct Stat {
++	uint64_t count = 0;
++	uint64_t bytes = 0;
++};
++
++inline std::mutex           g_mutex;
++inline std::map<Key, Stat>  g_stats;
++
++inline void Note(bool write_back, uint8_t source, bool tiled, uint32_t width, uint32_t height, uint32_t format,
++                 uint64_t bytes) {
++	if (!g_enabled.load(std::memory_order_relaxed)) {
++		return;
++	}
++	std::lock_guard lock(g_mutex);
++	auto& stat = g_stats[Key {static_cast<uint8_t>(write_back), source, static_cast<uint8_t>(tiled), width, height,
++	                          format}];
++	stat.count++;
++	stat.bytes += bytes;
++}
++
++// The period's transfers per second, the most bytes first (`top` of them), then forgets them.
++inline std::string Take(double period_seconds, size_t top) {
++	std::vector<std::pair<Key, Stat>> stats;
++	{
++		std::lock_guard lock(g_mutex);
++		stats.assign(g_stats.begin(), g_stats.end());
++		g_stats.clear();
++	}
++	Stat totals[2];
++	for (const auto& [key, stat]: stats) {
++		totals[key.write_back].count += stat.count;
++		totals[key.write_back].bytes += stat.bytes;
++	}
++	std::sort(stats.begin(), stats.end(), [](const auto& a, const auto& b) { return a.second.bytes > b.second.bytes; });
++	char line[256];
++	std::snprintf(line, sizeof(line),
++	              "[perf] image transfers per second: reloaded %.1f (%.1f MB), written back %.1f (%.1f MB); busiest:",
++	              static_cast<double>(totals[0].count) / period_seconds,
++	              static_cast<double>(totals[0].bytes) / period_seconds / 1e6,
++	              static_cast<double>(totals[1].count) / period_seconds,
++	              static_cast<double>(totals[1].bytes) / period_seconds / 1e6);
++	std::string text = line;
++	for (size_t i = 0; i < stats.size() && i < top; i++) {
++		const auto& [key, stat] = stats[i];
++		std::snprintf(line, sizeof(line), " %s %s %ux%u f%u%s %.1f (%.1f MB);", key.write_back ? "back" : "reload",
++		              Name(key.source), key.width, key.height, key.format, key.tiled ? " tiled" : "",
++		              static_cast<double>(stat.count) / period_seconds,
++		              static_cast<double>(stat.bytes) / period_seconds / 1e6);
++		text += line;
++	}
++	return text + "\n";
++}
++
++} // namespace Common::ImageTransfers
++
++#endif /* KYTY_COMMON_IMAGE_TRANSFERS_H_ */
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index bad4da62..90bb7fd5 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -4,6 +4,7 @@
+ #include "common/alignment.h"
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
++#include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+ #include "graphics/guest_gpu/graphicsRun.h"
+@@ -649,6 +650,7 @@ void BufferCache::FillBuffer(uint64_t vaddr, uint64_t size, uint32_t value, bool
+ 		return;
+ 	}
+ 
++	Common::ImageTransfers::Scope source(Common::ImageTransfers::GpuFill);
+ 	m_texture_cache.InvalidateMemoryFromGPU(vaddr, size);
+ 	if (IsUnified()) {
+ 		// The CPU fill this replaces faulted on every image over the range, not just the one that
+@@ -688,6 +690,7 @@ void BufferCache::CopyBuffer(uint64_t dst_vaddr, uint64_t src_vaddr, uint64_t si
+ 
+ 	auto& command = m_scheduler.Current();
+ 	if (dst_memory) {
++		Common::ImageTransfers::Scope source(Common::ImageTransfers::GpuCopy);
+ 		m_texture_cache.InvalidateMemoryFromGPU(dst_vaddr, size);
+ 		if (IsUnified()) {
+ 			// As in FillBuffer: every image the copy writes into, after it.
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 1dc884fa..d577ddf0 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -4,6 +4,7 @@
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
+ #include "common/emulatorConfig.h"
++#include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+ #include "graphics/guest_gpu/gpu_format.h"
+@@ -316,6 +317,9 @@ void TextureCache::TouchImage(Image& image) {
+ }
+ 
+ void TextureCache::MarkAsMaybeDirty(ImageId id, Image& image) {
++	if (!image.IsCpuDirty()) {
++		image.stale_source = Common::ImageTransfers::t_source;
++	}
+ 	image.MarkMaybeCpuDirty();
+ 	UntrackImage(id);
+ }
+@@ -751,8 +755,12 @@ bool Publish(TextureCache& cache, Image& image) {
+ 	// ObtainBuffer preserves padding and records ownership before the GPU-only transfer.
+ 	auto [buffer, offset] =
+ 	    cache.m_buffer_cache.ObtainBuffer(image.info.data.address, image.info.data.size, true);
+-	cache.DownloadImage(image, *buffer, offset, image.info.data.size, image.info.resources.levels);
++	{
++		Common::ImageTransfers::Scope source(Common::ImageTransfers::FormatChange);
++		cache.DownloadImage(image, *buffer, offset, image.info.data.size, image.info.resources.levels);
++	}
+ 	image.ClearGpuModified();
++	image.stale_source = Common::ImageTransfers::FormatChange;
+ 	image.MarkBufferModified();
+ 	return true;
+ }
+@@ -770,6 +778,7 @@ void Resolve(TextureCache& cache, ImageId cached_id, ImageId merged_id) {
+ 			return;
+ 		}
+ 		if (merged) {
++			merged->stale_source = Common::ImageTransfers::FormatChange;
+ 			merged->MarkBufferModified();
+ 		}
+ 	}
+@@ -937,6 +946,9 @@ bool TextureCache::CanDownload(const Image& image) const {
+ void TextureCache::UploadImage(Image& image, Buffer& source, uint64_t source_offset) {
+ 	auto& destination = image.depth_id ? m_slot_images[image.depth_id] : image;
+ 	const auto& info        = image.info;
++	Common::ImageTransfers::Note(false, image.stale_source, info.IsTiled(), info.extent.width, info.extent.height,
++	                             static_cast<uint32_t>(image.backing.format), info.data.size);
++	image.stale_source = Common::ImageTransfers::Other;
+ 	const auto  binding     = image.depth_id ? BindingType::DepthTarget : UploadBinding(image);
+ 	if (binding != BindingType::DepthTarget) {
+ 		if ((binding == BindingType::RenderTarget || binding == BindingType::VideoOut) &&
+@@ -1808,6 +1820,9 @@ void TextureCache::DownloadDepth(Image& image, Buffer& destination, uint64_t des
+ 
+ void TextureCache::DownloadImage(Image& image, Buffer& destination, uint64_t destination_offset,
+                                  uint64_t destination_size, uint32_t levels) {
++	Common::ImageTransfers::Note(true, Common::ImageTransfers::t_source, image.info.IsTiled(), image.info.extent.width,
++	                             image.info.extent.height, static_cast<uint32_t>(image.backing.format),
++	                             destination_size);
+ 	if (UploadBinding(image) == BindingType::DepthTarget) {
+ 		EXIT_IF(destination_size != image.info.data.size || levels != image.info.resources.levels);
+ 		DownloadDepth(image, destination, destination_offset);
+@@ -1875,6 +1890,7 @@ bool BufferCache::SynchronizeBufferFromImage(Buffer& buffer, uint64_t vaddr, uin
+ 		return false;
+ 	}
+ 	ForgetColorMetadataChecks(image.info.data.address, copy_size);
++	Common::ImageTransfers::Scope source(Common::ImageTransfers::BufferRead);
+ 	m_texture_cache.DownloadImage(image, buffer, buf_offset, copy_size, levels);
+ 	if (buffer.IsExternal()) {
+ 		// Unified memory: the image lands in the guest memory, on the GPU.
+@@ -1901,6 +1917,7 @@ bool TextureCache::DownloadImageMemory(ImageId id) {
+ 	}
+ 	download.buffer->Flush(download.offset, range.size);
+ 
++	Common::ImageTransfers::Scope source(Common::ImageTransfers::Queued);
+ 	DownloadImage(image, *download.buffer, download.offset, range.size,
+ 	              image.info.resources.levels);
+ 	Common::DebugCounters::Add(Common::DebugCounters::Counter::TextureDownloadBytes, range.size);
+@@ -1985,6 +2002,9 @@ void TextureCache::InvalidateMemoryFromGPU(uint64_t address, uint64_t size) {
+ 		if (IsAliasedBufferWrite(image, size)) {
+ 			return;
+ 		}
++		image.stale_source = Common::ImageTransfers::t_source != Common::ImageTransfers::Other
++		                         ? Common::ImageTransfers::t_source
++		                         : Common::ImageTransfers::BufferWrite;
+ 		image.MarkBufferModified();
+ 	});
+ }
+@@ -2058,6 +2078,8 @@ bool TextureCache::CopyToImage(uint64_t address, uint64_t source, uint64_t size)
+ 		mip.offset -= begin;
+ 		mip.size /= layers;
+ 	}
++	Common::ImageTransfers::Note(false, image.stale_source, part.IsTiled(), part.extent.width, part.extent.height,
++	                             static_cast<uint32_t>(image.backing.format), size);
+ 	const auto [buffer, source_offset] = m_buffer_cache.ObtainBuffer(source, size, false);
+ 	const auto texels = m_tiler.Detile(buffer->Handle(), source_offset, part);
+ 	auto       copies = part.BufferCopies(texels.offset);
+@@ -2079,6 +2101,7 @@ void TextureCache::InvalidateMemory(uint64_t address, uint64_t size) {
+ 	for (const auto id: image_ids) {
+ 		auto& owner = m_slot_images[id];
+ 		if (owner.Overlaps(address, size)) {
++			owner.stale_source = Common::ImageTransfers::t_source;
+ 			owner.MarkCpuDirty();
+ 			UntrackImage(id);
+ 			continue;
+diff --git a/src/graphics/host_gpu/renderer/image/image.h b/src/graphics/host_gpu/renderer/image/image.h
+index f5b238da..ea73a8b0 100644
+--- a/src/graphics/host_gpu/renderer/image/image.h
++++ b/src/graphics/host_gpu/renderer/image/image.h
+@@ -162,6 +162,8 @@ public:
+ 	// The current stencil plane's mapping into the depth image, also retained by its association.
+ 	ImageSubresourceRange stencil_subresources;
+ 	uint64_t         tick_accessed_last = 0;
++	// GameFlex (chantier 95, P7): what made the image stale last (Common::ImageTransfers::Source), for the perf log.
++	uint8_t          stale_source = 0;
+ 	size_t           lru_id             = 0;
+ 	// Resident image heap elements that select this image.
+ 	std::atomic<uint32_t> heap_refs {0};
+diff --git a/src/graphics/host_gpu/renderer/renderContext.cpp b/src/graphics/host_gpu/renderer/renderContext.cpp
+index ddc1b99d..357ed241 100644
+--- a/src/graphics/host_gpu/renderer/renderContext.cpp
++++ b/src/graphics/host_gpu/renderer/renderContext.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/renderContext.h"
+ 
+ #include "common/assert.h"
++#include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "graphics/guest_gpu/graphicsRun.h"
+ #include "graphics/presentation/videoOut.h"
+@@ -72,6 +73,7 @@ bool RenderContext::HandleFault(PageFaultAccess access, uint64_t fault_vaddr) no
+ 		return true;
+ 	}
+ 	if (access == PageFaultAccess::Write) {
++		Common::ImageTransfers::Scope source(Common::ImageTransfers::CpuWrite);
+ 		m_buffer_cache.InvalidateMemory(fault_vaddr, fault_size);
+ 		m_texture_cache.InvalidateMemory(fault_vaddr, fault_size);
+ 		m_image_heap.InvalidateMemory(fault_vaddr, fault_size);
+@@ -103,6 +105,7 @@ bool RenderContext::InvalidateMemory(uint64_t vaddr, uint64_t size) {
+ 	if (!IsMapped(vaddr, size)) {
+ 		return false;
+ 	}
++	Common::ImageTransfers::Scope source(Common::ImageTransfers::HostIo);
+ 	m_buffer_cache.InvalidateMemory(vaddr, size);
+ 	m_texture_cache.InvalidateMemory(vaddr, size);
+ 	m_image_heap.InvalidateMemory(vaddr, size);
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 35a1109b..a651dddc 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -1,5 +1,6 @@
+ #include "graphics/presentation/performanceOverlay.h"
+ #include "common/gameflexWatchdog.h"
++#include "common/imageTransfers.h"
+ 
+ #include "common/commandThreadProfile.h"
+ #include "common/debugCounters.h"
+@@ -834,6 +835,7 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              "them %.0f ms\n",
+ 		              per_second(44), per_second(45) / 1e6, per_second(46) / 1e6, per_second(47), per_second(48) / 1e6);
+ 		text += line;
++		text += Common::ImageTransfers::Take(period_seconds, 8);
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

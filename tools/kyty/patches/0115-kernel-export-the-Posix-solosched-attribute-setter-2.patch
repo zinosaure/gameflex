@@ -1,0 +1,90 @@
+From e7c874011aff16caba9ba788a708c38c11326a50 Mon Sep 17 00:00:00 2001
+From: lordra9-svg <lordra9@gmail.com>
+Date: Mon, 30 Nov 2026 12:20:10 -0600
+Subject: [PATCH 115/131] kernel: export the Posix solosched attribute setter
+ (#2578)
+
+Returnal imports pthread_attr_setsolosched_np from Posix under NID
+2+pVfgiEd7A and logged an unresolved import. The libkernel export
+(Dk6FC-TI+7Q) and the attribute storage already existed, but the Posix
+entry point was never registered.
+
+Add the Posix wrapper and register both names, and cover the round trip
+through PthreadAttrGetsolosched in kernel_thread_tests.
+
+Refs #2373 (Returnal).
+
+Co-authored-by: lordra9-svg <342614157+lordra9-svg@users.noreply.github.com>
+(cherry picked from commit b8b4008944aa407ec17e675bbc9f9094f01618d5)
+---
+ src/kernel/pthread.cpp      |  6 ++++++
+ src/kernel/pthread.h        |  1 +
+ src/libs/libKernel.cpp      |  1 +
+ tests/KernelThreadTests.cpp | 10 ++++++++++
+ 4 files changed, 18 insertions(+)
+
+diff --git a/src/kernel/pthread.cpp b/src/kernel/pthread.cpp
+index bca91ef6..7103d51f 100644
+--- a/src/kernel/pthread.cpp
++++ b/src/kernel/pthread.cpp
+@@ -4201,6 +4201,12 @@ int KYTY_SYSV_ABI pthread_attr_setinheritsched(LibKernel::PthreadAttr* attr, int
+ 	return POSIX_PTHREAD_CALL(LibKernel::PthreadAttrSetinheritsched(attr, inherit_sched));
+ }
+ 
++int KYTY_SYSV_ABI pthread_attr_setsolosched_np(LibKernel::PthreadAttr* attr, int solosched) {
++	// PRINT_NAME();
++
++	return POSIX_PTHREAD_CALL(LibKernel::PthreadAttrSetsolosched(attr, solosched));
++}
++
+ int KYTY_SYSV_ABI pthread_attr_setschedparam(LibKernel::PthreadAttr*            attr,
+                                              const LibKernel::KernelSchedParam* param) {
+ 	// PRINT_NAME();
+diff --git a/src/kernel/pthread.h b/src/kernel/pthread.h
+index 60abc8ec..81c42bb4 100644
+--- a/src/kernel/pthread.h
++++ b/src/kernel/pthread.h
+@@ -248,6 +248,7 @@ int KYTY_SYSV_ABI pthread_attr_getstacksize(const LibKernel::PthreadAttr* attr,
+ int KYTY_SYSV_ABI pthread_attr_setdetachstate(LibKernel::PthreadAttr* attr, int state);
+ int KYTY_SYSV_ABI pthread_attr_setguardsize(LibKernel::PthreadAttr* attr, size_t guard_size);
+ int KYTY_SYSV_ABI pthread_attr_setinheritsched(LibKernel::PthreadAttr* attr, int inherit_sched);
++int KYTY_SYSV_ABI pthread_attr_setsolosched_np(LibKernel::PthreadAttr* attr, int solosched);
+ int KYTY_SYSV_ABI pthread_attr_setschedparam(LibKernel::PthreadAttr*            attr,
+                                              const LibKernel::KernelSchedParam* param);
+ int KYTY_SYSV_ABI pthread_attr_setschedpolicy(LibKernel::PthreadAttr* attr, int policy);
+diff --git a/src/libs/libKernel.cpp b/src/libs/libKernel.cpp
+index ccd948ba..3b9058e2 100644
+--- a/src/libs/libKernel.cpp
++++ b/src/libs/libKernel.cpp
+@@ -2217,6 +2217,7 @@ LIB_DEFINE(InitLibKernel_1_Posix) {
+ 	LIB_FUNC_POSIX_KERNEL("E+tyo3lp5Lw", Posix::pthread_attr_setdetachstate);
+ 	LIB_FUNC("euKRgm0Vn2M", Posix::pthread_attr_setschedparam);
+ 	LIB_FUNC("7ZlAakEf0Qg", Posix::pthread_attr_setinheritsched);
++	LIB_FUNC_POSIX_KERNEL("2+pVfgiEd7A", Posix::pthread_attr_setsolosched_np);
+ 	LIB_FUNC("0qOtCR-ZHck", Posix::pthread_attr_getstacksize);
+ 	LIB_FUNC("VUT1ZSrHT0I", Posix::pthread_attr_getdetachstate);
+ 	LIB_FUNC("JKyG3SWyA10", Posix::pthread_attr_setguardsize);
+diff --git a/tests/KernelThreadTests.cpp b/tests/KernelThreadTests.cpp
+index 7f550a1f..8b809e43 100644
+--- a/tests/KernelThreadTests.cpp
++++ b/tests/KernelThreadTests.cpp
+@@ -24,6 +24,16 @@ TEST(KernelThread, SleepEndsAtItsDeadline) {
+ 	EXPECT_LT(elapsed, 1004000000u);
+ }
+ 
++TEST(KernelThread, PosixSoloschedAttributeRoundTrips) {
++	LibKernel::PthreadAttr attr = nullptr;
++	ASSERT_EQ(LibKernel::PthreadAttrInit(&attr), 0);
++	int solosched = 0;
++	EXPECT_EQ(Libs::Posix::pthread_attr_setsolosched_np(&attr, 1), 0);
++	EXPECT_EQ(LibKernel::PthreadAttrGetsolosched(&attr, &solosched), 0);
++	EXPECT_EQ(solosched, 1);
++	EXPECT_EQ(LibKernel::PthreadAttrDestroy(&attr), 0);
++}
++
+ TEST(KernelThread, ThreadsWithoutACpuSetTakeTheCreatorsCpus) {
+ 	LibKernel::KernelCpumask mask = 0;
+ 	EXPECT_EQ(LibKernel::PthreadGetaffinity(LibKernel::PthreadSelf(), &mask), 0);
+-- 
+2.53.0
+

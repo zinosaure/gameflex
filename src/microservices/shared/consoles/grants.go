@@ -54,7 +54,8 @@ func ParseGrants(asked []string) (string, error) {
 	return strings.Join(list, ","), nil
 }
 
-// grantable — une console qui se donne une par une : streamex ou Remote Play.
+// grantable — une console qui se donne une par une : streamex (Steam compris : ses
+// jeux se jouent depuis un serveur ami, le porteur, 2026-12-06) ou Remote Play.
 // Celles du rétro ne se donnent qu'ensemble (GrantRetro).
 func grantable(id string) bool {
 	for _, console := range registry {

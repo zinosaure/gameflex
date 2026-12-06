@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: port <port@localhost>
+Date: Mon, 30 Nov 2026 20:43:02 +0000
+Subject: [PATCH] AstroHybrid: the host GPU events carry Kyty's data, as in
+ Kyty, and the vblank event is added
+
+The game reads its GPU events with Kyty's functions (sceAgcDriverGetEqEventType: the data, sceAgcDriverGetEqContextId: its high bits), and Kyty triggers them with (context << 16) | id, counting the repeats in fflags and coalescing them. A trigger counter in the data gave the Unreal games (FF VII Rebirth, Clair Obscur) a false event type. The vblank event (sceVideoOutAddVblankEvent, which the Unreal games import) counts its occurrences until delivered, as Kyty's video out events do.
+---
+ core/libs/prx/libAstroHybridHost/Export.cpp | 52 +++++++++++++++++----
+ 1 file changed, 44 insertions(+), 8 deletions(-)
+
+diff --git a/core/libs/prx/libAstroHybridHost/Export.cpp b/core/libs/prx/libAstroHybridHost/Export.cpp
+index b5551727b0..915cb6465d 100644
+--- a/core/libs/prx/libAstroHybridHost/Export.cpp
++++ b/core/libs/prx/libAstroHybridHost/Export.cpp
+@@ -62,9 +62,11 @@ struct PadOutput {
+ static_assert(sizeof(PadOutput) == 128);
+ constexpr std::uint32_t EventEopInterrupt = 1;
+ constexpr std::uint32_t EventFlip = 2;
++constexpr std::uint32_t EventVblank = 3;
+ constexpr std::int16_t FilterGraphicsCore = -14;
+ constexpr std::int16_t FilterVideoOut = -13;
+ constexpr std::uintptr_t VideoOutEventFlip = 0;
++constexpr std::uintptr_t VideoOutEventVblank = 1;
+ constexpr int ErrorBadQueue = static_cast<int>(0x80020009u);
+ constexpr std::size_t DonationAlignment = std::size_t{1} << 30u;
+ 
+@@ -101,22 +103,37 @@ void Log(void*, int level, const char* message) {
+ }
+ 
+ std::int16_t FilterOf(std::uint32_t kind) {
+-    return kind == EventFlip ? FilterVideoOut : FilterGraphicsCore;
++    return kind == EventEopInterrupt ? FilterGraphicsCore : FilterVideoOut;
+ }
+ 
+ std::uintptr_t IdentOf(std::uint32_t kind, std::int64_t ident) {
+-    return kind == EventFlip ? VideoOutEventFlip : static_cast<std::uintptr_t>(ident);
++    if (kind == EventFlip) return VideoOutEventFlip;
++    if (kind == EventVblank) return VideoOutEventVblank;
++    return static_cast<std::uintptr_t>(ident);
+ }
+ 
+ int AddGpuEvent(void*, std::int64_t equeue, std::uint32_t kind, std::int64_t ident, void* udata) {
+     if (equeue == 0 || !EqueuePin_nid_postfix(equeue)) return ErrorBadQueue;
+-    if (kind != EventEopInterrupt && kind != EventFlip) return ErrorBadQueue;
++    if (kind != EventEopInterrupt && kind != EventFlip && kind != EventVblank) return ErrorBadQueue;
+     KernelEqueueEvent event{};
+     event.event.ident = IdentOf(kind, ident);
+     event.event.filter = FilterOf(kind);
+-    event.event.flags = kind == EventFlip ? EV_ADD : EV_ADD | EV_CLEAR;
++    event.event.flags = kind == EventEopInterrupt ? EV_ADD | EV_CLEAR : EV_ADD;
+     event.event.udata = udata;
+-    if (kind == EventFlip) {
++    if (kind == EventVblank) {
++        // Like Kyty's video out events: one event counts the vblanks until it is delivered, with Kyty's data
++        // (videoOut.cpp, TriggerVideoOutEvent); a queue of 60 events a second would grow while the game does not wait.
++        event.filter.triggerFunc = [](KernelEqueueEvent* e, void* data) {
++            e->event.fflags = e->event.fflags < 0xfu ? e->event.fflags + 1u : e->event.fflags;
++            e->event.data = static_cast<intptr_t>(reinterpret_cast<uintptr_t>(data));
++            e->triggered = true;
++        };
++        event.filter.resetFunc = [](KernelEqueueEvent* e) {
++            e->triggered = false;
++            e->event.fflags = 0;
++            e->event.data = 0;
++        };
++    } else if (kind == EventFlip) {
+         event.filter.triggerFunc = [](KernelEqueueEvent* e, void* data) {
+             KernelEvent triggered = e->event;
+             triggered.fflags = triggered.fflags < 0xfu ? triggered.fflags + 1u : triggered.fflags;
+@@ -134,12 +151,31 @@ int AddGpuEvent(void*, std::int64_t equeue, std::uint32_t kind, std::int64_t ide
+             e->event.data = 0;
+         };
+     } else {
+-        event.filter.triggerFunc = [](KernelEqueueEvent* e, void*) {
+-            e->event.data = e->triggered ? e->event.data + 1 : 1;
+-            e->triggered = true;
++        // THE GPU EVENT CARRIES KYTY'S DATA, AS IN KYTY (GameFlex). The game reads its event with the functions of Kyty
++        // (sceAgcDriverGetEqEventType: the data ; sceAgcDriverGetEqContextId: its high bits), and Kyty triggers it with
++        // the event id and the context ((context << 16) | id, renderContext.cpp), counting the repeats in fflags. A
++        // trigger counter in the data gave the Unreal games (FF VII Rebirth, Clair Obscur) a false event type.
++        event.filter.triggerFunc = [](KernelEqueueEvent* e, void* data) {
++            KernelEvent triggered = e->event;
++            triggered.fflags++;
++            triggered.data = static_cast<intptr_t>(reinterpret_cast<uintptr_t>(data));
++            if (e->triggered) {
++                // Repeats coalesce, as in Kyty: a guest that waits less often than the GPU interrupts would queue
++                // without bound.
++                auto& newest = e->pendingEvents.empty() ? e->event : e->pendingEvents.back();
++                if (newest.data == triggered.data) {
++                    newest.fflags++;
++                    return;
++                }
++                e->pendingEvents.push_back(triggered);
++            } else {
++                e->event = triggered;
++                e->triggered = true;
++            }
+         };
+         event.filter.resetFunc = [](KernelEqueueEvent* e) {
+             e->triggered = false;
++            e->event.fflags = 0;
+             e->event.data = 0;
+         };
+     }
+-- 
+2.47.3
+

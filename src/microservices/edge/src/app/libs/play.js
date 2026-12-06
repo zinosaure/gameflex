@@ -34,10 +34,13 @@ export function createSession(consoleId, reference, title, core, bios, username,
 }
 
 // Un jeu d'une console récente (streamex) ; `core` : l'émulateur choisi dans la fiche — un serveur qui ne l'a pas le
-// refuse au lieu de lancer le sien.
-export function launchSession(game, consoleId, token, settings = null, host = null, { onProgress, core } = {}) {
+// refuse au lieu de lancer le sien. `choices` : ce que le préréglage du jeu change pour ce lancement (chantier 95,
+// `{values, mods}`), que le kernel revalide.
+// `install` : ce lancement installe un jeu PC à l'emplacement `install.disk` (chantier 99, Réglages › PC).
+export function launchSession(game, consoleId, token, settings = null, host = null, { onProgress, core, choices, install } = {}) {
     return kernelRequest(kernelTarget(host, token), "launch", {
-        platform: "streamex", game, console_id: consoleId, ...(core ? { core } : {}), ...launchSettings(settings),
+        platform: "streamex", game, console_id: consoleId, ...(core ? { core } : {}), ...(choices ? { choices } : {}), ...(install ? { install } : {}),
+        ...launchSettings(settings),
     }, { onProgress });
 }
 
@@ -87,7 +90,7 @@ export function playPath(sessionId, { play = false, launch = null, state = null 
 // ANNULER pendant l'attente n'interrompt pas le kernel : la partie qui en naît est arrêtée dès sa
 // réponse.
 //
-// `start({ console, rom, core, bios, settings, username, host })` rend `{ ok, sessionId, launchId }`, ou
+// `start({ console, rom, core, bios, choices, settings, username, host })` rend `{ ok, sessionId, launchId }`, ou
 // `{ ok: false, errorMessage, conflict }` — `conflict` : la partie qu'on joue déjà ailleurs.
 //
 // `settings` — le flux de la console dans ce navigateur (`streamOf`, GameSettings.jsx). Un débit « Auto » s'y mesure
@@ -102,7 +105,7 @@ export function useLaunch() {
     const [screen, setScreen] = useState(null);
     const runRef = useRef(null);
 
-    const start = useCallback(async ({ console, rom, core, bios, settings, username, host = null }) => {
+    const start = useCallback(async ({ console, rom, core, bios, choices = null, install = null, settings, username, host = null }) => {
         const run = { cancelled: false, failure: null };
         runRef.current = run;
         setScreen({ title: rom.title, steps: [], failure: null, backdrop: null });
@@ -142,7 +145,7 @@ export function useLaunch() {
             return { ok: false, cancelled: true };
         }
         const result = spawns
-            ? await launchSession(rom.title, console.id, readToken(), stream, host, { ...progress, core })
+            ? await launchSession(rom.title, console.id, readToken(), stream, host, { ...progress, core, choices, install })
             : await createSession(console.id, reference, rom.title, core || "", bios || "", host ? host.username : username, host, stream, progress);
         const sessionId = result?.ok ? (result.data?.sessionId || result.data?.session_id) : null;
 

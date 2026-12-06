@@ -1,0 +1,36 @@
+From df9103fdfad192accf0ac765412f30bb75d612e2 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 14:11:57 +0100
+Subject: [PATCH 106/131] shader: reject compute-only material selectors before
+ walking pixel expressions
+
+(cherry picked from commit b82cc6d699942f36e359d0b1d63775e2c89b7c81)
+---
+ src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index fa7cc132..cd9c9b7f 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -1740,6 +1740,8 @@ private:
+ 	bool MatchUniformizedMaterialKey(Value key, const Inst& image,
+ 	                                DescriptorSource::IndirectDescriptor& indirect,
+ 	                                DescriptorSource& material_source, MaterialKey kind) {
++		if (m_program.stage != ShaderType::Compute &&
++		    (kind == MaterialKey::Indexed || kind == MaterialKey::Heap)) return false;
+ 		const auto* selected = UniformizedMaterialValue(key, image);
+ 		if (selected == nullptr) return false;
+ 		const auto active = selected->Arg(0).Resolve();
+@@ -1753,7 +1755,7 @@ private:
+ 			// buffers are checked at dispatch, storage images and address writes here. Pointer
+ 			// tables have no such domain, so a key that a same-dispatch write changes selects
+ 			// the root descriptor. Graphics heaps retain their full domain.
+-			if (read == nullptr || (kind != MaterialKey::Guarded && m_program.stage != ShaderType::Compute) ||
++			if (read == nullptr ||
+ 			    (kind == MaterialKey::Heap && std::ranges::any_of(m_program.blocks, [](const Block* block) {
+ 				    return std::ranges::any_of(*block, [](const Inst& inst) {
+ 					    const auto op = inst.GetOpcode();
+-- 
+2.53.0
+

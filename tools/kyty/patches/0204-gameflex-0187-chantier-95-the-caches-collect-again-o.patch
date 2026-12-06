@@ -1,0 +1,306 @@
+From 5810f5e0df289b7262947e09675a9538bb0cb5c1 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 21:38:06 +0100
+Subject: [PATCH] gameflex 0187 (chantier 95): the caches collect again on a
+ graphics card with its own memory, and a reserve of the card's memory stays
+ free. GetDeviceMemoryUsage took the imported guest memory (12.4 GiB) off the
+ card's heap, but on the RX 6700 XT that memory sits in the system memory heap
+ (type 5, heap 0, GTT): the card's 12 GiB less 12.4 GiB left nothing, so
+ neither the texture nor the buffer cache ever collected. FF VII Rebirth
+ filled the card in a new scene on the dev (20:13, 'Not enough memory for
+ command submission', device lost): the driver had nowhere to move the card's
+ memory, the guest's memory holding 13.4 GiB of the 15.1 GiB system heap. The
+ imported memory now comes off only the heap it sits in (unified_memory_heap).
+ KYTY_VIDEO_MEMORY_RESERVE_MIB (2048 by default, 0 for none): once less than
+ that is left of the driver's budget for the card, the images the last 8
+ frames did not use go, oldest first, as many as it takes
+ (GetDeviceMemoryBudget). The perf log gets a line on the card's memory and
+ what was freed. FF VII Rebirth on the bench: the card's memory at most 9.4
+ GiB instead of 11.6, 24.7 frames a second (24.6 under 0185), the GPU 40.1 ms
+ a frame both times, no error; the usual collection was enough there (3 500
+ images, 3.7 GiB freed), the reserve never ran.
+
+---
+ src/common/gameflexWatchdog.h                 |  9 +++
+ src/graphics/host_gpu/graphicContext.h        |  6 ++
+ .../host_gpu/renderer/cache/bufferCache.cpp   |  5 +-
+ .../host_gpu/renderer/cache/textureCache.cpp  | 62 ++++++++++++++++---
+ src/graphics/host_gpu/vma.cpp                 | 31 +++++++++-
+ .../presentation/performanceOverlay.cpp       | 25 ++++++++
+ 6 files changed, 127 insertions(+), 11 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index d8960647..41d8d87b 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -298,6 +298,15 @@ inline std::atomic<uint64_t> g_monolithic {0};
+ inline std::atomic<uint64_t> g_monolithic_ns {0};
+ inline std::atomic<uint64_t> g_computes {0};
+ inline std::atomic<uint64_t> g_computes_ns {0};
++// GameFlex (0187): the card's memory as the texture cache last saw it (its use, the driver's budget, the line of the
++// reserve), and what the texture cache freed: images, bytes, and the collections the reserve ran.
++inline std::atomic<uint64_t> g_video_used {0};
++inline std::atomic<uint64_t> g_video_budget {0};
++inline std::atomic<uint64_t> g_video_reserve_line {0};
++inline std::atomic<uint64_t> g_video_system_heap_used {0};
++inline std::atomic<uint64_t> g_texture_evictions {0};
++inline std::atomic<uint64_t> g_texture_evicted_bytes {0};
++inline std::atomic<uint64_t> g_reserve_collections {0};
+ // Shaders the game created (AgcCreateShader): when they come compared with their first draw (chantier 96).
+ inline std::atomic<uint64_t> g_agc_shaders {0};
+ // The game's file reads (APR command buffers): how many, how many bytes, the time the reader spent on them, those read
+diff --git a/src/graphics/host_gpu/graphicContext.h b/src/graphics/host_gpu/graphicContext.h
+index 43a95ec8..014561d6 100644
+--- a/src/graphics/host_gpu/graphicContext.h
++++ b/src/graphics/host_gpu/graphicContext.h
+@@ -32,6 +32,9 @@ struct GraphicContext {
+ 	bool                               unified_memory_import                 = false;
+ 	// Its size once imported: the game's memory, counted in the heaps but not the caches' use.
+ 	uint64_t                           unified_memory_bytes                  = 0;
++	// GameFlex (0187): the heap the imported memory sits in. On a graphics card with its own memory it is the
++	// system memory heap (GTT), not the card's: the card's use must not lose the guest's memory.
++	uint32_t                           unified_memory_heap                   = VK_MAX_MEMORY_HEAPS;
+ 	bool                               compute_subgroup_size_control_enabled = false;
+ 	// GameFlex: the subgroupSizeControl feature is on, and the stages that may require a size
+ 	// (requiredSubgroupSizeStages): GraphicsSubgroupSize.
+@@ -163,6 +166,9 @@ struct GraphicContext {
+ 		uint32_t allocations  = 0;
+ 		bool     device_local = false;
+ 	};
++	// GameFlex (0187): the budget of the heaps GetDeviceMemoryUsage counts, as the driver gives it, less the
++	// imported memory where it sits in them.
++	[[nodiscard]] uint64_t GetDeviceMemoryBudget() const;
+ 	[[nodiscard]] uint32_t GetHeapUsage(std::span<HeapUsage, VK_MAX_MEMORY_HEAPS> heaps) const;
+ 	[[nodiscard]] bool     CreateImage(const vk::ImageCreateInfo& info, VulkanImage& image);
+ 	void                   DeleteImage(VulkanImage& image);
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index 60346328..c2623408 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -960,8 +960,9 @@ void BufferCache::ImportUnifiedMemory() {
+ 	}
+ 	m_unified_base                  = LibKernel::Memory::UnifiedMemoryBase();
+ 	m_graphics.unified_memory_bytes = allocation.allocationSize;
+-	Log::WriteToConsoleAndLog(fmt::format("GPU: unified guest memory, {} MiB imported (type {}).\n",
+-	                                      allocation.allocationSize >> 20u, type));
++	m_graphics.unified_memory_heap  = m_graphics.physical_device_memory_properties.memoryTypes[type].heapIndex;
++	Log::WriteToConsoleAndLog(fmt::format("GPU: unified guest memory, {} MiB imported (type {}, heap {}).\n",
++	                                      allocation.allocationSize >> 20u, type, m_graphics.unified_memory_heap));
+ 	// GameFlex (0114): on a graphics card with its own memory, the GPU reads the guest's memory across PCIe: what
+ 	// it writes again and again works in video memory (ReturnFromVideo). Not on a chip that shares the memory.
+ 	if (m_graphics.physical_device_properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 31b3114e..5ca67c97 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -4,6 +4,7 @@
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
+ #include "common/emulatorConfig.h"
++#include "common/gameflexWatchdog.h"
+ #include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+@@ -2585,6 +2586,19 @@ void TextureCache::UnmapMemory(uint64_t address, uint64_t size) {
+ 	}
+ }
+ 
++// GameFlex (0187): KYTY_VIDEO_MEMORY_RESERVE_MIB, the card's memory kept free (2048 by default, 0 for none). Once less
++// is left, the least recently used images go, as many as it takes, at the end of each frame: the card never fills.
++// It matters with the unified memory: the guest's memory holds most of the system memory heap (GTT), so the driver has
++// next to nowhere to move the card's memory when it is full, and the submission fails (FF VII Rebirth, a new scene).
++static uint64_t VideoMemoryReserve() {
++	static const uint64_t reserve = [] {
++		const char* text = std::getenv("KYTY_VIDEO_MEMORY_RESERVE_MIB");
++		const long  mib  = text != nullptr ? std::strtol(text, nullptr, 10) : 2048;
++		return static_cast<uint64_t>(std::max<long>(mib, 0)) << 20u;
++	}();
++	return reserve;
++}
++
+ void TextureCache::RunGarbageCollector() {
+ 	std::scoped_lock lock {m_lock};
+ 	const uint64_t   tick = m_gc_tick++;
+@@ -2601,18 +2615,39 @@ void TextureCache::RunGarbageCollector() {
+ 		DropParked(*owner);
+ 		return true;
+ 	});
++	uint64_t reserve_line = 0;
+ 	if (m_graphics.CanReportMemoryUsage()) {
+ 		m_total_used_memory = m_graphics.GetDeviceMemoryUsage();
++		const auto budget   = m_graphics.GetDeviceMemoryBudget();
++		const auto reserve  = VideoMemoryReserve();
++		reserve_line        = reserve != 0 && budget > reserve ? budget - reserve : 0;
++		Common::GameFlex::g_video_used.store(m_total_used_memory, std::memory_order_relaxed);
++		Common::GameFlex::g_video_budget.store(budget, std::memory_order_relaxed);
++		Common::GameFlex::g_video_reserve_line.store(reserve_line, std::memory_order_relaxed);
++		if ((tick & 63u) == 0) {
++			std::array<GraphicContext::HeapUsage, VK_MAX_MEMORY_HEAPS> heaps {};
++			uint64_t                                                   system = 0;
++			const auto count = m_graphics.GetHeapUsage(heaps);
++			for (uint32_t i = 0; i < count; i++) {
++				system += heaps[i].device_local ? 0 : heaps[i].usage;
++			}
++			Common::GameFlex::g_video_system_heap_used.store(system, std::memory_order_relaxed);
++		}
+ 	}
+-	if (m_total_used_memory < m_trigger_gc_memory) {
++	const bool over_reserve = reserve_line != 0 && m_total_used_memory >= reserve_line;
++	if (!over_reserve && m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+-	const auto collect = [&](bool allow_aggressive) {
+-		bool     pressured  = m_total_used_memory >= m_pressure_gc_memory;
++	const auto collect = [&](bool allow_aggressive, bool to_reserve) {
++		bool     pressured  = to_reserve || m_total_used_memory >= m_pressure_gc_memory;
+ 		bool     aggressive = allow_aggressive && m_total_used_memory >= m_critical_gc_memory;
+ 		uint64_t age        = 16;
+ 		size_t   deletions  = 10;
+-		if (aggressive) {
++		if (to_reserve) {
++			// Images the last 8 frames did not use, oldest first, until the reserve is free again.
++			age       = 8;
++			deletions = SIZE_MAX;
++		} else if (aggressive) {
+ 			age       = 160;
+ 			deletions = 40;
+ 		} else if (pressured) {
+@@ -2625,7 +2660,7 @@ void TextureCache::RunGarbageCollector() {
+ 		// first.
+ 		m_lru_cache.ForEachItemBelow(tick - age, [&](ImageId id) { candidates.push_back(id); });
+ 		for (const auto id: candidates) {
+-			if (deletions == 0) {
++			if (deletions == 0 || (to_reserve && m_total_used_memory < reserve_line)) {
+ 				break;
+ 			}
+ 			auto owner = m_slot_images.try_get(id);
+@@ -2642,8 +2677,14 @@ void TextureCache::RunGarbageCollector() {
+ 				continue;
+ 			}
+ 			--deletions;
++			const auto freed = owner->AccountedSize();
+ 			FreeImage(id);
+ 			Common::DebugCounters::Add(Common::DebugCounters::Counter::TextureEvictions);
++			Common::GameFlex::g_texture_evictions.fetch_add(1, std::memory_order_relaxed);
++			Common::GameFlex::g_texture_evicted_bytes.fetch_add(freed, std::memory_order_relaxed);
++			if (to_reserve) {
++				continue;
++			}
+ 			if (m_total_used_memory < m_critical_gc_memory && aggressive) {
+ 				deletions >>= 2;
+ 				aggressive = false;
+@@ -2654,9 +2695,16 @@ void TextureCache::RunGarbageCollector() {
+ 			}
+ 		}
+ 	};
+-	collect(false);
++	if (over_reserve) {
++		Common::GameFlex::g_reserve_collections.fetch_add(1, std::memory_order_relaxed);
++		collect(true, true);
++	}
++	if (m_total_used_memory < m_trigger_gc_memory) {
++		return;
++	}
++	collect(false, false);
+ 	if (m_total_used_memory >= m_critical_gc_memory) {
+-		collect(true);
++		collect(true, false);
+ 	}
+ }
+ 
+diff --git a/src/graphics/host_gpu/vma.cpp b/src/graphics/host_gpu/vma.cpp
+index cdd782be..951bf58d 100644
+--- a/src/graphics/host_gpu/vma.cpp
++++ b/src/graphics/host_gpu/vma.cpp
+@@ -96,16 +96,43 @@ uint64_t GraphicContext::GetDeviceMemoryUsage() const {
+ 	vmaGetHeapBudgets(allocator, budgets);
+ 	const bool discrete =
+ 	    physical_device_properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
+-	uint64_t usage = 0;
++	uint64_t usage   = 0;
++	bool     unified = false;
+ 	for (uint32_t heap = 0; heap < physical_device_memory_properties.memoryHeapCount; heap++) {
+ 		const bool device_local =
+ 		    static_cast<bool>(physical_device_memory_properties.memoryHeaps[heap].flags &
+ 		                      vk::MemoryHeapFlagBits::eDeviceLocal);
+ 		if (!discrete || device_local) {
+ 			usage += budgets[heap].usage;
++			unified |= heap == unified_memory_heap;
+ 		}
+ 	}
+-	return usage - std::min(usage, unified_memory_bytes);
++	// GameFlex (0187): the imported memory comes off only where it is counted. On the RX 6700 XT it sits in the
++	// system memory heap: taken off the card's 12 GiB, its 12.4 GiB left nothing, and no cache ever collected.
++	return unified ? usage - std::min(usage, unified_memory_bytes) : usage;
++}
++
++uint64_t GraphicContext::GetDeviceMemoryBudget() const {
++	if (!CanReportMemoryUsage() || allocator == nullptr) {
++		return 0;
++	}
++	VmaBudget budgets[VK_MAX_MEMORY_HEAPS] {};
++	vmaGetHeapBudgets(allocator, budgets);
++	const bool discrete =
++	    physical_device_properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
++	uint64_t budget  = 0;
++	bool     unified = false;
++	for (uint32_t heap = 0; heap < physical_device_memory_properties.memoryHeapCount; heap++) {
++		const bool device_local =
++		    static_cast<bool>(physical_device_memory_properties.memoryHeaps[heap].flags &
++		                      vk::MemoryHeapFlagBits::eDeviceLocal);
++		if (!discrete || device_local) {
++			budget += std::min<uint64_t>(budgets[heap].budget,
++			                             physical_device_memory_properties.memoryHeaps[heap].size);
++			unified |= heap == unified_memory_heap;
++		}
++	}
++	return unified ? budget - std::min(budget, unified_memory_bytes) : budget;
+ }
+ 
+ uint32_t GraphicContext::GetHeapUsage(std::span<HeapUsage, VK_MAX_MEMORY_HEAPS> heaps) const {
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index 0e637503..ac6583d9 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -779,6 +779,15 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		return values;
+ 	};
+ 	auto read = read_ahead();
++	// GameFlex (0187): the card's memory, and what the texture cache freed in the period.
++	auto video = [] {
++		return std::array<uint64_t, 4> {
++		    Common::GameFlex::g_texture_evictions.load(std::memory_order_relaxed),
++		    Common::GameFlex::g_texture_evicted_bytes.load(std::memory_order_relaxed),
++		    Common::GameFlex::g_reserve_collections.load(std::memory_order_relaxed),
++		    Common::DebugCounters::Get(Common::DebugCounters::Counter::BufferEvictions)};
++	};
++	auto evicted = video();
+ 	for (;;) {
+ 		std::this_thread::sleep_for(std::chrono::seconds(period_seconds));
+ 		const auto next_totals = Common::CommandThreadProfile::Read();
+@@ -837,6 +846,22 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              "them %.0f ms\n",
+ 		              per_second(44), per_second(45) / 1e6, per_second(46) / 1e6, per_second(47), per_second(48) / 1e6);
+ 		text += line;
++		const auto next_evicted = video();
++		constexpr double MiB    = 1024.0 * 1024.0;
++		char             vline[384];
++		std::snprintf(vline, sizeof(vline),
++		              "[perf] video memory: used %.0f MiB of a budget of %.0f MiB, reserve from %.0f MiB, system heap "
++		              "%.0f MiB; in %u s textures freed %llu (%.0f MiB) in %llu reserve passes, buffers freed %llu\n",
++		              Common::GameFlex::g_video_used.load(std::memory_order_relaxed) / MiB,
++		              Common::GameFlex::g_video_budget.load(std::memory_order_relaxed) / MiB,
++		              Common::GameFlex::g_video_reserve_line.load(std::memory_order_relaxed) / MiB,
++		              Common::GameFlex::g_video_system_heap_used.load(std::memory_order_relaxed) / MiB,
++		              period_seconds, static_cast<unsigned long long>(next_evicted[0] - evicted[0]),
++		              static_cast<double>(next_evicted[1] - evicted[1]) / MiB,
++		              static_cast<unsigned long long>(next_evicted[2] - evicted[2]),
++		              static_cast<unsigned long long>(next_evicted[3] - evicted[3]));
++		text += vline;
++		evicted = next_evicted;
+ 		text += Common::ImageTransfers::Take(period_seconds, 8);
+ 		text += Common::FaultOrigins::Take(period_seconds, 8);
+ 		text += Common::GpuSegments::Take(static_cast<double>(next_flips - flips), 14);
+-- 
+2.53.0
+

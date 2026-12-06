@@ -1,0 +1,136 @@
+From 194a8e4a4779e36fbb2f2730eac76ff9c506d425 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:32:10 +0100
+Subject: [PATCH] gameflex 0148 (chantier 96): while putting modules aside, a
+ known program's new module takes its translation along (CompilePendingModules
+ translates and compiles it on several threads): the GPU thread translated the
+ whole program again for every draw that wanted the module while it was not
+ there yet (Wukong: up to 824 translations a second)
+
+---
+ .../renderer/pipeline/pipelineCache.cpp       | 87 ++++++++++++-------
+ 1 file changed, 54 insertions(+), 33 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 17598213..812c5ea0 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -300,6 +300,9 @@ struct PipelineCache::PendingModule {
+ 	ShaderRecompiler::TranslateResult            translated;
+ 	ShaderRecompiler::IR::ResourceSpecialization specialization;
+ 	ShaderRecompiler::IR::PushData::Window       push_data;
++	// A known program's new module: translated with it (CompilePendingModules), from the guest code.
++	std::span<const uint32_t>                    code;
++	bool                                         translate_later = false;
+ 	ShaderRecompiler::CompileResult              result;
+ 	uint64_t                                     compile_ns = 0;
+ };
+@@ -580,6 +583,50 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 			return nullptr;
+ 		}
+ 	}
++	// GameFlex (chantier 96): while reading ahead, a module is put aside to be compiled with the others on several
++	// threads (CompilePendingModules); a later pass reads the draw again. Not a program with calls: its source changes.
++	// A known program's new module takes its translation along: translated here, it was translated again for every
++	// draw that wanted it while the module was not there yet (Wukong: thousands a second).
++	const auto collect = [&](bool translate_later) -> const ShaderModule* {
++		auto&      program = entry->second;
++		const auto same    = [&](const std::unique_ptr<PendingModule>& pending) {
++			return pending->program == &program && pending->specialization == program.specialization &&
++			       pending->push_data.begin == push_data.begin && pending->push_data.end == push_data.end;
++		};
++		if (std::ranges::none_of(m_pending_modules, same)) {
++			auto pending       = std::make_unique<PendingModule>();
++			pending->program   = &program;
++			pending->key       = entry->first;
++			pending->options   = options;
++			pending->user_data.assign(options.user_data.begin(), options.user_data.end());
++			pending->options.user_data = pending->user_data;
++			if constexpr (std::is_same_v<InputInfo, ShaderVertexInputInfo>) {
++				pending->vertex                    = input_info;
++				pending->options.input_info.vertex = &pending->vertex;
++			} else if constexpr (std::is_same_v<InputInfo, ShaderPixelInputInfo>) {
++				pending->pixel                    = input_info;
++				pending->options.input_info.pixel = &pending->pixel;
++			} else {
++				pending->compute                    = input_info;
++				pending->options.input_info.compute = &pending->compute;
++			}
++			if (translate_later) {
++				pending->code            = params.code;
++				pending->translate_later = true;
++			} else {
++				pending->translated = std::move(translated);
++			}
++			pending->specialization = program.specialization;
++			pending->push_data      = push_data;
++			m_pending_modules.push_back(std::move(pending));
++		}
++		input_info.stage = {};
++		return nullptr;
++	};
++	if (m_collecting_modules && entry != m_program_cache.end() && entry->second.call_source == nullptr &&
++	    params.code.data() != nullptr) {
++		return collect(true);
++	}
+ 	auto* current = entry == m_program_cache.end() ? &source : entry->second.call_source.get();
+ 	struct CountInline {
+ 		bool                                  counting;
+@@ -622,38 +669,9 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 			return bind(*module);
+ 		}
+ 	}
+-	// GameFlex (chantier 96): while reading ahead, put aside to be compiled with the others on several threads
+-	// (CompilePendingModules); a later pass reads the draw again. Not a program with calls: its source changes.
++	// GameFlex (chantier 96): while reading ahead, put aside to be compiled with the others on several threads.
+ 	if (m_collecting_modules && entry->second.call_source == nullptr) {
+-		auto& program = entry->second;
+-		const auto same = [&](const std::unique_ptr<PendingModule>& pending) {
+-			return pending->program == &program && pending->specialization == program.specialization &&
+-			       pending->push_data.begin == push_data.begin && pending->push_data.end == push_data.end;
+-		};
+-		if (std::ranges::none_of(m_pending_modules, same)) {
+-			auto pending            = std::make_unique<PendingModule>();
+-			pending->program        = &program;
+-			pending->key            = entry->first;
+-			pending->options        = options;
+-			pending->user_data.assign(options.user_data.begin(), options.user_data.end());
+-			pending->options.user_data = pending->user_data;
+-			if constexpr (std::is_same_v<InputInfo, ShaderVertexInputInfo>) {
+-				pending->vertex                    = input_info;
+-				pending->options.input_info.vertex = &pending->vertex;
+-			} else if constexpr (std::is_same_v<InputInfo, ShaderPixelInputInfo>) {
+-				pending->pixel                    = input_info;
+-				pending->options.input_info.pixel = &pending->pixel;
+-			} else {
+-				pending->compute                    = input_info;
+-				pending->options.input_info.compute = &pending->compute;
+-			}
+-			pending->translated     = std::move(translated);
+-			pending->specialization = program.specialization;
+-			pending->push_data      = push_data;
+-			m_pending_modules.push_back(std::move(pending));
+-		}
+-		input_info.stage = {};
+-		return nullptr;
++		return collect(false);
+ 	}
+ 	return bind(CompileModule(entry->second, entry->first, options, std::move(translated),
+ 	                          push_data));
+@@ -667,8 +685,11 @@ void PipelineCache::CompilePendingModules() {
+ 		const auto start   = std::chrono::steady_clock::now();
+ 		auto       options = pending.options;
+ 		options.profile    = &profile;
+-		pending.result     = ShaderRecompiler::CompileProgram(std::move(pending.translated), options,
+-		                                                      pending.specialization, pending.push_data);
++		if (pending.translate_later) {
++			pending.translated = ShaderRecompiler::TranslateProgram(pending.code, options);
++		}
++		pending.result = ShaderRecompiler::CompileProgram(std::move(pending.translated), options,
++		                                                  pending.specialization, pending.push_data);
+ 		pending.compile_ns = NsSince(start);
+ 	});
+ 	for (auto& pending: m_pending_modules) {
+-- 
+2.53.0
+

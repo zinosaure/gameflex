@@ -1,0 +1,862 @@
+From 7642960a461f1b8f74b54d0606efd16fce58b67a Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 13:21:18 +0100
+Subject: [PATCH] gameflex 0181 (chantier 95, P21): the GPU's time by kind of
+ work, in the perf log (KYTY_GPU_SEGMENTS=1, with --perf-log): a timestamp at
+ each change of work in the command buffers (draws by target size, viewport,
+ format and number of targets; the game's dispatches by shader and groups;
+ detile, uploads, downloads, image and buffer copies, blits, and Kyty's own
+ passes: ray tracing, queries, faults, upscale, depth 16, color transform,
+ color clear check), harvested with the frame's timestamps, written every
+ period as "GPU time per frame by work" and "the longest", with how many of
+ each a frame; the write-tracking faults by thread, per second, with the perf
+ log; and KYTY_SKIP_DISPATCH_HASHES leaves the game's dispatches with these
+ shader hashes out, to measure what a pass costs: FF VII Rebirth, its console
+ in 1080p, outputs 3840x2160 and renders 1920x1080 to 2720x1530 whatever the
+ Unreal settings say, and four compute shaders dispatched once a frame take 49
+ of its 82 ms of GPU in its scenes of Midgar (179 of 202 in its heaviest
+ scene): without them 19 and 38 frames a second instead of 8 and 5, the scene
+ without its lighting; FF XVI in 1080p draws at 960x540 already: 6 180 draws
+ (43 ms) and 1 210 dispatches (33 ms) a frame
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/common/gpuSegments.h                      | 229 ++++++++++++++++++
+ .../host_gpu/renderer/cache/bufferCache.cpp   |   6 +
+ .../host_gpu/renderer/cache/faultManager.cpp  |   2 +
+ .../host_gpu/renderer/commandScheduler.cpp    |  87 +++++++
+ .../host_gpu/renderer/commandScheduler.h      |  23 ++
+ .../host_gpu/renderer/image/blitHelper.cpp    |   2 +
+ .../host_gpu/renderer/image/image.cpp         |   4 +
+ .../host_gpu/renderer/image/tiler.cpp         |   5 +
+ .../host_gpu/renderer/occlusionQueries.cpp    |   2 +
+ src/graphics/host_gpu/renderer/rayTracing.cpp |   2 +
+ .../host_gpu/renderer/renderCompute.cpp       |  35 ++-
+ .../host_gpu/renderer/renderContext.cpp       |   4 +
+ src/graphics/host_gpu/renderer/renderDraw.cpp |  15 ++
+ src/graphics/host_gpu/renderer/renderPssr.cpp |   3 +
+ .../presentation/performanceOverlay.cpp       |   3 +
+ 15 files changed, 420 insertions(+), 2 deletions(-)
+ create mode 100644 src/common/gpuSegments.h
+
+diff --git a/src/common/gpuSegments.h b/src/common/gpuSegments.h
+new file mode 100644
+index 00000000..9c5f0bc1
+--- /dev/null
++++ b/src/common/gpuSegments.h
+@@ -0,0 +1,229 @@
++#ifndef KYTY_COMMON_GPU_SEGMENTS_H_
++#define KYTY_COMMON_GPU_SEGMENTS_H_
++
++// GameFlex (chantier 95, P21): where the GPU's time goes inside the command buffers (KYTY_GPU_SEGMENTS=1, with
++// --perf-log). The command scheduler writes a GPU timestamp each time the kind of work it records changes (a game
++// draw, by its targets; a game dispatch, by its shader; Kyty's own transfers), and the time up to the next one goes
++// to that work. The perf log writes each period's totals by kind and its longest. And which threads make the
++// write-tracking faults (FaultOrigins).
++
++#include <algorithm>
++#include <atomic>
++#include <cinttypes>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <map>
++#include <mutex>
++#include <string>
++#include <sys/prctl.h>
++#include <utility>
++#include <vector>
++
++namespace Common::GpuSegments {
++
++enum Kind : uint8_t {
++	Other,      // a buffer's commands before its first mark
++	Draw,       // game draws; the key holds their targets (DrawKey)
++	Dispatch,   // a game dispatch; the key is its shader's hash
++	Detile,     // Kyty tiles or detiles an image (a compute pass)
++	Upload,     // a buffer copied into an image
++	Download,   // an image copied into a buffer
++	ImageCopy,  // an image copied into another
++	BufferCopy, // a buffer copied into another; the key says which copy of the buffer cache
++	Blit,       // Kyty's own full-screen draws (format conversions)
++	Own,        // Kyty's own compute passes; the key says which (OwnName)
++	KindCount
++};
++
++inline const char* Name(uint8_t kind) {
++	static const char* const names[KindCount] = {"other",    "draws",       "dispatches",   "detile", "uploads",
++	                                             "downloads", "image copies", "buffer copies", "blits",  "own passes"};
++	return kind < KindCount ? names[kind] : "?";
++}
++
++// The keys of Kyty's own compute passes.
++enum OwnPass : uint64_t {
++	OwnRayTracing = 1, // the structures a game's rays walk
++	OwnQueries,        // occlusion query results written to the game's memory
++	OwnFaults,         // the pages the GPU found missing
++	OwnUpscale,        // PSSR
++	OwnDepth16,        // a 16-bit depth image converted
++	OwnColorTransform, // a color image converted to or from the host's format
++	OwnColorClear,     // the fast-clear metadata of a color target checked
++};
++
++inline const char* OwnName(uint64_t key) {
++	static const char* const names[] = {"?",           "ray tracing",     "query results", "GPU faults",
++	                                    "upscaling",   "depth 16",        "color transform", "color clear check"};
++	return key < sizeof(names) / sizeof(names[0]) ? names[key] : "?";
++}
++
++inline std::atomic<bool>     g_enabled {false};
++inline std::atomic<uint64_t> g_dropped {0};
++
++struct Stat {
++	uint64_t ns    = 0;
++	uint64_t count = 0; // Draws, dispatches, copies: what was recorded in that time.
++};
++
++inline std::mutex                                   g_mutex;
++inline std::map<std::pair<uint8_t, uint64_t>, Stat> g_stats;
++
++// The targets of a draw: the first color target's size and format (the depth target's without one), the size of
++// the first viewport (what the game really draws of it), how many color targets, and whether there is a depth
++// target.
++inline uint64_t DrawKey(uint32_t width, uint32_t height, uint32_t view_width, uint32_t view_height, uint32_t format,
++                        uint32_t colors, bool depth) {
++	const auto size = [](uint32_t value) { return uint64_t {std::min(value, 8191u)}; };
++	return (size(width) << 51u) | (size(height) << 38u) | (size(view_width) << 25u) | (size(view_height) << 12u) |
++	       (uint64_t {format & 0xffu} << 4u) | (uint64_t {std::min(colors, 7u)} << 1u) | (depth ? 1u : 0u);
++}
++
++// The thread groups of a game's dispatch, by its shader: the last ones seen.
++struct Groups {
++	uint32_t x = 0;
++	uint32_t y = 0;
++	uint32_t z = 0;
++};
++inline std::map<uint64_t, Groups> g_groups;
++
++inline void NoteDispatch(uint64_t shader, uint32_t x, uint32_t y, uint32_t z) {
++	std::lock_guard lock(g_mutex);
++	g_groups[shader] = {x, y, z};
++}
++
++inline void Add(uint8_t kind, uint64_t key, uint64_t ns, uint64_t count) {
++	std::lock_guard lock(g_mutex);
++	auto&           stat = g_stats[{kind, key}];
++	stat.ns += ns;
++	stat.count += count;
++}
++
++// The period's GPU time per frame, and in brackets how many draws, dispatches or copies it holds: by kind, then the
++// longest (`top` of them); then forgets them.
++inline std::string Take(double frames, size_t top) {
++	if (!g_enabled.load(std::memory_order_relaxed)) {
++		return {};
++	}
++	std::vector<std::pair<std::pair<uint8_t, uint64_t>, Stat>> stats;
++	std::map<uint64_t, Groups>                                 groups;
++	{
++		std::lock_guard lock(g_mutex);
++		stats.assign(g_stats.begin(), g_stats.end());
++		g_stats.clear();
++		groups.swap(g_groups);
++	}
++	if (frames <= 0.0) {
++		frames = 1.0;
++	}
++	Stat kinds[KindCount];
++	for (const auto& [key, stat]: stats) {
++		kinds[key.first].ns += stat.ns;
++		kinds[key.first].count += stat.count;
++	}
++	char        line[320];
++	std::string text = "[perf] GPU time per frame by work:";
++	for (uint8_t kind = 0; kind < KindCount; kind++) {
++		std::snprintf(line, sizeof(line), " %s %.2f ms (%.1f);", Name(kind),
++		              static_cast<double>(kinds[kind].ns) / 1e6 / frames,
++		              static_cast<double>(kinds[kind].count) / frames);
++		text += line;
++	}
++	std::snprintf(line, sizeof(line), " marks dropped %" PRIu64 "\n", g_dropped.exchange(0, std::memory_order_relaxed));
++	text += line;
++	std::sort(stats.begin(), stats.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
++	text += "[perf] GPU time per frame, the longest:";
++	for (size_t i = 0; i < stats.size() && i < top; i++) {
++		const auto& [key, stat] = stats[i];
++		const auto  ms          = static_cast<double>(stat.ns) / 1e6 / frames;
++		const auto  count       = static_cast<double>(stat.count) / frames;
++		if (key.first == Draw) {
++			std::snprintf(line, sizeof(line), " draws to %ux%u view %ux%u f%u, %u colors%s %.2f ms (%.1f);",
++			              static_cast<uint32_t>(key.second >> 51u) & 0x1fffu,
++			              static_cast<uint32_t>(key.second >> 38u) & 0x1fffu,
++			              static_cast<uint32_t>(key.second >> 25u) & 0x1fffu,
++			              static_cast<uint32_t>(key.second >> 12u) & 0x1fffu,
++			              static_cast<uint32_t>(key.second >> 4u) & 0xffu, static_cast<uint32_t>(key.second >> 1u) & 0x7u,
++			              (key.second & 1u) != 0 ? " and depth" : "", ms, count);
++		} else if (key.first == Dispatch) {
++			const auto found = groups.find(key.second);
++			const auto size  = found != groups.end() ? found->second : Groups {};
++			std::snprintf(line, sizeof(line), " dispatch %016" PRIx64 " groups %ux%ux%u %.2f ms (%.1f);", key.second,
++			              size.x, size.y, size.z, ms, count);
++		} else if (key.first == Own) {
++			std::snprintf(line, sizeof(line), " own %s %.2f ms (%.1f);", OwnName(key.second), ms, count);
++		} else {
++			std::snprintf(line, sizeof(line), " %s %" PRIu64 " %.2f ms (%.1f);", Name(key.first), key.second, ms, count);
++		}
++		text += line;
++	}
++	return text + "\n";
++}
++
++} // namespace Common::GpuSegments
++
++namespace Common::FaultOrigins {
++
++// The threads that make the write-tracking faults, by name (the first 63 names; the others share the last place).
++constexpr uint32_t Places = 64;
++
++struct Place {
++	char                  name[16] = {};
++	std::atomic<uint64_t> count {0};
++};
++
++inline Place                 g_places[Places];
++inline std::atomic<uint32_t> g_used {0};
++inline std::mutex            g_mutex;
++inline thread_local int      t_place = -1;
++
++// On the faulting thread, from the fault handler.
++inline void Note() {
++	if (t_place < 0) {
++		char name[16] = {};
++		prctl(PR_GET_NAME, name);
++		std::lock_guard lock(g_mutex);
++		const auto      used  = g_used.load(std::memory_order_relaxed);
++		uint32_t        place = 0;
++		while (place < used && std::strncmp(g_places[place].name, name, sizeof(name)) != 0) {
++			place++;
++		}
++		if (place == used) {
++			if (used < Places - 1) {
++				std::memcpy(g_places[place].name, name, sizeof(name));
++				g_used.store(used + 1, std::memory_order_relaxed);
++			} else {
++				place = Places - 1;
++				std::memcpy(g_places[place].name, "(others)", 9);
++				g_used.store(Places, std::memory_order_relaxed);
++			}
++		}
++		t_place = static_cast<int>(place);
++	}
++	g_places[t_place].count.fetch_add(1, std::memory_order_relaxed);
++}
++
++inline std::string Take(double period_seconds, size_t top) {
++	std::vector<std::pair<uint64_t, uint32_t>> counts;
++	const auto used = std::min(g_used.load(std::memory_order_relaxed), Places);
++	for (uint32_t place = 0; place < used; place++) {
++		if (const auto count = g_places[place].count.exchange(0, std::memory_order_relaxed); count != 0) {
++			counts.emplace_back(count, place);
++		}
++	}
++	std::sort(counts.rbegin(), counts.rend());
++	std::string text = "[perf] write-tracking faults by thread, per second:";
++	char        line[96];
++	for (size_t i = 0; i < counts.size() && i < top; i++) {
++		char name[17] = {};
++		std::memcpy(name, g_places[counts[i].second].name, 16);
++		std::snprintf(line, sizeof(line), " %s %.0f;", name, static_cast<double>(counts[i].first) / period_seconds);
++		text += line;
++	}
++	return text + "\n";
++}
++
++} // namespace Common::FaultOrigins
++
++#endif /* KYTY_COMMON_GPU_SEGMENTS_H_ */
+diff --git a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+index b8901bd1..929b02cf 100644
+--- a/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/bufferCache.cpp
+@@ -4,6 +4,7 @@
+ #include "common/alignment.h"
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
++#include "common/gpuSegments.h"
+ #include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+@@ -99,6 +100,7 @@ void BufferCache::WriteDataBuffer(Buffer& buffer, uint64_t address, const void*
+ 		dependency.dependencyFlags          = vk::DependencyFlagBits::eByRegion;
+ 		dependency.bufferMemoryBarrierCount = 1;
+ 		dependency.pBufferMemoryBarriers    = &before;
++		m_scheduler.MarkSegment(Common::GpuSegments::BufferCopy, 1);
+ 		command.pipelineBarrier2(dependency);
+ 		const vk::BufferCopy copy {offset, destination_offset, chunk};
+ 		command.copyBuffer(m_staging_buffer.Handle(), buffer.Handle(), 1, &copy);
+@@ -211,6 +213,7 @@ bool BufferCache::DownloadBufferMemory(Buffer& buffer, uint64_t vaddr, uint64_t
+ 	before.buffer              = buffer.Handle();
+ 	before.offset              = 0;
+ 	before.size                = buffer.Size();
++	m_scheduler.MarkSegment(Common::GpuSegments::BufferCopy, 2);
+ 	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+ 	                       vk::PipelineStageFlagBits::eTransfer, {}, 0, nullptr, 1, &before, 0,
+ 	                       nullptr);
+@@ -523,6 +526,7 @@ void BufferCache::UploadCopies(std::span<const BufferUpload> uploads,
+ 	    .srcAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite |
+ 		                 vk::AccessFlagBits::eTransferRead | vk::AccessFlagBits::eTransferWrite,
+ 	    .dstAccessMask = vk::AccessFlagBits::eTransferWrite};
++	m_scheduler.MarkSegment(Common::GpuSegments::BufferCopy, 3);
+ 	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+ 	                       vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlagBits::eByRegion,
+ 	                       1, &before, 0, nullptr, 0, nullptr);
+@@ -1518,6 +1522,7 @@ void BufferCache::MoveToVideo(uint64_t begin, uint64_t end) {
+ 	native.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, 1,
+ 	                       &before, 0, nullptr, 0, nullptr);
+ 	const vk::BufferCopy copy {window.Offset(begin), slot, end - begin};
++	m_scheduler.MarkSegment(Common::GpuSegments::BufferCopy, 4);
+ 	native.copyBuffer(window.Handle(), m_video_buffer, 1, &copy);
+ 	const vk::MemoryBarrier after {.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+ 	                               .dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite};
+@@ -1687,6 +1692,7 @@ void BufferCache::ReturnFromVideoNow(uint64_t vaddr, uint64_t size) {
+ 				const auto  view = BackingView(offset + (page - piece_from), page_end - page, &view_offset);
+ 				const vk::BufferCopy copy {state.slot + (page - Common::AlignDown(page, VideoGranuleSize)), view_offset,
+ 				                           page_end - page};
++				m_scheduler.MarkSegment(Common::GpuSegments::BufferCopy, 5);
+ 				native.copyBuffer(m_video_buffer, view, 1, &copy);
+ 				page = page_end;
+ 			}
+diff --git a/src/graphics/host_gpu/renderer/cache/faultManager.cpp b/src/graphics/host_gpu/renderer/cache/faultManager.cpp
+index 2d50f10d..bdb899fa 100644
+--- a/src/graphics/host_gpu/renderer/cache/faultManager.cpp
++++ b/src/graphics/host_gpu/renderer/cache/faultManager.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/cache/faultManager.h"
+ 
+ #include "common/assert.h"
++#include "common/gpuSegments.h"
+ #include "common/logging/log.h"
+ #include "gpu_tiler_shaders/fault_buffer_process_spv.h"
+ #include "graphics/host_gpu/graphicContext.h"
+@@ -104,6 +105,7 @@ void FaultManager::ProcessFaultBuffer() {
+ 
+ 	m_scheduler.EndRendering();
+ 	auto command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnFaults);
+ 	vk::DependencyInfo dependency {};
+ 	dependency.dependencyFlags          = vk::DependencyFlagBits::eByRegion;
+ 	dependency.bufferMemoryBarrierCount = 1;
+diff --git a/src/graphics/host_gpu/renderer/commandScheduler.cpp b/src/graphics/host_gpu/renderer/commandScheduler.cpp
+index da324437..7ee67825 100644
+--- a/src/graphics/host_gpu/renderer/commandScheduler.cpp
++++ b/src/graphics/host_gpu/renderer/commandScheduler.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/commandScheduler.h"
+ #include "common/commandThreadProfile.h"
+ #include "common/gameflexWatchdog.h"
++#include "common/gpuSegments.h"
+ 
+ #include "common/assert.h"
+ #include "common/debugCounters.h"
+@@ -8,6 +9,8 @@
+ #include "graphics/host_gpu/renderer/cache/streamBuffer.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <optional>
+ 
+@@ -99,6 +102,9 @@ CommandScheduler::~CommandScheduler() {
+ 	if (m_timestamps != nullptr) {
+ 		m_graphics.device.destroyQueryPool(m_timestamps, nullptr);
+ 	}
++	if (m_segments != nullptr) {
++		m_graphics.device.destroyQueryPool(m_segments, nullptr);
++	}
+ }
+ 
+ void CommandScheduler::EnableProfile() {
+@@ -119,6 +125,80 @@ void CommandScheduler::EnableProfile() {
+ 		const auto bits = queues[m_graphics.queue_family].timestampValidBits;
+ 		m_timestamp_mask = bits >= 64 ? ~uint64_t {0} : (uint64_t {1} << bits) - 1;
+ 	}
++	// GameFlex (chantier 95, P21): the GPU's time by kind of work, on demand.
++	if (const char* on = std::getenv("KYTY_GPU_SEGMENTS"); on != nullptr && on[0] == '1') {
++		const vk::QueryPoolCreateInfo segments {.queryType = vk::QueryType::eTimestamp, .queryCount = kSegmentSlots};
++		if (m_graphics.device.createQueryPool(&segments, nullptr, &m_segments) != vk::Result::eSuccess) {
++			m_segments = nullptr;
++			return;
++		}
++		m_graphics.device.resetQueryPool(m_segments, 0, kSegmentSlots);
++		Common::GpuSegments::g_enabled.store(true, std::memory_order_relaxed);
++		std::printf("[gameflex] GPU segments: the GPU's time by kind of work, in the perf log\n");
++	}
++}
++
++void CommandScheduler::MarkSegment(uint8_t kind, uint64_t key) {
++	if (m_segments == nullptr || m_command.IsInvalid()) {
++		return;
++	}
++	if (!m_segment_marks.empty() && m_segment_marks.back().kind == kind && m_segment_marks.back().key == key) {
++		m_segment_marks.back().calls++;
++		return;
++	}
++	if (m_segment_taken - m_segment_freed >= kSegmentSlots) {
++		Common::GpuSegments::g_dropped.fetch_add(1, std::memory_order_relaxed);
++		return;
++	}
++	const auto slot = static_cast<uint32_t>(m_segment_taken++ % kSegmentSlots);
++	m_graphics.device.resetQueryPool(m_segments, slot, 1);
++	m_command.Handle().writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, m_segments, slot);
++	m_segment_marks.push_back({slot, kind, key, 1});
++}
++
++// The marks of the buffers up to `tick`: those of `tick` itself share its time out, from its begin to its first mark
++// (other work), then from each mark to the next, the last one up to its end. The others, never measured, give their
++// slots back and only count what they recorded.
++void CommandScheduler::HarvestSegments(uint64_t tick, bool measured, uint64_t begin, uint64_t end) {
++	while (!m_segment_pending.empty() && m_segment_pending.front().tick <= tick) {
++		const auto buffer = std::move(m_segment_pending.front());
++		m_segment_pending.pop_front();
++		m_segment_freed += buffer.marks.size();
++		if (!measured || buffer.tick != tick) {
++			// Counted all the same: how many draws go to each target does not depend on the timestamps.
++			for (const auto& mark: buffer.marks) {
++				Common::GpuSegments::Add(mark.kind, mark.key, 0, mark.calls);
++			}
++			continue;
++		}
++		const auto ns = [&](uint64_t ticks) {
++			return static_cast<uint64_t>(static_cast<double>(ticks) * m_timestamp_ns);
++		};
++		uint64_t previous = begin;
++		uint8_t  kind     = Common::GpuSegments::Other;
++		uint64_t key      = 0;
++		uint64_t calls    = 0;
++		for (const auto& mark: buffer.marks) {
++			std::array<uint64_t, 2> data {};
++			const auto result = m_graphics.device.getQueryPoolResults(
++			    m_segments, mark.slot, 1, sizeof(data), data.data(), sizeof(data),
++			    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability);
++			if ((result != vk::Result::eSuccess && result != vk::Result::eNotReady) || data[1] == 0) {
++				continue;
++			}
++			const auto at = data[0] & m_timestamp_mask;
++			if (at >= previous && at <= end) {
++				Common::GpuSegments::Add(kind, key, ns(at - previous), calls);
++				previous = at;
++			} else {
++				Common::GpuSegments::Add(kind, key, 0, calls);
++			}
++			kind  = mark.kind;
++			key   = mark.key;
++			calls = mark.calls;
++		}
++		Common::GpuSegments::Add(kind, key, end >= previous ? ns(end - previous) : 0, calls);
++	}
+ }
+ 
+ // The GPU's begin and end of each buffer it has finished: its busy time, and the gap since the previous one.
+@@ -133,6 +213,7 @@ void CommandScheduler::HarvestTimestamps() {
+ 		m_timestamp_pending.pop_front();
+ 		const auto slot = static_cast<uint32_t>(tick % kTimestampSlots);
+ 		if (m_timestamp_ticks[slot] != tick) {
++			HarvestSegments(tick, false, 0, 0);
+ 			continue;
+ 		}
+ 		std::array<uint64_t, 4> data {};
+@@ -140,10 +221,12 @@ void CommandScheduler::HarvestTimestamps() {
+ 		    m_timestamps, 2 * slot, 2, sizeof(data), data.data(), 2 * sizeof(uint64_t),
+ 		    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability);
+ 		if ((result != vk::Result::eSuccess && result != vk::Result::eNotReady) || data[1] == 0 || data[3] == 0) {
++			HarvestSegments(tick, false, 0, 0);
+ 			continue;
+ 		}
+ 		const auto begin = data[0] & m_timestamp_mask;
+ 		const auto end   = data[2] & m_timestamp_mask;
++		HarvestSegments(tick, end >= begin, begin, end);
+ 		if (end >= begin) {
+ 			busy += end - begin;
+ 			buffers++;
+@@ -515,6 +598,10 @@ uint64_t CommandScheduler::Submit(SubmitInfo submit) {
+ 		m_timestamp_starved[slot] = tick == m_master.Progress() + 1;
+ 		Common::CommandThreadProfile::AddTimestampTicks(ctp_timestamps);
+ 	}
++	if (!m_segment_marks.empty()) {
++		m_segment_pending.push_back({tick, std::move(m_segment_marks)});
++		m_segment_marks.clear();
++	}
+ 	m_command.End();
+ 	const auto buffer   = m_command.m_buffer;
+ 	auto&      graphics = m_graphics;
+diff --git a/src/graphics/host_gpu/renderer/commandScheduler.h b/src/graphics/host_gpu/renderer/commandScheduler.h
+index e4b1a1e6..9ee1fa01 100644
+--- a/src/graphics/host_gpu/renderer/commandScheduler.h
++++ b/src/graphics/host_gpu/renderer/commandScheduler.h
+@@ -48,6 +48,10 @@ public:
+ 	// GameFlex: this scheduler feeds the performance overlay (CommandThreadProfile): why buffers close, and
+ 	// how long the GPU takes over each one, from timestamps at its begin and end.
+ 	void                      EnableProfile();
++	// GameFlex (chantier 95, P21): the kind of work the commands recorded next are (Common::GpuSegments,
++	// KYTY_GPU_SEGMENTS=1 with the perf log): a GPU timestamp when the kind or its key changes. On the thread that
++	// records.
++	void                      MarkSegment(uint8_t kind, uint64_t key);
+ 	void                      Wait(uint64_t tick);
+ 	// GameFlex: work queued on the GPU outside command buffers (the buffer cache's sparse rebinds) signals this
+ 	// timeline value; every later submission waits for it on the GPU, never on this thread.
+@@ -158,6 +162,25 @@ private:
+ 	std::deque<uint64_t>                      m_timestamp_pending;
+ 	uint64_t                                  m_last_end_tick = 0;
+ 	uint64_t                                  m_last_end      = 0;
++	// GameFlex (chantier 95, P21): the segments' timestamps, a ring of queries handed out in order; the marks of a
++	// buffer wait for its own begin and end timestamps (HarvestTimestamps), and its slots are free once read.
++	static constexpr uint32_t                 kSegmentSlots = 16384;
++	struct SegmentMark {
++		uint32_t slot  = 0;
++		uint8_t  kind  = 0;
++		uint64_t key   = 0;
++		uint32_t calls = 1; // Draws, dispatches or copies recorded under this mark.
++	};
++	struct SegmentBuffer {
++		uint64_t                 tick = 0;
++		std::vector<SegmentMark> marks;
++	};
++	void                                      HarvestSegments(uint64_t tick, bool measured, uint64_t begin, uint64_t end);
++	vk::QueryPool                             m_segments = nullptr;
++	std::vector<SegmentMark>                  m_segment_marks; // Of the buffer being recorded.
++	std::deque<SegmentBuffer>                 m_segment_pending;
++	uint64_t                                  m_segment_taken = 0; // Slots handed out, ever.
++	uint64_t                                  m_segment_freed = 0; // Slots read or given up, ever.
+ };
+ 
+ } // namespace Libs::Graphics
+diff --git a/src/graphics/host_gpu/renderer/image/blitHelper.cpp b/src/graphics/host_gpu/renderer/image/blitHelper.cpp
+index 4df9c729..93487acd 100644
+--- a/src/graphics/host_gpu/renderer/image/blitHelper.cpp
++++ b/src/graphics/host_gpu/renderer/image/blitHelper.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/image/blitHelper.h"
+ 
+ #include "common/assert.h"
++#include "common/gpuSegments.h"
+ #include "gpu_blit_shaders/gpu_blit_color_to_ms_depth_spv.h"
+ #include "gpu_blit_shaders/gpu_blit_fs_triangle_spv.h"
+ #include "graphics/host_gpu/graphicContext.h"
+@@ -183,6 +184,7 @@ void BlitHelper::ReinterpretColorAsMsDepth(Image& source, Image& destination) {
+ 	                            {destination_info.extent.width, destination_info.extent.height}};
+ 	command.setViewport(0, 1, &viewport);
+ 	command.setScissor(0, 1, &scissor);
++	m_scheduler.MarkSegment(Common::GpuSegments::Blit, 0);
+ 	command.draw(3, 1, 0, 0);
+ 	command.endRendering();
+ 	// The helper pipeline has static state that invalidates the guest draw's dynamic state.
+diff --git a/src/graphics/host_gpu/renderer/image/image.cpp b/src/graphics/host_gpu/renderer/image/image.cpp
+index 4bfce10c..30f9c829 100644
+--- a/src/graphics/host_gpu/renderer/image/image.cpp
++++ b/src/graphics/host_gpu/renderer/image/image.cpp
+@@ -1,5 +1,6 @@
+ #include "graphics/host_gpu/renderer/image/image.h"
+ #include "common/commandThreadProfile.h"
++#include "common/gpuSegments.h"
+ 
+ #include "common/assert.h"
+ #include "common/logging/log.h"
+@@ -316,6 +317,7 @@ void Image::Upload(std::span<const vk::BufferImageCopy> copies, vk::Buffer buffe
+ 	dependency.imageMemoryBarrierCount  = static_cast<uint32_t>(image_barriers.size());
+ 	dependency.pImageMemoryBarriers     = image_barriers.data();
+ 	auto command                        = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Upload, 0);
+ 	command.pipelineBarrier2(dependency);
+ 	command.copyBufferToImage(buffer, backing.image, vk::ImageLayout::eTransferDstOptimal,
+ 	                          static_cast<uint32_t>(copies.size()), copies.data());
+@@ -354,6 +356,7 @@ void Image::Download(std::span<const vk::BufferImageCopy> copies, vk::Buffer buf
+ 	dependency.imageMemoryBarrierCount  = static_cast<uint32_t>(image_barriers.size());
+ 	dependency.pImageMemoryBarriers     = image_barriers.data();
+ 	auto command                        = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Download, 0);
+ 	command.pipelineBarrier2(dependency);
+ 	command.copyImageToBuffer(backing.image, vk::ImageLayout::eTransferSrcOptimal, buffer,
+ 	                          static_cast<uint32_t>(copies.size()), copies.data());
+@@ -434,6 +437,7 @@ void Image::CopyImage(Image& source) {
+ 		}
+ 	}
+ 	auto command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::ImageCopy, 0);
+ 	source.Transit(vk::ImageLayout::eTransferSrcOptimal, vk::AccessFlagBits2::eTransferRead, {},
+ 	               command);
+ 	Transit(vk::ImageLayout::eTransferDstOptimal, vk::AccessFlagBits2::eTransferWrite, {}, command);
+diff --git a/src/graphics/host_gpu/renderer/image/tiler.cpp b/src/graphics/host_gpu/renderer/image/tiler.cpp
+index aee6c8bd..4ccf8f23 100644
+--- a/src/graphics/host_gpu/renderer/image/tiler.cpp
++++ b/src/graphics/host_gpu/renderer/image/tiler.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "common/alignment.h"
+ #include "common/assert.h"
++#include "common/gpuSegments.h"
+ #include "gpu_tiler_shaders/gpu_tiler_demote_d16_spv.h"
+ #include "gpu_tiler_shaders/gpu_tiler_depth_spv.h"
+ #include "gpu_tiler_shaders/gpu_tiler_promote_d16_spv.h"
+@@ -260,6 +261,7 @@ void TileManager::Record(vk::Buffer source, uint64_t source_offset, uint64_t sou
+ 
+ 	m_scheduler.EndRendering();
+ 	auto                    command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Detile, 0);
+ 	vk::BufferMemoryBarrier barriers[3] {};
+ 	barriers[0].srcAccessMask = vk::AccessFlagBits::eMemoryWrite | vk::AccessFlagBits::eHostWrite;
+ 	barriers[0].dstAccessMask = vk::AccessFlagBits::eShaderRead;
+@@ -436,6 +438,7 @@ void TileManager::ConvertD16(Result source, Result target, D16Direction directio
+ 
+ 	m_scheduler.EndRendering();
+ 	auto                    command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnDepth16);
+ 	vk::BufferMemoryBarrier barriers[2] {};
+ 	barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+ 	barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+@@ -571,6 +574,7 @@ void TileManager::TransformColor(Result input, Result output, ColorTransform tra
+ 	barriers[1].dstAccessMask = vk::AccessFlagBits::eShaderWrite;
+ 	m_scheduler.EndRendering();
+ 	auto command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnColorTransform);
+ 	command.pipelineBarrier(
+ 	    vk::PipelineStageFlagBits::eAllCommands | vk::PipelineStageFlagBits::eHost,
+ 	    vk::PipelineStageFlagBits::eComputeShader, {}, 0, nullptr, 2, barriers, 0, nullptr);
+@@ -638,6 +642,7 @@ vk::Buffer TileManager::CheckColorClear(Result metadata, uint64_t stride, uint32
+ 	    .dstAccessMask = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite};
+ 	m_scheduler.EndRendering();
+ 	auto command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnColorClear);
+ 	command.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+ 	                        vk::PipelineStageFlagBits::eComputeShader, {}, 1, &barrier, 0, nullptr,
+ 	                        0, nullptr);
+diff --git a/src/graphics/host_gpu/renderer/occlusionQueries.cpp b/src/graphics/host_gpu/renderer/occlusionQueries.cpp
+index f89cfe04..29dbb853 100644
+--- a/src/graphics/host_gpu/renderer/occlusionQueries.cpp
++++ b/src/graphics/host_gpu/renderer/occlusionQueries.cpp
+@@ -1,4 +1,5 @@
+ #include "graphics/host_gpu/renderer/occlusionQueries.h"
++#include "common/gpuSegments.h"
+ 
+ #include "gpu_tiler_shaders/occlusion_dumps_spv.h"
+ #include "graphics/host_gpu/graphicContext.h"
+@@ -124,6 +125,7 @@ bool OcclusionQueries::PublishOnGpu(BufferCache& buffers) {
+ 	m_gpu_used = true;
+ 	auto& command = m_scheduler.Current();
+ 	command.EndRendering();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnQueries);
+ 	const auto native = command.Handle();
+ 	const auto last   = m_dumps.back().queries;
+ 	const auto start  = static_cast<uint32_t>(m_read % QUERY_COUNT);
+diff --git a/src/graphics/host_gpu/renderer/rayTracing.cpp b/src/graphics/host_gpu/renderer/rayTracing.cpp
+index 661e4af6..cb457b19 100644
+--- a/src/graphics/host_gpu/renderer/rayTracing.cpp
++++ b/src/graphics/host_gpu/renderer/rayTracing.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/rayTracing.h"
+ 
+ #include "common/alignment.h"
++#include "common/gpuSegments.h"
+ #include "gpu_blit_shaders/gpu_bvh_mirror_spv.h"
+ #include "gpu_blit_shaders/gpu_bvh_walk_spv.h"
+ #include "graphics/host_gpu/graphicContext.h"
+@@ -590,6 +591,7 @@ vk::DeviceAddress RayTracing::Prepare(uint64_t tlas) {
+ 
+ 	m_scheduler.EndRendering();
+ 	const auto command = m_scheduler.Current().Handle();
++	m_scheduler.MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnRayTracing);
+ 	Barrier(command);
+ 	const Context header {.valid = 1, .structure = top.structure.address};
+ 	command.updateBuffer(m_state->Handle(), 0, sizeof(header), &header);
+diff --git a/src/graphics/host_gpu/renderer/renderCompute.cpp b/src/graphics/host_gpu/renderer/renderCompute.cpp
+index 692749a4..3559b48c 100644
+--- a/src/graphics/host_gpu/renderer/renderCompute.cpp
++++ b/src/graphics/host_gpu/renderer/renderCompute.cpp
+@@ -2,6 +2,7 @@
+ #include "common/commandThreadProfile.h"
+ #include "common/common.h"
+ #include "common/debugCounters.h"
++#include "common/gpuSegments.h"
+ #include "common/emulatorConfig.h"
+ #include "common/file.h"
+ #include "common/logging/log.h"
+@@ -32,6 +33,8 @@
+ #include <array>
+ #include <atomic>
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ #include <mutex>
+@@ -324,6 +327,28 @@ static bool WritesNowhere(const ShaderComputeInputInfo& input_info) {
+ 	return writes;
+ }
+ 
++// GameFlex (chantier 95, P21): the game's dispatches a diagnostic leaves out (KYTY_SKIP_DISPATCH_HASHES, shader
++// hashes in hexadecimal separated by commas): what a frame costs without them, and what the image loses.
++static bool LeftOut(uint64_t shader_hash) {
++	static const std::vector<uint64_t> hashes = [] {
++		std::vector<uint64_t> list;
++		if (const char* declared = std::getenv("KYTY_SKIP_DISPATCH_HASHES"); declared != nullptr) {
++			for (const char* at = declared; *at != '\0';) {
++				char*      end  = nullptr;
++				const auto hash = std::strtoull(at, &end, 16);
++				if (end == at) {
++					break;
++				}
++				list.push_back(hash);
++				at = *end == ',' ? end + 1 : end;
++			}
++			std::printf("[gameflex] dispatches left out: %zu shaders\n", list.size());
++		}
++		return list;
++	}();
++	return !hashes.empty() && std::find(hashes.begin(), hashes.end(), shader_hash) != hashes.end();
++}
++
+ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group_x,
+                                     uint32_t thread_group_y, uint32_t thread_group_z, uint32_t mode,
+                                     bool async_compute) {
+@@ -409,7 +434,7 @@ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group
+ 		thread_group_y = input_info.workgroup_counts[1];
+ 		thread_group_z = input_info.workgroup_counts[2];
+ 	}
+-	if (WritesNowhere(input_info)) {
++	if (WritesNowhere(input_info) || LeftOut(program.shader_hash)) {
+ 		ResetBindings();
+ 		return;
+ 	}
+@@ -505,6 +530,10 @@ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group
+ 
+ 	Common::CommandThreadProfile::Scope ctp_record(Common::CommandThreadProfile::Cause::Record);
+ 	Common::CommandThreadProfile::Count(Common::CommandThreadProfile::Event::Dispatches);
++	m_context.GetCommandScheduler().MarkSegment(Common::GpuSegments::Dispatch, program.shader_hash);
++	if (Common::GpuSegments::g_enabled.load(std::memory_order_relaxed)) {
++		Common::GpuSegments::NoteDispatch(program.shader_hash, thread_group_x, thread_group_y, thread_group_z);
++	}
+ 	vk_buffer.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline.pipeline);
+ 	constexpr uint32_t DISPATCH_INITIATOR_ORDERED_APPEND_ENABLE = 1u << 3u;
+ 	const uint64_t     group_threads = uint64_t {std::max(input_info.threads_num[0], 1u)} *
+@@ -605,7 +634,7 @@ void RenderExecutor::DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr,
+ 	input_info.indirect_args_address = args_addr;
+ 	m_context.GetImageHeap().BeginDraw();
+ 	if (!m_context.GetPipelineCache().GetComputeProgram(cs_regs, input_info)) return;
+-	if (WritesNowhere(input_info)) {
++	if (WritesNowhere(input_info) || LeftOut(input_info.stage.module->info.shader_hash)) {
+ 		ResetBindings();
+ 		return;
+ 	}
+@@ -639,6 +668,8 @@ void RenderExecutor::DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr,
+ 	Common::CommandThreadProfile::Scope ctp_record(Common::CommandThreadProfile::Cause::Record);
+ 	Common::CommandThreadProfile::Count(Common::CommandThreadProfile::Event::Dispatches);
+ 	m_context.GetGuestSync().PostDue(vk_buffer);
++	m_context.GetCommandScheduler().MarkSegment(Common::GpuSegments::Dispatch,
++	                                            input_info.stage.module->info.shader_hash);
+ 	vk_buffer.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline.pipeline);
+ 	vk_buffer.dispatchIndirect(args_buffer->Handle(), args_offset);
+ 	Common::DebugCounters::Add(Common::DebugCounters::Counter::Dispatches);
+diff --git a/src/graphics/host_gpu/renderer/renderContext.cpp b/src/graphics/host_gpu/renderer/renderContext.cpp
+index 357ed241..c843cff5 100644
+--- a/src/graphics/host_gpu/renderer/renderContext.cpp
++++ b/src/graphics/host_gpu/renderer/renderContext.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics/host_gpu/renderer/renderContext.h"
+ 
+ #include "common/assert.h"
++#include "common/gpuSegments.h"
+ #include "common/imageTransfers.h"
+ #include "common/logging/log.h"
+ #include "graphics/guest_gpu/graphicsRun.h"
+@@ -73,6 +74,9 @@ bool RenderContext::HandleFault(PageFaultAccess access, uint64_t fault_vaddr) no
+ 		return true;
+ 	}
+ 	if (access == PageFaultAccess::Write) {
++		if (Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed)) {
++			Common::FaultOrigins::Note();
++		}
+ 		Common::ImageTransfers::Scope source(Common::ImageTransfers::CpuWrite);
+ 		m_buffer_cache.InvalidateMemory(fault_vaddr, fault_size);
+ 		m_texture_cache.InvalidateMemory(fault_vaddr, fault_size);
+diff --git a/src/graphics/host_gpu/renderer/renderDraw.cpp b/src/graphics/host_gpu/renderer/renderDraw.cpp
+index b8b3982f..fd71201e 100644
+--- a/src/graphics/host_gpu/renderer/renderDraw.cpp
++++ b/src/graphics/host_gpu/renderer/renderDraw.cpp
+@@ -5,6 +5,7 @@
+ #include "common/assert.h"
+ #include "common/common.h"
+ #include "common/debugCounters.h"
++#include "common/gpuSegments.h"
+ #include "common/emulatorConfig.h"
+ #include "common/file.h"
+ #include "common/logging/log.h"
+@@ -1268,6 +1269,20 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
+ 	Common::CommandThreadProfile::Scope ctp_record(Common::CommandThreadProfile::Cause::Record);
+ 	Common::CommandThreadProfile::Count(Common::CommandThreadProfile::Event::Draws);
+ 	buffer.PostGuestBarrier();
++	if (Common::GpuSegments::g_enabled.load(std::memory_order_relaxed)) {
++		const auto& target = m_targets.color_count != 0 ? m_targets.colors[0].desc.info : m_targets.depth.desc.info;
++		const auto& view   = buffer.GetRegisters().GetScreenViewport().viewports[0];
++		const auto  side   = [](float scale) {
++			const float size = std::abs(scale) * 2.0f;
++			return size < 8191.0f ? static_cast<uint32_t>(size) : 8191u;
++		};
++		m_context.GetCommandScheduler().MarkSegment(
++		    Common::GpuSegments::Draw,
++		    Common::GpuSegments::DrawKey(target.extent.width, target.extent.height, side(view.xscale),
++		                                 side(view.yscale),
++		                                 static_cast<uint32_t>(target.pixel_format), m_targets.color_count,
++		                                 static_cast<bool>(m_targets.depth.image_id)));
++	}
+ 	buffer.BeginRendering(rendering);
+ 	vk_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline);
+ 	auto&         occlusion_queries = m_context.GetOcclusionQueries();
+diff --git a/src/graphics/host_gpu/renderer/renderPssr.cpp b/src/graphics/host_gpu/renderer/renderPssr.cpp
+index 7967765c..ec775c08 100644
+--- a/src/graphics/host_gpu/renderer/renderPssr.cpp
++++ b/src/graphics/host_gpu/renderer/renderPssr.cpp
+@@ -1,4 +1,5 @@
+ #include "common/assert.h"
++#include "common/gpuSegments.h"
+ #include "common/threads.h"
+ #include "gpu_blit_shaders/gpu_pssr_linear_spv.h"
+ #include "graphics/guest_gpu/pssr.h"
+@@ -78,6 +79,7 @@ bool RenderExecutor::Upscale(vk::CommandBuffer command, const Pssr::Request& req
+ 	if (context->feature == nullptr) {
+ 		return false;
+ 	}
++	m_context.GetCommandScheduler().MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnUpscale);
+ 	MemoryBarrier(command);
+ 	if (!context->feature->Evaluate(command, request, inputs, reset)) {
+ 		release(context->feature);
+@@ -188,6 +190,7 @@ void RenderExecutor::ProcessPssr(CommandBuffer& buffer, const Pssr::Request& req
+ 
+ 	buffer.EndRendering();
+ 	const auto command = buffer.Handle();
++	m_context.GetCommandScheduler().MarkSegment(Common::GpuSegments::Own, Common::GpuSegments::OwnUpscale);
+ 	const auto range   = [](const ImageViewInfo& view) {
+ 		return ImageSubresourceRange {view.base_level, 1, view.base_layer, 1};
+ 	};
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index a651dddc..4c657371 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -1,5 +1,6 @@
+ #include "graphics/presentation/performanceOverlay.h"
+ #include "common/gameflexWatchdog.h"
++#include "common/gpuSegments.h"
+ #include "common/imageTransfers.h"
+ 
+ #include "common/commandThreadProfile.h"
+@@ -836,6 +837,8 @@ void ProfileLogThread(uint32_t period_seconds) {
+ 		              per_second(44), per_second(45) / 1e6, per_second(46) / 1e6, per_second(47), per_second(48) / 1e6);
+ 		text += line;
+ 		text += Common::ImageTransfers::Take(period_seconds, 8);
++		text += Common::FaultOrigins::Take(period_seconds, 8);
++		text += Common::GpuSegments::Take(static_cast<double>(next_flips - flips), 14);
+ 		read      = next_read;
+ 		inline_ns = next_inline_ns;
+ 		inline_n  = next_inline_n;
+-- 
+2.53.0
+

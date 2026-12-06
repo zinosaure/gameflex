@@ -25,7 +25,7 @@ import { Section } from "../../bricks/Section.jsx";
 import { hiddenOf, toggleHidden } from "../../globals/filters.js";
 import { ICON_BUTTON, useButton, useDebounced } from "../../libs/ui.js";
 import HeroArt, { GameCover, useGameVisual } from "./HeroArt.jsx";
-import { biosChoice, ContinuePanel, coreChoice, GearPanel, streamOf, useConsoleFacts, useSaveRAM, useUserSaves } from "./GameSettings.jsx";
+import { biosChoice, ContinuePanel, coreChoice, GearPanel, presetChoicesOf, streamOf, useConsoleFacts, useSaveRAM, useUserSaves } from "./GameSettings.jsx";
 import PlayLaunch from "../play/Launch.jsx";
 import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
 import { pill, STATUS_PILL } from "../../bricks/Pill.jsx";
@@ -338,6 +338,8 @@ export default function Library({ tab }) {
             rom,
             core: coreChoice(console, facts, game, rom).selected,
             bios: biosChoice(console, facts, game).selected,
+            // Le préréglage du jeu changé dans sa fiche, pour ce cœur (chantier 95).
+            choices: presetChoicesOf(game, coreChoice(console, facts, game, rom).selected),
             // Le flux de cette console dans ce navigateur, le défaut pour le reste ; son débit « Auto » se mesure
             // vers le serveur de la partie dans `start` (libs/play.js), l'écran du lancement déjà là.
             settings: streamOf(console.id),

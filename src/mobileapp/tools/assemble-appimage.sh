@@ -61,9 +61,9 @@ set -euo pipefail
 guest_of() {
     case "$1" in
         xbox)   echo "xemu xemu https://github.com/xemu-project/xemu/releases/download/v0.8.139/xemu-0.8.139-aarch64.AppImage" ;;
-        # La même build que le serveur : 20607 est publiée pour les deux
+        # La même build que le serveur : 20684 est publiée pour les deux
         # architectures (19749 ne l'était pas, d'où 19751 jusqu'au 2026-10-08).
-        ps3)    echo "rpcs3 rpcs3 https://github.com/RPCS3/rpcs3-binaries-linux-arm64/releases/download/build-fb6737b1c8306ceeccb53b7fa051acfc9e641cd7/rpcs3-v0.0.43-20607-fb6737b1_linux_aarch64.AppImage" ;;
+        ps3)    echo "rpcs3 rpcs3 https://github.com/RPCS3/rpcs3-binaries-linux-arm64/releases/download/build-67d376314e61f6505b59cbe63734dacbac8528b4/rpcs3-v0.0.44-20684-67d37631_linux_aarch64.AppImage" ;;
         # Cemu ne publie aucune RELEASE aarch64, et la 2.6 du serveur n'a pas
         # de recompilateur AArch64 (seulement PPCRecompilerX64*) : elle
         # n'interpréterait le PowerPC qu'instruction par instruction. Sa CI, si :
@@ -84,10 +84,11 @@ guest_of() {
         # le plafond d'Android (#434). Un AppDir archivé, rangé dans downloads/.
         switch-eden) echo "eden eden file:///dl/eden-d85bad8924-gameflex-aarch64.AppDir.tar.gz" ;;
         # LA SWITCH 2 (#644) : Lichii, fork d'Eglantine, sa version publiée,
-        # la même que le serveur (build-316, commit 5a66c89), en aarch64 avec son
-        # profil PGO comme au serveur. L'officielle : sans le HeapTracker de
-        # notre Eden (#434). Pas d'x86_64 pour l'appareil.
-        switch2) echo "lichii lichii https://github.com/zortos293/Lichii/releases/download/build-316/lichii-linux-aarch64-pgo.AppImage" ;;
+        # la même que le serveur (build-457, commit de70d31), en aarch64 — sans
+        # profil PGO : depuis build-457, l'éditeur ne publie plus d'aarch64 PGO.
+        # L'officielle : sans le HeapTracker de notre Eden (#434). Pas d'x86_64
+        # pour l'appareil.
+        switch2) echo "lichii lichii https://github.com/zortos293/Lichii/releases/download/build-457/lichii-linux-aarch64.AppImage" ;;
         # La PS4 en aarch64 n'est pas une AppImage de l'amont : c'est « Box64 +
         # NOTRE shadPS4 x86_64 », assemblé par tools/box64/bundle.sh (chantier
         # 17) — shadPS4 construit avec un réglage qui ramène sa plage d'adresses

@@ -1,0 +1,31 @@
+# Les fonctions graphiques qu'un jeu porté importe, que Kyty ne réalise pas, et que le pont lie à une fonction qui rend 0
+# en notant son premier appel : ce que fait Kyty seul (runtimeLinker.cpp, UnresolvedImportStub), qui joue ces jeux avec.
+# Sans elles, le jeu relié ne se charge pas (« undefined symbol »). gameflex_port.py coverage les nomme, jeu par jeu.
+# Une ligne : <bibliothèque> <NID> ; le nom quand on le connaît. Lu par gen-kyty-gpu-nids.py.
+#
+# Le moteur Unreal (FF VII Rebirth, Clair Obscur). Les fonctions de libSceAgc que Kyty n'a pas vont aux constructeurs de
+# paquets d'AnyPS5 (libSceAgcFallback.prx) ; restent ici celles qui y passeraient par le pilote d'AnyPS5 (le registre des
+# shaders et des flux de travail, sa table statique), absent en mode Kyty, et celles du pilote lui-même : traces,
+# captures et validation des envois (rien n'est tracé ni validé).
+libSceAgc.prx       AAeX-U5-P3M  # sceAgcGetDefaultCxStateFlat (table statique du pilote)
+libSceAgc.prx       ICkECTBxrMw  # sceAgcGetGsPrimPayload (ABI des shaders du pilote)
+libSceAgc.prx       k0E7vkgqAuE  # sceAgcUpdateInterpolantMapping_0100 (ABI des shaders du pilote)
+libSceAgc.prx       FcgdDM3MB+k  # sceAgcAcbSetWorkloadStreamInactive (registre des flux du pilote)
+libSceAgc.prx       opR1JeJZCBU  # sceAgcAcbSetWorkloadComplete (registre des flux du pilote)
+libSceAgc.prx       rVOmPz2RBlg  # sceAgcAcbSetWorkloadsActive (registre des flux du pilote)
+libSceAgc.prx       OQTgEXyihvA  # sceAgcSetAmmSemaphoreMemory
+libSceAgc.prx       RTpj-tIlvZc  # sceAgcSetShaderInstrumentation
+libSceAgc.prx       SwI6QxqwAC0  # sceAgcGetShaderInstrumentation
+libSceAgc.prx       hFQ9pUxoLQ4  # sceAgcGetSemaphoreLabel
+libSceAgcDriver.prx +TN0oRTBxJQ  # sceAgcDriverIsTraceInProgress
+libSceAgcDriver.prx +iAOE3jCnkk  # sceAgcDriverSetSubmitValidationMode
+libSceAgcDriver.prx 8F5j7U-Bq6s  # sceAgcDriverSetValidationErrorOutputFrequency
+libSceAgcDriver.prx FOwvmNlFLjM  # sceAgcDriverRequestCaptureStop
+libSceAgcDriver.prx ICaGtkEIXTk  # sceAgcDriverGetSubmitValidationConfig
+libSceAgcDriver.prx SAfhzJPcjuk  # sceAgcDriverRequestCaptureStart
+libSceAgcDriver.prx WHIOMbb+iIU  # sceAgcDriverGetSubmitValidationMode
+libSceAgcDriver.prx Xq5WmbwPTnQ  # sceAgcDriverTriggerCapture
+libSceAgcDriver.prx chJWZcNSzjk  # sceAgcDriverSetSubmitValidationConfig
+libSceAgcDriver.prx n5ElQVYsU1A  # sceAgcDriverUnregisterWorkloadStream
+libSceAgcDriver.prx qspAL8bgcBY  # sceAgcDriverIsSubmitValidationEnabled
+libSceAgcDriver.prx rJUyMrDdxJg  # sceAgcDriverGetShaderDebuggingStatus

@@ -86,6 +86,11 @@ export function useSettingsGroups() {
             key: "content", admin: true, sense: "modify", items: [
                 // Leurs icônes à elles (le porteur, 2026-11-25 : « change l'icône de consoles et Remote Play pour un autre »).
                 item("consoles", CONSOLE_ICON),
+                // PC (chantier 99 ; le porteur, 2026-12-06 : « les jeux pc non installés doivent être dans settings /
+                // contents ») : les jeux à installer, ceux qui le sont, et Steam (PcGames.jsx) — Steam n'a plus d'entrée à
+                // lui (le porteur : « retire Steam dans settings/contenus pour le rajouter dans PC »). Là où l'hôte fait
+                // naître des conteneurs : un téléphone ne fait tourner ni Wine ni Steam.
+                item("pcGames", "bi-pc-display", has("spawnsSessions")),
                 item("remotePlay", "bi-broadcast"),
                 item("metadata", "bi-images", has("metadataServices")),
                 // GOOGLE CAST (le porteur, 2026-11-24 : « ça devrait être dans l'administration directement et non plus

@@ -78,3 +78,36 @@ func TestAFolderWithNothingToLaunchIsStillRecognised(t *testing.T) {
 		t.Errorf("Formats(switch) = %q", got)
 	}
 }
+
+// UNE ISO DE PC EST LE JEU (chantier 97) : posée seule ou rangée dans son dossier, elle se lance elle-même (run-pc.sh
+// la monte) ; un dossier de PC ne se lance que par son .exe. Sur Xbox, le dossier qui range l'ISO reste le jeu.
+func TestAPCIsoIsTheGameItself(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{
+		"Godot TPS Demo (ISO).iso",
+		"Un jeu libre/Un jeu libre.iso",
+		"Godot TPS Demo/Godot.exe",
+	} {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	catalog := New("pc", dir)
+	for identifier, want := range map[string]string{
+		"Godot TPS Demo (ISO)": "Godot TPS Demo (ISO).iso",
+		"Un jeu libre":         filepath.Join("Un jeu libre", "Un jeu libre.iso"),
+		"Godot TPS Demo":       filepath.Join("Godot TPS Demo", "Godot.exe"),
+	} {
+		game, err := catalog.Resolve(identifier)
+		if err != nil || game.RelPath != want {
+			t.Errorf("Resolve(%q) = %q (%v), attendu %q", identifier, game.RelPath, err, want)
+		}
+	}
+	if game, err := New("xbox", dir).Resolve("Un jeu libre"); err != nil || game.RelPath != "Un jeu libre" {
+		t.Errorf("Xbox : Resolve(Un jeu libre) = %q (%v), attendu le dossier", game.RelPath, err)
+	}
+}

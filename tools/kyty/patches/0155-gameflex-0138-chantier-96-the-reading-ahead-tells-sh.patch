@@ -1,0 +1,79 @@
+From 980bbfd1f8eba247215e36da1273bd83e12d8a6c Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 23:24:31 +0100
+Subject: [PATCH] gameflex 0138 (chantier 96): the reading ahead tells shaders
+ by their code's hash, not their address (a scene's new shaders take addresses
+ others had), and reads a draw for each new combination of its stages' shaders
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 8 +++++---
+ src/graphics/shader/shader.cpp         | 9 +++++++++
+ src/graphics/shader/shaderCompiler.h   | 3 +++
+ 3 files changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 5e5b9e14..9a240dc7 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -4,6 +4,7 @@
+ #include "common/assert.h"
+ #include "common/gameflexWatchdog.h"
+ #include "libs/agc.h"
++#include "graphics/shader/shaderCompiler.h"
+ #include "common/debugCounters.h"
+ #include "common/logging/log.h"
+ #include "common/profiler.h"
+@@ -748,12 +749,13 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 	};
+ 	// Only what uses a shader not met before: a known one's pipelines are most often built already, and reading
+ 	// every draw again would cost the GPU thread as much as the draw (Wukong 49 to 45 images a second).
++	// A combination of shaders is told by their code's hashes: a scene's new shaders often take addresses others had.
+ 	const auto first_seen = [&](std::initializer_list<uint64_t> shaders) {
+-		bool fresh = false;
++		uint64_t combination = 0;
+ 		for (const auto address: shaders) {
+-			fresh = (address != 0 && m_prefetch_seen.insert(address).second) || fresh;
++			combination = combination * 0x9E3779B97F4A7C15ull + ShaderHashAt(address);
+ 		}
+-		return fresh;
++		return combination != 0 && m_prefetch_seen.insert(combination).second;
+ 	};
+ 	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances) {
+ 		const auto& vs = m_sh_ctx.GetVs();
+diff --git a/src/graphics/shader/shader.cpp b/src/graphics/shader/shader.cpp
+index 44e5c6f1..c49e2e19 100644
+--- a/src/graphics/shader/shader.cpp
++++ b/src/graphics/shader/shader.cpp
+@@ -103,6 +103,15 @@ static ShaderMapEntry ShaderGetMappedData(uint64_t addr, const char* label) {
+ 	EXIT("%s shader=0x%016" PRIx64 " is missing from ShaderMap\n", label, addr);
+ }
+ 
++uint64_t ShaderHashAt(uint64_t addr) {
++	if (addr == 0 || g_shader_map == nullptr) {
++		return 0;
++	}
++	std::scoped_lock lock(g_shader_map_mutex);
++	const auto       iter = g_shader_map->find(addr);
++	return iter != g_shader_map->end() ? iter->second.hash : 0;
++}
++
+ static ShaderParams GetShaderParams(uint64_t shader_addr, uint64_t hash,
+ 	                                std::span<const uint32_t> user_data,
+ 	                                const ShaderMappedData& data, uint32_t user_data_base = 0) {
+diff --git a/src/graphics/shader/shaderCompiler.h b/src/graphics/shader/shaderCompiler.h
+index 9d33d04c..5054a848 100644
+--- a/src/graphics/shader/shaderCompiler.h
++++ b/src/graphics/shader/shaderCompiler.h
+@@ -30,6 +30,9 @@ void BuildStageStaticKey(const ShaderVertexInputInfo& input_info, std::vector<ui
+ void BuildStageStaticKey(const ShaderPixelInputInfo& input_info, std::vector<uint32_t>& key);
+ void BuildStageStaticKey(const ShaderComputeInputInfo& input_info, std::vector<uint32_t>& key);
+ 
++// GameFlex (chantier 96): the hash of the code registered at `addr`, 0 if none (reading ahead must not stop on it).
++uint64_t ShaderHashAt(uint64_t addr);
++
+ // The preparers below fill an input info the caller value-initializes.
+ ShaderParams PrepareProgram(const HW::VertexShaderInfo& regs, const HW::Context& context,
+                             const HW::UserConfig& user_config, ShaderVertexInputInfo& input_info);
+-- 
+2.53.0
+

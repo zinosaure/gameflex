@@ -32,11 +32,24 @@ type Game struct {
 type Catalog struct {
 	console  string
 	gamesDir string
-	scan     func(console, gamesDir string) []Game
+	// locate — le dossier des jeux, relu à chaque usage, quand il peut changer en marche : celui de Steam suit son
+	// emplacement (chantier 99). Nil : gamesDir.
+	locate func() string
+	scan   func(console, gamesDir string) []Game
 
 	mu          sync.Mutex
 	cachedAt    time.Time
+	cachedDir   string
 	cachedGames []Game
+}
+
+// dir — le dossier des jeux de ce catalogue, maintenant.
+func (catalog *Catalog) dir() string {
+	if catalog.locate != nil {
+		return catalog.locate()
+	}
+
+	return catalog.gamesDir
 }
 
 const cacheTTL = 5 * time.Second
@@ -59,9 +72,9 @@ func (catalog *Catalog) List() []Game {
 	catalog.mu.Lock()
 	defer catalog.mu.Unlock()
 
-	if time.Since(catalog.cachedAt) > cacheTTL {
-		catalog.cachedGames = catalog.scan(catalog.console, catalog.gamesDir)
-		catalog.cachedAt = time.Now()
+	if dir := catalog.dir(); time.Since(catalog.cachedAt) > cacheTTL || dir != catalog.cachedDir {
+		catalog.cachedGames = catalog.scan(catalog.console, dir)
+		catalog.cachedAt, catalog.cachedDir = time.Now(), dir
 	}
 
 	return catalog.cachedGames
@@ -72,7 +85,7 @@ func (catalog *Catalog) List() []Game {
 // catalog's own id. Matching is case-insensitive.
 // Path — où le kernel voit ce jeu : son dossier, ou son fichier.
 func (catalog *Catalog) Path(game Game) string {
-	return filepath.Join(catalog.gamesDir, game.RelPath)
+	return filepath.Join(catalog.dir(), game.RelPath)
 }
 
 func (catalog *Catalog) Resolve(identifier string) (Game, error) {
@@ -148,7 +161,10 @@ func scan(console, gamesDir string) []Game {
 
 		// Folder-format dumps: EBOOT.BIN (PS3) or a redump-style folder
 		// holding its .iso files (Xbox) is listed as ONE game.
-		if strings.EqualFold(name, "EBOOT.BIN") || strings.EqualFold(filepath.Ext(name), ".iso") {
+		//
+		// SAUF SUR PC (chantier 97) : l'ISO y est le jeu lui-même, que run-pc.sh monte ; un dossier ne s'y lance que
+		// par son .exe. Le dossier qui la range se résout donc sur elle (son nom est le `Folder` de l'ISO).
+		if strings.EqualFold(name, "EBOOT.BIN") || (strings.EqualFold(filepath.Ext(name), ".iso") && console != "pc") {
 			parent := filepath.Dir(relativePath)
 			if parent != "." && !seenDirs[parent] {
 				seenDirs[parent] = true
@@ -230,7 +246,7 @@ func Formats(console string) string {
 // la console ? Quand Resolve échoue, il distingue le jeu absent du jeu présent
 // dont aucun fichier ne se lance — un paquet PS5, que Kyty ne lit pas (#431).
 func (catalog *Catalog) HoldsFolder(identifier string) bool {
-	entries, err := os.ReadDir(catalog.gamesDir)
+	entries, err := os.ReadDir(catalog.dir())
 	if err != nil {
 		return false
 	}

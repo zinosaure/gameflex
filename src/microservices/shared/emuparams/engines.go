@@ -197,15 +197,16 @@ func (s Store) SettingsFor(ref Ref, engine, game string) Settings {
 		}
 	}
 	if validGame(game) {
-		values, err := s.gamePatchValues(definition, ref.ConsoleID, game)
+		patch, err := s.gamePatchOf(definition, ref.ConsoleID, game)
 		switch {
 		case err != nil:
 			settings.GameError = err.Error()
-		case values != nil:
-			layValues(&settings, definition, values)
+		case patch != nil && patch.Values != nil:
+			layValues(&settings, definition, patch.Values)
 			settings.Game = game
 		}
 	}
+	followMods(&settings, definition)
 
 	return settings
 }

@@ -60,6 +60,10 @@ func (server *Server) routes() {
 	// répondait 405, sans un seul en-tête Access-Control.
 	server.mux.HandleFunc("OPTIONS /api/v1/auth/login", handleAuthPreflight)
 	server.mux.HandleFunc("POST /api/v1/auth/login", server.handleLogin)
+	// LE PREMIER LANCEMENT (chantier 94, users_handlers.go) : tant qu'aucun admin n'existe, une page locale entre sur root
+	// sans mot de passe, le temps de le créer.
+	server.mux.HandleFunc("GET /api/v1/auth/first", server.handleFirstLaunchState)
+	server.mux.HandleFunc("POST /api/v1/auth/first", server.handleFirstLaunch)
 	// LA DOUBLE AUTHENTIFICATION (chantier 80, mfa.go) : le second temps de la connexion, puis les gestes du titulaire.
 	server.mux.HandleFunc("OPTIONS /api/v1/auth/login/mfa", handleAuthPreflight)
 	server.mux.HandleFunc("POST /api/v1/auth/login/mfa", server.handleLoginMfa)
@@ -355,9 +359,28 @@ func (server *Server) withUser(next func(http.ResponseWriter, *http.Request, aut
 			}
 			return
 		}
+		// ROOT NE FAIT QUE CRÉER L'ADMIN, ET D'ICI SEULEMENT (chantier 94 ; le porteur : « le compte par défaut ne pourra
+		// lancer aucun jeu, la seule chose qu'il pourra faire c'est de créer un compte admin », « le compte root, avec mot
+		// de passe, ne fonctionnera qu'en local »).
+		if principal.IsRoot() {
+			if !localRequest(r) {
+				respondErrorCode(w, http.StatusForbidden, "root_local_only", "The root account works from this machine or its local network only.")
+
+				return
+			}
+			if !rootRoutes[r.Pattern] {
+				respondErrorCode(w, http.StatusForbidden, "root_setup_only", "The root account only creates the admin account.")
+
+				return
+			}
+		}
 		next(w, r, principal)
 	}
 }
+
+// rootRoutes — ce que root fait : lire son compte, se déconnecter, créer un compte admin (handleCreateUser n'accepte de
+// lui que ce rang).
+var rootRoutes = map[string]bool{"GET /api/v1/auth/me": true, "POST /api/v1/auth/logout": true, "POST /api/v1/users": true}
 
 func (server *Server) withAdmin(next func(http.ResponseWriter, *http.Request, auth.Principal)) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, principal auth.Principal) {

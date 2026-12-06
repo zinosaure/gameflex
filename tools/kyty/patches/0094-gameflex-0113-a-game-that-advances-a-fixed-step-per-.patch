@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 01:00:29 +0100
+Subject: [PATCH] gameflex 0113: a game that advances a fixed step per image
+ keeps its speed (KYTY_GAME_STEP)
+
+Astro Bot advances a fixed step per image, read from a block of its own (0x8ff0040 in its image: the frame rate,
+its inverse, the microseconds of a frame), so below 60 images/s it plays in slow motion: at 20 images/s in the Sky
+Garden, a third of its speed. With KYTY_GAME_STEP (the block's offset in the game's image, from the game's patch), each
+image presented writes the measured frame rate there, smoothed, within 20..120 and the game's own rate when the cadence
+holds it, as AstroHybrid's ASTROHYBRID_GAME_SPEED did on its U59 fork. The loader records where the game's image
+begins (g_game_image_base), the base its code patches count from; in a port, where AnyPS5 loads the game, the image is
+the process's own executable.
+---
+ src/common/gameflexStatus.h            |   5 ++
+ src/graphics/presentation/videoOut.cpp | 117 +++++++++++++++++++++++++
+ src/loader/runtimeLinker.cpp           |   2 +
+ 3 files changed, 124 insertions(+)
+
+diff --git a/src/common/gameflexStatus.h b/src/common/gameflexStatus.h
+index 7b88dc57..dadaa97f 100644
+--- a/src/common/gameflexStatus.h
++++ b/src/common/gameflexStatus.h
+@@ -12,6 +12,11 @@ namespace Common::GameFlex {
+ // performance panel, next to the image the game outputs.
+ inline std::atomic<uint64_t> g_unreal_scene_size {0};
+ 
++// GameFlex: where the game's image begins, the base its code patches count from (gamePatch.cpp, Translate). The loader
++// sets it for the main program; in a port, where AnyPS5 loads the game and kyty_gpu.so renders, it is the process's
++// executable (videoOut.cpp, GameImageBase). 0 until then.
++inline std::atomic<uint64_t> g_game_image_base {0};
++
+ // GameFlex: the resolution of the console's video output, a setting as on a PS5 (KYTY_OUTPUT_RESOLUTION): 1080, the
+ // default and the smallest a PS5 offers, or 2160. The console announces it to every game, and an Unreal game gets it
+ // as the size of the images it hands to the console (PS5.DefaultBackBufferWidth/Height), since that engine never asks.
+diff --git a/src/graphics/presentation/videoOut.cpp b/src/graphics/presentation/videoOut.cpp
+index 2a4f56f8..5e14dc05 100644
+--- a/src/graphics/presentation/videoOut.cpp
++++ b/src/graphics/presentation/videoOut.cpp
+@@ -29,6 +29,10 @@
+ #include "loader/runtimeLinker.h"
+ #include "loader/systemContent.h"
+ 
++#include <cmath>
++#if defined(__linux__)
++#include <link.h>
++#endif
+ #include <cstdio>
+ #include <cstdlib>
+ #include <string>
+@@ -500,6 +504,115 @@ static int DeleteVideoOutEvent(int handle, EventQueue::KernelEqueue eq, VideoOut
+ // GAMEFLEX_STREAM_FPS on a phone): a game faster than a 30 fps stream hands its images in pairs a few
+ // milliseconds apart, the stream catches one of each pair, and the motion jumps. A number caps at that many
+ // images per second; 0 or a stream as fast as the vblank: no cap.
++// GameFlex: A REAL-TIME GAME STEP (KYTY_GAME_STEP, from a game's patch). Some games advance a fixed step per image, read
++// from a block of their own (Astro Bot: 0x8ff0040 in its image — the frame rate as a double, its inverse as a float, the
++// microseconds of a frame), so below their frame rate they play in slow motion: at 30 images/s, half speed. Each image
++// presented writes the measured frame rate there, smoothed, kept within 20..120, and the game's own rate when the cadence
++// holds it, as AstroHybrid's ASTROHYBRID_GAME_SPEED did. The offset counts from the game's image, as a game patch does
++// (g_game_image_base); the block is checked first, as the game writes it at start: a rate between 10 and 240, and its
++// inverse beside it. Ten seconds of images without such a block, and the setting is ignored.
++struct GameStep {
++	double*                               fps    = nullptr;
++	float*                                dt     = nullptr;
++	uint64_t*                             us     = nullptr;
++	double                                native = 0.0;
++	double                                ema    = 0.0;
++	int                                   tries  = 0;
++	bool                                  dead   = false;
++	std::chrono::steady_clock::time_point last {};
++};
++
++// The game's image: where the loader put the main program, before the game shows any image. A port has no loader of
++// Kyty's (AnyPS5 loads the game, the process is the game relinked): its image is the process's own executable, from its
++// first loaded segment, as the game patches of a port count (0x400000 for a game relinked by AnyPS5).
++static uint64_t GameImageBase() {
++	if (const uint64_t base = Common::GameFlex::g_game_image_base.load(std::memory_order_acquire); base != 0) {
++		return base;
++	}
++#if defined(__linux__)
++	uint64_t base = 0;
++	dl_iterate_phdr(
++	    [](dl_phdr_info* info, size_t /*size*/, void* data) {
++		    uint64_t lowest = UINT64_MAX;
++		    for (int i = 0; i < info->dlpi_phnum; i++) {
++			    if (info->dlpi_phdr[i].p_type == PT_LOAD) {
++				    lowest = std::min<uint64_t>(lowest, info->dlpi_phdr[i].p_vaddr);
++			    }
++		    }
++		    if (lowest != UINT64_MAX) {
++			    *static_cast<uint64_t*>(data) = info->dlpi_addr + lowest;
++		    }
++		    return 1; // the first object is the executable
++	    },
++	    &base);
++	if (base != 0) {
++		Common::GameFlex::g_game_image_base.store(base, std::memory_order_release);
++	}
++	return base;
++#else
++	return 0;
++#endif
++}
++
++static void UpdateGameStep(GameStep& step) {
++	static const uint64_t offset = [] {
++		const char* value = std::getenv("KYTY_GAME_STEP");
++		if (value == nullptr || *value == '\0') {
++			return uint64_t {0};
++		}
++		char*      end    = nullptr;
++		const auto parsed = std::strtoull(value, &end, 0);
++		return end != value && *end == '\0' ? static_cast<uint64_t>(parsed) : uint64_t {0};
++	}();
++	if (offset == 0 || step.dead) {
++		return;
++	}
++	if (step.fps == nullptr) {
++		const uint64_t base = GameImageBase();
++		if (base == 0) {
++			return;
++		}
++		auto* fps = reinterpret_cast<double*>(base + offset);
++		auto* dt  = reinterpret_cast<float*>(base + offset + 8);
++		if (!(*fps >= 10.0 && *fps <= 240.0) || std::abs(static_cast<double>(*dt) * *fps - 1.0) > 1e-3) {
++			if (++step.tries > 600) {
++				step.dead = true;
++				std::printf("Game step: no frame-rate block at +0x%llx of the game's image, KYTY_GAME_STEP ignored\n",
++				            static_cast<unsigned long long>(offset));
++			}
++			return;
++		}
++		step.fps    = fps;
++		step.dt     = dt;
++		step.us     = reinterpret_cast<uint64_t*>(base + offset + 16);
++		step.native = *fps;
++		std::printf("Game step: frame-rate block at +0x%llx (game rate %g), real-time step on\n",
++		            static_cast<unsigned long long>(offset), step.native);
++	}
++	const auto now = std::chrono::steady_clock::now();
++	if (step.last.time_since_epoch().count() != 0) {
++		const double seconds = std::chrono::duration<double>(now - step.last).count();
++		if (seconds > 0.0) {
++			const double rate = 1.0 / seconds;
++			step.ema          = step.ema == 0.0 ? rate : step.ema + (rate - step.ema) * 0.2;
++		}
++	}
++	step.last = now;
++	if (step.ema == 0.0) {
++		return;
++	}
++	double rate = std::clamp(step.ema, 20.0, 120.0);
++	if (std::abs(rate - step.native) <= step.native * 0.04) {
++		rate = step.native;
++	}
++	if (std::abs(rate - *step.fps) < 0.25) {
++		return;
++	}
++	*step.fps = rate;
++	*step.dt  = static_cast<float>(1.0 / rate);
++	*step.us  = static_cast<uint64_t>(1000000.0 / rate);
++}
++
+ static int FlipRateFloor() {
+ 	static const int floor = [] {
+ 		const char* setting = std::getenv("KYTY_FRAME_RATE_CAP");
+@@ -855,6 +968,7 @@ void VideoOutDriver::Impl::PresentThread(std::stop_token token) {
+ 	const auto period = Clock::duration(std::chrono::seconds(1)) / Config::GetVblankFrequency();
+ 
+ 	std::chrono::nanoseconds total_wait {};
++	GameStep                 game_step;
+ 	while (!token.stop_requested()) {
+ 		const auto sleep_begin = Clock::now();
+ 		if (total_wait.count() > 0) {
+@@ -871,6 +985,9 @@ void VideoOutDriver::Impl::PresentThread(std::stop_token token) {
+ 			Common::GameFlex::WaitNote gameflex_wait("present thread: flip");
+ 			return m_flip_queue.Flip();
+ 		}();
++		if (presented) {
++			UpdateGameStep(game_step);
++		}
+ 		if (!presented && m_presenter.NeedsSystemOverlayRefresh()) {
+ 			Common::GameFlex::WaitNote gameflex_wait("present thread: the last image again, for the overlay");
+ 			if (!m_presenter.PresentLastFrame()) {
+diff --git a/src/loader/runtimeLinker.cpp b/src/loader/runtimeLinker.cpp
+index a75b3cc8..c1c39241 100644
+--- a/src/loader/runtimeLinker.cpp
++++ b/src/loader/runtimeLinker.cpp
+@@ -1,5 +1,6 @@
+ #include "loader/runtimeLinker.h"
+ 
++#include "common/gameflexStatus.h"
+ #include "common/assert.h"
+ #include "common/common.h"
+ #include "common/debugCounters.h"
+@@ -1777,6 +1778,7 @@ void RuntimeLinker::LoadProgramToMemory(Program* program) {
+ 
+ 	if (!is_shared) {
+ 		g_tls_main_program = program;
++		Common::GameFlex::g_game_image_base.store(program->base_vaddr, std::memory_order_release);
+ 	}
+ 
+ 	LOGF("entry = 0x%016" PRIx64 "\n", program->elf->GetEntry() + program->base_vaddr);

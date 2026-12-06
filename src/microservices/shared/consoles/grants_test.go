@@ -53,9 +53,26 @@ func TestParseGrants(t *testing.T) {
 	if got, err := ParseGrants(nil); err != nil || got != "" {
 		t.Fatalf("rien : %q / %v", got, err)
 	}
+	// Steam se donne comme une console streamex : ses jeux se jouent depuis un serveur ami (chantier 98).
+	if got, err := ParseGrants([]string{"steam"}); err != nil || got != "steam" {
+		t.Fatalf("steam : %q / %v", got, err)
+	}
 	for _, bad := range []string{"ps33", "nes", "banc"} {
 		if _, err := ParseGrants([]string{bad}); err == nil {
 			t.Errorf("%q devrait être refusé", bad)
+		}
+	}
+}
+
+// UNE BOUTIQUE N'A AUCUN DOSSIER (Console.Store, chantier 98) : Steam installe ses jeux dans installs/steam/,
+// jamais dans roms/ ; le téléphone ne doit pas lui créer roms/steam, bios/steam ni cores/steam.
+func TestStoredLeavesStoresOut(t *testing.T) {
+	if !IsStore("steam") || IsStore("pc") {
+		t.Fatalf("IsStore : steam %v, pc %v", IsStore("steam"), IsStore("pc"))
+	}
+	for _, console := range Stored() {
+		if console.Store {
+			t.Errorf("%s est une boutique, et Stored lui donne des dossiers", console.ID)
 		}
 	}
 }

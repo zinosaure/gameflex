@@ -1,0 +1,414 @@
+From 2315e680409c5f3001eda20a06b126108e9b1676 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 10:47:14 +0100
+Subject: [PATCH] gameflex 0180 (chantier 95, P15, P17): a block-compressed
+ texture the game rewrites while it draws with it is no longer reloaded whole
+ after each write (KYTY_TEXTURE_RELOAD_BUDGET, MiB a frame; without it, as
+ before): reloaded a frame ago or less, it keeps what it shows and waits, its
+ pages watched again at each frame, and it is reloaded once a whole frame
+ passed without a write or after 30 frames, the oldest first, within the
+ frame's budget; only where it is sampled (FindTexture, the resident tables),
+ never a copy's source or a target; FF VII Rebirth in its world reloaded about
+ 1 000 textures a frame through its resident tables for about 170 write
+ faults, 6 GB a second at 6 frames a second; lighter textures in levels
+ (KYTY_TEXTURE_SKIP_TOP_MIP 1 to 4, while the texture is KYTY_TEXTURE_SKIP_MIN
+ wide); the perf log counts the textures and addresses a period's reloads were
+ for, the most one had, and what waited
+
+---
+ src/common/imageTransfers.h                   |  66 +++++++-
+ .../host_gpu/renderer/cache/textureCache.cpp  | 149 +++++++++++++++---
+ .../host_gpu/renderer/cache/textureCache.h    |  14 +-
+ src/graphics/host_gpu/renderer/image/image.h  |  10 ++
+ 4 files changed, 219 insertions(+), 20 deletions(-)
+
+diff --git a/src/common/imageTransfers.h b/src/common/imageTransfers.h
+index 4f03d55f..d9dbecc7 100644
+--- a/src/common/imageTransfers.h
++++ b/src/common/imageTransfers.h
+@@ -13,6 +13,8 @@
+ #include <mutex>
+ #include <string>
+ #include <tuple>
++#include <unordered_map>
++#include <unordered_set>
+ #include <vector>
+ 
+ namespace Common::ImageTransfers {
+@@ -71,6 +73,34 @@ struct Stat {
+ inline std::mutex           g_mutex;
+ inline std::map<Key, Stat>  g_stats;
+ 
++// GameFlex (chantier 95, P15): how a period's reloads spread: over how many textures (by the image's serial, with
++// each one's count) and how many addresses.
++inline std::unordered_map<uint64_t, uint32_t> g_reloaded_images;
++inline std::unordered_set<uint64_t>           g_reloaded_addresses;
++
++// GameFlex (chantier 95, P15): the reloads of the textures the game rewrites while it draws with them, when they wait
++// (TextureCache::DeferReload, KYTY_TEXTURE_RELOAD_BUDGET in MiB a frame; 0: none wait). Put in the queue; asked for
++// again while waiting; reloaded once the game stopped writing, or after waiting long; left without a reload because
++// no draw asked for them any more; and those waiting now.
++inline std::atomic<uint32_t> g_reload_budget_mib {0};
++inline std::atomic<uint64_t> g_reload_put_off {0};
++inline std::atomic<uint64_t> g_reload_put_off_bytes {0};
++inline std::atomic<uint64_t> g_reload_asked_waiting {0};
++inline std::atomic<uint64_t> g_reload_quiet {0};
++inline std::atomic<uint64_t> g_reload_late {0};
++inline std::atomic<uint64_t> g_reload_done_bytes {0};
++inline std::atomic<uint64_t> g_reload_left {0};
++inline std::atomic<uint32_t> g_reload_waiting {0};
++
++inline void NoteReloadOf(uint64_t serial, uint64_t address) {
++	if (!g_enabled.load(std::memory_order_relaxed)) {
++		return;
++	}
++	std::lock_guard lock(g_mutex);
++	g_reloaded_images[serial]++;
++	g_reloaded_addresses.insert(address);
++}
++
+ inline void Note(bool write_back, uint8_t source, bool tiled, uint32_t width, uint32_t height, uint32_t format,
+                  uint64_t bytes) {
+ 	if (!g_enabled.load(std::memory_order_relaxed)) {
+@@ -86,10 +116,20 @@ inline void Note(bool write_back, uint8_t source, bool tiled, uint32_t width, ui
+ // The period's transfers per second, the most bytes first (`top` of them), then forgets them.
+ inline std::string Take(double period_seconds, size_t top) {
+ 	std::vector<std::pair<Key, Stat>> stats;
++	size_t                            images    = 0;
++	size_t                            addresses = 0;
++	uint32_t                          most      = 0;
+ 	{
+ 		std::lock_guard lock(g_mutex);
+ 		stats.assign(g_stats.begin(), g_stats.end());
+ 		g_stats.clear();
++		images    = g_reloaded_images.size();
++		addresses = g_reloaded_addresses.size();
++		for (const auto& [serial, count]: g_reloaded_images) {
++			most = std::max(most, count);
++		}
++		g_reloaded_images.clear();
++		g_reloaded_addresses.clear();
+ 	}
+ 	Stat totals[2];
+ 	for (const auto& [key, stat]: stats) {
+@@ -113,7 +153,31 @@ inline std::string Take(double period_seconds, size_t top) {
+ 		              static_cast<double>(stat.bytes) / period_seconds / 1e6);
+ 		text += line;
+ 	}
+-	return text + "\n";
++	std::snprintf(line, sizeof(line),
++	              "\n[perf] the period's reloads: %zu textures at %zu addresses, the most reloaded %u times\n", images,
++	              addresses, most);
++	text += line;
++	if (const auto budget = g_reload_budget_mib.load(std::memory_order_relaxed); budget != 0) {
++		const auto per_second = [&](std::atomic<uint64_t>& counter) {
++			return static_cast<double>(counter.exchange(0, std::memory_order_relaxed)) / period_seconds;
++		};
++		const auto put_off       = per_second(g_reload_put_off);
++		const auto put_off_bytes = per_second(g_reload_put_off_bytes);
++		const auto asked         = per_second(g_reload_asked_waiting);
++		const auto quiet         = per_second(g_reload_quiet);
++		const auto late          = per_second(g_reload_late);
++		const auto done_bytes    = per_second(g_reload_done_bytes);
++		const auto left          = per_second(g_reload_left);
++		char       wide[512];
++		std::snprintf(wide, sizeof(wide),
++		              "[perf] rewritten textures (reloads within %u MiB a frame), per second: put off %.1f (%.1f MB); "
++		              "asked for while waiting %.1f; reloaded once the writes stopped %.1f, after waiting long %.1f "
++		              "(%.1f MB); left unasked %.1f; waiting now %u\n",
++		              budget, put_off, put_off_bytes / 1e6, asked, quiet, late, done_bytes / 1e6, left,
++		              g_reload_waiting.load(std::memory_order_relaxed));
++		text += wide;
++	}
++	return text;
+ }
+ 
+ } // namespace Common::ImageTransfers
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 2113e8bf..31b3114e 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1135,6 +1135,7 @@ void TextureCache::UploadImage(Image& image, Buffer& source, uint64_t source_off
+ 	const auto& info        = image.info;
+ 	Common::ImageTransfers::Note(false, image.stale_source, info.IsTiled(), info.extent.width, info.extent.height,
+ 	                             static_cast<uint32_t>(image.backing.format), info.data.size);
++	Common::ImageTransfers::NoteReloadOf(image.serial, info.data.address);
+ 	image.stale_source = Common::ImageTransfers::Other;
+ 	const auto  binding     = image.depth_id ? BindingType::DepthTarget : UploadBinding(image);
+ 	if (binding != BindingType::DepthTarget) {
+@@ -1214,10 +1215,102 @@ void TextureCache::InitializeImage(ImageId id) {
+ 		}
+ 		UploadImage(image, *source, source_offset);
+ 		image.ClearBufferModified();
++		image.loaded_once = true;
++		image.reload_tick = m_gc_tick;
+ 	}
+ 	image.RefreshComplete();
+ }
+ 
++// GameFlex (chantier 95, P15): KYTY_TEXTURE_RELOAD_BUDGET, the MiB a frame may reload of the textures the game
++// rewrites; 0 or absent: each one at once, as before.
++static uint64_t ReloadBudget() {
++	static const uint64_t budget = [] {
++		const char*    text = std::getenv("KYTY_TEXTURE_RELOAD_BUDGET");
++		const uint64_t mib  = text != nullptr ? std::min<uint64_t>(std::strtoull(text, nullptr, 10), 4096u) : 0u;
++		Common::ImageTransfers::g_reload_budget_mib.store(static_cast<uint32_t>(mib), std::memory_order_relaxed);
++		if (mib != 0) {
++			std::printf("[gameflex] rewritten textures: reloaded once their writes stop, %llu MiB a frame\n",
++			            static_cast<unsigned long long>(mib));
++		}
++		return mib << 20u;
++	}();
++	return budget;
++}
++
++// A texture reloaded this many frames ago or more is reloaded at once, when the frame has budget left.
++static constexpr uint64_t ReloadApartFrames = 2;
++// A waiting texture is reloaded after this many frames even if the game still writes it.
++static constexpr uint64_t ReloadLateFrames = 30;
++// A waiting texture no draw asked for in this many frames leaves the queue; its next use decides again.
++static constexpr uint64_t ReloadWantedFrames = 2;
++
++bool TextureCache::DeferReload(ImageId id, Image& image) {
++	if (ReloadBudget() == 0 || !image.loaded_once || !image.registered || image.depth_id ||
++	    !image.IsDefinitelyCpuDirty() || image.IsBufferModified() || image.IsGpuModified() ||
++	    !image.info.IsBlock() || !image.info.IsTiled()) {
++		return false;
++	}
++	image.reload_wanted = m_gc_tick;
++	if (image.reload_queued) {
++		Common::ImageTransfers::g_reload_asked_waiting.fetch_add(1, std::memory_order_relaxed);
++		return true;
++	}
++	if (m_gc_tick - image.reload_tick >= ReloadApartFrames && m_reload_budget_left > 0) {
++		m_reload_budget_left -= static_cast<int64_t>(image.info.data.size);
++		return false;
++	}
++	image.reload_queued  = true;
++	image.reload_watched = false;
++	image.reload_since   = m_gc_tick;
++	m_deferred_reloads.emplace_back(id, image.serial);
++	Common::ImageTransfers::g_reload_put_off.fetch_add(1, std::memory_order_relaxed);
++	Common::ImageTransfers::g_reload_put_off_bytes.fetch_add(image.info.data.size, std::memory_order_relaxed);
++	Common::ImageTransfers::g_reload_waiting.store(static_cast<uint32_t>(m_deferred_reloads.size()),
++	                                               std::memory_order_relaxed);
++	return true;
++}
++
++void TextureCache::RunDeferredReloads() {
++	m_reload_budget_left = static_cast<int64_t>(ReloadBudget());
++	for (auto left = m_deferred_reloads.size(); left != 0; --left) {
++		const auto [id, serial] = m_deferred_reloads.front();
++		m_deferred_reloads.pop_front();
++		auto* image = m_slot_images.try_get(id);
++		if (image == nullptr || image->serial != serial || !image->reload_queued) {
++			continue; // Freed: the slot is free or another image's.
++		}
++		// Reloaded or written another way meanwhile, or no draw asks for it any more: its next use decides again.
++		if (!image->registered || !image->IsDefinitelyCpuDirty() || image->IsBufferModified() ||
++		    image->IsGpuModified() ||
++		    (image->heap_refs.load(std::memory_order_relaxed) == 0u &&
++		     m_gc_tick - image->reload_wanted > ReloadWantedFrames)) {
++			image->reload_queued = false;
++			Common::ImageTransfers::g_reload_left.fetch_add(1, std::memory_order_relaxed);
++			continue;
++		}
++		// Watched since the last frame and still watched whole: no write came.
++		const bool quiet = image->reload_watched && image->track_addr == image->info.data.address &&
++		                   image->track_addr_end == image->info.data.End();
++		const bool late  = m_gc_tick - image->reload_since >= ReloadLateFrames;
++		if ((quiet || late) && m_reload_budget_left > 0) {
++			m_reload_budget_left -= static_cast<int64_t>(image->info.data.size);
++			image->reload_queued = false;
++			(quiet ? Common::ImageTransfers::g_reload_quiet : Common::ImageTransfers::g_reload_late)
++			    .fetch_add(1, std::memory_order_relaxed);
++			Common::ImageTransfers::g_reload_done_bytes.fetch_add(image->info.data.size, std::memory_order_relaxed);
++			InitializeImage(id);
++			continue;
++		}
++		if (!quiet) {
++			TrackImage(id);
++			image->reload_watched = true;
++		}
++		m_deferred_reloads.emplace_back(id, serial);
++	}
++	Common::ImageTransfers::g_reload_waiting.store(static_cast<uint32_t>(m_deferred_reloads.size()),
++	                                               std::memory_order_relaxed);
++}
++
+ void TextureCache::MaterializeColorClear(ImageId id, const ImageDesc& desc,
+                                        uint32_t metadata_base_layer) {
+ 	if (desc.info.metadata.kind != ImageMetadataKind::Dcc &&
+@@ -1408,13 +1501,17 @@ void TextureCache::MaterializeColorClear(ImageId id, const ImageDesc& desc,
+ 	}
+ }
+ 
+-void TextureCache::RefreshImage(ImageId id) {
++void TextureCache::RefreshImage(ImageId id, bool may_wait) {
+ 	auto& image = m_slot_images[id];
+ 	if (image.depth_id &&
+ 	    (m_slot_images[image.depth_id].info.metadata.stencil_compressed ||
+ 	     m_slot_images[image.depth_id].info.samples != 1)) {
+ 		return;
+ 	}
++	// GameFlex (chantier 95, P15): only where the image is sampled; a copy's source, a target is reloaded at once.
++	if (may_wait && DeferReload(id, image)) {
++		return;
++	}
+ 	TrackImage(id);
+ 	if (image.IsMaybeCpuDirty()) {
+ 		image.ResolveMaybeCpuHash(image.HashGuestEdges());
+@@ -1510,27 +1607,20 @@ void TextureCache::TouchFoundImage(ImageId id, const ImageDesc& desc, uint32_t m
+ 	MaterializeColorClear(id, desc, metadata_base_layer);
+ }
+ 
+-// GameFlex (chantier 95): lighter textures, chosen per game (KYTY_TEXTURE_SKIP_TOP_MIP=1, from KYTY_TEXTURE_SKIP_MIN
+-// texels on the longest side, 2048 by default). A large block-compressed texture the game samples is taken from its
+-// second level: an image half as wide and high with one level less, over the guest memory of the levels it keeps.
+-// The video memory and the reloads of such a texture shrink about four times; it is a little less sharp up close.
++// GameFlex (chantier 95): lighter textures, chosen per game (KYTY_TEXTURE_SKIP_TOP_MIP, the levels taken off at
++// most, 1 to 4; from KYTY_TEXTURE_SKIP_MIN texels on the longest side, 2048 by default). A large block-compressed
++// texture the game samples is taken from its second level: an image half as wide and high with one level less, over
++// the guest memory of the levels it keeps; and again while it is that large and levels are left to take. The video
++// memory and the reloads of such a texture shrink about four times a level; it is less sharp up close.
+ // Only when the smaller layout lands exactly on the game's own levels (offsets, sizes, pitches); otherwise as it is.
+-static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+-	static const uint32_t minimum = [] {
+-		const char* on = std::getenv("KYTY_TEXTURE_SKIP_TOP_MIP");
+-		if (on == nullptr || on[0] != '1') {
+-			return 0u;
+-		}
+-		const char* texels = std::getenv("KYTY_TEXTURE_SKIP_MIN");
+-		return texels != nullptr && std::atoi(texels) > 0 ? static_cast<uint32_t>(std::atoi(texels)) : 2048u;
+-	}();
+-	if (minimum == 0 || std::max(info.extent.width, info.extent.height) < minimum) {
++static bool SkipOneMip(ImageInfo& info, ImageViewInfo& view, uint32_t minimum, bool note) {
++	if (std::max(info.extent.width, info.extent.height) < minimum) {
+ 		return false;
+ 	}
+ 	// With the perf log, the large textures left as they are, and why (the first ones).
+ 	const auto refuse = [&](const char* why) {
+ 		static std::atomic<uint32_t> noted {0};
+-		if (Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed) &&
++		if (note && Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed) &&
+ 		    noted.fetch_add(1, std::memory_order_relaxed) < 24) {
+ 			std::printf("[gameflex] texture kept whole (%s): %ux%u, %u levels, %u layers, format %u, tiled %d\n", why,
+ 			            info.extent.width, info.extent.height, info.resources.levels, info.resources.layers,
+@@ -1580,6 +1670,28 @@ static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+ 	return true;
+ }
+ 
++static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
++	struct Setting {
++		uint32_t levels  = 0;
++		uint32_t minimum = 0;
++	};
++	static const Setting setting = [] {
++		const char* on     = std::getenv("KYTY_TEXTURE_SKIP_TOP_MIP");
++		const int   levels = on != nullptr ? std::atoi(on) : 0;
++		if (levels <= 0) {
++			return Setting {};
++		}
++		const char* texels = std::getenv("KYTY_TEXTURE_SKIP_MIN");
++		return Setting {static_cast<uint32_t>(std::min(levels, 4)),
++		                texels != nullptr && std::atoi(texels) > 0 ? static_cast<uint32_t>(std::atoi(texels)) : 2048u};
++	}();
++	bool lighter = false;
++	for (uint32_t taken = 0; taken < setting.levels && SkipOneMip(info, view, setting.minimum, taken == 0); ++taken) {
++		lighter = true;
++	}
++	return lighter;
++}
++
+ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool* exclusive) {
+ 	if (desc.type == BindingType::Texture && SkipTopMip(desc.info, desc.view_info)) {
+ 		static std::atomic<uint32_t> noted {0};
+@@ -1746,7 +1858,7 @@ void TextureCache::UpdateImage(ImageId id) {
+ 	std::scoped_lock lock {m_lock};
+ 	auto&            image = m_slot_images[id];
+ 	TouchImage(image);
+-	RefreshImage(id);
++	RefreshImage(id, true);
+ }
+ 
+ ImageId TextureCache::FindImageFromRange(uint64_t address, uint64_t size, bool ensure_valid) {
+@@ -1794,7 +1906,7 @@ vk::ImageView TextureCache::FindTexture(ImageId id, const ImageDesc& desc) {
+ 	const bool first_write =
+ 	    m_readback_storage_images && (!image.IsGpuModified() || image.IsDefinitelyCpuDirty()) &&
+ 	    !m_buffer_cache.HasOnlyGpuDirtyBytes(image.info.data.address, image.info.data.size);
+-	RefreshImage(id);
++	RefreshImage(id, desc.type == BindingType::Texture);
+ 	if (image.info.HasStencil() &&
+ 	    desc.info.data.address >= image.info.stencil.address &&
+ 	    desc.info.data.End() <= image.info.stencil.End()) {
+@@ -2476,6 +2588,7 @@ void TextureCache::UnmapMemory(uint64_t address, uint64_t size) {
+ void TextureCache::RunGarbageCollector() {
+ 	std::scoped_lock lock {m_lock};
+ 	const uint64_t   tick = m_gc_tick++;
++	RunDeferredReloads();
+ 	// GameFlex (chantier 95, P7): a kept image whose memory did not move back for a while (TakeParked).
+ 	std::erase_if(m_parked_owners, [&](ImageId owner_id) {
+ 		auto* owner = m_slot_images.try_get(owner_id);
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.h b/src/graphics/host_gpu/renderer/cache/textureCache.h
+index 7df389de..037717e9 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.h
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.h
+@@ -15,6 +15,7 @@
+ 
+ #include <algorithm>
+ #include <bitset>
++#include <deque>
+ #include <map>
+ #include <mutex>
+ #include <type_traits>
+@@ -248,7 +249,14 @@ private:
+ 	void                        ParkImage(ImageId owner, ImageId id);
+ 	void                        DropParked(Image& owner);
+ 	[[nodiscard]] ImageId       ExpandImage(const ImageInfo& info, ImageId source);
+-	void                        RefreshImage(ImageId id);
++	void                        RefreshImage(ImageId id, bool may_wait = false);
++	// GameFlex (chantier 95, P15): a texture the game rewrites while it draws with it (a game streaming its
++	// textures in, piece by piece) was reloaded whole after each piece. With KYTY_TEXTURE_RELOAD_BUDGET (MiB a
++	// frame; none without it), a block-compressed texture reloaded a frame ago or less keeps what it shows and
++	// waits: its pages are watched again at each frame, and it is reloaded once a whole frame passed without a
++	// write, or after ReloadLateFrames, the oldest first and within the frame's budget.
++	[[nodiscard]] bool          DeferReload(ImageId id, Image& image);
++	void                        RunDeferredReloads();
+ 	void                        MaterializeColorClear(ImageId id, const ImageDesc& desc,
+ 	                                                uint32_t metadata_base_layer);
+ 	void                        InitializeImage(ImageId id);
+@@ -301,6 +309,10 @@ private:
+ 	std::map<uint64_t, MetaDataInfo>                  m_surface_metas;
+ 	// GameFlex (chantier 95, P7): the images that keep a parked image (Image::parked_id).
+ 	std::vector<ImageId>                              m_parked_owners;
++	// GameFlex (chantier 95, P15): the bytes left of the frame's reload budget, and the textures that wait for the
++	// next frames' (with their serial: a slot is used again).
++	int64_t                                           m_reload_budget_left = 0;
++	std::deque<std::pair<ImageId, uint64_t>>          m_deferred_reloads;
+ 	uint64_t                                          m_total_used_memory  = 0;
+ 	uint64_t                                          m_trigger_gc_memory  = 0;
+ 	uint64_t                                          m_pressure_gc_memory = 1536ull * 1024 * 1024;
+diff --git a/src/graphics/host_gpu/renderer/image/image.h b/src/graphics/host_gpu/renderer/image/image.h
+index e2fb0469..a7fd7bff 100644
+--- a/src/graphics/host_gpu/renderer/image/image.h
++++ b/src/graphics/host_gpu/renderer/image/image.h
+@@ -171,6 +171,16 @@ public:
+ 	// this one replaced, kept unregistered with its views for the move back (TextureCache::TakeParked), and when.
+ 	ImageId          parked_id {};
+ 	uint64_t         parked_tick = 0;
++	// GameFlex (chantier 95, P15): a texture the game rewrites while it draws with it (TextureCache::DeferReload).
++	// Its contents were loaded once, and at which frame last (TextureCache's count); it waits in the queue, since
++	// which frame; its pages are watched again since the last frame, to see whether the game still writes; and the
++	// frame a draw last asked for it.
++	bool             loaded_once    = false;
++	bool             reload_queued  = false;
++	bool             reload_watched = false;
++	uint64_t         reload_tick    = 0;
++	uint64_t         reload_since   = 0;
++	uint64_t         reload_wanted  = 0;
+ 
+ private:
+ 	friend struct ImageTestAccess;
+-- 
+2.53.0
+

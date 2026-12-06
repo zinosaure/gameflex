@@ -1,0 +1,123 @@
+From 14a3079f4ed4fb206fc1e9538cc1c27c22d61b12 Mon Sep 17 00:00:00 2001
+From: lordra9-svg <lordra9@gmail.com>
+Date: Mon, 30 Nov 2026 12:22:20 -0600
+Subject: [PATCH 119/131] agc: return the Sh register-list size Returnal
+ queries (#2576)
+
+* agc: return the Sh register-list size Returnal queries
+
+Returnal's main menu calls sceAgcCbSetShRegistersDirectGetSize
+(NID yUBESvCCJ4I) before writing a shader register list. The writer was
+already implemented but the size query was not registered, so the game
+stopped on an unresolved import instead of reaching the next stage.
+
+Report three dwords per register, the writer's worst case when no two
+registers are adjacent. Adjacent registers still merge into one range
+and use less than the queried size. Register the NID and cover the
+upper bound, merged writes and the NID lookup in agc_tests.
+
+Refs #2373.
+
+* agc: wrap the Sh register-list size at 32 bits instead of aborting
+
+---------
+
+Co-authored-by: lordra9-svg <342614157+lordra9-svg@users.noreply.github.com>
+Co-authored-by: nmzik <Nmzik@mail.ru>
+(cherry picked from commit 86a5da13e483b4f7dd506f7a8332dc714fe66dca)
+---
+ src/libs/agc.cpp          | 11 +++++++++++
+ src/libs/agc.h            |  1 +
+ src/libs/libAgcDriver.cpp |  1 +
+ tests/AgcTests.cpp        | 25 +++++++++++++++++++++++++
+ 4 files changed, 38 insertions(+)
+
+diff --git a/src/libs/agc.cpp b/src/libs/agc.cpp
+index 606305e5..68bbde69 100644
+--- a/src/libs/agc.cpp
++++ b/src/libs/agc.cpp
+@@ -1910,6 +1910,17 @@ uint32_t* KYTY_SYSV_ABI AgcCbSetShRegistersDirect(CommandBuffer*
+ 	return set_registers_direct(buf, regs, num_regs, Pm4::IT_SET_SH_REG);
+ }
+ 
++uint32_t KYTY_SYSV_ABI AgcCbSetShRegistersDirectGetSize(uint32_t num_regs) {
++	PRINT_NAME();
++
++	AgcTrace("\t num_regs = %" PRIu32 "\n", num_regs);
++
++	// One three-dword packet per register when no offset is its predecessor + 1; consecutive
++	// offsets merge into one packet and take less. The 32-bit byte count wraps past 0x15555555
++	// registers.
++	return 12u * num_regs;
++}
++
+ uint32_t* KYTY_SYSV_ABI AgcCbSetUcRegistersDirect(CommandBuffer*                 buf,
+                                                   const volatile ShaderRegister* regs,
+                                                   uint32_t                       num_regs) {
+diff --git a/src/libs/agc.h b/src/libs/agc.h
+index 128ec7b8..7bdc275d 100644
+--- a/src/libs/agc.h
++++ b/src/libs/agc.h
+@@ -111,6 +111,7 @@ uint32_t KYTY_SYSV_ABI  AgcCbSetShRegisterRangeDirectGetSize(uint32_t num_values
+ uint32_t* KYTY_SYSV_ABI AgcCbSetShRegistersDirect(CommandBuffer*                 buf,
+                                                   const volatile ShaderRegister* regs,
+                                                   uint32_t                       num_regs);
++uint32_t KYTY_SYSV_ABI  AgcCbSetShRegistersDirectGetSize(uint32_t num_regs);
+ uint32_t* KYTY_SYSV_ABI AgcCbSetUcRegistersDirect(CommandBuffer*                 buf,
+                                                   const volatile ShaderRegister* regs,
+                                                   uint32_t                       num_regs);
+diff --git a/src/libs/libAgcDriver.cpp b/src/libs/libAgcDriver.cpp
+index edffeee6..e83d0d5c 100644
+--- a/src/libs/libAgcDriver.cpp
++++ b/src/libs/libAgcDriver.cpp
+@@ -50,6 +50,7 @@ LIB_DEFINE(InitAgcDriver_1) {
+ 	LIB_FUNC("n2fD4A+pb+g", AgcCbSetShRegisterRangeDirect);
+ 	LIB_FUNC("bxGoVxpdSPQ", AgcCbSetShRegisterRangeDirectGetSize);
+ 	LIB_FUNC("UZbQjYAwwXM", AgcCbSetShRegistersDirect);
++	LIB_FUNC("yUBESvCCJ4I", AgcCbSetShRegistersDirectGetSize);
+ 	LIB_FUNC("03RZmELWWzw", AgcCbSetUcRegistersDirect);
+ 	LIB_FUNC("wr23dPKyWc0", AgcCbReleaseMem);
+ 	LIB_FUNC("hL7C0IRpWZI", AgcCbQueueEndOfPipeActionGetSize);
+diff --git a/tests/AgcTests.cpp b/tests/AgcTests.cpp
+index beab45dd..6ea9eb43 100644
+--- a/tests/AgcTests.cpp
++++ b/tests/AgcTests.cpp
+@@ -1,3 +1,4 @@
++#include "graphics/shader/shader.h"
+ #include "libs/agc.h"
+ #include "loader/symbolDatabase.h"
+ 
+@@ -105,6 +106,30 @@ TEST(Agc, BranchLeavesNullTargetSlotsZero) {
+ 	                                             0x34567898u, 0x12u, 0x10000010u, 0u, 0u, 0u}));
+ }
+ 
++TEST(Agc, SetShRegistersDirectSizeIsTwelveBytesPerRegister) {
++	Loader::SymbolDatabase symbols;
++	Libs::InitAgcDriver_1(&symbols);
++	using GetSize      = uint32_t(KYTY_SYSV_ABI*)(uint32_t);
++	const auto* symbol = symbols.Find({"yUBESvCCJ4I", "Agc", "Agc", Loader::SymbolType::Func});
++	ASSERT_NE(symbol, nullptr);
++	const auto get_size = reinterpret_cast<GetSize>(symbol->vaddr);
++	for (const auto [count, bytes]: {std::pair {0u, 0u}, std::pair {1u, 12u},
++	                                 std::pair {0x15555556u, 8u},
++	                                 std::pair {0xffffffffu, 0xfffffff4u}}) {
++		EXPECT_EQ(get_size(count), bytes) << count;
++	}
++}
++
++TEST(Agc, SetShRegistersDirectSizeCoversTheWriter) {
++	// No offset is its predecessor + 1, so every register takes its own three-dword packet.
++	const std::array<ShaderRegister, 4> scattered {
++	    {{0x12u, 1u}, {0x11u, 2u}, {0x20u, 3u}, {0xffffu, 4u}}};
++	Packet<12> packet;
++	Agc::AgcCbSetShRegistersDirect(packet.Buf(), scattered.data(), scattered.size());
++	const auto bytes = static_cast<uint32_t>(packet.layout.cursor_up - packet.dw.data()) * 4u;
++	EXPECT_EQ(bytes, Agc::AgcCbSetShRegistersDirectGetSize(scattered.size()));
++}
++
+ TEST(Agc, DebugRaiseExceptionFails) {
+ 	EXPECT_EQ(Agc::AgcDebugRaiseException(0), static_cast<int>(0x8a6d0003u));
+ }
+-- 
+2.53.0
+

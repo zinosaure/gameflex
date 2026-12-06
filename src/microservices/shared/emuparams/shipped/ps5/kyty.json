@@ -36,6 +36,7 @@
       "label": "Occlusion queries",
       "description": "Lets the game skip drawing hidden objects, as on the console: less graphics work, but waiting for the answer can slow it without unified memory.",
       "config": "Environment > KYTY_OCCLUSION_QUERIES",
+      "perGame": true,
       "value": true,
       "translations": {
         "fr": {
@@ -70,11 +71,49 @@
         }
       }
     },
+    "compileThreads": {
+      "type": "select",
+      "label": "Shader compile threads",
+      "description": "How many processor threads compile shaders in the background. More threads shorten the pauses when a game shows something new; they leave fewer threads to the game itself. Automatic uses a quarter of the processor, at most four.",
+      "config": "Environment > KYTY_COMPILE_THREADS",
+      "value": "auto",
+      "options": {
+        "auto": "Automatic",
+        "2": "2",
+        "4": "4",
+        "6": "6",
+        "8": "8",
+        "12": "12"
+      },
+      "translations": {
+        "fr": {
+          "label": "Fils de compilation des shaders",
+          "description": "Combien de fils du processeur compilent les shaders en arrière-plan. Plus de fils raccourcissent les pauses quand un jeu affiche quelque chose de nouveau ; ils en laissent moins au jeu lui-même. Automatique en prend un quart, quatre au plus.",
+          "options": {
+            "auto": "Automatique"
+          }
+        }
+      }
+    },
+    "compileAsideAll": {
+      "type": "switch",
+      "label": "Compile every shader in the background",
+      "description": "Also compiles in the background the shaders of full-screen effects and menus, so the game no longer pauses for them. Until they are ready, these effects are missing from the image; one drawn only once can stay missing for the whole game.",
+      "config": "Environment > KYTY_COMPILE_ASIDE_ALL",
+      "value": false,
+      "translations": {
+        "fr": {
+          "label": "Compiler tous les shaders en arrière-plan",
+          "description": "Compile aussi en arrière-plan les shaders des effets plein écran et des menus : le jeu ne s'arrête plus pour eux. Tant qu'ils ne sont pas prêts, ces effets manquent à l'image ; un effet dessiné une seule fois peut manquer toute la partie."
+        }
+      }
+    },
     "unifiedMemory": {
       "type": "switch",
       "label": "Unified memory (experimental)",
       "description": "Shares the game's memory with the graphics processor, as on the console: much faster; turn it off if a game freezes or loses its image.",
       "config": "Environment > KYTY_UNIFIED_MEMORY",
+      "perGame": true,
       "value": true,
       "translations": {
         "fr": {
@@ -86,17 +125,19 @@
     "outputResolution": {
       "type": "select",
       "label": "Console resolution",
-      "description": "The video output resolution every game is told; 1080p is much lighter than 2160p and enough for a stream.",
+      "description": "The video output resolution games are told. At 1440p, a game that handles 1440p gets it and an Unreal Engine game draws at 2560x1440; the others get 1080p. 1080p is much lighter than 2160p.",
       "config": "Environment > KYTY_OUTPUT_RESOLUTION",
+      "perGame": true,
       "value": "1080",
       "options": {
         "1080": "1080p",
+        "1440": "1440p",
         "2160": "2160p (4K)"
       },
       "translations": {
         "fr": {
           "label": "Résolution de la console",
-          "description": "La résolution de sortie vidéo annoncée à chaque jeu ; 1080p est bien plus légère que 2160p et suffit pour un flux."
+          "description": "La résolution de sortie vidéo annoncée aux jeux. En 1440p, un jeu qui gère le 1440p l'obtient et un jeu Unreal Engine dessine en 2560x1440 ; les autres ont du 1080p. 1080p est bien plus léger que 2160p."
         }
       }
     },
@@ -132,6 +173,7 @@
       "label": "Coarse shading",
       "description": "Shades one pixel in four in images drawn at least twice as tall as the window: less graphics work, barely visible in the stream.",
       "config": "Environment > KYTY_COARSE_SHADING",
+      "perGame": true,
       "value": true,
       "translations": {
         "fr": {
@@ -140,11 +182,124 @@
         }
       }
     },
+    "textureMaxSize": {
+      "type": "select",
+      "label": "Largest texture size",
+      "description": "The largest size of the game's compressed textures (their longest side), as the texture quality of a game on a computer: a larger texture is loaded from its first level that fits. Smaller: less video memory and loading, less sharp up close. For games that fill the video memory.",
+      "config": "Environment > KYTY_TEXTURE_MAX_SIZE",
+      "perGame": true,
+      "value": "0",
+      "options": {
+        "0": "No limit",
+        "2048": "2048 pixels",
+        "1024": "1024 pixels",
+        "512": "512 pixels"
+      },
+      "translations": {
+        "fr": {
+          "label": "Taille maximale des textures",
+          "description": "La plus grande taille des textures compressées du jeu (leur plus grand côté), comme la qualité des textures d'un jeu sur ordinateur : une texture plus grande est chargée à partir de son premier niveau qui tient dedans. Plus petite : moins de mémoire vidéo et de chargement, moins nettes de près. Pour les jeux qui remplissent la mémoire vidéo.",
+          "options": {
+            "0": "Sans limite",
+            "2048": "2048 pixels",
+            "1024": "1024 pixels",
+            "512": "512 pixels"
+          }
+        }
+      }
+    },
+    "textureReloadBudget": {
+      "type": "select",
+      "label": "Rewritten textures reloaded per frame",
+      "description": "When a game rewrites a texture piece by piece while it draws with it, the texture is reloaded once the writes stop, within this much per frame, instead of after every piece. Much less work for the graphics card in games that stream their textures this way; a rewritten texture can show its old content a moment longer.",
+      "config": "Environment > KYTY_TEXTURE_RELOAD_BUDGET",
+      "perGame": true,
+      "value": "0",
+      "options": {
+        "0": "After every write",
+        "8": "8 MB",
+        "16": "16 MB",
+        "32": "32 MB",
+        "64": "64 MB"
+      },
+      "translations": {
+        "fr": {
+          "label": "Textures réécrites rechargées par image",
+          "description": "Quand un jeu réécrit une texture morceau par morceau pendant qu'il dessine avec, elle est rechargée une fois les écritures finies, dans cette limite par image, au lieu d'après chaque morceau. Beaucoup moins de travail pour la carte graphique dans les jeux qui chargent leurs textures ainsi ; une texture réécrite peut garder son ancien contenu un peu plus longtemps.",
+          "options": {
+            "0": "Après chaque écriture",
+            "8": "8 Mo",
+            "16": "16 Mo",
+            "32": "32 Mo",
+            "64": "64 Mo"
+          }
+        }
+      }
+    },
+    "videoMemoryReserve": {
+      "type": "select",
+      "label": "Video memory kept free",
+      "description": "How much of the graphics card's memory always stays free, so that it never fills up and the game does not stop when it loads a new scene. More is safer for games that use a lot of video memory.",
+      "config": "Environment > KYTY_VIDEO_MEMORY_RESERVE_MIB",
+      "perGame": true,
+      "value": "4096",
+      "options": {
+        "0": "Off",
+        "1024": "1 GB",
+        "2048": "2 GB",
+        "3072": "3 GB",
+        "4096": "4 GB",
+        "6144": "6 GB"
+      },
+      "translations": {
+        "fr": {
+          "label": "Mémoire vidéo gardée libre",
+          "description": "La part de la mémoire de la carte graphique qui reste toujours libre, pour qu'elle ne se remplisse jamais et que le jeu ne s'arrête pas en chargeant une nouvelle scène. Plus de mémoire libre est plus sûr pour les jeux qui en utilisent beaucoup.",
+          "options": {
+            "0": "Désactivée",
+            "1024": "1 Go",
+            "2048": "2 Go",
+            "3072": "3 Go",
+            "4096": "4 Go",
+            "6144": "6 Go"
+          }
+        }
+      }
+    },
+    "heapLoadPerFrame": {
+      "type": "select",
+      "label": "Textures loaded per frame",
+      "description": "How much new texture data a game may load in each frame. Limited, a new scene builds up over a few seconds without freezing the picture or filling the graphics card; some textures appear a moment later.",
+      "config": "Environment > KYTY_HEAP_LOAD_MIB",
+      "perGame": true,
+      "value": "256",
+      "options": {
+        "0": "No limit",
+        "64": "64 MB",
+        "128": "128 MB",
+        "256": "256 MB",
+        "512": "512 MB"
+      },
+      "translations": {
+        "fr": {
+          "label": "Textures chargées par image",
+          "description": "La quantité de nouvelles textures qu'un jeu peut charger à chaque image. Limitée, une nouvelle scène se construit en quelques secondes sans figer l'image ni remplir la carte graphique ; certaines textures apparaissent un peu plus tard.",
+          "options": {
+            "0": "Sans limite",
+            "64": "64 Mo",
+            "128": "128 Mo",
+            "256": "256 Mo",
+            "512": "512 Mo"
+          }
+        }
+      }
+    },
     "frameRateCap": {
       "type": "select",
       "label": "Frame rate limit",
       "description": "The most images per second the game may show; “Follow the stream” keeps it at the stream's frame rate, so the motion stays even.",
       "config": "Environment > KYTY_FRAME_RATE_CAP",
+      "perGame": true,
       "value": "auto",
       "options": {
         "auto": "Follow the stream",
@@ -169,6 +324,7 @@
       "label": "Run-ahead of the graphics processor",
       "description": "How far a game may run ahead of the graphics processor; 1 suits most games, higher can speed some up but break others.",
       "config": "Environment > KYTY_SUSPEND_POINTS_AHEAD",
+      "perGame": true,
       "value": "1",
       "options": {
         "1": "1",
@@ -188,6 +344,8 @@
       "label": "Render height (Unreal Engine)",
       "description": "The height at which an Unreal Engine game draws its 3D scene, menus and text staying sharp; lower is faster and softer.",
       "config": "Environment > KYTY_UE_RENDER_HEIGHT",
+      "perGame": true,
+      "engine": "unreal",
       "value": "540",
       "options": {
         "0": "Game default",
@@ -252,6 +410,7 @@
       "label": "Engine settings (Unreal Engine)",
       "description": "Unreal Engine variables applied at start to lighten shadows, view distance or effects: name=value pairs separated by semicolons, or none.",
       "config": "Environment > KYTY_UE_ENGINE_SETTINGS",
+      "engine": "unreal",
       "value": "none",
       "translations": {
         "fr": {
@@ -270,6 +429,32 @@
         "fr": {
           "label": "Correctif de code du jeu",
           "description": "Une modification du code du jeu, en correctif GoldHEN sur une ligne, appliquée au démarrage au seul jeu et à la version qu'elle nomme, ou none."
+        }
+      }
+    },
+    "skippedComputes": {
+      "type": "text",
+      "label": "Computations left out",
+      "description": "For a game too slow to play: some of its heaviest computations (light, fog) are no longer done, given by their shader identifiers separated by commas, or none. The image loses what they draw, usually darker and without fog, for many more images per second.",
+      "config": "Environment > KYTY_SKIP_DISPATCH_HASHES",
+      "value": "none",
+      "translations": {
+        "fr": {
+          "label": "Calculs laissés de côté",
+          "description": "Pour un jeu trop lent à jouer : certains de ses calculs les plus lourds (lumière, brouillard) ne sont plus faits, donnés par les identifiants de leurs shaders séparés par des virgules, ou none. L'image perd ce qu'ils dessinent, souvent plus sombre et sans brouillard, pour beaucoup plus d'images par seconde."
+        }
+      }
+    },
+    "gameStep": {
+      "type": "text",
+      "label": "Game's frame length",
+      "description": "For a game that advances a fixed step per image: where it keeps the length of an image, as an offset in its code (hex). The emulator writes the real frame rate there, so the game keeps its speed below its frame rate. none: off.",
+      "config": "Environment > KYTY_GAME_STEP",
+      "value": "none",
+      "translations": {
+        "fr": {
+          "label": "Durée d'une image du jeu",
+          "description": "Pour un jeu qui avance d'un pas fixe par image : l'endroit où il garde la durée d'une image, en décalage dans son code (hexadécimal). L'émulateur y écrit la vraie cadence, et le jeu garde sa vitesse sous sa cadence. none : rien."
         }
       }
     },

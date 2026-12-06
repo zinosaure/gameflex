@@ -1,0 +1,108 @@
+From 8e56a3897bf00a36f6a2632a81093bdc79ae3abf Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 02:10:14 +0100
+Subject: [PATCH] gameflex 0193 (chantier 95): the largest size of the
+ textures, in place of the lighter textures. KYTY_TEXTURE_MAX_SIZE (texels on
+ the longest side: 2048, 1024, 512; absent or 0, no limit), as a game's
+ texture quality on a computer: a block-compressed texture the game samples,
+ larger than that, is taken from its first level that fits, each level off an
+ image half as wide and high over the guest memory of the levels it keeps, as
+ the lighter textures took one. KYTY_TEXTURE_SKIP_TOP_MIP and
+ KYTY_TEXTURE_SKIP_MIN (one level off from a size on, 0169 to 0192) are gone.
+ FF VII Rebirth at Kalm under 0192, with the textures of 1024 and more one
+ level down: the textures the game rewrites cost 0.7 ms a frame once their
+ reloads wait, but the card stayed at the image heap's ceiling (9.99 GiB,
+ about 320 textures held back every 10 s, the reserve's second pass freeing
+ some 60 MiB a second), 193 images of 2048 and more holding 830 MiB. The
+ shader store stamp is unchanged.
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 49 +++++++++----------
+ 1 file changed, 22 insertions(+), 27 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 8725aa6a..79f52332 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1610,16 +1610,16 @@ void TextureCache::TouchFoundImage(ImageId id, const ImageDesc& desc, uint32_t m
+ 	MaterializeColorClear(id, desc, metadata_base_layer);
+ }
+ 
+-// GameFlex (chantier 95): lighter textures, chosen per game (KYTY_TEXTURE_SKIP_TOP_MIP, the levels taken off at
+-// most, 1 to 4; from KYTY_TEXTURE_SKIP_MIN texels on the longest side, 2048 by default). A large block-compressed
+-// texture the game samples is taken from its second level: an image half as wide and high with one level less, over
+-// the guest memory of the levels it keeps; and again while it is that large and levels are left to take. The video
+-// memory and the reloads of such a texture shrink about four times a level; it is less sharp up close.
++// GameFlex (chantier 95, 0193): the largest size of the textures, chosen per game (KYTY_TEXTURE_MAX_SIZE, texels on
++// the longest side: 2048, 1024, 512; absent or 0, no limit), as a game's texture quality on a computer. A
++// block-compressed texture the game samples, larger than that, is taken from its first level that fits: each level
++// taken off gives an image half as wide and high with one level less, over the guest memory of the levels it keeps.
++// The video memory and the reloads of such a texture shrink about four times a level; it is less sharp up close.
+ // Only when the smaller layout lands exactly on the game's own levels (offsets, sizes, pitches); otherwise as it is.
+-static bool SkipOneMip(ImageInfo& info, ImageViewInfo& view, uint32_t minimum, bool note) {
+-	if (std::max(info.extent.width, info.extent.height) < minimum) {
+-		return false;
+-	}
++// It replaces the lighter textures of 0169 to 0192 (KYTY_TEXTURE_SKIP_TOP_MIP, KYTY_TEXTURE_SKIP_MIN: one level off
++// from a size on): FF VII Rebirth at Kalm kept 193 textures of 2048 and more (830 MiB), the card at the image heap's
++// ceiling.
++static bool SkipOneMip(ImageInfo& info, ImageViewInfo& view, bool note) {
+ 	// With the perf log, the large textures left as they are, and why (the first ones).
+ 	const auto refuse = [&](const char* why) {
+ 		static std::atomic<uint32_t> noted {0};
+@@ -1673,30 +1673,25 @@ static bool SkipOneMip(ImageInfo& info, ImageViewInfo& view, uint32_t minimum, b
+ 	return true;
+ }
+ 
+-static bool SkipTopMip(ImageInfo& info, ImageViewInfo& view) {
+-	struct Setting {
+-		uint32_t levels  = 0;
+-		uint32_t minimum = 0;
+-	};
+-	static const Setting setting = [] {
+-		const char* on     = std::getenv("KYTY_TEXTURE_SKIP_TOP_MIP");
+-		const int   levels = on != nullptr ? std::atoi(on) : 0;
+-		if (levels <= 0) {
+-			return Setting {};
+-		}
+-		const char* texels = std::getenv("KYTY_TEXTURE_SKIP_MIN");
+-		return Setting {static_cast<uint32_t>(std::min(levels, 4)),
+-		                texels != nullptr && std::atoi(texels) > 0 ? static_cast<uint32_t>(std::atoi(texels)) : 2048u};
++static bool LimitTextureSize(ImageInfo& info, ImageViewInfo& view) {
++	static const uint32_t limit = [] {
++		const char* text  = std::getenv("KYTY_TEXTURE_MAX_SIZE");
++		const long  value = text != nullptr ? std::strtol(text, nullptr, 10) : 0;
++		return value > 0 ? static_cast<uint32_t>(std::max<long>(value, 64)) : 0u;
+ 	}();
++	if (limit == 0) {
++		return false;
++	}
+ 	bool lighter = false;
+-	for (uint32_t taken = 0; taken < setting.levels && SkipOneMip(info, view, setting.minimum, taken == 0); ++taken) {
++	for (uint32_t taken = 0; std::max(info.extent.width, info.extent.height) > limit && SkipOneMip(info, view, taken == 0);
++	     ++taken) {
+ 		lighter = true;
+ 	}
+ 	return lighter;
+ }
+ 
+ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool* exclusive) {
+-	if (desc.type == BindingType::Texture && SkipTopMip(desc.info, desc.view_info)) {
++	if (desc.type == BindingType::Texture && LimitTextureSize(desc.info, desc.view_info)) {
+ 		static std::atomic<uint32_t> noted {0};
+ 		if (noted.fetch_add(1, std::memory_order_relaxed) < 8) {
+ 			std::printf("[gameflex] lighter texture: %ux%u, %u levels, at 0x%llx\n", desc.info.extent.width,
+@@ -2640,8 +2635,8 @@ void TextureCache::LogVideoMemory(uint64_t budget, uint64_t reserve_line) {
+ 		uint64_t bytes = 0;
+ 	};
+ 	Kind heap, targets, storage, textures, unregistered;
+-	// GameFlex (0191): the images in heaps by their longest side (2048 and more, 1024, 512, smaller), for the lighter
+-	// textures' threshold (KYTY_TEXTURE_SKIP_MIN).
++	// GameFlex (0191): the images in heaps by their longest side (2048 and more, 1024, 512, smaller), for the largest
++	// size of the textures (KYTY_TEXTURE_MAX_SIZE, 0193).
+ 	std::array<Kind, 4> heap_sizes {};
+ 	m_slot_images.ForEach([&](ImageId, const Image& image) {
+ 		const auto bytes = m_graphics.AllocationSize(image.backing.allocation);
+-- 
+2.53.0
+

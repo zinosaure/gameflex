@@ -17,7 +17,7 @@ import (
 func TestTheSessionGetsTheEmulatorParams(t *testing.T) {
 	root := t.TempDir()
 	settings := func() emuparams.Settings {
-		entry, ok := emulatorParamsEnv(root, nil, "ps3", "", "", "")
+		entry, ok := emulatorParamsEnv(root, nil, "ps3", "", "", "", emuparams.Choices{})
 		if !ok || !strings.HasPrefix(entry, "GAMEFLEX_EMULATOR_PARAMS=") {
 			t.Fatalf("pas de variable pour la PS3 : %q", entry)
 		}
@@ -54,7 +54,7 @@ func TestTheSessionGetsTheEmulatorParams(t *testing.T) {
 
 	// UNE CONSOLE SANS PARAMÈTRES LIVRÉS : la NES (la PS5 en a depuis le
 	// 2026-10-14, les réglages de Box64 du téléphone, #371).
-	if entry, ok := emulatorParamsEnv(root, nil, "nes", "", "", ""); ok {
+	if entry, ok := emulatorParamsEnv(root, nil, "nes", "", "", "", emuparams.Choices{}); ok {
 		t.Fatalf("une console sans paramètres livrés : %q", entry)
 	}
 }
@@ -73,7 +73,7 @@ func TestAPortGetsTheKytyParamsOfItsConsoleAndTheGamePatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "AstroHybrid (streamex)", "", "PPSA10665")
+	entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "AstroHybrid (streamex)", "", "PPSA10665", emuparams.Choices{})
 	if !ok {
 		t.Fatal("pas de paramètres pour une partie par le port")
 	}
@@ -93,7 +93,7 @@ func TestAPortGetsTheKytyParamsOfItsConsoleAndTheGamePatch(t *testing.T) {
 	}
 
 	// Un cœur que la PS5 ne connaît pas n'emprunte rien.
-	if entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "Inconnu (streamex)", "", "PPSA10665"); ok {
+	if entry, ok := emulatorParamsEnv(root, []string{patches}, "ps5", "Inconnu (streamex)", "", "PPSA10665", emuparams.Choices{}); ok {
 		t.Fatalf("un cœur inconnu de la PS5 : %q", entry)
 	}
 }

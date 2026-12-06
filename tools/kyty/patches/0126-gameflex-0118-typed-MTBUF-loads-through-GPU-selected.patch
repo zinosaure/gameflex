@@ -1,0 +1,141 @@
+From c4391c11605c0c67d10a4e95cb5b5962f028f486 Mon Sep 17 00:00:00 2001
+From: GameFlex <gameflex@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 03:59:51 +0100
+Subject: [PATCH 126/131] gameflex 0118: typed (MTBUF) loads through
+ GPU-selected buffer descriptors, after upstream c61ca009 on our 0107; GTA VI,
+ Wolverine and Spider-Man 2 stopped on them
+
+---
+ .../backend/spirv/spirvEmitterInternal.h      |  2 +-
+ .../backend/spirv/spirvEmitterMemory.cpp      | 59 +++++++++++++++++--
+ src/graphics/shader/recompiler/ir/ShaderIR.h  |  4 +-
+ 3 files changed, 58 insertions(+), 7 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
+index a2fa30a6..5501f9b6 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
+@@ -125,7 +125,7 @@ struct EmitterState {
+ 	uint32_t                                         indirect_format_function = 0;
+ 	uint32_t                                         indirect_format_geometry_function = 0;
+ 	uint32_t                                         indirect_format_integer_function = 0;
+-	std::map<std::array<uint32_t, 5>, uint32_t>        indirect_buffer_load_functions;
++	std::map<std::array<uint32_t, 6>, uint32_t>        indirect_buffer_load_functions;
+ 	uint32_t                                         bvh_intersect_function  = 0;
+ 	uint32_t                                         bvh8_result_type       = 0;
+ 	uint32_t                                         bvh8_intersect_function = 0;
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+index bec0d242..3ecb3bb2 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+@@ -1054,10 +1054,58 @@ uint32_t LoadIndirectBuffer(ValueEmitContext& ctx, const IndirectBufferAccess& b
+ // The shared load function of an indirect access: a formatted D16 load converts as many
+ // components as its opcode names (D16_X and D16_XY both fill one DWORD), so the count is part
+ // of the key; everywhere else it is the number of DWORDs.
+-std::array<uint32_t, 5> IndirectBufferLoadKey(const IR::MemoryInfo& mem, uint32_t components) {
++std::array<uint32_t, 6> IndirectBufferLoadKey(const IR::MemoryInfo& mem, uint32_t components) {
+ 	const auto count = mem.formatted && mem.data_bits == 16u ? std::max(1u, mem.component_count)
+ 	                                                         : components;
+-	return {mem.data_bits, components, uint32_t(mem.coherent), uint32_t(mem.formatted), count};
++	// A typed load carries its format in the instruction: each format has its own function.
++	const auto typed = mem.typed ? uint32_t(Format::DecodeTBufferFormat(mem.data_format, mem.number_format))
++	                             : UINT32_MAX;
++	return {mem.data_bits, components, uint32_t(mem.coherent), uint32_t(mem.formatted), count, typed};
++}
++
++// GameFlex (0118, after upstream c61ca009, nmzik): a typed load (MTBUF) through a GPU-selected descriptor. The
++// instruction gives the format and takes the channels in order; the descriptor gives the address, the bounds, and
++// whether it is bound at all (a zero format is an unbound V#).
++uint32_t LoadIndirectTyped(ValueEmitContext& ctx, const IndirectBufferAccess& buffer, const IR::MemoryInfo& mem,
++                           uint32_t components) {
++	auto&      state = ctx.state;
++	const auto info  = Format::GetFormatInfo(BufferFormat(ctx, mem));
++	const auto zero  = ConstantU32CompositeZero(state, components);
++	if (info.byte_size == 0u) return zero;
++	const auto valid = Binary(state, spv::OpINotEqual, TypeBool(state), buffer.format, ConstantU32(state, 0u));
++	const auto in_bounds = IndirectBufferInBounds(state, buffer, 0u, ConstantU32(state, info.byte_size), true);
++	return EmitValueOrDefaultIfCondition(state, AndCondition(state, valid, in_bounds), TypeU32Composite(state, components),
++	                                     zero, [&] {
++		const auto base = Binary(state, spv::OpBitwiseAnd, TypeU64(state), buffer.address, ConstantU64(state, ~uint64_t {3}));
++		std::array<uint32_t, 4> words {};
++		const auto load_word = [&](uint32_t component) {
++			const auto slot = Format::GetFormatComponentByteOffset(info, component) / 4u;
++			auto&      word = words[slot];
++			if (word != 0u) return word;
++			const auto address = slot == 0u ? base
++			    : Binary(state, spv::OpIAdd, TypeU64(state), base, ConstantU64(state, slot * 4u));
++			word = LoadBdaDword(ctx, address, mem.coherent);
++			if (info.byte_size < 4u) {
++				const auto byte = Binary(state, spv::OpBitwiseAnd, TypeU32(state),
++				                         Unary(state, spv::OpUConvert, TypeU32(state), buffer.address),
++				                         ConstantU32(state, 4u - info.byte_size));
++				word = Binary(state, spv::OpShiftRightLogical, TypeU32(state), word,
++				              Binary(state, spv::OpShiftLeftLogical, TypeU32(state), byte, ConstantU32(state, 3)));
++			}
++			return word;
++		};
++		const auto load_subword = [&](uint32_t component, uint32_t bits) {
++			const auto byte = Format::GetFormatComponentByteOffset(info, component) % 4u;
++			return EmitBitFieldUExtract(state, load_word(component), ConstantU32(state, byte * 8u),
++			                            ConstantU32(state, bits));
++		};
++		std::array<uint32_t, 4> values {};
++		for (uint32_t output = 0; output < components; ++output) {
++			values[output] = LoadFormattedComponent(ctx, info, ResolveFormattedSource(ctx, mem, info, output),
++			                                        load_word, load_subword);
++		}
++		return ConstructU32Composite(state, components, values);
++	});
+ }
+ 
+ // A formatted load through a GPU-selected descriptor: each component its DST_SEL picks
+@@ -1430,7 +1478,7 @@ void DefineIndirectBufferLoads(ValueEmitContext& ctx) {
+ 			const auto key = IndirectBufferLoadKey(memory, components);
+ 			auto [entry, inserted] = state.indirect_buffer_load_functions.try_emplace(key, 0u);
+ 			if (!inserted) continue;
+-			if (memory.formatted && state.indirect_format_function == 0u) {
++			if (memory.formatted && !memory.typed && state.indirect_format_function == 0u) {
+ 				DefineIndirectBufferFormats(ctx);
+ 			}
+ 			const auto function = entry->second = state.builder.AllocateId();
+@@ -1440,7 +1488,7 @@ void DefineIndirectBufferLoads(ValueEmitContext& ctx) {
+ 			    spv::OpTypeFunction, result_type, type, type, type, type, type, type, type, type);
+ 			const auto name = "load_indirect_buffer_" + std::to_string(memory.data_bits) + "x" +
+ 			                  std::to_string(components) + (memory.coherent ? "_coherent" : "") +
+-			                  (memory.formatted ? "_formatted" : "") +
++			                  (memory.typed ? "_typed" + std::to_string(key[5]) : memory.formatted ? "_formatted" : "") +
+ 			                  (key[4] != components ? "_d16x" + std::to_string(key[4]) : "");
+ 			state.builder.AddName(function, name.c_str());
+ 			state.builder.AddFunction(spv::OpFunction, result_type, function,
+@@ -1452,7 +1500,8 @@ void DefineIndirectBufferLoads(ValueEmitContext& ctx) {
+ 			}
+ 			EmitLabel(state, state.builder.AllocateId());
+ 			const auto buffer = PrepareIndirectBuffer(state, args, memory.formatted);
+-			const auto result = memory.formatted
++			const auto result = memory.typed ? LoadIndirectTyped(ctx, buffer, memory, components)
++			    : memory.formatted
+ 			    ? LoadIndirectFormatted(ctx, buffer, args, memory.data_bits, key[4], components)
+ 			    : LoadIndirectBuffer(ctx, buffer, memory.data_bits, components, memory.coherent);
+ 			state.builder.AddFunction(spv::OpReturnValue, result);
+diff --git a/src/graphics/shader/recompiler/ir/ShaderIR.h b/src/graphics/shader/recompiler/ir/ShaderIR.h
+index 96b3bd81..4af4bf76 100644
+--- a/src/graphics/shader/recompiler/ir/ShaderIR.h
++++ b/src/graphics/shader/recompiler/ir/ShaderIR.h
+@@ -85,11 +85,13 @@ struct MemoryInfo {
+ 	}
+ 
+ 	[[nodiscard]] bool SupportsIndirectBufferLoad(ValueOpcode opcode) const {
+-		if (typed) return false;
+ 		const bool dwords = opcode == ValueOpcode::LoadBufferU32 ||
+ 		                    opcode == ValueOpcode::LoadBufferU32x2 ||
+ 		                    opcode == ValueOpcode::LoadBufferU32x3 ||
+ 		                    opcode == ValueOpcode::LoadBufferU32x4;
++		// GameFlex (0118, after upstream c61ca009): a typed load (MTBUF, the format in the instruction) through a
++		// GPU-selected descriptor, 32-bit ones (GTA VI, Wolverine, Spider-Man 2 stopped on it).
++		if (typed) return formatted && data_bits == 32u && dwords;
+ 		// Formatted loads of any width, D16 included, convert each selected component.
+ 		if (formatted) return (data_bits == 32u || data_bits == 16u) && dwords;
+ 		if (data_bits == 8u) return opcode == ValueOpcode::LoadBufferU8;
+-- 
+2.53.0
+

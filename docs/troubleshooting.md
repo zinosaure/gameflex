@@ -28,7 +28,9 @@
 | A friend's server refuses access | [Federation](federation.md#if-something-goes-wrong) |
 | The PS4 or PS5 console does not answer | [Remote Play](remote-play.md#if-something-goes-wrong) |
 | The disk is full | **Settings › Cache** and **Settings › Logs** ([Storage](storage.md)) |
-| The administrator password is lost | `./launch.sh reset-password` sets it back to the one in `.env` (without the script: `docker compose exec gameflex-credential /app/auth reset-root-password`) |
+| Your administrator password is lost | From your home network, sign in as `root` with the recovery password of `.env`, and create a new administrator account; it changes the old one's password in **Settings › Members** |
+| The recovery password of `root` is lost | `./launch.sh reset-password` sets it back to the one in `.env` (without the script: `docker compose exec gameflex-credential /app/auth reset-root-password`) |
+| *The root account signs in from this machine or its local network only* | `root` is a recovery account: sign in from your home network, or with your administrator account |
 
 Each console also has its known limitations: see [Consoles](consoles.md#known-limitations-in-this-version).
 

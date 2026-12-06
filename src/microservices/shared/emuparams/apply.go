@@ -146,6 +146,11 @@ var writers = map[string]writer{
 	// tient.
 	"xenia": {file: "Xenia/xenia-canary.config.toml", data: true, format: tomlFormat,
 		languagePatch: &binaryPatch{file: "Xenia/xconfig.settings", apply: xeniaLanguage, values: map[string]uint32{"fr": 4, "en": 1}}},
+	// Wine (la console PC, chantier 97) : ses réglages sont des variables d'environnement, que run-pc.sh traduit pour
+	// DXVK, VKD3D-Proton et MangoHud (GAMEFLEX_PC_FRAME_RATE, GAMEFLEX_PC_HUD).
+	"wine": {file: "wine/environment", format: envFormat, env: true},
+	// Proton (le second émulateur du PC, chantier 99) : les mêmes variables, que run-pc.sh traduit de la même façon.
+	"proton": {file: "proton/environment", format: envFormat, env: true},
 }
 
 // RenderScale — la part de la sortie 1280×720 de RPCS3 qu'un flux de cette

@@ -1,5 +1,6 @@
 // Route : /desktop — L'ACCUEIL DE LA CONSOLE DU PC, comme celui de l'APK : la bannière qui ouvre GameFlex, les tuiles
-// (démarrer ou arrêter le serveur, le redémarrer, Inviter, Rejoindre), puis Serveur (le port — ce qu'un téléphone n'a
+// (démarrer ou arrêter le serveur, le redémarrer, Inviter, Rejoindre), puis Système (le réseau, les manettes Bluetooth,
+// éteindre : ce que la machine offre, GameFlex OS d'abord — chantier 93), Serveur (le port — ce qu'un téléphone n'a
 // pas), Stockage, Compte root, À propos ; chaque section son sens et sa description (chantier 81).
 import React from "react";
 import { useTranslation } from "react-i18next";
@@ -10,14 +11,27 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { DesktopPage, useDesktopState } from "./Shared.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
+import { useFeedback } from "../../bricks/use-feedback.jsx";
+import { call, DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Desktop() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { state, act } = useDesktopState();
+    const confirm = useConfirm();
+    const feedback = useFeedback();
     const running = Boolean(state.running);
     const accounts = state.accounts || {};
+    const system = state.system || {};
+    // ÉTEINDRE, REDÉMARRER LA MACHINE (logind) : après confirmation ; la console s'arrête avec elle.
+    const power = (action) => confirm({ title: t(`desktop.${action}`), message: t(`desktop.${action}Confirm`), onConfirm: async () => {
+        const answer = await call("/system/power", "POST", { action });
+
+        if (!answer.ok) {
+            feedback.failed(t("settings.actionFailed"));
+        }
+    } });
 
     return (
         <DesktopPage guides={[["install"], ["remoteAccess"]]}>
@@ -38,6 +52,29 @@ export default function Desktop() {
                 { id: "dc-invite", icon: "bi-qr-code", tone: "green", label: t("desktop.invite"), value: t("desktop.inviteHelp"), disabled: !running, onClick: () => navigate("/desktop/invite") },
                 { id: "dc-join", icon: "bi-box-arrow-in-right", tone: "sky", label: t("desktop.join"), value: t("desktop.joinHelp"), onClick: () => navigate("/desktop/join") },
             ]} />
+            {(system.network || system.bluetooth || system.power) && (
+                <Section title={t("desktop.system")} help={t("desktop.systemHelp")} sense="modify">
+                    <Rows>
+                        {system.network && (
+                            <NavRow id="dc-network" icon="bi-wifi" label={t("desktop.network")}
+                                value={system.connected || t(system.wired ? "desktop.cable" : "desktop.networkNone")} onOpen={() => navigate("/desktop/network")} />
+                        )}
+                        {system.bluetooth && (
+                            <NavRow id="dc-bluetooth" icon="bi-controller" label={t("desktop.bluetooth")}
+                                value={system.controllers ? t("desktop.btCount", { count: system.controllers }) : t("desktop.btNone")}
+                                onOpen={() => navigate("/desktop/bluetooth")} />
+                        )}
+                        {system.power && (
+                            <>
+                                <NavRow id="dc-reboot" icon="bi-arrow-counterclockwise" label={t("desktop.reboot")} help={t("desktop.rebootHelp")} opens="confirm"
+                                    onOpen={() => power("reboot")} />
+                                <NavRow id="dc-poweroff" icon="bi-power" label={t("desktop.poweroff")} help={t("desktop.poweroffHelp")} opens="confirm"
+                                    onOpen={() => power("poweroff")} />
+                            </>
+                        )}
+                    </Rows>
+                </Section>
+            )}
             <Section title={t("desktop.server")} help={t("desktop.serverHelp")} sense="modify">
                 <Rows>
                     <NavRow id="dc-port" icon="bi-ethernet" label={t("desktop.port")} value={String(state.port)} onOpen={() => navigate("/desktop/port")} />

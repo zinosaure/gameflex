@@ -812,6 +812,312 @@ tourner ; l'avis des mesh shaders (0046) reste passif. Au banc, *KH3* cache vide
 compilations (de 10,0 à 34,0 s), plus rien dans le coin de l'image où l'ancien binaire montrait « 141 », 60 images/s
 comme avant. L'ancien binaire (0111) est sur Gamebox, `…-dfe0f3b-p92`.
 
+**0113 — un jeu qui avance d'un pas fixe par image garde sa vitesse** (2026-12-01, journal 925 ; commit `gameflex 0113` :
+`presentation/videoOut.cpp`, `loader/runtimeLinker.cpp`, `common/gameflexStatus.h`). Le porteur, en comparant le port
+d'*Astro Bot* à son premier essai : « là maintenant ça saccade ». *Astro Bot* avance d'un pas fixe par image, lu dans un
+bloc à lui (`0x8ff0040` de son image : la cadence, son inverse, les microsecondes d'une image) : sous 60 images/s, il
+passe au ralenti, au tiers de sa vitesse à 20 images/s au Jardin céleste. Avec `KYTY_GAME_STEP` (le décalage du bloc,
+que donne la fiche du jeu : le réglage « Durée d'une image du jeu »), chaque image présentée y écrit la cadence mesurée,
+lissée, bornée à 20..120, et celle du jeu quand la cadence la tient, comme le faisait `ASTROHYBRID_GAME_SPEED` sur la
+fourche U59 d'AstroHybrid. Le bloc est vérifié avant (une cadence entre 10 et 240, son inverse à côté), dix secondes
+d'images au plus. Le décalage compte depuis l'image du jeu, comme un correctif de code : le chargeur la note pour le
+programme principal (`g_game_image_base`) ; dans un port, où AnyPS5 charge le jeu, c'est l'exécutable du processus (son
+premier segment, `0x400000`). Au banc, *Astro Bot* : « Game step: frame-rate block at +0x8ff0040 (game rate 60),
+real-time step on » à 21 s.
+
+**0114 — la mémoire unifiée sur une carte à mémoire propre : ce que le GPU écrit travaille dans la carte** (2026-12-01,
+journal 928, chantier 79 P7 ; commit `gameflex 0114` : `renderer/cache/bufferCache.{h,cpp}`, `kernel/memory.cpp`). Le
+porteur garde la mémoire unifiée. Sur la RX 6700 XT, le GPU lit la mémoire du jeu à travers le bus PCIe, et un accès
+dispersé y paie le bus à chaque fois : au titre d'*Astro Bot*, un calcul qui relit et réécrit 10 Mio de structures de
+80 octets prend 12,9 ms dans la mémoire du jeu, 0,26 dans la carte. Une plage de 1 à 64 Mio que le GPU écrit (un tampon
+lié en écriture) dans deux images passe dans une réserve de la carte (1 Gio, `KYTY_UNIFIED_VIDEO_MIB`) : ses pages
+entières de 64 Kio y sont copiées par le GPU, puis toutes les fenêtres sur elle y sont rebranchées (descripteurs et
+pointeurs suivent ensemble). Ses pages du jeu sont fermées au processeur (`PageManager`, lecture et écriture) : une faute
+du jeu, ou un accès de Kyty par la mémoire de secours (`TryReadBacking`, `TryWriteBacking`, `CopySparseMemory`), la
+ramène d'abord — copie de retour par le GPU, attente, fenêtres rebranchées sur la mémoire du jeu, pages rouvertes ; une
+plage passée ensemble revient ensemble, et une page revenue deux fois reste dans la mémoire du jeu. Seulement sur une
+carte « discrète » (`eDiscreteGpu`) avec la mémoire unifiée : sur une puce qui partage la mémoire (780M, X1-LITE,
+téléphone), rien ne change ; `KYTY_UNIFIED_VIDEO_PAGES=0` l'éteint (banc). Au banc, 2160p : *Astro Bot*, l'écran-titre
+de 35 à **60 images/s** (16,5 ms de GPU par image au lieu de 28,5), la carte du monde de 24-25 à **39-40**,
+l'introduction de 21 à 18 s (le lecteur vidéo de Kyty décode sur un seul fil) ; aucune perte du GPU.
+
+**0115 — une console 1440p** (2026-12-01, journal 930, chantier 95 ; commit `gameflex 0115` : `common/gameflexStatus.h`,
+`presentation/videoOut.cpp`, `kernel/fileSystem.cpp`). `KYTY_OUTPUT_RESOLUTION=1440`, l'option « 1440p » de la
+résolution de la console. Une PS5 réglée en 1440p ne l'annonce qu'au jeu qui a dit le gérer
+(`sceVideoOutAllowOutputResolutionWqhdDetection`, état de sortie 4 = 2560×1440) ; Kyty fait pareil, et dit 1080p aux
+autres, la plus légère des deux réponses (une PS5 leur dirait 4K et réduirait l'image). Un jeu Unreal ne demande rien :
+la taille de ses tampons passe à 2560×1440 dans son `engine.ini`, comme elle passe à 1920×1080 en 1080p.
+`KYTY_DIAG_WQHD_ALWAYS=1` annonce le 1440p à tout jeu (banc). Parmi nos jeux, seuls *Spider-Man 2* et *Wolverine* gèrent
+le 1440p (l'import dans leur `eboot.bin`) ; *FF XVI* et *Astro Bot* ne lisent pas la résolution (journal 467) : leur
+taille de sortie passe par leur correctif de code. Ne touche ni aux shaders ni aux pipelines : les caches restent.
+
+**0116 — les pages vidéo pour les images lues comme tampons, et le retour d'une page n'est plus définitif**
+(2026-12-01, journal 931, chantier 95 P7 ; commit `gameflex 0116` : `renderer/cache/bufferCache.{h,cpp}`,
+`textureCache.cpp`). Une image que le jeu lit comme tampon typé est réécrite dans la mémoire du jeu avant la lecture, et
+rechargée après ses écritures ; avec la mémoire unifiée dans la RAM du PC, les deux passages du tuileur traversent le
+bus. Cette réécriture compte maintenant comme une écriture du GPU (`SynchronizeFromImageNoted`), et la plage passe aux
+pages vidéo comme les autres. Une page revenue de la carte (un chargement de niveau la touche une fois) peut y repartir
+300 images plus tard, jusqu'à trois retours ; une plage dont des pages attendent est réexaminée plus tard au lieu d'être
+classée. *FF XVI* à Rosaria en 1440p : envois et retours d'images du tuileur de 12,3 à 7,0 ms par image (la scène reste
+limitée ailleurs, 5,8 images/s). Ne touche ni aux shaders ni aux pipelines.
+
+**0117 à 0124 — *GTA VI*, les écritures choisies par le GPU, la table de couleurs d'Unreal** (2026-12-02, journaux 935
+à 937, chantier 95 ; patchs `0098`-`0140`, détail dans
+[le rapport](../../docs/reports/2026-12-02-fonctions-manquantes/kyty-0117-0119/README.md)) :
+
+- **0117** (`0098`-`0124`) : seize reprises de l'amont du 25-26 novembre (le traqueur de ressources des shaders, les
+  tailles des paquets Agc, le matériel PS5 Pro, `CLZERO` émulé, `AcquireMemSetEngine`), et notre
+  `AmmCommandBufferAllocatePaForPrt` sur notre gestion de l'AMM (le `c9122a1c` de l'amont se mêle à nos changements pour
+  *FF XVI*).
+- **0118-0119** (`0125`-`0131`) : les lectures typées et les écritures (brutes, formatées en 32 bits) à travers un
+  descripteur choisi par le GPU, par la table des adresses du GPU ; `V_CMP_NLE_F16`, `V_CMPX_NGE_F16`.
+- **0120** (`0132`-`0133`) : les atomiques 64 bits sur des images 32_32 flottantes ou signées et les six comparaisons
+  F16 restantes, d'après `middletooth-glitch/KytyPS5`.
+- **0121** (`0134`) : la table de couleurs d'Unreal (un quad par tranche d'une cible 32×32×32) par le vertex shader
+  intégré de 0047 sur tous les GPU : RADV sur RDNA2 la remplissait de travers depuis l'étage *mesh* (*KH3* presque noir
+  sur la RX 6700 XT). `KYTY_LAYERED_QUAD=0` garde l'étage *mesh*.
+- **0122** (`0135`) : un dessin ou un calcul dont les ressources ne se spécialisent pas est sauté au lieu d'arrêter Kyty.
+- **0123** (`0136`-`0139`) : la borne de boucles de la fourche (`KYTY_LOOP_GUARD=N`, `KYTY_LOOP_GUARD_HASHES`, éteinte par
+  défaut), et le cache de shaders invalidé quand elle change.
+- **0124** (`0140`) : un échantillonneur qui n'est pas une valeur connue prend un échantillonneur de secours, bilinéaire
+  bordé (`KYTY_SAMPLER_FALLBACK=0` pour s'arrêter).
+
+Vérifié au banc avant livraison (2026-12-02, réglages de la dev) : *FF XVI*, *Astro Bot*, *Clair Obscur*, *FF VII Remake*
+aux mêmes images et cadences que 0116 ; *KH3* éclairé. Les caches de shaders sont refaits (le traducteur change).
+
+**0125** (`0141`, 2026-12-02, chantier 96 P0) : `KYTY_COMPILE_THREADS` (1 à 16 ; par défaut un quart des fils, 4 au
+plus) règle les fils de compilation des pipelines, à priorité basse ; `KYTY_COMPILE_ASIDE_ALL=1` compile à côté tous les
+dessins, pas seulement ceux avec test de profondeur, sauf les quads en couches (la table de couleurs d'Unreal, dessinée
+une fois : sautée, *KH3* restait vert). Réglages « Fils de compilation des shaders » et « Compiler tous les shaders en
+arrière-plan ». *KH3*, cache vide, 8 fils et tout à côté : le creux de compilation de 3-5 à 14 images/s, l'image juste.
+Livré sur la dev le 2026-12-02 à 15:23, la bibliothèque de la dev réglée à 8 fils et tout à côté pour l'essai du porteur.
+
+**0126-0142** (`0142`-`0159`, 2026-12-02/03) : les lectures scalaires `glc` cohérentes (0126, *GTA VI*), `KYTY_WQM_ACTIVE`
+(0127, de `middletooth-glitch`, éteint par défaut), `KYTY_WATCHDOG_SECONDS` (0128), le journal de banc (0129, 0133,
+0140), les lectures APR directes (0130), les fils nommés et le chien de garde qui les échantillonne (0131-0132), puis le
+chantier 96 : la lecture d'avance des tampons de commandes soumis (0134-0139 ; `KYTY_PREFETCH=0` l'éteint), le programme
+traduit d'avance repris par le fil GPU (0141), la traduction confiée aux fils de compilation (0142). *Wukong*, cache vide :
+le gel au premier passage de 8 à 5 s, dont 2 s de chargement du jeu. Livré sur la dev le 2026-12-03 à 05:51, la
+bibliothèque de la dev à 6 fils de compilation ([chantier 96](../../docs/roadmap/chantier-96-shaders-prepares-d-avance.md)).
+
+**0143-0156** (`0160`-`0173`, 2026-12-03, chantier 96, [rapport](../../docs/reports/2026-12-03-cause-des-gels-de-shaders/README.md)) :
+les pipelines graphiques liés depuis des **bibliothèques de pipelines** (`VK_EXT_graphics_pipeline_library`, assemblage
+rapide ; `KYTY_PIPELINE_LIBRARY=0` garde les monolithiques), les descripteurs d'un shader de pixels dans leur propre jeu
+(2), les dispositions partagées (0143) ; le fil GPU prend ce qu'aucun fil de compilation n'a pris (0144) ; toutes les
+listes déjà soumises lues d'avance ensemble (0145, état enchaîné d'une liste à l'autre en 0147) ; les modules mis de
+côté puis compilés ensemble sur plusieurs fils, avec la retraduction d'un programme connu (0146, 0148, 0149) ; les
+programmes déjà connus visibles de la lecture d'avance (0150) ; les listes de rectangles liées depuis des bibliothèques
+(0152) ; compteurs (0151, 0153). **0154** annule 0130 (lectures APR directes), **0155** lit d'avance les fichiers du jeu,
+plusieurs à la fois, dans des tampons de Kyty (`KYTY_APR_IO_THREADS`, 8 ; 0 : une lecture à la fois), **0156** relève la
+limite de descripteurs du processus et garde 4096 fichiers ouverts au plus : gardés ouverts, les 166 724 fichiers d'*Astro
+Bot* et les 242 438 de *FF XVI* épuisaient les 1 024 descripteurs, et l'acquisition d'image échouait
+(`vkAcquireNextImageKHR: ErrorOutOfDeviceMemory`) — la cause des arrêts de 0130. *Wukong*, cache vide : depuis le SSD,
+5 s sans image au premier passage (6 s sous 0142), dont 2 s de chargement du jeu ; depuis Gamebox (disque dur), 16 s
+au lieu de 21.
+
+**0157-0159** (`0174`-`0176`, 2026-12-03, chantier 96, [rapport](../../docs/reports/2026-12-03-cause-des-gels-de-shaders/README.md), §6) :
+la lecture d'avance lit les paquets que le GPU peut sauter (prédiqués, après un `COND_EXEC`) comme s'ils s'exécutaient, et
+suit les deux branches d'un saut (`INDIRECT_BUFFER` de 14 mots) (0157) : les shaders de calcul qu'elle ne voyait pas
+(*Wukong* : 6, compilés sur le fil de rendu, 70 à 105 ms chacun) sont préparés d'avance. **0158** écrit ce qui distingue
+la nouvelle variante d'un shader connu (`[gameflex] variant …` : un autre programme, ou le pas, le format, l'ordre des
+composantes d'un tampon, les mips ou la classe d'une image). **0159** ne lit ce vers quoi pointe un paquet que le GPU peut
+sauter (tampon, table de registres, indices d'un dessin) que dans la mémoire mappée du GPU ; un paquet qu'il exécute se
+suit comme avant (tout vérifier coûtait 0,5 ms par image). **Livrés sur la dev le 2026-12-03 à 13:21** après *Wukong*,
+*Astro Bot*, *FF XVI*, *Clair Obscur*, *FF VII Remake* et *KH3* (aucun arrêt, mêmes images et cadences) ; 0158 touche
+`renderer/` : l'empreinte du cache change, chaque jeu refait ses shaders à sa première partie.
+
+**0160** (`0177`, 2026-12-03, chantier 96, P5, [rapport](../../docs/reports/2026-12-03-cause-des-gels-de-shaders/README.md), §6) :
+un tampon formaté que le jeu laisse absent (descripteur nul : il se lit zéro, quel que soit le code) prend la
+spécialisation qu'aurait un vrai tampon de ce shader (composantes 32 bits, autant que le shader en lit, sans trou, dans
+l'ordre), et les formats entiers et flottants 32 bits ne font plus qu'une spécialisation, sauf conversion de données
+16 bits (`formatted_d16`). *Wukong*, cache vide : 64 → 37 variantes. Validé au banc avec cinq autres jeux ; **livré sur la dev le
+2026-12-03 à 17:29** ; touche `shader/` : l'empreinte du cache change.
+
+**0161-0164** (`0178`-`0181`, 2026-12-03, [rapport](../../docs/reports/2026-12-03-trois-jeux-ps5/README.md)) :
+**0161** écrit dans le journal de mesure (`--perf-log`) les images rechargées depuis la mémoire du jeu ou réécrites,
+avec leur cause, leur taille et leur format. **0162** lit la branche « sinon » d'un saut depuis l'état d'avant le saut ;
+**0163** laisse au fil GPU un dessin en mélange à deux sources ; **0164** ne lit les paquets que le GPU peut sauter que
+pour leurs calculs (leurs dessins restent au fil GPU, l'état qu'ils posent est rétabli après eux) : *FF XVI* en 1440p
+tombait à 102 s sous 0156 à 0163, il passe 480 s. Aucun ne touche l'empreinte du cache. **Sur la dev le 2026-12-03 à 19:21.**
+
+**0165-0169** (`0182`-`0186`, 2026-12-03, [rapport](../../docs/reports/2026-12-03-trois-jeux-ps5/README.md)) :
+**0165** écrit dans le journal de mesure les grandes images créées et libérées ; **0166** et **0169** : les textures
+allégées (`KYTY_TEXTURE_SKIP_TOP_MIP=1`, réglage par jeu « Textures allégées » ; remplacées par la taille maximale
+des textures de 0193) ; **0167** lit les tables de sommets par
+la mémoire du jeu (touche `shader/` : l'empreinte change) ; **0168** saute un calcul dont toutes les écritures tombent
+dans le vide. **Sur la dev le 2026-12-03 à 21:25.**
+
+**0170** (`0187`, 2026-12-03, [rapport](../../docs/reports/2026-12-03-trois-jeux-ps5/README.md)) : la règle des vues de
+la table d'images d'une autre taille (résolution dynamique) ne vaut plus que sur une cible de rendu ou de stockage,
+jamais pour une texture compressée : une texture dont la mémoire avait contenu une autre texture restait sans image.
+**Sur la dev le 2026-12-03 à 22:55.**
+
+**0171-0175** (`0188`-`0192`, 2026-12-04, [rapport](../../docs/reports/2026-12-04-ombres-ff16-et-demarrages/README.md)) :
+**0171** garde l'image qu'une mémoire quitte en passant de la profondeur à sa forme couleur (ou l'inverse), avec ses
+vues, et la reprend au retour ; une cible de profondeur sur les premières couches d'un tableau reprend le tableau
+entier (*FF XVI* : son tableau d'ombres n'est plus recréé ni rechargé à chaque image) ; **0172** accepte le réglage
+d'une voix d'un étage de mixage personnalisé (*Stranger of Paradise*, `ngs2.cpp:2937`) ; **0173** :
+`KYTY_WATCHDOG_EVERY` (5 à 600 s), le relevé du chien de garde aussi pendant que les images arrivent ; **0174** :
+avec cette option, chaque fil compte tous ses appels de la fenêtre (128 couples fonction + endroit du jeu par fil), et
+le relevé liste tous les fils qui ont appelé, pas seulement les douze plus actifs ; **0175** : une table de sommets nulle
+laisse les entrées vides au lieu d'arrêter l'émulateur (*FF XVI* vers 100 s ; au banc, cinq cas rattrapés en 260 s).
+0175 change l'empreinte : chaque jeu PS5 recompile ses shaders une fois. **Sur la dev le 2026-12-04 à 05:11** (décision
+du porteur ; 0170 gardé au banc).
+
+**0176-0179** (`0193`-`0196`, 2026-12-04, [rapport](../../docs/reports/2026-12-04-ombres-ff16-et-demarrages/README.md)) :
+**0176** : avec `KYTY_WATCHDOG_EVERY`, le rapport 0 du recensement couvre le démarrage, fils terminés compris, et chaque
+appel se compte aussi par sa fonction (un appel fait une seule fois ne se perd plus) ; **0177** : la lecture d'avance
+laisse au fil GPU un dessin dont l'état donne moins d'interpolants que son shader de pixels n'en attend (*FF XVI* vers
+100 s, « pixel input reference is out of range »), et un arrêt fatal nomme son fil ; **0178** : des métadonnées de
+couleur que seul le processeur écrit ne se relisent plus à chaque liaison tant qu'elles n'ont pas pu changer (*FF XVI*
+en 1440p, au banc : textures 57 → 33 ms par image, 5,5 → 6,65 images/s) ; **0179** : le garde-fou de 0177 compare l'état
+au `NUM_INTERP` pour lequel le shader a été compilé, et non plus au nombre de ses sémantiques d'entrée, qui le
+déclenchait à tort (au banc, il signale les trois mêmes shaders : leur en-tête dit 1 interpolant et le jeu leur en donne
+0 ; sans dégât, le dessin est compilé par le fil GPU au lieu de l'être d'avance). Aucun ne change l'empreinte
+(`f55b44a6…`, celle de 0175). **0178 sur la dev le 2026-12-04 à 09:45** (décision du porteur ; 0175 et 0170 gardés au
+banc) ; 0179 reste au banc, ses captures étant figées par l'outil de capture.
+
+**0180-0181** (`0197`-`0198`, 2026-12-04, [rapport](../../docs/reports/2026-12-04-temps-gpu-par-passe/README.md)) :
+**0180** : une texture compressée que le jeu réécrit pendant qu'il dessine avec n'est plus rechargée entière après
+chaque écriture (`KYTY_TEXTURE_RELOAD_BUDGET`, en Mio par image ; sans lui, comme avant) : rechargée depuis une image
+ou moins, elle garde ce qu'elle montre et attend une image sans écriture, ou 30 images au plus, la plus ancienne
+d'abord et dans le budget de l'image ; et les textures allégées en niveaux (`KYTY_TEXTURE_SKIP_TOP_MIP` de 1 à 4, tant
+que la texture fait `KYTY_TEXTURE_SKIP_MIN` de côté ; remplacées par `KYTY_TEXTURE_MAX_SIZE` de 0193). Au banc, *FF VII Rebirth* : 6 045 → 275 textures rechargées par
+seconde, 6,1 → 8,3 images/s dans ses scènes de Midgar ; deux niveaux en moins, 11,9 → 8,6 Go de mémoire vidéo et la
+même cadence. **0181**, des outils de mesure, sans effet tant qu'on ne les demande pas : `KYTY_GPU_SEGMENTS=1` (avec
+`--perf-log`) écrit le temps de la carte par type de travail et par passe (les dessins par cible, vue, format et nombre
+de cibles ; les calculs du jeu par shader et taille de lancement ; la conversion des images, les chargements, les
+copies, les passes propres à Kyty), le journal de performance compte les alertes d'écriture par fil du jeu, et
+`KYTY_SKIP_DISPATCH_HASHES=<hash>,…` laisse de côté les lancements de calcul de ces shaders pour mesurer ce qu'une passe
+coûte (l'image s'en ressent : pas un réglage de jeu). Aucun ne change l'empreinte (`f55b44a6…`). **Au banc seulement** :
+ni l'un ni l'autre n'est sur la dev.
+
+**0182** (`0199`, 2026-12-04, même rapport) : le journal dit chaque fichier de réglages qu'un jeu demande, une fois par
+chemin, et s'il existe (`[gameflex] config asked: <chemin> (there|absent)` : un nom en `.ini`, ou tout ce qui est sous
+un dossier `saved` ; les 128 premiers) ; et le fichier de réglages que Kyty écrit pour un jeu Unreal
+(`/download0/<projet>/saved/ps5/engine.ini`) est aussi servi là où Unreal 4 le range
+(`/download0/<projet>/saved/config/ps5/engine.ini`), comme il l'était déjà à côté des fichiers du jeu (*KH3*). Au
+banc : *FF VII Rebirth* et *FF VII Remake* (projet `end`) ne demandent `engine.ini` à aucun emplacement, seulement
+`gameusersettings.ini` dans toute la hiérarchie du moteur ; *Rebirth* garde sa sortie en 3840×2160. Même empreinte.
+**Au banc seulement.**
+
+**0183** (`0200`, 2026-12-04, même rapport) : le format d'un tampon dont la carte choisit le descripteur en cours de
+route se lit dans une table de constantes, un mot de 32 bits par format et par composante (78 × 4 : taille, nombre de
+composantes, pas, alignement, type, position et largeur des bits). Jusque-là, chaque lecture recopiait un décodeur de
+1 800 lignes (un aiguillage à 78 cas pour la géométrie, 27 aiguillages dans la conversion, une division pour la
+composante) que le pilote déroule en tests à la suite : dans les quatre calculs d'éclairage de *FF VII Rebirth*, qui
+font 11 à 20 de ces lectures, tous les registres vectoriels pris et 1 000 à 3 100 valeurs débordées en mémoire. La
+conversion n'aiguille plus que sur le type (8 cas), la composante se choisit dans une constante ; la table est
+vérifiée à la construction contre la description des formats. Vérifié sans la carte : mêmes résultats que l'ancien
+décodeur sur 16 777 216 cas (pilote logiciel), et les shaders de *Rebirth* greffés compilés par le pilote de la carte
+(boucle interne de 20 000 à 3 000-3 700 instructions, plus aucune valeur vectorielle débordée). *GTA VI* (47 calculs)
+et *FF XVI* (1 calcul) portent le même décodeur. Les tests de Kyty écrivent le module qu'un cas produit
+(`KYTY_TEST_SPIRV_DIR=<dossier>`). **L'empreinte change** (`09493ac7…`) : à sa première partie, chaque jeu PS5
+recompile ses shaders. **Au banc le 2026-12-04** : *FF VII Rebirth* en jeu passe de 2,2 à 17,6 images/s (la carte
+occupée 56 ms par image au lieu de 442 ; les quatre calculs 31 ms au lieu de 417), même image, cache froid puis chaud ;
+*FF XVI*, 83 ms de carte par image au lieu de 92, cadence inchangée ; seuls les shaders qui portaient le décodeur
+changent (les magasins comparés octet pour octet). **Sur la dev le 2026-12-04 à 15:46** (décision du porteur ; 0178
+gardé au banc).
+
+**0184** (`0201`, 2026-12-04, [rapport](../../docs/reports/2026-12-04-horloge-de-la-carte/README.md)) : quand une
+image lit l'horloge de référence de la carte, dans le journal de performance (`--perf-log`). Par période : combien
+d'horloges une image demande et par quel paquet (`RELEASE_MEM` avec l'horloge pour donnée, `COPY_DATA` depuis
+l'horloge), le temps de la première à la dernière à côté de celui de l'image, et la dernière image marque par marque
+(horloges, étiquettes, point de suspension, avec le tampon de commandes de chacune) — lignes `reference clock per
+frame` et `reference clock, the last frame` (`src/common/clockMarks.h`). Et un essai, `KYTY_CLOCK_AFTER_GPU=1` : le
+fil de commandes attend la carte avant chaque lecture d'horloge. *FF VII Rebirth* demande 34 horloges par image ;
+avec l'essai il descend seul de 2720×1530 à 1920×1080. L'empreinte ne change pas.
+
+**0185** (`0202`, 2026-12-04, même rapport) : **la carte écrit elle-même l'horloge de référence**. La console
+l'écrit en fin de pipeline, quand la carte a fini tout ce qui précède le paquet ; Kyty l'écrivait quand son fil de
+commandes lisait le paquet, la carte une image de travail en retard. Un jeu qui règle sa taille de rendu sur le temps
+de la carte (la résolution dynamique d'Unreal) la voyait donc très en avance et restait à sa taille maximale. Avec la
+mémoire unifiée et l'horloge de la carte dans les shaders (`VK_KHR_shader_clock`), une passe de calcul d'une
+invocation écrit l'horloge à l'adresse demandée, derrière une barrière qui laisse finir ce qui précède
+(`BufferCache::WriteGuestClock`, `shaders/clock_label.comp`) : c'est l'horloge que lisent les shaders du jeu
+(`S_MEMREALTIME`), ramenée à 100 MHz de la même façon ; RADV la compile en `s_memrealtime`. Sans l'une ou l'autre,
+l'horloge reste celle que lit le fil de commandes. L'essai de 0184 est retiré. Le journal relit les valeurs écrites
+(ligne `reference clock written by the GPU` : la vitesse de l'horloge, et ce qu'une image y couvre). **Au banc le
+2026-12-04** : *FF VII Rebirth* en jeu à 24,6 images/s au lieu de 17,5, rendu en 1920×1080, la carte 40 ms par image
+au lieu de 56, même éclairage ; *FF XVI* (4 horloges par image) garde sa taille de rendu, 6,1 images/s contre 6,5
+dans une partie jouée pendant que le porteur utilisait le PC — à remesurer. **L'empreinte ne change pas**
+(`09493ac7…` : le cache de tampons et les shaders propres à Kyty n'en font pas partie). **Sur la dev le 2026-12-04 à
+19:49** (décision du porteur ; 0183 gardé au banc).
+
+**0186** (`0203`, 2026-12-04, journal 956) : **une composante réservée d'un tampon se lit comme zéro**. *FF XVI* passe
+à un shader de sommets (`b2e99421f7f95446`), vers 99 s et une partie sur cinq, un descripteur dont la composante W porte
+le sélecteur réservé 3 ; l'émetteur SPIR-V arrêtait Kyty (« buffer descriptor has reserved dst_sel »). La composante
+vaut maintenant zéro et le journal le dit (`[gameflex] reserved dst_sel … read as zero`). La variante est indexée sur
+le descripteur : le dessin suivant, au descripteur valide, a la sienne. **Remesuré** : *FF XVI* 6,48 images/s
+(0183 : 6,50 et 6,82 ; 0185 : 6,11), l'écart de 0185 n'est pas tranché mais ne justifie pas de retour.
+
+**0187** (`0204`, 2026-12-04, journal 956) : **les caches libèrent de nouveau sur une carte à mémoire propre, et une
+réserve reste libre sur la carte**. `GetDeviceMemoryUsage` retirait la mémoire importée de la console (12,4 Go) de
+l'occupation de la carte ; sur la RX 6700 XT elle est dans le tas de la mémoire système (type 5, tas 0) : le compte
+restait à zéro, ni le cache de textures ni celui de tampons ne libéraient rien, et *FF VII Rebirth* s'arrêtait carte
+pleine dans une nouvelle scène (« Not enough memory for command submission »), le pilote ne pouvant rien déplacer
+dans une GTT tenue à 13,4 Go sur 15,1 par la console. La mémoire importée ne se retire plus que du tas où elle est
+(`unified_memory_heap`). `KYTY_VIDEO_MEMORY_RESERVE_MIB` (2048 par défaut, 0 pour aucune) : sous cette marge du budget
+que le pilote donne pour la carte (`GetDeviceMemoryBudget`), les images que les 8 dernières images n'ont pas
+utilisées partent, les plus anciennes d'abord, autant qu'il faut. Ligne `video memory` au journal de performance.
+**Au banc** : *Rebirth* la carte à 9,4 Go au plus au lieu de 11,6, 24,7 images/s (24,6 sous 0185), aucune erreur ; la
+réserve n'a pas servi dans cette partie, le ménage ordinaire a suffi. **L'empreinte des shaders change depuis 0186** (`c659d77f…`, l'émetteur est dans `shader/`) : chaque jeu PS5 recompile ses shaders à sa première partie. **Sur la dev le 2026-12-04 à 21:48** (décision du porteur), la réserve à 4 Go par le réglage « Mémoire vidéo gardée libre » de KytyPS5.
+
+**0188** (`0205`, 2026-12-04, journal 957) : **ce qui tient la carte, dans le journal de la partie, et la réserve ne
+recopie plus d'image**. Toutes les 10 s, carte à moitié pleine ou plus, une ligne `[gameflex] video memory` : images
+par sorte et par leur allocation (en tables, cibles, stockage, textures, non enregistrées), le reste, ce que le ménage
+a libéré et gardé. La réserve ne libère plus que les images qu'elle n'a pas à recopier dans la mémoire du jeu
+(`KYTY_RESERVE_COPY_BACK=1` pour l'ancien comportement) : une recopie par-dessus une mémoire réemployée est le suspect
+d'une faute de *Rebirth* sous 0187.
+
+**0189** (`0206`, 2026-12-04, journal 957) : **blocs de 32 Mo**. Les blocs de 256 Mo de VMA ne revenaient à la carte
+que vides : 4 à 6 Go de textures libérées restaient tenus et la réserve tournait à vide. `KYTY_VMA_BLOCK_MIB` (32 par
+défaut) ; une image de plus de la moitié d'un bloc a sa propre allocation. La réserve ne prend plus que les images
+inutilisées depuis 30 images (8 avant).
+
+**0190** (`0207`, 2026-12-04, journal 958) : **les tables de textures chargent par images**. `KYTY_HEAP_LOAD_MIB` (0
+sans limite ; 256 dans GameFlex, réglage « Textures chargées par image ») : au-delà, l'élément reste nul et se charge
+à une image suivante. L'empreinte des shaders change (`2ab4abf4…`). Sur la dev à 22:58:34 ; *Rebirth* y remplit encore
+la carte à Kalm.
+
+**0191** (`0208`, 2026-12-04, journal 958) : **un plafond pour les tables de textures, et ce qu'une scène laisse part
+aussitôt**. Les tables ne chargent plus aucune image quand il reste moins de la moitié de la réserve
+(`KYTY_VIDEO_MEMORY_RESERVE_MIB` ; pas de plafond sans réserve) ; carte au-dessus de sa ligne de réserve, une grande
+table part après 4 images sans usage au lieu de 32, et une seconde passe de la réserve prend les images inutilisées
+depuis 4 images quand la première ne suffit pas. La sonde dit ce que le plafond a retenu et les images en tables par
+taille. L'empreinte des shaders change (`0ebc4fc1…`). **Sur la dev le 2026-12-04 à 23:30:07**, à éprouver ; avec le
+nouveau réglage « Textures allégées à partir de » (`KYTY_TEXTURE_SKIP_MIN`, déjà lu par Kyty), 1024 pour *Rebirth*.
+*Rebirth* sous 0191 sur la dev : 14 min sans erreur, la carte à 9,7 Go au plus.
+
+**0192** (`0209`, 2026-12-04, journal 958) : **la seconde passe de la réserve seulement au-delà du plafond**. Sous 0191
+la carte de *Rebirth* restait à 8,0 Go pour une ligne de réserve à 7,9 : la seconde passe (images inutilisées depuis 4
+images) tournait à presque chaque image et libérait 0,5 à 3 Go par 10 s que les tables redemandaient (3 à 8 images/s,
+20 à 25 la réserve au repos). Elle ne part plus qu'au-delà du plafond des tables, et ne libère que jusqu'à lui.
+Empreinte des shaders inchangée (`0ebc4fc1…`). **Sur la dev le 2026-12-04 à 23:54:59.**
+
+**0193** (`0210`, 2026-12-05, journal 960) : **une taille maximale des textures**, à la place des textures allégées.
+`KYTY_TEXTURE_MAX_SIZE` (0 ou absent : sans limite ; 64 au moins) : une texture compressée dont le plus grand côté
+dépasse la limite est chargée à partir de son premier niveau qui tient dedans, comme la qualité des textures d'un jeu
+sur ordinateur — une 4096 perd trois niveaux sous une limite de 512, une 1024 un seul. Les textures du jeu sont déjà
+compressées (BC1, BC4, BC5) : il n'y a rien à recompresser, seulement moins à charger. `KYTY_TEXTURE_SKIP_TOP_MIP` et
+`KYTY_TEXTURE_SKIP_MIN` sont retirés (un nombre de niveaux à retirer, quelle que soit la taille). Dans GameFlex : le
+réglage KytyPS5 « Taille maximale des textures » (`textureMaxSize` : sans limite, 2048, 1024, 512). *Rebirth* au banc à
+Kalm sous une limite de 512 : la carte à 7,0 Go au lieu de 10,0, plus aucune texture retenue par le plafond ni de
+passe de la réserve, même cadence (16,6 images/s) et même image. Empreinte des shaders inchangée (`0ebc4fc1…`).
+**Sur la dev le 2026-12-05 à 02:31:53**, 512 pour *Rebirth* et *FF XVI*. **Publié sous un nouveau nom,
+`kyty_emulator-gameflex-KytyPS5-2026-11-22-dfe0f3b-p193`** (paquet `streamex-ps5-2026-11-22-gameflex-b4d64bb`) : le
+kernel ne remplace jamais un fichier présent, et le nom sans suffixe était déjà celui de la 0.22. L'image prend la plus
+haute construction de la version de l'archive, `<nom>` ou `<nom>-p<n>` (`sort -V`, `consoles/unpack-emulator.sh`) :
+une ancienne gardée sur Gamebox garde son numéro, plus petit, et ne passe jamais devant.
+
+**0194** (`0211`, 2026-12-05, journal 962) : **les dessins de profondeur dans une image d'une taille donnée laissés de
+côté**, pour un rendu dégradé (P29). `KYTY_SKIP_DEPTH_TARGETS` (des tailles comme `4096x2048` séparées par des
+virgules ; absent : aucune) : un dessin sans cible de couleur, dans une image de profondeur de l'une de ces tailles, et
+qui n'est pas une liste de rectangles (un jeu efface sa profondeur avec), n'est pas fait — en général les ombres, dont
+l'image garde sa valeur d'effacement. *Rebirth* à Kalm dessine ses ombres dans une vue de 2040×2040 d'une image de
+profondeur de 4096×2048 : 5,6 ms des 43 de la carte par image une fois ses quatre calculs laissés de côté. Empreinte
+des shaders inchangée (`0ebc4fc1…`). **Construit, pas encore éprouvé** ; pas sur la dev.
+
 **Livrée sur la dev le 2026-11-09** (journal 489, décision du porteur) : la fourche à `3230d774` (0007 à 0069) est le Kyty du serveur de dev, sous le nom attendu (`cores/ps5/kyty_emulator-gameflex-KytyPS5-2026-11-04-91c5820`) ; l'ancienne construction de ce nom (patchs jusqu'à 0058) est gardée sur Gamebox en `…-91c5820-p58`. La release ne change pas. La première partie de chaque compte recompile ses shaders : l'en-tête du cache porte la révision de Kyty ([rapport](../../docs/reports/2026-11-09-astro-bot-la-qualite-d-image/README.md), §8). **Plus vrai depuis 0091** (2026-11-10) : seule une version qui change les shaders ou les pipelines recompile.
 
 0026 à 0045 sont éprouvés sur le serveur, et au banc par le chemin du téléphone : le téléphone n'a pas le tas dma-buf (0001 coupe la mémoire unique).

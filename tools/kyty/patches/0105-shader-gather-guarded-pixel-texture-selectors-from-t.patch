@@ -1,0 +1,255 @@
+From 956e7362a1d4363c400c8a13676d2d721f77c284 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:43:00 +0100
+Subject: [PATCH 105/131] shader: gather guarded pixel texture selectors from
+ their material records
+
+(cherry picked from commit aad24056d2aa9ae50509282cc0875c934cda4cc7)
+---
+ src/graphics/shader/recompiler/ir/ShaderIR.h  |  2 +-
+ .../ir/passes/ResourceMaterialization.cpp     |  2 +-
+ .../recompiler/ir/passes/ResourceTracking.cpp | 68 ++++++++++++++-----
+ tests/ResourceTrackingTests.cpp               | 65 ++++++++++++++++++
+ 4 files changed, 119 insertions(+), 18 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/ShaderIR.h b/src/graphics/shader/recompiler/ir/ShaderIR.h
+index 47d03a96..3e4dbd22 100644
+--- a/src/graphics/shader/recompiler/ir/ShaderIR.h
++++ b/src/graphics/shader/recompiler/ir/ShaderIR.h
+@@ -615,7 +615,7 @@ struct DescriptorSource {
+ 			uint32_t first_record = 0;
+ 			uint32_t record_step = 1;
+ 			uint32_t maximum = UINT32_MAX;
+-			bool non_negative = false; // Signed-negative fields read as zero before the maximum.
++			uint32_t zero_above = UINT32_MAX; // Larger fields select row zero before the maximum.
+ 			uint32_t bit_offset = 0;
+ 			uint32_t bit_mask = UINT32_MAX;
+ 			bool global = false;
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+index 29320a2b..1cd472ea 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+@@ -546,7 +546,7 @@ bool ResolveSelectorKeys(const ResourcePlan& program, const DescriptorSource::In
+ 	if (selector->byte_ranges.empty()) {
+ 		for (auto& key: keys) {
+ 			auto field = (key >> selector->bit_offset) & selector->bit_mask;
+-			if (selector->non_negative && static_cast<int32_t>(field) < 0) field = 0u;
++			if (field > selector->zero_above) field = 0u;
+ 			key = std::min(field, selector->maximum);
+ 		}
+ 		if (selector->excluded) std::erase(keys, *selector->excluded);
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index 9c50334b..fa7cc132 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -1665,7 +1665,7 @@ private:
+ 			if (read->Arg(1).Resolve() == Value(0u)) value = read->Arg(0);
+ 			else if (read->Arg(0).Resolve() == Value(0u)) value = read->Arg(1);
+ 			else return nullptr;
+-			selector.non_negative = true;
++			selector.zero_above = INT32_MAX;
+ 			read = ActiveValue(value, active).TryInstruction();
+ 		}
+ 		if (read != nullptr && read->GetOpcode() == ValueOpcode::BitFieldUExtract) {
+@@ -1698,39 +1698,74 @@ private:
+ 		if (memory.kind != ResourceKind::Buffer || memory.typed || memory.formatted ||
+ 		    !memory.idxen || memory.offen || memory.offset > UINT32_MAX - lane * 4u ||
+ 		    read->Arg(2).Resolve() != Value(0u) || read->Arg(3).Resolve() != Value(0u) ||
+-		    !EquivalentValue(m_program, active, read->Arg(4))) return nullptr;
++		    !Implies(active, read->Arg(4))) return nullptr;
+ 		selector.offset = memory.offset + lane * 4u;
+ 		return read;
+ 	}
+ 
++	// Predicated writes and SSA joins may retain the original material field or zero.
++	// The outer unsigned check bounds every nonzero field used by this waterfall.
++	const Inst* GuardedMaterialField(const Inst* select, Value active,
++	                                DescriptorSource::IndirectDescriptor::SelectorRead& selector) const {
++		uint32_t limit;
++		if (select == nullptr || select->GetOpcode() != ValueOpcode::SelectU32 ||
++		    select->Arg(2).Resolve() != Value(0u) ||
++		    !ImmediateU32(UnsignedBound(select->Arg(0), select->Arg(1)), limit) || limit == 0u) return nullptr;
++		const Inst* field = nullptr;
++		std::vector<Value> pending {select->Arg(1)};
++		for (size_t i = 0; i < pending.size(); ++i) {
++			auto value = pending[i].Resolve();
++			if (value == Value(0u)) continue;
++			const auto* inst = value.TryInstruction();
++			if (inst == nullptr || inst->Parent() == nullptr || InCycle(inst->Parent())) return nullptr;
++			const bool phi = inst->GetOpcode() == ValueOpcode::Phi;
++			if (phi && inst->NumArgs() == 0u) return nullptr;
++			if (!phi && inst->GetOpcode() != ValueOpcode::SelectU32) {
++				if (field != nullptr && field != inst) return nullptr;
++				field = inst;
++				continue;
++			}
++			const auto end = !phi && Implies(active, inst->Arg(0)) ? 2u : inst->NumArgs();
++			for (size_t arm = phi ? 0u : 1u; arm < end; ++arm) {
++				value = inst->Arg(arm).Resolve();
++				if (std::ranges::find(pending, value) == pending.end()) pending.push_back(value);
++			}
++		}
++		selector.zero_above = limit - 1u;
++		return field;
++	}
++
++	enum class MaterialKey { Global, Indexed, Heap, Guarded };
++
+ 	bool MatchUniformizedMaterialKey(Value key, const Inst& image,
+ 	                                DescriptorSource::IndirectDescriptor& indirect,
+-	                                DescriptorSource& material_source, bool indexed, bool heap = false) {
++	                                DescriptorSource& material_source, MaterialKey kind) {
+ 		const auto* selected = UniformizedMaterialValue(key, image);
+ 		if (selected == nullptr) return false;
+ 		const auto active = selected->Arg(0).Resolve();
+ 		DescriptorSource::IndirectDescriptor::SelectorRead selector;
+-		const auto* read = SelectorReadValue(selected->Arg(1), active, selector);
+-		if (indexed) {
++		const auto* read = kind == MaterialKey::Guarded
++		    ? GuardedMaterialField(selected->Arg(1).Resolve().TryInstruction(), active, selector)
++		    : SelectorReadValue(selected->Arg(1), active, selector);
++		if (kind != MaterialKey::Global) {
+ 			read = IndexedMaterialRead(read, active, selector);
+ 			// Bounded heaps keep their full domain when the material may alias a write: written
+ 			// buffers are checked at dispatch, storage images and address writes here. Pointer
+ 			// tables have no such domain, so a key that a same-dispatch write changes selects
+-			// the root descriptor. Other stages keep the original domain.
+-			if (read == nullptr || m_program.stage != ShaderType::Compute ||
+-			    (heap && std::ranges::any_of(m_program.blocks, [](const Block* block) {
++			// the root descriptor. Graphics heaps retain their full domain.
++			if (read == nullptr || (kind != MaterialKey::Guarded && m_program.stage != ShaderType::Compute) ||
++			    (kind == MaterialKey::Heap && std::ranges::any_of(m_program.blocks, [](const Block* block) {
+ 				    return std::ranges::any_of(*block, [](const Inst& inst) {
+ 					    const auto op = inst.GetOpcode();
+ 					    return ImageOpcodeInfoOf(op).resource_class == ImageResourceClass::Storage ||
+ 					           AddressOpcodeInfoOf(op).access == AddressAccess::Write;
+ 				    });
+ 			    })) || !MakeRuntimeTableSource(*read, material_source)) return false;
+-			// The record index is assumed not to wrap U32; an affine one then reaches only
+-			// records offset + k * stride.
++			// Wrapped U32 indices preserve the stride's power-of-two congruence class.
+ 			AffineOffset row;
+ 			if (MatchAffineOffset(read->Arg(1), active, row) && row.stride != 0u) {
+-				selector.first_record = static_cast<uint32_t>(row.offset);
+-				selector.record_step = static_cast<uint32_t>(row.stride);
++				selector.record_step = 1u << std::countr_zero(static_cast<uint32_t>(row.stride));
++				selector.first_record = static_cast<uint32_t>(row.offset) % selector.record_step;
+ 			}
+ 			selector.source = InternSource(material_source);
+ 			indirect.selector = std::move(selector);
+@@ -3308,7 +3343,7 @@ private:
+ 			// the GPU key using the same plan as other indirect image reads.
+ 			plan.retain_reads |= table_source.dword_count == 4u;
+ 		} else if (!sampler && !plan.table_indexed && table_source.dword_count == 4u &&
+-		           MatchUniformizedMaterialKey(key, handle, indirect, material_source, true, true)) {
++		           MatchUniformizedMaterialKey(key, handle, indirect, material_source, MaterialKey::Heap)) {
+ 			// Preserve the heap's byte-offset key so runtime geometry can choose the
+ 			// tighter selector domain without changing the GPU's descriptor reads.
+ 			indirect.table_scalar = true;
+@@ -3363,8 +3398,8 @@ private:
+ 				}
+ 			}
+ 			if (indirect.key_count.IsEmpty() &&
+-			    !MatchUniformizedMaterialKey(key, handle, indirect, material_source, false) &&
+-			    !MatchUniformizedMaterialKey(key, handle, indirect, material_source, true) &&
++			    !MatchUniformizedMaterialKey(key, handle, indirect, material_source, MaterialKey::Global) &&
++			    !MatchUniformizedMaterialKey(key, handle, indirect, material_source, MaterialKey::Indexed) &&
+ 			    !MatchReversedImageRange(key, indirect) && !MatchWorkgroupKey(key, indirect)) {
+ 				auto maximum = SelectorMaximum(key);
+ 				if (maximum >= MaxIndirectDescriptorProbes) {
+@@ -3393,7 +3428,8 @@ private:
+ 					plan.retain_reads = true;
+ 				} else if (maximum < MaxIndirectDescriptorProbes)
+ 					indirect.key_count = Value(maximum + 1u);
+-				else if (!ProgramLoopCount(key, indirect))
++				else if (!ProgramLoopCount(key, indirect) && (sampler ||
++				         !MatchUniformizedMaterialKey(key, handle, indirect, material_source, MaterialKey::Guarded)))
+ 					return false;
+ 			}
+ 			if ((table_offset & 3u) != 0u) return false;
+diff --git a/tests/ResourceTrackingTests.cpp b/tests/ResourceTrackingTests.cpp
+index 3b34c43c..696cedf2 100644
+--- a/tests/ResourceTrackingTests.cpp
++++ b/tests/ResourceTrackingTests.cpp
+@@ -3798,6 +3798,70 @@ void TestPointerTableIndexedMaterialKeys() {
+         "pointer-table selector lost sorted raw keys or the OOB-zero root descriptor");
+ }
+ 
++void TestGuardedMaterialImageKey() {
++  namespace CFG = Libs::Graphics::ShaderRecompiler::CFG;
++  const auto make = [](bool foreign_field) {
++    Fixture f(ShaderType::Pixel);
++    auto* entry = f.block;
++    auto* other = f.AddBlock();
++    auto* merge = f.AddBlock();
++    entry->AddBranch(other);
++    entry->AddBranch(merge);
++    other->AddBranch(merge);
++    const auto index = f.Emit(ValueOpcode::LaneId);
++    const auto material = f.Buffer({f.UserData(0), f.UserData(1), f.UserData(2), f.UserData(3)});
++    const auto mapped = f.Emit(ValueOpcode::BitwiseXor32, {index, Value(1u)});
++    const auto record = f.Emit(ValueOpcode::IAdd32, {mapped, Value(UINT32_MAX)});
++    const auto field = f.Emit(ValueOpcode::LoadBufferU32, {material, record, Value(0u), Value(0u), Value(true)},
++        f.AddMemory({.kind = ResourceKind::Buffer, .offset = 4u, .idxen = true}, 0x10u));
++    const auto active = f.Emit(ValueOpcode::IEqual32, {index, Value(0u)});
++    const auto branch = f.Emit(ValueOpcode::IEqual32, {f.UserData(0), Value(0u)});
++    entry->condition = f.Emit(ValueOpcode::ConditionRef, {branch}, CFG::BranchCondition::SccNonZero);
++    entry->terminator = {.kind = CFG::TerminatorKind::ConditionalBranch, .true_block = other, .false_block = merge};
++    other->terminator = {.kind = CFG::TerminatorKind::Branch, .true_block = merge};
++    merge->terminator.kind = CFG::TerminatorKind::Return;
++    const auto previous = f.Emit(ValueOpcode::SelectU32, {active, field, Value(0u)}, 0, other);
++    f.block = merge;
++    auto& phi = merge->AppendNewInst(ValueOpcode::Phi, {}, uint64_t(Type::U32));
++    phi.AddPhiOperand(entry, foreign_field ? mapped : field);
++    phi.AddPhiOperand(other, previous);
++    const auto in_range = f.Emit(ValueOpcode::ULessThan32, {Value(&phi), Value(8u)});
++    const auto checked = f.Emit(ValueOpcode::SelectU32, {in_range, Value(&phi), Value(0u)});
++    const auto selected = f.Emit(ValueOpcode::SelectU32, {Value(true), checked, index});
++    const auto key = f.Emit(ValueOpcode::ReadFirstLane, {selected, Value(true)});
++    const auto offset = f.Emit(ValueOpcode::ShiftLeftLogical32, {key, Value(5u)});
++    const auto table = f.Address(f.UserData(4), f.UserData(5));
++    std::array<Value, 8> words;
++    for (uint32_t i = 0; i < words.size(); ++i)
++      words[i] = f.Emit(ValueOpcode::LoadAddressU32, {table, offset, Value(0u), Value(true)},
++          f.AddMemory({.kind = ResourceKind::ScalarAddress, .offset = i * 4u}, 0x20u));
++    const auto sampler = f.Sampler({Value(0u), Value(0u), Value(0u), Value(0u)});
++    f.Emit(ValueOpcode::ImageSampleRaw, {f.Image(words), sampler, f.ImageAddress(), Value(true)},
++        f.AddMemory({.kind = ResourceKind::Image, .image_dimension = Decoder::ImageDimension::Dim2D}, 0x28u));
++    f.PlanAndTrack();
++    return ExtractResourcePlan(f.program);
++  };
++  CheckFatal([&] { make(true); }, "not a valid runtime value",
++             "raw pointer table borrowed another Phi arm's material field");
++  const auto plan = make(false);
++  LinearTestMemory memory;
++  const uint32_t table = uint32_t(memory.base) + 0x100u;
++  const std::array<uint32_t, 6> data{uint32_t(memory.base), 8u << 16u, 1u, 0x5204u, table, 0u};
++  const SrtRuntime runtime{.user_data = data, .userdata = &memory, .read_specialization_memory = ReadLinearTestMemory};
++  ResourceSnapshot snapshot;
++  ResourceSpecialization specialization;
++  for (const auto field : {7u, 8u, UINT32_MAX}) {
++    memory.words[1] = field;
++    memory.descriptor_reads = 0u;
++    Check(MaterializeResources(plan, runtime, snapshot, specialization) &&
++              memory.descriptor_reads == (field < 8u ? 2u : 1u) &&
++              std::ranges::find(snapshot.specialization_reads,
++                  std::pair<uint64_t, uint64_t>{table + (field < 8u ? field : 0u) * 32u, 32u}) !=
++                  snapshot.specialization_reads.end(),
++          "guarded material key read the wrong texture row at the cutoff");
++  }
++}
++
+ void TestImageDescriptorFields() {
+   constexpr std::array<std::pair<uint32_t, uint32_t>, 5> reserved{
+       {{1u, 0x20000000u}, {2u, 0x70003000u}, {4u, 0xe000e000u},
+@@ -9393,6 +9457,7 @@ int main() {
+     Run("uniformized material image keys", TestUniformizedMaterialImageKeys);
+     Run("indexed material image keys", TestIndexedMaterialImageKeys);
+     Run("pointer-table indexed material keys", TestPointerTableIndexedMaterialKeys);
++    Run("guarded material image key", TestGuardedMaterialImageKey);
+     Run("image descriptor fields", TestImageDescriptorFields);
+     Run("draw-uniform scalar image", TestUniformScalarBufferImage);
+     Run("compact scalar image table", TestCompactScalarImageTable);
+-- 
+2.53.0
+

@@ -1,0 +1,302 @@
+From d9bf32f6012a5e78ad54ed3d6647c51fdbec6262 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 13:25:52 +0100
+Subject: [PATCH 102/131] shader: bound waterfall buffer writes by guarded
+ descriptor assignments
+
+(cherry picked from commit 91ca93ac957fd05f6ef5ed790f915685c05c33c2)
+---
+ .../ir/passes/ResourceMaterialization.cpp     |  4 +-
+ .../recompiler/ir/passes/ResourceTracking.cpp | 60 +++++++++++++++--
+ tests/ResourceTrackingTests.cpp               | 64 ++++++++++++++++++-
+ tests/ShaderRecompilerComputeTests.cpp        | 45 +++++++++----
+ 4 files changed, 151 insertions(+), 22 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+index cd7ea6be..598ccd82 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+@@ -267,8 +267,8 @@ bool NormalizeIndirectBuffer(DescriptorValue& value, bool indexed, const BufferR
+ 			return SpecializationFail("indirect formatted buffers require aligned full-format records");
+ 	} else if ((!indexed && descriptor.Stride() != 1u) ||
+ 	           (indexed && resource.max_byte_extent != 1u &&
+-	            descriptor.Stride() != resource.max_byte_extent)) {
+-		return SpecializationFail("indirect buffer stores require exact linear DWORD or byte bounds");
++	            (descriptor.Stride() < resource.max_byte_extent || (descriptor.Stride() & 3u) != 0u))) {
++		return SpecializationFail("indirect buffer stores require byte addressing or aligned records covering the write");
+ 	}
+ 	return true;
+ }
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index 863b1a81..406fac6a 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -2975,14 +2975,12 @@ private:
+ 		if (opcode == ValueOpcode::StoreBufferU32)
+ 			return !memory.formatted || (memory.idxen && memory.data_bits == 32u && memory.data_dwords == 1u);
+ 		if (!memory.idxen) return false;
+-		if (opcode == ValueOpcode::StoreBufferU32x2)
+-			return !memory.formatted && memory.data_bits == 32u && memory.data_dwords == 2u;
+ 		if (opcode == ValueOpcode::StoreBufferU8)
+ 			return !memory.formatted && memory.data_bits == 8u;
+-		if (opcode == ValueOpcode::StoreBufferU32x4)
+-			return memory.formatted && memory.data_bits == 32u && memory.data_dwords == 4u &&
+-			       memory.component_count == 4u;
+ 		const auto components = BufferComponentCount(opcode);
++		if (opcode == ValueOpcode::StoreBufferU32x2 || opcode == ValueOpcode::StoreBufferU32x4)
++			return memory.data_bits == 32u && memory.data_dwords == components &&
++			       (!memory.formatted || (components == 4u && memory.component_count == 4u));
+ 		return memory.formatted && memory.data_dwords == components &&
+ 		       ((memory.data_bits == 32u && memory.component_count == components) ||
+ 		        (opcode == ValueOpcode::LoadBufferU32x2 && memory.data_bits == 16u &&
+@@ -3508,6 +3506,56 @@ private:
+ 		return true;
+ 	}
+ 
++	// A lane may retain a previously selected row across loop iterations. Each assignment
++	// must supply either zero or a value explicitly checked against the same uniform count.
++	Value GuardedLaneCount(Value key, uint32_t maximum) {
++		const auto* lane = key.Resolve().TryInstruction();
++		if (lane == nullptr || lane->GetOpcode() != ValueOpcode::ReadFirstLane) return {};
++		auto selected = lane->Arg(0).Resolve();
++		uint32_t limit = maximum == UINT32_MAX ? UINT32_MAX : maximum + 1u;
++		while (const auto* choice = selected.TryInstruction()) {
++			if (choice->GetOpcode() != ValueOpcode::SelectU32 || choice->Arg(2).Resolve() != Value(0u))
++				break;
++			const auto bound = UnsignedBound(choice->Arg(0), choice->Arg(1));
++			uint32_t immediate;
++			if (!bound.IsEmpty()) {
++				if (!ImmediateU32(bound, immediate)) break;
++				limit = std::min(limit, immediate);
++			}
++			selected = choice->Arg(1).Resolve();
++		}
++		Value count;
++		std::vector<Value> pending {selected};
++		for (size_t i = 0; i < pending.size(); ++i) {
++			if (pending[i] == Value(0u)) continue;
++			const auto* choice = pending[i].TryInstruction();
++			if (choice == nullptr) return {};
++			const bool select = choice->GetOpcode() == ValueOpcode::SelectU32;
++			if (!select && (choice->GetOpcode() != ValueOpcode::Phi || choice->NumArgs() == 0u)) return {};
++			for (size_t arm = select ? 1u : 0u; arm < choice->NumArgs(); ++arm) {
++				const auto value = choice->Arg(arm).Resolve();
++				const auto bound = select ? UnsignedBound(choice->Arg(0), value, arm == 1u) : Value {};
++				if (!bound.IsEmpty() && value != Value(0u)) {
++					if (!ValidateRuntimeValue(m_program, bound, RuntimeValueType::Integer) ||
++					    (!count.IsEmpty() && !EquivalentValue(m_program, count, bound))) return {};
++					count = bound;
++				} else if (std::ranges::find(pending, value) == pending.end()) {
++					pending.push_back(value);
++				}
++			}
++		}
++		if (count.IsEmpty()) return {};
++		const auto adjust = [&](ValueOpcode op, uint32_t immediate) {
++			auto& node = m_program.value_storage.emplace_back(op);
++			node.SetArg(0, count);
++			node.SetArg(1, Value(immediate));
++			count = Value(&node);
++		};
++		if (limit != UINT32_MAX) adjust(ValueOpcode::UMin32, limit);
++		adjust(ValueOpcode::UMax32, 1u);
++		return count;
++	}
++
+ 	bool TryMakeIndirectBuffer(Inst& handle, const DescriptorSource& descriptor,
+ 	                           IndirectDescriptorPlan& plan) {
+ 		if (handle.GetOpcode() != ValueOpcode::GetBufferResource || handle.NumArgs() != 4u ||
+@@ -3604,6 +3652,8 @@ private:
+ 		if (!legacy_store) {
+ 			if (table_source.dword_count == 2u && !plan.split_offsets) {
+ 				const auto maximum = SelectorMaximum(key);
++				indirect.key_count = GuardedLaneCount(key, maximum);
++				if (!indirect.key_count.IsEmpty()) return finish();
+ 				if (maximum >= MaxIndirectDescriptorProbes) return false;
+ 				indirect.key_count = Value(maximum + 1u);
+ 				return finish();
+diff --git a/tests/ResourceTrackingTests.cpp b/tests/ResourceTrackingTests.cpp
+index 83ee0480..3b34c43c 100644
+--- a/tests/ResourceTrackingTests.cpp
++++ b/tests/ResourceTrackingTests.cpp
+@@ -7506,6 +7506,65 @@ void TestFiniteBufferSelection() {
+   }
+ }
+ 
++void TestGuardedCarriedBufferKey() {
++  enum class Key { Carried, Bypass, Masked };
++  const auto make = [](Key kind) {
++    Fixture f;
++    const auto table = f.Address(f.UserData(0u), f.UserData(1u));
++    const auto count = f.UserData(2u);
++    const auto lane = f.Emit(ValueOpcode::LaneId);
++    Value selected;
++    if (kind == Key::Masked) {
++      const auto row = f.Emit(ValueOpcode::BitwiseAnd32, {lane, Value(1u)});
++      const auto below = f.Emit(ValueOpcode::ULessThan32, {row, count});
++      selected = f.Emit(ValueOpcode::SelectU32, {below, row, Value(0u)});
++    } else {
++      auto* entry = f.block;
++      f.block = f.AddBlock();
++      entry->AddBranch(f.block);
++      f.block->AddBranch(f.block);
++      auto& carried = f.block->AppendNewInst(ValueOpcode::Phi, {}, uint64_t(Type::U32));
++      carried.AddPhiOperand(entry, kind == Key::Bypass ? lane : Value(0u));
++      const auto below = f.Emit(ValueOpcode::ULessThan32, {lane, count});
++      carried.AddPhiOperand(f.block, f.Emit(ValueOpcode::SelectU32, {below, lane, Value(&carried)}));
++      selected = Value(&carried);
++      if (kind == Key::Carried) {
++        const auto in_table = f.Emit(ValueOpcode::ULessThan32, {selected, Value(2u)});
++        selected = f.Emit(ValueOpcode::SelectU32, {in_table, selected, Value(0u)});
++      }
++    }
++    const auto key = f.Emit(ValueOpcode::ReadFirstLane, {selected, Value(true)});
++    const auto offset = f.Emit(ValueOpcode::ShiftLeftLogical32, {key, Value(4u)});
++    std::array<Value, 4> words;
++    for (uint32_t i = 0; i < words.size(); ++i)
++      words[i] = f.Emit(ValueOpcode::LoadAddressU32, {table, offset, Value(0u), Value(true)},
++          f.AddMemory({.kind = ResourceKind::ScalarAddress, .offset = i * 4u,
++                       .component_index = i, .component_count = 4u}, 0x10u));
++    const auto pair = f.Emit(ValueOpcode::CompositeConstructU32x2, {lane, lane});
++    f.Emit(ValueOpcode::StoreBufferU32x2, {f.Buffer(words), lane, Value(0u), Value(0u), pair, Value(true)},
++           f.AddMemory({.kind = ResourceKind::Buffer, .data_dwords = 2u, .idxen = true}, 0x18u));
++    f.PlanAndTrack();
++    return ExtractResourcePlan(f.program);
++  };
++  CheckFatal([&] { make(Key::Bypass); }, "not a valid runtime value",
++             "unchecked incoming lane borrowed the bound of another Phi arm");
++  TestMemory memory;
++  std::array<uint32_t, 3> data{uint32_t(memory.base), 0u, 0u};
++  SrtRuntime runtime{.user_data = data, .userdata = &memory, .read_specialization_memory = ReadTestMemory};
++  ResourceSnapshot snapshot;
++  ResourceSpecialization specialization;
++  for (const auto kind : {Key::Carried, Key::Masked}) {
++    auto plan = make(kind);
++    for (auto count : {0u, 1u, UINT32_MAX}) {
++      data[2] = count;
++      memory.reads = 0u;
++      Check(MaterializeResources(plan, runtime, snapshot, specialization) &&
++                memory.reads == std::clamp(count, 1u, 2u),
++            "guarded lane key lost its zero row or read beyond its static range");
++    }
++  }
++}
++
+ void TestPackedScalarBufferSelection() {
+   const auto make = [](uint32_t shift_mask = 24u, bool cycle = false, uint32_t store_offset = 0u,
+                        bool byte_store = false) {
+@@ -7597,7 +7656,9 @@ void TestPackedScalarBufferSelection() {
+   Check(materialize() && specialization == initial && memory.reads == 20u,
+         "packed table refresh changed shader specialization or repeated scalar reads");
+   memory.words[17] = 8u << 16u;
+-  Check(!materialize(), "indexed DWORD write accepted an incompatible descriptor stride");
++  Check(materialize() && specialization != initial, "padded record stride was not specialized");
++  memory.words[17] = 6u << 16u;
++  Check(!materialize(), "indexed DWORD write accepted an unaligned record stride");
+   memory.words[17] = 4u << 16u;
+   memory.words[19] |= 3u << 28u;
+   Check(!materialize(), "indexed DWORD write accepted raw byte bounds");
+@@ -9353,6 +9414,7 @@ int main() {
+     Run("workgroup-selected buffer records", TestWorkgroupSelectedBufferRecords);
+     Run("GPU-selected formatted record store", TestGpuSelectedFormattedRecordStore);
+     Run("finite buffer selection", TestFiniteBufferSelection);
++    Run("guarded carried buffer key", TestGuardedCarriedBufferKey);
+     Run("packed scalar buffer selection", TestPackedScalarBufferSelection);
+     Run("conditional sampler phi", TestConditionalSamplerPhi);
+     Run("finite image phi cycle", TestFiniteImagePhiCycle);
+diff --git a/tests/ShaderRecompilerComputeTests.cpp b/tests/ShaderRecompilerComputeTests.cpp
+index cce44d65..33d41689 100644
+--- a/tests/ShaderRecompilerComputeTests.cpp
++++ b/tests/ShaderRecompilerComputeTests.cpp
+@@ -36978,10 +36978,11 @@ TestCase BufferLoadDwordGpuSelectedDescriptors() {
+   return BufferLoadsGpuSelectedDescriptors(1u);
+ }
+ 
+-TestCase BufferStoreWorkgroupDescriptors(u32 groups, bool guarded_pair = false) {
++TestCase BufferStoreWorkgroupDescriptors(u32 groups, u32 components = 1u) {
+   TestCase test;
+-  test.name = guarded_pair ? "BufferStoreDwordx2WorkgroupDescriptors"
+-                           : groups == 1u ? "BufferStoreOneWorkgroupDescriptor" : "BufferStoreTwoWorkgroupDescriptors";
++  test.name = components == 4u ? "BufferStoreDwordx4PaddedDescriptors"
++            : components == 2u ? "BufferStoreDwordx2WorkgroupDescriptors"
++            : groups == 1u ? "BufferStoreOneWorkgroupDescriptor" : "BufferStoreTwoWorkgroupDescriptors";
+   test.has_user_data = test.has_compute_info = true;
+   test.user_data[0] = 128u;
+   test.compute_info.workgroup_register = 10u;
+@@ -36991,16 +36992,26 @@ TestCase BufferStoreWorkgroupDescriptors(u32 groups, bool guarded_pair = false)
+   test.compute_info.thread_ids_num = 1u;
+   test.dispatch_z = groups;
+   auto &code = test.code;
+-  if (guarded_pair) code = {EncodeSopc(0x0a, 10, InlineU32(2)), 0u};
+-  code.insert(code.end(), {EncodeSop2(0x31, 4, 10, 255), 0x2a0u,
++  u32 key = 10u;
++  if (components == 2u) code = {EncodeSopc(0x0a, key, InlineU32(2)), 0u};
++  if (components == 4u) {
++    test.user_data[6] = 2u;
++    // Lane zero selects the group row. Other lanes have different local selectors.
++    code = {EncodeVop2(0x1d, 6, key, 0), EncodeVopc(0xc4, 6, 6),
++            EncodeVop2(0x01, 7, InlineU32(0), 6), EncodeVop1(0x02, 11, Vgpr(7))};
++    key = 11u;
++  }
++  code.insert(code.end(), {EncodeSop2(0x31, 4, key, 255), 0x2a0u,
+       EncodeSmem0(0x02, 12), EncodeSmem1(0u, 4), EncodeSopp(0x0c, 0),
+       EncodeVop1(0x01, 2, 10)});
+-  if (guarded_pair) code.push_back(EncodeVop1(0x01, 3, InlineU32(7)));
+-  code.insert(code.end(), {EncodeMubuf0(guarded_pair ? 0x1d : 0x1c, 0, true, false), EncodeMubuf1(2, 3, 0)});
+-  if (guarded_pair) code[1] = EncodeSopp(0x04, code.size() - 2u);
++  for (u32 word = 1u; word < components; ++word)
++    code.push_back(EncodeVop1(0x01, 2u + word, InlineU32(6u + word)));
++  const u32 opcode = components == 4u ? 0x1eu : components == 2u ? 0x1du : 0x1cu;
++  code.insert(code.end(), {EncodeMubuf0(opcode, 0, true, false), EncodeMubuf1(2, 3, 0)});
++  if (components == 2u) code[1] = EncodeSopp(0x04, code.size() - 2u);
+   AppendEnd(&code);
+   test.initial.assign(2064u, 0xdeadbeefu);
+-  const u32 stride = guarded_pair ? 8u : 4u;
++  const u32 stride = components == 4u ? 32u : components * 4u;
+   test.expected_buffer_resources.emplace();
+   for (u32 row = 0; row < 2u; ++row) {
+     const u32 output = 4096u * (row + 1u);
+@@ -37009,13 +37020,17 @@ TestCase BufferStoreWorkgroupDescriptors(u32 groups, bool guarded_pair = false)
+               test.initial.begin() + (test.user_data[0] + 0x2a0u + row * 16u) / 4u);
+     if (row < groups) {
+       test.expected_buffer_resources->push_back(row);
+-      test.storage_buffer_ranges.emplace_back(output, guarded_pair && row == 1u ? 12u : 2u * stride);
++      const u32 bytes = components > 1u && row == 1u ? stride + (components - 1u) * 4u : 2u * stride;
++      test.storage_buffer_ranges.emplace_back(output, bytes);
+     }
+   }
+   test.expected = test.initial;
+   for (const auto &[output, bytes] : test.storage_buffer_ranges)
+-    for (u32 word = 0; word < bytes / 4u; ++word)
+-      test.expected[output / 4u + word] = guarded_pair && word % 2u != 0u ? 7u : output / 4096u - 1u;
++    for (u32 word = 0; word < bytes / 4u; ++word) {
++      const u32 component = word % (stride / 4u);
++      if (component < components)
++        test.expected[output / 4u + word] = component == 0u ? output / 4096u - 1u : 6u + component;
++    }
+   return test;
+ }
+ 
+@@ -49867,7 +49882,8 @@ std::vector<TestCase> MakeCases() {
+   AddCase(BufferLoadDwordx4ZeroesOnlyOutOfBoundsTail);
+   AddCase(BufferLoadsGpuSelectedDescriptors);
+   AddCase(BufferLoadDwordGpuSelectedDescriptors);
+-  cases.push_back(BufferStoreWorkgroupDescriptors(3u, true));
++  cases.push_back(BufferStoreWorkgroupDescriptors(2u, 4u));
++  cases.push_back(BufferStoreWorkgroupDescriptors(3u, 2u));
+   for (u32 groups : {1u, 2u}) cases.push_back(BufferStoreWorkgroupDescriptors(groups));
+   AddCase(BufferLoadDwordx3GpuSelectedDescriptors);
+   AddCase(BufferLoadFormatXGpuSelectedDescriptors);
+@@ -58134,7 +58150,8 @@ int main(int argc, char **argv) {
+     RunCase(&vulkan, ScalarBufferFromLoopReadlane(32));
+     RunCase(&vulkan, ScalarBufferFromLoopReadlane(64));
+     CheckBoundedFormattedBufferCopy(vulkan);
+-    RunCase(&vulkan, BufferStoreWorkgroupDescriptors(3u, true));
++    RunCase(&vulkan, BufferStoreWorkgroupDescriptors(2u, 4u));
++    RunCase(&vulkan, BufferStoreWorkgroupDescriptors(3u, 2u));
+     for (u32 groups : {1u, 2u}) RunCase(&vulkan, BufferStoreWorkgroupDescriptors(groups));
+     CheckFiniteBufferSelection(vulkan);
+     CheckIndirectBufferStore(vulkan);
+-- 
+2.53.0
+

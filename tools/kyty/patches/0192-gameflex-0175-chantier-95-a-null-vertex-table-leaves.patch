@@ -1,0 +1,64 @@
+From 32dde9666569d612afa062a7919887085d89d533 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 04:49:29 +0100
+Subject: [PATCH] gameflex 0175 (chantier 95): a null vertex table leaves the
+ vertex inputs empty, as a table out of the guest memory does, instead of
+ stopping the emulator: FF XVI at 1440p, its cache warm, stopped now and then
+ about 100 s into its opening on "failed to prepare vertex shader program"
+ (0165 at 107 s, 0171 at 99.7 s); the first sixteen are written ([gameflex]
+ null vertex table), and the stops that remain (invalid vertex metadata) say
+ why
+
+---
+ src/graphics/shader/shader.cpp | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/src/graphics/shader/shader.cpp b/src/graphics/shader/shader.cpp
+index f35918b7..8aa833e3 100644
+--- a/src/graphics/shader/shader.cpp
++++ b/src/graphics/shader/shader.cpp
+@@ -328,10 +328,18 @@ static bool ShaderGetStaticVertexInputInfo(uint64_t shader_addr, const HW::UserS
+ 		    static_cast<uint64_t>(user_sgpr.value[metadata.vertex_buffer_reg]) |
+ 		    (static_cast<uint64_t>(user_sgpr.value[metadata.vertex_buffer_reg + 1]) << 32u));
+ 
++		// GameFlex (chantier 95): a null table is out of the guest memory too. FF XVI at 1440p, its cache warm, stopped
++		// now and then about 100 s into its opening on "failed to prepare vertex shader program": the vertex inputs stay
++		// empty and the draw goes on, as for a table the guest memory does not hold (below).
+ 		if (attrib == nullptr || buffer == nullptr) {
+-			LOGF("ShaderGetVertexInputInfo(): null vertex table pointer shader=0x%016" PRIx64 "\n",
+-			     shader_addr);
+-			return false;
++			static std::atomic<uint32_t> noted_null {0};
++			if (noted_null.fetch_add(1, std::memory_order_relaxed) < 16) {
++				std::printf("[gameflex] null vertex table, the vertex inputs left empty: shader=0x%016" PRIx64
++				            " attrib=0x%016" PRIx64 " buffer=0x%016" PRIx64 "\n",
++				            shader_addr, reinterpret_cast<uint64_t>(attrib), reinterpret_cast<uint64_t>(buffer));
++			}
++			info.has_dynamic_vertex_fetch = false;
++			return true;
+ 		}
+ 		// GameFlex (chantier 96): the tables are read through the guest's backing, not dereferenced: the user data a
+ 		// draw read ahead finds can still be another draw's, or a table the GPU has not written yet (FF XVI at 1440p:
+@@ -609,7 +617,8 @@ ShaderParams PrepareProgram(const HW::VertexShaderInfo& regs, const HW::Context&
+ 	if (!merged && !native_ngg) {
+ 		if (!ShaderGetStaticVertexInputInfo(regs.es_regs.data_addr, regs.gs_user_sgpr,
+ 		                                    regs.gs_regs.rsrc2.user_sgpr, sh, data, info)) {
+-			EXIT("failed to prepare vertex shader program\n");
++			EXIT("failed to prepare vertex shader program: %s\n",
++			     data.vertex_error != nullptr ? data.vertex_error : "?");
+ 		}
+ 		info.wave_size = (context.GetShaderStages() & 0x00400000u) != 0 ? 32u : 64u;
+ 		info.lds_size_dwords = static_cast<uint32_t>(regs.gs_regs.rsrc2.lds_size) * 128u;
+@@ -716,7 +725,8 @@ PrepareTessellationPrograms(const HW::VertexShaderInfo& regs, const HW::Context&
+ 
+ 	if (!ShaderGetStaticVertexInputInfo(regs.ls_regs.data_addr, regs.hs_user_sgpr,
+ 	                                    regs.hs_regs.rsrc2.user_sgpr, sh, local, input_info[0])) {
+-		EXIT("failed to prepare local shader program\n");
++		EXIT("failed to prepare local shader program: %s\n",
++		     local.vertex_error != nullptr ? local.vertex_error : "?");
+ 	}
+ 	// LS and HS share the HS wave; the TES runs in the GS wave.
+ 	input_info[0].logical_stage       = ShaderType::Local;
+-- 
+2.53.0
+

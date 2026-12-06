@@ -73,7 +73,8 @@ in_volume port-anyps5-build:trixie "
     cd /w/anyps5
     cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ >/dev/null
     cmake --build /build --parallel 8 >/dev/null
-    cmake --build /build --target libs --parallel 8 >/dev/null"
+    cmake --build /build --target libs --parallel 8 >/dev/null
+    python3 -I /engine/link-agc-fallback.py /build"
 
 echo "[moteur] Kyty (une quinzaine de minutes la première fois)"
 # Liée ensuite en bibliothèque partagée (link-kyty-gpu.py) : code indépendant de la position, TLS du modèle initial.

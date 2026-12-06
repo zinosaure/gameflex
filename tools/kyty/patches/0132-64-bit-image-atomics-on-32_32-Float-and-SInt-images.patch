@@ -1,0 +1,68 @@
+From 50b89982e3690bc64ec32d16eb61f22ce9ce5cf8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 23:29:28 +0300
+Subject: [PATCH 132/133] 64-bit image atomics on 32_32 Float and SInt images
+
+GTA VI runs 64-bit image atomics on images whose descriptors say 32_32 Float
+(format 64): the atomic works on the texel bits, as on the PS5 GPU. Kyty only
+accepted 32_32 UInt and dropped every draw and dispatch using them (the most
+frequent 'cannot be specialized' drop). The R64 UInt storage view is in the same
+64-bit compatibility class as R32G32 Float/SInt images, which are created with
+mutable formats, so only the format checks change. The failure message now says
+whether the atomic was 32- or 64-bit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KTb7f3zBJELhvTCLpLMnM8
+---
+ .../host_gpu/renderer/pipeline/descriptors.cpp         |  7 ++++++-
+ .../recompiler/ir/passes/ResourceMaterialization.cpp   | 10 +++++++---
+ 2 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/pipeline/descriptors.cpp b/src/graphics/host_gpu/renderer/pipeline/descriptors.cpp
+index 686e30f0..9ce62a88 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/descriptors.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/descriptors.cpp
+@@ -312,8 +312,13 @@ void ValidateStorageTexture(const ShaderRecompiler::IR::ImageResource& resource,
+ 	    Prospero::SampledTextureNumericClass(Prospero::RemapTextureFormat(format));
+ 	const bool raw_float_atomic = format == Prospero::BufferFormat::k32Float && uint_resource &&
+ 	                              resource.atomic && !resource.atomic64;
++	// 64-bit atomics use an R64 UInt view of any 32_32 image (same 64-bit compatibility class).
++	const bool raw_atomic64 = resource.atomic64 && uint_resource &&
++	                          (format == Prospero::BufferFormat::k32_32UInt ||
++	                           format == Prospero::BufferFormat::k32_32SInt ||
++	                           format == Prospero::BufferFormat::k32_32Float);
+ 	const bool format_ok =
+-	    raw_sint_storage || raw_float_atomic ||
++	    raw_sint_storage || raw_float_atomic || raw_atomic64 ||
+ 	    (numeric_class != Prospero::TextureNumericClass::Unsupported &&
+ 	     numeric_class != Prospero::TextureNumericClass::Sint &&
+ 	     uint_resource == (numeric_class == Prospero::TextureNumericClass::Uint) &&
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+index cc1b05e0..4b03c40a 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceMaterialization.cpp
+@@ -1004,14 +1004,18 @@ static bool BuildResourceSpecialization(const ResourcePlan& program, ResourceSna
+ 		image.cube      = DescriptorIsCube(descriptor);
+ 		const auto format =
+ 		    static_cast<Prospero::BufferFormat>((descriptor.dwords[1] >> 20u) & 0x1ffu);
++		// Image atomics work on the texel bits: 64-bit ones accept any 32_32 descriptor format,
++		// as 32-bit ones accept 32 UInt, SInt and Float (GTA VI: 64-bit atomics on 32_32 Float).
+ 		if (base.atomic &&
+-		    (base.atomic64 ? format != Prospero::BufferFormat::k32_32UInt
++		    (base.atomic64 ? format != Prospero::BufferFormat::k32_32UInt &&
++		                         format != Prospero::BufferFormat::k32_32SInt &&
++		                         format != Prospero::BufferFormat::k32_32Float
+ 		                   : format != Prospero::BufferFormat::k32UInt &&
+ 		                         format != Prospero::BufferFormat::k32SInt &&
+ 		                         format != Prospero::BufferFormat::k32Float)) {
+ 			return SpecializationFail(
+-			    fmt::format("atomic image descriptor {} uses unsupported format {}", i,
+-			                static_cast<uint32_t>(format)));
++			    fmt::format("atomic{} image descriptor {} uses unsupported format {}",
++			                base.atomic64 ? "64" : "32", i, static_cast<uint32_t>(format)));
+ 		}
+ 		const bool storage      = base.resource_class == ImageResourceClass::Storage;
+ 		image.fmask             = Prospero::IsFmaskTextureFormat(format);
+-- 
+2.53.0
+

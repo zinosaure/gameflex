@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends xvfb && rm -rf 
     && mkdir -p /opt/xvfb/bin /opt/xvfb/lib && cp /usr/bin/Xvfb /opt/xvfb/bin/ \
     && for lib in libpixman-1.so.0 libXfont2.so.2 libfontenc.so.1 libXau.so.6 libXdmcp.so.6 libunwind.so.8 \
             libaudit.so.1 libcap-ng.so.0 libbsd.so.0 libmd.so.0; do \
-        cp -L "/lib/x86_64-linux-gnu/$lib" /opt/xvfb/lib/; done \
+        cp -L "/lib/$(uname -m)-linux-gnu/$lib" /opt/xvfb/lib/; done \
     && dpkg-query -W -f='${Package} ${Version} (source : ${source:Package})\n' xvfb libpixman-1-0 libxfont2 libfontenc1 \
         libxau6 libxdmcp6 libunwind8 libaudit1 libcap-ng0 libbsd0 libmd0 > /opt/xvfb/SOURCE.txt
 
@@ -61,23 +61,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends pulseaudio && r
         | sort -u | grep -vE '/(libc|libm|libpthread|libdl|librt|libresolv)\.so' | xargs -I{} cp -L {} /opt/pulse/lib/ \
     && dpkg-query -W -f='${Package} ${Version} (source : ${source:Package})\n' pulseaudio libpulse0 > /opt/pulse/SOURCE.txt
 
+# L'ARCHITECTURE (chantier 93, P5) : x86_64 pour un PC, aarch64 pour un Raspberry Pi — `docker build --platform
+# linux/arm64` construit tout l'atelier en arm64 (par l'émulateur qemu-user), et chaque pièce téléchargée prend la
+# sienne, à sa somme.
 FROM debian:bookworm-slim
+ARG TARGETARCH
 ARG ELECTRON_VERSION=38.8.6
-ARG ELECTRON_SHA256=41a8f2bc7c0be836b4dc8de19550a65947cffa58433753032af36ee3b849e8be
-# appimagetool et le runtime n'ont qu'une version « continuous » : leurs sommes du 2026-11-24 les figent — une autre
-# version arrête la construction ici, au lieu de passer en silence.
-ARG APPIMAGETOOL_SHA256=e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
-ARG RUNTIME_SHA256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+ARG ELECTRON_SHA256_amd64=41a8f2bc7c0be836b4dc8de19550a65947cffa58433753032af36ee3b849e8be
+ARG ELECTRON_SHA256_arm64=add5aaa35ed57e60f84b780f6461064b912de55effd27ec11e338462243867a5
+# appimagetool et le runtime n'ont qu'une version « continuous » : leurs sommes (x86_64 du 2026-11-24, aarch64 du
+# 2026-12-01) les figent — une autre version arrête la construction ici, au lieu de passer en silence. appimagetool se
+# décompresse par unsquashfs, au décalage que donne son en-tête ELF : une AppImage arm64 ne se lance pas sous l'émulateur.
+ARG APPIMAGETOOL_SHA256_amd64=e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
+ARG APPIMAGETOOL_SHA256_arm64=d6a061996de690434996c2a523eafedd0a23780aaf02d69ce364537e71607e94
+ARG RUNTIME_SHA256_amd64=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+ARG RUNTIME_SHA256_arm64=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip file desktop-file-utils \
-    && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /tmp/electron.zip "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-linux-x64.zip" \
-    && echo "${ELECTRON_SHA256}  /tmp/electron.zip" | sha256sum -c - \
-    && mkdir -p /opt/electron && unzip -q /tmp/electron.zip -d /opt/electron && rm /tmp/electron.zip
-RUN curl -fsSL -o /opt/appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
-    && echo "${APPIMAGETOOL_SHA256}  /opt/appimagetool.AppImage" | sha256sum -c - && chmod +x /opt/appimagetool.AppImage \
-    && cd /opt && ./appimagetool.AppImage --appimage-extract >/dev/null && mv squashfs-root appimagetool && rm appimagetool.AppImage \
-    && curl -fsSL -o /opt/runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
-    && echo "${RUNTIME_SHA256}  /opt/runtime-x86_64" | sha256sum -c -
+        squashfs-tools && rm -rf /var/lib/apt/lists/*
+RUN case "$TARGETARCH" in \
+        amd64) electron=x64 arch=x86_64 electron_sum=$ELECTRON_SHA256_amd64 tool_sum=$APPIMAGETOOL_SHA256_amd64 runtime_sum=$RUNTIME_SHA256_amd64 ;; \
+        arm64) electron=arm64 arch=aarch64 electron_sum=$ELECTRON_SHA256_arm64 tool_sum=$APPIMAGETOOL_SHA256_arm64 runtime_sum=$RUNTIME_SHA256_arm64 ;; \
+        *) echo "architecture inconnue : $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/electron.zip "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-linux-${electron}.zip" \
+    && echo "${electron_sum}  /tmp/electron.zip" | sha256sum -c - \
+    && mkdir -p /opt/electron && unzip -q /tmp/electron.zip -d /opt/electron && rm /tmp/electron.zip \
+    && curl -fsSL -o /opt/appimagetool.AppImage "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${arch}.AppImage" \
+    && echo "${tool_sum}  /opt/appimagetool.AppImage" | sha256sum -c - && chmod +x /opt/appimagetool.AppImage \
+    && shoff=$(od -An -t u8 -j 40 -N 8 /opt/appimagetool.AppImage | tr -d ' ') \
+    && shentsize=$(od -An -t u2 -j 58 -N 2 /opt/appimagetool.AppImage | tr -d ' ') \
+    && shnum=$(od -An -t u2 -j 60 -N 2 /opt/appimagetool.AppImage | tr -d ' ') \
+    && unsquashfs -q -o $((shoff + shentsize * shnum)) -d /opt/appimagetool /opt/appimagetool.AppImage >/dev/null \
+    && rm /opt/appimagetool.AppImage \
+    && curl -fsSL -o /opt/runtime "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${arch}" \
+    && echo "${runtime_sum}  /opt/runtime" | sha256sum -c -
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 COPY --from=xvfb /opt/xvfb /opt/xvfb
 COPY --from=pulse /opt/pulse /opt/pulse

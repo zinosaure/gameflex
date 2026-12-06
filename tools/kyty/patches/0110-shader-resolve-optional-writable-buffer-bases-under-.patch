@@ -1,0 +1,263 @@
+From b00da0076b8beabb6bc77d2fe8dcab2d66cb7d56 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Thu, 26 Nov 2026 10:28:26 +0100
+Subject: [PATCH 110/131] shader: resolve optional writable buffer bases under
+ repeated scalar guards
+
+(cherry picked from commit f1cd5038bfe096ea5cb99c54b10d581abb709fb1)
+---
+ src/graphics/shader/recompiler/ir/Program.cpp | 16 -----
+ src/graphics/shader/recompiler/ir/ShaderIR.h  |  1 -
+ .../recompiler/ir/passes/ResourceTracking.cpp | 64 ++++++++++++++++---
+ tests/shaderCfgTests.cpp                      | 61 ++++++++++++++++++
+ 4 files changed, 116 insertions(+), 26 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/ir/Program.cpp b/src/graphics/shader/recompiler/ir/Program.cpp
+index 85555484..c3207064 100644
+--- a/src/graphics/shader/recompiler/ir/Program.cpp
++++ b/src/graphics/shader/recompiler/ir/Program.cpp
+@@ -227,22 +227,6 @@ uint32_t StorageBufferElementBits(const Program& program, const MemoryInfo& memo
+ 	           ? 32u : info.component_bits[0];
+ }
+ 
+-bool HasShaderMemoryWrites(const Program& program) {
+-	for (const auto* block: program.blocks) {
+-		for (const auto& inst: *block) {
+-			const auto op     = inst.GetOpcode();
+-			const auto buffer = BufferAccessOf(op);
+-			const auto image  = ImageOpcodeInfoOf(op).access;
+-			if (buffer == BufferAccess::Write || buffer == BufferAccess::Atomic ||
+-			    image == ImageAccess::Write || image == ImageAccess::Atomic ||
+-			    AddressOpcodeInfoOf(op).access == AddressAccess::Write) {
+-				return true;
+-			}
+-		}
+-	}
+-	return false;
+-}
+-
+ void ValidateProgram(const Program& program) {
+ 	if (program.blocks.size() != program.block_storage.size()) {
+ 		return Fail("value IR block storage is inconsistent");
+diff --git a/src/graphics/shader/recompiler/ir/ShaderIR.h b/src/graphics/shader/recompiler/ir/ShaderIR.h
+index 3e4dbd22..96b3bd81 100644
+--- a/src/graphics/shader/recompiler/ir/ShaderIR.h
++++ b/src/graphics/shader/recompiler/ir/ShaderIR.h
+@@ -777,7 +777,6 @@ struct Program: ResourcePlan {
+ uint32_t StorageBufferElementBits(const Program& program, const MemoryInfo& memory);
+ 
+ std::string ProgramToString(const Program& program);
+-bool        HasShaderMemoryWrites(const Program& program);
+ 
+ void  ValidateProgram(const Program& program);
+ bool  EquivalentValue(const ResourcePlan& program, Value left, Value right);
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index 588b570e..7e22f84b 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -407,6 +407,23 @@ private:
+ 	std::map<std::tuple<ValueOpcode, uint64_t, uint32_t, uint32_t>, uint32_t> m_predicates;
+ };
+ 
++enum class ShaderWrites { None, Resource, Address };
++
++static ShaderWrites ClassifyWrites(const Program& program) {
++	auto writes = ShaderWrites::None;
++	for (const auto* block: program.blocks) {
++		for (const auto& inst: *block) {
++			const auto op = inst.GetOpcode();
++			if (AddressOpcodeInfoOf(op).access == AddressAccess::Write) return ShaderWrites::Address;
++			const auto buffer = BufferAccessOf(op);
++			const auto image = ImageOpcodeInfoOf(op).access;
++			if (buffer == BufferAccess::Write || buffer == BufferAccess::Atomic ||
++			    image == ImageAccess::Write || image == ImageAccess::Atomic) writes = ShaderWrites::Resource;
++		}
++	}
++	return writes;
++}
++
+ class Tracker {
+ public:
+ 	Tracker(Program& program, const Decoder::Program& decoded, const CFG::Graph& native_cfg,
+@@ -420,7 +437,7 @@ public:
+ 		m_info.sampled_pairs.clear();
+ 		m_info.address_bases.clear();
+ 		m_info.user_address_bases.clear();
+-		m_shader_writes = HasShaderMemoryWrites(program);
++		m_shader_writes = ClassifyWrites(program);
+ 	}
+ 
+ 	void Run() {
+@@ -746,19 +763,35 @@ private:
+ 		return selected.IsEmpty() ? value : selected;
+ 	}
+ 
+-	Value LowerDescriptorValue(Value value) {
++	using DescriptorValues = std::map<const Inst*, Value>;
++	using ZeroTest = std::pair<Value, bool>; // SSA operand and whether the edge requires nonzero.
++
++	ZeroTest EdgeZeroTest(const Block* from, const Block* to) const {
++		const auto edge = ConditionalEdge(from, to);
++		if (!edge || edge->lanes != LaneQuantifier::All) return {};
++		const auto* test = edge->condition.TryInstruction();
++		if (test == nullptr || (test->GetOpcode() != ValueOpcode::IEqual32 &&
++		                        test->GetOpcode() != ValueOpcode::INotEqual32)) return {};
++		for (uint32_t i = 0; i < 2u; ++i) {
++			if (test->Arg(i).Resolve() == Value(0u))
++				return {test->Arg(i ^ 1u).Resolve(), edge->positive == (test->GetOpcode() == ValueOpcode::INotEqual32)};
++		}
++		return {};
++	}
++
++	Value LowerDescriptorValue(Value value, ZeroTest use, DescriptorValues& values) {
+ 		value            = value.Resolve();
+ 		const auto* inst = value.TryInstruction();
+ 		if (inst == nullptr) return value;
+ 		// The scalar planner owns reads and lowers their address handles separately.
+ 		uint32_t memory_index = 0;
+ 		if (ScalarReadMemory(*inst, memory_index) != nullptr) return value;
+-		const auto [cached, inserted] = m_descriptor_values.emplace(inst, value);
++		const auto [cached, inserted] = values.emplace(inst, value);
+ 		if (!inserted) return cached->second;
+ 		if (inst->GetOpcode() != ValueOpcode::Phi) {
+ 			Inst* projected = nullptr;
+ 			for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+-				const auto lowered = LowerDescriptorValue(inst->Arg(arg));
++				const auto lowered = LowerDescriptorValue(inst->Arg(arg), use, values);
+ 				if (lowered == inst->Arg(arg).Resolve()) continue;
+ 				if (projected == nullptr) {
+ 					projected = &m_program.value_storage.emplace_back(inst->GetOpcode(), inst->Flags<uint64_t>());
+@@ -805,12 +838,20 @@ private:
+ 		if (term.kind != CFG::TerminatorKind::ConditionalBranch ||
+ 		    !((term.true_block == targets[0] && term.false_block == targets[1]) ||
+ 		      (term.false_block == targets[0] && term.true_block == targets[1])) ||
+-		    !ValidateRuntimeValue(m_program, info.condition, m_shader_writes
+-		        ? RuntimeValueType::ImmutableInteger : RuntimeValueType::Integer) ||
+ 		    !ValidateRuntimeValue(m_program, inst->Arg(0)) ||
+ 		    !ValidateRuntimeValue(m_program, inst->Arg(1))) {
+ 			return value;
+ 		}
++		if (!ValidateRuntimeValue(m_program, info.condition, m_shader_writes != ShaderWrites::None
++		        ? RuntimeValueType::ImmutableInteger : RuntimeValueType::Integer)) {
++			// A repeated test of the very same SSA value guarantees which arm reaches this use.
++			// Comparing addresses of separate loads would be unsound for a writable shader.
++			if (use.first.IsEmpty() || !ValidateRuntimeValue(m_program, info.condition, RuntimeValueType::Integer)) return value;
++			const auto first = EdgeZeroTest(branch, targets[0]);
++			if (first.first != use.first) return value;
++			cached->second = inst->Arg(first.second == use.second ? 0u : 1u);
++			return cached->second;
++		}
+ 		// Retain a host expression; replacing the GPU Phi would break SSA dominance.
+ 		const auto true_arg = term.true_block == targets[0] ? 0u : 1u;
+ 		auto&      selected = m_program.value_storage.emplace_back(ValueOpcode::SelectU32);
+@@ -832,10 +873,15 @@ private:
+ 				                     ValueOpcodeName(handle.GetOpcode()), handle.NumArgs(), width));
+ 			}
+ 			descriptor.dword_count = width;
++			const auto* block = handle.Parent();
++			const auto use = m_shader_writes == ShaderWrites::Resource && !m_program.srt_plan_complete && block != nullptr &&
++			                 block->ImmPredecessors().size() == 1u
++			    ? EdgeZeroTest(block->ImmPredecessors()[0], block) : ZeroTest {};
++			auto& values = m_descriptor_values[use.first.IsEmpty() ? nullptr : block];
+ 			for (uint32_t i = 0; i < width; i++) {
+ 				const auto value = base_reg != UINT32_MAX
+ 				    ? NativeDescriptorSource(handle.Arg(i), base_reg + i, pc) : handle.Arg(i);
+-				descriptor.dwords[i] = LowerDescriptorValue(value);
++				descriptor.dwords[i] = LowerDescriptorValue(value, use, values);
+ 			}
+ 			const auto dword0 = descriptor.dwords[0].Resolve();
+ 			if (sampler && dword0.IsImmediate() && dword0.GetType() == Type::U32 &&
+@@ -4567,9 +4613,9 @@ private:
+ 	std::vector<HandlePatch>                   m_handle_patches;
+ 	std::vector<MemoryPatch>                   m_memory_patches;
+ 	std::vector<IndirectDescriptorPlan>             m_indirect_descriptors;
+-	std::map<const Inst*, Value>              m_descriptor_values;
++	std::map<const Block*, DescriptorValues>   m_descriptor_values;
+ 	mutable std::unordered_map<const Inst*, bool>   m_loop_proofs; // By loop-bound comparison.
+-	bool                                       m_shader_writes = false;
++	ShaderWrites                               m_shader_writes = ShaderWrites::None;
+ };
+ 
+ UniformFillPlan RecognizePatternFill(Program& program, const Decoder::Program& decoded,
+diff --git a/tests/shaderCfgTests.cpp b/tests/shaderCfgTests.cpp
+index b7c6ff01..0ae20199 100644
+--- a/tests/shaderCfgTests.cpp
++++ b/tests/shaderCfgTests.cpp
+@@ -11584,6 +11584,66 @@ void TestUniformSelectedWritableDescriptor() {
+   }
+ }
+ 
++void TestGuardedScalarDescriptor() {
++  using namespace ShaderRecompiler::IR;
++  // The counter's optional base and its atomic are gated by two compares of the saved flag.
++  std::vector<uint32_t> shader{
++      EncodeSmem0(0, 10, 0), (125u << 25u) | 0x18u,
++      EncodeSop1(0x04, 4, 128),                // s_mov_b64 s[4:5], 0
++      EncodeSopc(0x07, 128, 10), EncodeSopp(0x04, 2),
++      EncodeSmem0(1, 4, 0), (125u << 25u) | 0x50u,
++      EncodeSop1(0x1d, 5, 146),                // s_bitset1_b32 s5, 18
++      EncodeSMovB32(6, 144), EncodeSMovB32(7, 255), 0x16204u,
++      EncodeSopc(0x07, 128, 10), EncodeSopp(0x04, 2),
++      EncodeMubuf0(0x32), EncodeMubuf1(0, 1, 0), EncodeSopp(0x01)};
++  std::array<uint32_t, 2> user_data{0x1000u, 0u};
++  auto options = MakeCompileOptions(ShaderType::Compute);
++  options.user_data = user_data;
++  auto translated = ShaderRecompiler::TranslateProgram(shader, options);
++  auto plan = ExtractResourcePlan(translated.program);
++  Check(plan.info.buffers.size() == 1u && plan.info.buffers[0].written,
++        "guarded atomic lost its direct buffer binding");
++  struct Memory { uint32_t enabled; uint32_t base_reads; } memory{};
++  FakeGuestMemory fake(+[](void *data, uint64_t address, std::span<uint32_t> words) {
++    auto &memory = *static_cast<Memory *>(data);
++    if (address == 0x1018u) {
++      words[0] = memory.enabled;
++      return true;
++    }
++    if (address != 0x1050u && address != 0x1054u) return false;
++    ++memory.base_reads;
++    words[0] = address == 0x1050u ? 0x5000u : 1u;
++    return memory.enabled != 0u;
++  }, &memory);
++  ResourceSnapshot snapshot;
++  ResourceSpecialization specialization;
++  for (const uint32_t enabled : {0u, 1u, 0u}) {
++    memory = {enabled, 0u};
++    Check(MaterializeResources(plan, {.user_data = user_data}, snapshot, specialization) &&
++              memory.base_reads == 2u * enabled,
++          "guarded atomic read an inactive base or lost its enabled address");
++    const auto &words = snapshot.buffers[0].dwords;
++    Check(enabled ? words[0] == 0x5000u && words[1] == 0x40001u &&
++                        words[2] == 16u && words[3] == 0x16204u
++                  : words[0] == 0u,
++          "guarded atomic used the wrong V# source");
++  }
++#if KYTY_PLATFORM != KYTY_PLATFORM_WINDOWS
++  auto unguarded = shader;
++  unguarded.insert(unguarded.end() - 1, {EncodeMubuf0(0x32), EncodeMubuf1(0, 1, 0)});
++  ExpectFatal([&] { ShaderRecompiler::TranslateProgram(unguarded, options); },
++              "unguarded use shared a conditional buffer binding");
++  auto address_write = shader;
++  address_write.insert(address_write.end() - 1,
++                       {EncodeFlat0(0x1c, 2, 0), EncodeFlat1(0, 0x7d, 3, 0)});
++  ExpectFatal([&] { ShaderRecompiler::TranslateProgram(address_write, options); },
++              "ungated address writes allowed host reads of an optional base");
++  shader.insert(shader.begin() + 11, {EncodeSmem0(0, 10, 0), (125u << 25u) | 0x18u});
++  ExpectFatal([&] { ShaderRecompiler::TranslateProgram(shader, options); },
++              "a second load from the flag address was mistaken for the original SSA value");
++#endif
++}
++
+ void TestUniformSelectedDescriptorLoadAddress() {
+   using namespace ShaderRecompiler::IR;
+   const uint32_t shader[] = {
+@@ -13713,6 +13773,7 @@ int main() {
+   TestPatternFill();
+   TestGpuProducedWritableDescriptor();
+   TestUniformSelectedWritableDescriptor();
++  TestGuardedScalarDescriptor();
+   TestUniformSelectedDescriptorLoadAddress();
+   TestBoundedScalarMaterialImageKeys();
+   TestImmutableDescriptorPredicate();
+-- 
+2.53.0
+

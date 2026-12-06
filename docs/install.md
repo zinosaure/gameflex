@@ -29,7 +29,7 @@ chmod +x launch.sh
 ```
 
 The script checks your computer, then asks four questions: your library folder, the address of
-this computer (it suggests one), an administrator password (it can make one up and show it once), and the
+this computer (it suggests one), a recovery password (it can make one up and show it once), and the
 recent consoles you want. It keeps your answers in `.env`, downloads GameFlex and starts it. At the end it
 gives you the address to open.
 
@@ -72,7 +72,7 @@ Open `.env` in a text editor and fill in the five required values:
 |---|---|
 | `GAMEFLEX_LIBRARY` | The folder for your games and saves, as a full path, such as `/srv/gameflex`. Create it if needed: `sudo mkdir -p /srv/gameflex`. |
 | `GAMEFLEX_PUBLIC_HOST` | The address of this computer on your home network. `ip -4 route get 1.1.1.1` shows it after `src`, such as `192.168.1.50`. |
-| `GAMEFLEX_ROOT_PASSWORD` | The password of the administrator account, `root`. |
+| `GAMEFLEX_ROOT_PASSWORD` | The password of `root`, the recovery account (from your home network only). |
 | `GAMEFLEX_SECRET` | A random secret. Make one with `openssl rand -hex 32` and paste it. |
 
 ### 4. Start GameFlex
@@ -96,14 +96,19 @@ COMPOSE_PROFILES=ps3,switch
 docker compose pull
 ```
 
-The names are `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox` and `xbox360`. The images hold no
+The names are `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc` (Windows games) and `steam`. The images hold no
 emulator: once signed in, download each console's emulator from **Settings › Consoles** (see
 [Organize your library](library.md#3-get-the-emulators)). Retro consoles need no extra image; their cores also come from **Settings › Consoles**.
 
-### 6. Sign in
+### 6. Create your administrator account
 
-Open `http://<GAMEFLEX_PUBLIC_HOST>:10200` in a browser, for example `http://192.168.1.50:10200`,
-and sign in as `root` with your password.
+Open `http://<GAMEFLEX_PUBLIC_HOST>:10200` in a browser of your home network, for example
+`http://192.168.1.50:10200`. The first time, GameFlex opens without a password and asks you to
+create the administrator account: you will play and set everything up with it. Do it before you
+make GameFlex reachable from the Internet.
+
+`root`, with the password of `.env`, stays as a recovery account: it signs in from this computer or
+its home network only, plays no game, and only creates administrator accounts (if you lose yours).
 
 To open GameFlex on another device of your network, a phone or a tablet, **Settings › Invite**
 shows its address and a QR code to scan with the device's camera. Each person signs in with their
@@ -142,14 +147,14 @@ All settings live in `.env`.
 |---|---|---|---|
 | `GAMEFLEX_LIBRARY` | yes | | Your library folder on this computer. |
 | `GAMEFLEX_PUBLIC_HOST` | yes | | The address of this computer on your home network. Players and the services reach GameFlex through it. |
-| `GAMEFLEX_ROOT_PASSWORD` | yes | | The administrator's password. GameFlex does not start without it (`launch.sh` can make one up). It only creates the administrator account, at the first start: change the password afterwards in GameFlex (**Settings › Profile**). Lost it? `./launch.sh reset-password` sets it back to this one. |
+| `GAMEFLEX_ROOT_PASSWORD` | yes | | The password of `root`, the recovery account. GameFlex does not start without it (`launch.sh` can make one up). `root` signs in from this computer or its home network only, plays no game, and only creates administrator accounts. Lost it? `./launch.sh reset-password` sets it back to this one. |
 | `GAMEFLEX_SECRET` | yes | | The secret the services share to sign sessions; it also encrypts the metadata providers' keys (IGDB, SteamGridDB). Changing it signs everyone out, and those keys must be entered again. |
 | `GAMEFLEX_VERSION` | no | `latest` | The version of the images, such as `0.3.0`. |
 | `GAMEFLEX_PORT` | no | `10200` | The port of the web page, also announced on the local network while discovery mode is on. |
 | `GAMEFLEX_ICE_INTERFACE` | no | every physical interface | The network interfaces the video may use, such as `eth0`, separated by commas. Empty, Docker bridges and VPN tunnels (`wg0`, `tun0`) are skipped. |
-| `GAMEFLEX_ROOT_USERNAME` | no | `root` | The administrator's user name. |
+| `GAMEFLEX_ROOT_USERNAME` | no | `root` | The recovery account's user name. |
 | `GAMEFLEX_STAGING` | no | | `1` marks a test server: GameFlex writes *staging* next to its name, and **Settings › Android app** gives the APK this server builds (in `/downloads`) instead of the GitHub Release. Leave empty for a normal server. |
-| `COMPOSE_PROFILES` | no | none | The recent consoles whose images you want, separated by commas: `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`. Add `wireguard` for the optional VPN (see [Play away from home](remote-access.md)). |
+| `COMPOSE_PROFILES` | no | none | The recent consoles whose images you want, separated by commas: `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc`, `steam`. Add `wireguard` for the optional VPN (see [Play away from home](remote-access.md)). |
 | `GAMEFLEX_NAME` | no | `gameflex` | The name of the containers (`gameflex-kernel`…). Change it only to run a second GameFlex on the same computer, which then also needs other ports: `GAMEFLEX_PORT`, and the fixed ports in `docker-compose.yml`. |
 
 What can change while GameFlex runs is set in GameFlex itself, by an administrator, in **Settings › Server
@@ -260,6 +265,9 @@ services:
             - GAMEFLEX_WIIU_IMAGE=zinosaure/gameflex-wiiu:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_XBOX_IMAGE=zinosaure/gameflex-xbox:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_XBOX360_IMAGE=zinosaure/gameflex-xbox360:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_PC_IMAGE=zinosaure/gameflex-pc:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_PC_PROTON_IMAGE=zinosaure/gameflex-pc-proton:${GAMEFLEX_VERSION:-latest}
+            - GAMEFLEX_STEAM_IMAGE=zinosaure/gameflex-steam:${GAMEFLEX_VERSION:-latest}
         volumes:
             # GameFlex starts the games in their own containers.
             - /var/run/docker.sock:/var/run/docker.sock
@@ -375,6 +383,23 @@ services:
         profiles: [ "xbox360" ]
         entrypoint: [ "true" ]
         restart: "no"
+    # Windows games: Wine, and Proton as a second choice.
+    gameflex-pc:
+        image: zinosaure/gameflex-pc:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "pc" ]
+        entrypoint: [ "true" ]
+        restart: "no"
+    gameflex-pc-proton:
+        image: zinosaure/gameflex-pc-proton:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "pc" ]
+        entrypoint: [ "true" ]
+        restart: "no"
+    # Steam for Linux: it downloads itself from Valve the first time.
+    gameflex-steam:
+        image: zinosaure/gameflex-steam:${GAMEFLEX_VERSION:-latest}
+        profiles: [ "steam" ]
+        entrypoint: [ "true" ]
+        restart: "no"
 
     # Optional: a WireGuard VPN (wg-easy), to play away from home without
     # putting GameFlex on the Internet. Turn it on with `wireguard` in
@@ -442,9 +467,10 @@ GAMEFLEX_LIBRARY=/srv/gameflex
 # Find it with: ip -4 route get 1.1.1.1
 GAMEFLEX_PUBLIC_HOST=
 
-# The password of the administrator account (user name: root). Choose a strong
-# one: GameFlex refuses to start without it. Put it between single quotes if it
-# holds spaces or signs such as $ or #.
+# The password of root, the recovery account (it signs in from your home network
+# only, and only creates administrator accounts). Choose a strong one: GameFlex
+# refuses to start without it. Put it between single quotes if it holds spaces
+# or signs such as $ or #.
 GAMEFLEX_ROOT_PASSWORD=
 
 # A long random secret that the GameFlex services share. Make one with:
@@ -474,7 +500,8 @@ GAMEFLEX_ROOT_USERNAME=root
 GAMEFLEX_STAGING=
 
 # The recent consoles whose images you want, separated by commas: ps3, ps4,
-# ps5, switch, switch2, wiiu, xbox and xbox360. Add wireguard for
+# ps5, switch, switch2, wiiu, xbox, xbox360, pc (Windows games) and steam.
+# Add wireguard for
 # the optional VPN that lets you play away from home (docs/remote-access.md).
 # Docker Compose reads this setting itself.
 COMPOSE_PROFILES=

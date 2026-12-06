@@ -1,0 +1,135 @@
+From c2ab85e8b44be168ecf80e6aa25293628978c239 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:37:58 +0100
+Subject: [PATCH] gameflex 0131: the emulator's threads carry their system
+ names (GPU, present, compile, shader store), the watchdog names the host
+ library and function a busy thread runs in, and looks 24 times at it
+
+---
+ src/common/gameflexWatchdog.h                         |  8 ++++----
+ src/common/profiler.cpp                               |  8 ++++++++
+ .../host_gpu/renderer/pipeline/pipelineCache.cpp      |  1 +
+ .../renderer/pipeline/pipelineSerialization.cpp       |  2 ++
+ src/graphics/presentation/videoOut.cpp                | 11 +++++++++++
+ 5 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 71d744bb..135456c2 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -419,16 +419,16 @@ inline void DumpActivity() {
+ 		}
+ 		std::printf("[watchdog]   %s (%ld) %c %.0f%%, %u calls%s\n", name.c_str(), thread.tid, thread.state,
+ 		            thread.cpu * 100.0, thread.calls, detail.c_str());
+-		// A busy thread: where it runs, eight looks at it.
+-		if (thread.cpu >= 0.3 && sampled < 3) {
++		// A busy thread: where it runs, twenty-four looks at it.
++		if (thread.cpu >= 0.3 && sampled < 4) {
+ 			sampled++;
+ 			std::map<uint64_t, uint32_t> where;
+-			for (int look = 0; look < 8; look++) {
++			for (int look = 0; look < 24; look++) {
+ 				const auto address = SampleAddress(thread.tid);
+ 				if (address != 0) {
+ 					where[address]++;
+ 				}
+-				std::this_thread::sleep_for(std::chrono::milliseconds(15));
++				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+ 			}
+ 			std::string places;
+ 			for (const auto& [address, count]: where) {
+diff --git a/src/common/profiler.cpp b/src/common/profiler.cpp
+index ceca8fd9..62b28d2b 100644
+--- a/src/common/profiler.cpp
++++ b/src/common/profiler.cpp
+@@ -5,11 +5,19 @@
+ #include <common/TracyProtocol.hpp>
+ #include <common/TracyVersion.hpp>
+ #include <cstdio>
++#include <pthread.h>
++#include <unistd.h>
+ #include <tracy/Tracy.hpp>
+ 
+ namespace Profiler {
+ 
+ void SetThreadName(const char* name) {
++	// The system's name too (15 characters), for the watchdog and top; never the main thread's, which names the process.
++	if (name != nullptr && gettid() != getpid()) {
++		char shortened[16] {};
++		std::snprintf(shortened, sizeof(shortened), "%s", name);
++		pthread_setname_np(pthread_self(), shortened);
++	}
+ 	if (tracy::ProfilerAvailable() && name != nullptr) {
+ 		tracy::SetThreadName(name);
+ 	}
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index c1b64575..b03fe2f6 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -481,6 +481,7 @@ PipelineCache::PipelineCache(GraphicContext&                         graphics,
+ }
+ 
+ void PipelineCache::BuildPipelines(std::stop_token stop) {
++	KYTY_PROFILER_THREAD("GF compile");
+ #if KYTY_PLATFORM == KYTY_PLATFORM_LINUX
+ 	// GameFlex: a compile thread yields to the game's and the renderer's threads.
+ 	setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
+index ec139ef7..1e949d1d 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineSerialization.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "common/logging/log.h"
+ #include "common/parallelFor.h"
++#include "common/profiler.h"
+ #include "common/stringUtils.h"
+ #include "graphics/host_gpu/vulkanCommon.h"
+ #include "graphics/shader/recompiler/ShaderRecompiler.h"
+@@ -132,6 +133,7 @@ void ShaderStoreWriter::Open(const std::filesystem::path& path, std::span<const
+ 
+ ShaderStoreWriter::ShaderStoreWriter() {
+ 	m_thread = std::jthread([this](std::stop_token stop) {
++		KYTY_PROFILER_THREAD("GF shader store");
+ 		std::unique_lock lock(m_mutex);
+ 		// Once stop is requested the wait returns false only when the queue is empty.
+ 		while (m_ready.wait(lock, stop, [this] { return !m_jobs.empty(); })) {
+diff --git a/src/graphics/presentation/videoOut.cpp b/src/graphics/presentation/videoOut.cpp
+index 0fad0d0d..62a183d8 100644
+--- a/src/graphics/presentation/videoOut.cpp
++++ b/src/graphics/presentation/videoOut.cpp
+@@ -29,6 +29,8 @@
+ #include "loader/runtimeLinker.h"
+ #include "loader/systemContent.h"
+ 
++#include <cstring>
++#include <dlfcn.h>
+ #include <cmath>
+ #if defined(__linux__)
+ #include <link.h>
+@@ -758,6 +760,14 @@ VideoOutDriver& VideoOutInit(uint32_t width, uint32_t height, Graphics::Presente
+ 	Common::GameFlex::g_describe_address = [](uint64_t address) -> std::string {
+ 		auto* program = Common::Singleton<Loader::RuntimeLinker>::Instance()->FindProgramByAddr(address);
+ 		if (program == nullptr) {
++			// Not the game's: the emulator or one of its libraries, by file and offset (addr2line reads them).
++			Dl_info info {};
++			if (dladdr(reinterpret_cast<void*>(address), &info) != 0 && info.dli_fname != nullptr) {
++				const char* slash = std::strrchr(info.dli_fname, '/');
++				return fmt::format("{}+{:#x}{}{}", slash != nullptr ? slash + 1 : info.dli_fname,
++				                   address - reinterpret_cast<uint64_t>(info.dli_fbase), info.dli_sname != nullptr ? " " : "",
++				                   info.dli_sname != nullptr ? info.dli_sname : "");
++			}
+ 			return fmt::format("{:#x}", address);
+ 		}
+ 		return fmt::format("{}+{:#x}", Common::PathToString(program->file_name.filename()),
+@@ -964,6 +974,7 @@ void VideoOutDriver::Impl::VblankEnd() {
+ }
+ 
+ void VideoOutDriver::Impl::PresentThread(std::stop_token token) {
++	KYTY_PROFILER_THREAD("GF present");
+ 	using Clock       = std::chrono::steady_clock;
+ 	const auto period = Clock::duration(std::chrono::seconds(1)) / Config::GetVblankFrequency();
+ 
+-- 
+2.53.0
+

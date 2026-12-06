@@ -1,0 +1,50 @@
+From 37bb7068314e741cb1b439b5b1b8885291306989 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 20:54:27 +0100
+Subject: [PATCH] gameflex 0128: KYTY_WATCHDOG_SECONDS sets after how many
+ seconds without a new image the watchdog reports (10 by default), to catch
+ short freezes
+
+---
+ src/common/gameflexWatchdog.h | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 87c42913..71d744bb 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -5,7 +5,7 @@
+ // nothing (Kingdom Hearts III on the phone, after its logo video, #632). Every blocking point of the
+ // game's threads, and of Kyty's presentation and GPU threads, notes what it waits for (WaitNote: three
+ // relaxed stores, no clock), with the game's code it waits from, and a watchdog thread prints them once the game
+-// has shown no new image for 10 s, then once more 30 s later. KYTY_WATCHDOG=0 turns the watchdog off.
++// has shown no new image for 10 s (KYTY_WATCHDOG_SECONDS), then once more 30 s later. KYTY_WATCHDOG=0 turns the watchdog off.
+ // Every call of the console's libraries (Kyty's functions behind the game's imports, through PRINT_NAME) is noted
+ // too (CallNote): with each thread's processor time, the dump says which thread runs, what it calls and from where in
+ // the game, and which one is stuck inside a call; a thread that runs without calling anything is sampled by a signal,
+@@ -521,6 +521,13 @@ inline void WatchdogDump(uint32_t still) {
+ 
+ inline void WatchdogRun() {
+ 	pthread_setname_np(pthread_self(), "GF watchdog");
++	// GameFlex: KYTY_WATCHDOG_SECONDS (2 to 60, 10 by default): after how many seconds without a new image the report
++	// is written, so a short freeze is caught too (the porteur, 2026-12-02: « comprendre pourquoi il y a ce gel »).
++	static const uint32_t threshold = [] {
++		const char* value = std::getenv("KYTY_WATCHDOG_SECONDS");
++		const auto  wanted = value != nullptr ? std::strtoul(value, nullptr, 10) : 10ul;
++		return static_cast<uint32_t>(wanted >= 2 && wanted <= 60 ? wanted : 10);
++	}();
+ 	uint64_t last_flips = 0;
+ 	uint32_t still      = 0;
+ 	uint32_t dumps      = 0;
+@@ -560,7 +567,7 @@ inline void WatchdogRun() {
+ 		if (still == 1) {
+ 			SnapshotActivity();
+ 		}
+-		if ((still == 10 || still % 30 == 0) && dumps < 2) {
++		if ((still == threshold || still % 30 == 0) && dumps < 2) {
+ 			dumps++;
+ 			WatchdogDump(still);
+ 			SnapshotActivity();
+-- 
+2.53.0
+

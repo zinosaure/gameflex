@@ -38,3 +38,18 @@ func TestTheServerRefusesAnEmulatorItsImageLacks(t *testing.T) {
 		t.Fatalf("un émulateur absent de l'image : %d %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+// LA PARTIE SANS JEU (chantier 98) : seule une boutique s'ouvre sans jeu (Steam en Big Picture, pour s'y connecter),
+// et seulement pour l'administrateur — c'est le compte Steam du serveur, son magasin et ses achats.
+func TestOnlyAnAdministratorOpensSteamWithoutAGame(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"platform":"streamex","game":"","console_id":"ps5"}`:    http.StatusBadRequest,
+		`{"platform":"streamex","game":" ","console_id":"steam"}`: http.StatusForbidden,
+	} {
+		recorder := httptest.NewRecorder()
+		(&Server{}).handleLaunch(recorder, httptest.NewRequest(http.MethodPost, "/launch", strings.NewReader(body)))
+		if recorder.Code != want {
+			t.Errorf("%s : %d %s, attendu %d", body, recorder.Code, recorder.Body.String(), want)
+		}
+	}
+}

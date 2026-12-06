@@ -1,0 +1,65 @@
+From 545ec3b76067d10355ebcbdd5122b1c5dbcc5b50 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:33:08 +0100
+Subject: [PATCH] gameflex 0164 (chantier 96): the packets the GPU may skip
+ (predicated, after a COND_EXEC, in a branch's target) are read ahead for
+ their dispatches only: their draws are left to the GPU thread, and the state
+ they set is set back once the reading leaves them, so that what follows is
+ read from the state before them. Their state is a guess: FF XVI at 1440p
+ stopped at 103 s under 0163 on a vertex input table read at a null address
+ (ShaderGetStaticVertexInputInfo); 0157 read those packets for the dispatches
+ Wukong compiled on the GPU thread
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index 71269609..e3be33ed 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -825,6 +825,12 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	};
+ 	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances,
+ 	                      const DrawIndirectArgs& indirect = {}) {
++		// GameFlex (chantier 96): a draw the GPU may skip is not read ahead. Its state is a guess (FF XVI at 1440p, 103 s:
++		// a vertex input table read at a null address under 0163), and 0157 read those packets for their dispatches.
++		if (speculative) {
++			Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
++			return;
++		}
+ 		if (instances == 0 && indirect.address == 0) {
+ 			// An instance count the GPU wrote (the last indirect draw's) is taken as 1: it changes the pipeline
+ 			// only for a 4-vertex strip (a quad per slice of a volume), left to the GPU thread.
+@@ -898,8 +904,15 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	// GameFlex: the lists are read in turn, each from the state the one before it leaves (as they will run); the
+ 	// state the GPU thread has now comes back after the last one.
+ 	const auto pass = [&] {
++	// GameFlex (chantier 96): the state before the packets the GPU may skip, set again after them: what they set reaches
++	// the dispatches among them, not what follows (the GPU may not run them).
++	std::shared_ptr<const State> speculative_start;
+ 	for (const auto& commands: lists) {
+ 	if (commands.empty() || commands.size() > UINT32_MAX) continue;
++	if (speculative_start != nullptr) {
++		apply(*speculative_start);
++		speculative_start.reset();
++	}
+ 	stack   = {{commands}};
+ 	packets = 0;
+ 	reading = true;
+@@ -927,6 +940,12 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 			break; // Not a packet the reader understands.
+ 		}
+ 		speculative = cursor.speculative || (header & 1u) != 0 || cursor.offset_dw < cursor.speculative_end;
++		if (speculative && speculative_start == nullptr) {
++			speculative_start = capture();
++		} else if (!speculative && speculative_start != nullptr) {
++			apply(*speculative_start);
++			speculative_start.reset();
++		}
+ 		cursor.offset_dw += length;
+ 		const auto opcode = (header >> 8u) & 0xffu;
+ 		// GameFlex: a predicated packet (the GPU may skip it) is read as if it ran: reading ahead only prepares
+-- 
+2.53.0
+

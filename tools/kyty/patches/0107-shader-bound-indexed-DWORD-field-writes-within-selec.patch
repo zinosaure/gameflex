@@ -1,0 +1,112 @@
+From 53a674d59b6618573035e57e8d3f22c8caccd7ef Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Wed, 25 Nov 2026 14:14:50 +0100
+Subject: [PATCH 107/131] shader: bound indexed DWORD field writes within
+ selected buffer records
+
+(cherry picked from commit 93cce66564bdced2fc7054ca9794451dfeef4d9d)
+---
+ .../backend/spirv/spirvEmitterMemory.cpp         |  9 +++++----
+ .../recompiler/ir/passes/ResourceTracking.cpp    |  4 +++-
+ tests/ResourceTrackingTests.cpp                  |  4 ++--
+ tests/ShaderRecompilerComputeTests.cpp           | 16 +++++++++-------
+ 4 files changed, 19 insertions(+), 14 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+index 993679af..bec0d242 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+@@ -369,15 +369,16 @@ uint32_t BufferIndexInBounds(ValueEmitContext& ctx, const IR::Inst& inst,
+ 	    !sources[buffer.source].indirect_descriptor->indexed) return payload_in_bounds;
+ 	const auto bytes = Binary(state, spv::OpIMul, TypeU32(state), resource.length,
+ 	                          ConstantU32(state, resource.element_bits / 8u));
+-	const auto available = Binary(state, spv::OpISub, TypeU32(state), bytes, resource.byte_offset);
+-	// Test the original index before multiplication can wrap. A truncated binding
+-	// may omit final-record padding; the payload check below still checks every byte.
++	const auto first_byte = mem.offset == 0u ? resource.byte_offset
++	    : EmitAddU32(state, resource.byte_offset, ConstantU32(state, mem.offset));
++	const auto available = Binary(state, spv::OpISub, TypeU32(state), bytes, first_byte);
++	// Bound the original index before multiplying by the stride and adding the field offset.
+ 	const auto last_record = Binary(state, spv::OpUDiv, TypeU32(state),
+ 	    Binary(state, spv::OpISub, TypeU32(state), available, ConstantU32(state, 1u)),
+ 	    ConstantU32(state, buffer.packed_stride & 0x3fffu));
+ 	return AndCondition(state, payload_in_bounds,
+ 	    AndCondition(state,
+-	        Binary(state, spv::OpUGreaterThan, TypeBool(state), bytes, resource.byte_offset),
++	        Binary(state, spv::OpUGreaterThan, TypeBool(state), bytes, first_byte),
+ 	        Binary(state, spv::OpULessThanEqual, TypeBool(state), ctx.Arg(inst, 1), last_record)));
+ }
+ 
+diff --git a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+index cd9c9b7f..0471f722 100644
+--- a/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
++++ b/src/graphics/shader/recompiler/ir/passes/ResourceTracking.cpp
+@@ -3007,8 +3007,10 @@ private:
+ 		if (index >= m_program.memory_info.size()) return false;
+ 		const auto& memory = m_program.memory_info[index];
+ 		if (memory.kind != ResourceKind::Buffer || memory.typed || (memory.idxen && memory.offen) ||
+-		    (memory.idxen && (memory.offset != 0u || inst.Arg(2).Resolve() != Value(0u))) ||
++		    (memory.idxen && inst.Arg(2).Resolve() != Value(0u)) ||
+ 		    inst.Arg(3).Resolve() != Value(0u)) return false;
++		if (memory.idxen && memory.offset != 0u &&
++		    (memory.formatted || memory.data_bits != 32u || (memory.offset & 3u) != 0u)) return false;
+ 		if (opcode == ValueOpcode::StoreBufferU32)
+ 			return !memory.formatted || (memory.idxen && memory.data_bits == 32u && memory.data_dwords == 1u);
+ 		if (!memory.idxen) return false;
+diff --git a/tests/ResourceTrackingTests.cpp b/tests/ResourceTrackingTests.cpp
+index 696cedf2..7ebab80b 100644
+--- a/tests/ResourceTrackingTests.cpp
++++ b/tests/ResourceTrackingTests.cpp
+@@ -7727,9 +7727,9 @@ void TestPackedScalarBufferSelection() {
+   memory.words[19] |= 3u << 28u;
+   Check(!materialize(), "indexed DWORD write accepted raw byte bounds");
+   for (auto bad : {0u, 1u, 2u}) {
+-    auto invalid = make(bad == 0u ? 28u : 24u, bad == 1u, bad == 2u ? 4u : 0u);
++    auto invalid = make(bad == 0u ? 28u : 24u, bad == 1u, bad == 2u ? 2u : 0u);
+     CheckFatal([&] { invalid->PlanAndTrack(); }, "not a valid runtime value",
+-               "packed selector accepted a cross-byte shift, leafless cycle, or indexed byte offset");
++               "packed selector accepted a cross-byte shift, leafless cycle, or unaligned DWORD offset");
+   }
+   auto mixed = make(24u, false, 0u, true);
+   mixed->PlanAndTrack();
+diff --git a/tests/ShaderRecompilerComputeTests.cpp b/tests/ShaderRecompilerComputeTests.cpp
+index 945af17b..a140a573 100644
+--- a/tests/ShaderRecompilerComputeTests.cpp
++++ b/tests/ShaderRecompilerComputeTests.cpp
+@@ -37008,7 +37008,8 @@ TestCase BufferStoreWorkgroupDescriptors(u32 groups, u32 components = 1u) {
+   for (u32 word = 1u; word < components; ++word)
+     code.push_back(EncodeVop1(0x01, 2u + word, InlineU32(6u + word)));
+   const u32 opcode = components == 4u ? 0x1eu : components == 2u ? 0x1du : 0x1cu;
+-  code.insert(code.end(), {EncodeMubuf0(opcode, 0, true, false), EncodeMubuf1(2, 3, 0)});
++  const u32 field_offset = components == 4u ? 8u : 0u;
++  code.insert(code.end(), {EncodeMubuf0(opcode, field_offset, true, false), EncodeMubuf1(2, 3, 0)});
+   if (components == 2u) code[1] = EncodeSopp(0x04, code.size() - 2u);
+   AppendEnd(&code);
+   test.initial.assign(2064u, 0xdeadbeefu);
+@@ -37020,16 +37021,17 @@ TestCase BufferStoreWorkgroupDescriptors(u32 groups, u32 components = 1u) {
+     std::copy(descriptor.begin(), descriptor.end(),
+               test.initial.begin() + (test.user_data[0] + 0x2a0u + row * 16u) / 4u);
+     test.expected_buffer_resources->push_back(row);
+-    const u32 bytes = components > 1u && row == 1u ? stride + (components - 1u) * 4u : 2u * stride;
++    const u32 bytes = components > 1u && row == 1u ? stride + field_offset + (components - 1u) * 4u : 2u * stride;
+     test.storage_buffer_ranges.emplace_back(output, bytes);
+   }
+   test.expected = test.initial;
+   for (const auto &[output, bytes] : test.storage_buffer_ranges)
+-    for (u32 word = 0; word < bytes / 4u; ++word) {
+-      const u32 component = word % (stride / 4u);
+-      if (component < components)
+-        test.expected[output / 4u + word] = component == 0u ? output / 4096u - 1u : 6u + component;
+-    }
++    for (u32 record = 0; record < 2u; ++record)
++      for (u32 component = 0; component < components; ++component) {
++        const u32 offset = record * stride + field_offset + component * 4u;
++        if (offset < bytes)
++          test.expected[(output + offset) / 4u] = component == 0u ? output / 4096u - 1u : 6u + component;
++      }
+   return test;
+ }
+ 
+-- 
+2.53.0
+

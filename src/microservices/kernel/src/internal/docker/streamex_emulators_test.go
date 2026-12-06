@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gameflex/consoles"
+	"gameflex/emuparams"
 	"gameflex/kernel/internal/config"
 )
 
@@ -112,5 +113,30 @@ func TestTheSwitch2RunsLichii(t *testing.T) {
 	}
 	if _, ok := StreamexParams("switch2", "Eglantine (streamex)"); ok {
 		t.Errorf("Eglantine est retiré : aucune image ne le porte plus")
+	}
+}
+
+// LE PC A DEUX ÉMULATEURS (chantier 99) : Wine par défaut, Proton quand le préréglage le choisit — chacun avec ses
+// paramètres et son image ; la manette dessinée se lit dans la fiche de l'émulateur choisi.
+func TestThePCRunsWineFirstAndProtonOnRequest(t *testing.T) {
+	cfg := config.Config{PCImage: "streamex-pc:latest", PCProtonImage: "streamex-pc-proton:latest"}
+	cases := []struct {
+		core, params, image string
+	}{
+		{"", "wine", cfg.PCImage},
+		{"Wine (streamex)", "wine", cfg.PCImage},
+		{"Proton (streamex)", "proton", cfg.PCProtonImage},
+	}
+	for _, c := range cases {
+		if params, _ := StreamexParams("pc", c.core); params != c.params {
+			t.Errorf("« %s » : paramètres %q, attendu %q", c.core, params, c.params)
+		}
+		if image := sessionImage(cfg, "pc", c.core); image != c.image {
+			t.Errorf("« %s » : image %q, attendu %q", c.core, image, c.image)
+		}
+	}
+	choices := emuparams.Choices{Values: map[string]any{"controller": "playstation"}}
+	if pad := SessionPad("pc", "Proton (streamex)", choices); pad != "ps5" {
+		t.Errorf("Proton, la PlayStation choisie : %q, attendu ps5", pad)
 	}
 }

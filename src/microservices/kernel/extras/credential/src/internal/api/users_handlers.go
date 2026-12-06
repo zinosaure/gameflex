@@ -56,10 +56,19 @@ func (server *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var userID int64
 	var username, hashedPassword string
+	var roleLevel int
 	err := server.db.QueryRow(
-		`SELECT id, username, hashed_password FROM users WHERE username = ?`,
+		`SELECT id, username, hashed_password, role_level FROM users WHERE username = ?`,
 		body.Username,
-	).Scan(&userID, &username, &hashedPassword)
+	).Scan(&userID, &username, &hashedPassword, &roleLevel)
+
+	// ROOT, LE COMPTE DE RÉCUPÉRATION, NE SE CONNECTE QUE D'ICI (chantier 94 ; le porteur : « le compte root, avec mot de
+	// passe, ne fonctionnera qu'en local ») : refusé avant son mot de passe — d'ailleurs, rien ne s'y devine.
+	if err == nil && roleLevel == auth.RoleRoot && !localRequest(r) {
+		slog.Warn("login refused", "username", body.Username, "reason", "root from outside the local network", "from", address)
+		respondErrorCode(w, http.StatusForbidden, "root_local_only", "The root account works from this machine or its local network only.")
+		return
+	}
 
 	// UN REFUS LAISSE UNE TRACE, ET C'EST TOUT CE QU'IL LAISSE.
 	//
@@ -105,6 +114,39 @@ func (server *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// LA SESSION, OU LE CODE D'ABORD (chantier 80, mfa.go).
 	server.finishSignIn(w, r, userID, username, "password")
+}
+
+// firstLaunchOpen — LE PREMIER LANCEMENT (chantier 94 ; le porteur : « au premier lancement on ne demande plus de mot de
+// passe root, on se connecte directement », « en local seulement ») : aucun admin qui puisse se connecter (un compte
+// qui attend son lien ne compte pas), et une page locale (localRequest).
+func (server *Server) firstLaunchOpen(r *http.Request) bool {
+	var admins int
+	if server.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role_level = ? AND hashed_password != ''`, auth.RoleAdmin).Scan(&admins) != nil {
+		return false
+	}
+
+	return admins == 0 && localRequest(r)
+}
+
+// handleFirstLaunchState — GET /api/v1/auth/first : la page de connexion entre-t-elle d'elle-même ?
+func (server *Server) handleFirstLaunchState(w http.ResponseWriter, r *http.Request) {
+	respondItem(w, http.StatusOK, map[string]any{"open": server.firstLaunchOpen(r)})
+}
+
+// handleFirstLaunch — POST /api/v1/auth/first : la session de root, sans mot de passe, tant que le premier lancement
+// est ouvert ; root n'y fait que créer l'admin (withUser).
+func (server *Server) handleFirstLaunch(w http.ResponseWriter, r *http.Request) {
+	if !server.firstLaunchOpen(r) {
+		respondErrorCode(w, http.StatusForbidden, "first_launch_closed", "An admin account exists: sign in.")
+		return
+	}
+	var id int64
+	var username string
+	if err := server.db.QueryRow(`SELECT id, username FROM users WHERE role_level = ? ORDER BY id LIMIT 1`, auth.RoleRoot).Scan(&id, &username); err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	server.grantSession(w, r, id, username, "first launch", nil)
 }
 
 func (server *Server) handleMe(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
@@ -386,6 +428,11 @@ func (server *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p
 
 	if roleLevel == auth.RoleRoot {
 		respondErrorCode(w, http.StatusForbidden, "root_locked", "Cannot create another root account.")
+		return
+	}
+	// Root ne crée que des admins (chantier 94) : c'est tout ce qu'il fait.
+	if principal.IsRoot() && roleLevel != auth.RoleAdmin {
+		respondErrorCode(w, http.StatusForbidden, "root_creates_admins", "The root account only creates admin accounts.")
 		return
 	}
 	if !assignableRole(roleLevel) {

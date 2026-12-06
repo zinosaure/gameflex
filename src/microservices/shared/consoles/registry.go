@@ -171,6 +171,12 @@ type Console struct {
 	// page s'en sert pour décider si un clic sur l'image est un stylet ou
 	// rien du tout — sans quoi il faudrait coder une liste de consoles dans
 	// le frontend, à côté de celle-ci.
+	//
+	// La console PC le porte aussi, sans écran tactile : son écran est un
+	// bureau Windows, où un doigt posé (ou un clic) sur l'image doit cliquer À
+	// CET ENDROIT — l'installateur, le lanceur, les menus d'un jeu. La surface
+	// relative, elle, cliquait là où était un pointeur qu'on ne voyait pas
+	// (le porteur, 2026-12-05 : « ni même la souris »).
 	Touch bool `json:"touch,omitempty"`
 	// Year — l'année de la PREMIÈRE sortie de la machine, la plus ancienne :
 	// souvent au Japon (la Famicom en 1983, pas la NES de 1985 ; la Mark III
@@ -182,6 +188,17 @@ type Console struct {
 	// reprise ; elle revient avec un usage. 0 = pas d'année qui ait un sens
 	// (ScummVM est un moteur de jeux, pas une machine).
 	Year int `json:"year,omitempty"`
+	// Store — UNE BOUTIQUE ET SON LANCEUR, pas une console (Steam, chantier 98) : ses jeux s'achètent sur un compte
+	// et s'installent par le lanceur lui-même, dans installs/<id>/, jamais dans roms/. Une boutique n'a donc ni
+	// dossier de jeux, de BIOS ou d'émulateur (Stored) ; ses jeux sont ceux qu'elle a installés (catalog.Steam), ils se
+	// jouent ici et depuis un serveur ami mais ne se téléchargent pas ; elle se donne à un compte ou à un accès délivré
+	// comme une console streamex (grants.go) ; et sa partie sans jeu, celle où l'on se connecte et achète, est réservée
+	// à l'administrateur.
+	Store bool `json:"store,omitempty"`
+	// Installs — SES JEUX S'INSTALLENT (chantier 99) : ce qu'une personne installe — un jeu PC par son installateur,
+	// Steam et ses jeux — ne se refait pas seul ; il se garde dans installs/<id>/, hors du cache, et se gère par
+	// Réglages › Consoles › <console> › Installations.
+	Installs bool `json:"installs,omitempty"`
 	// Enabled, not exported to JSON (see List) — a disabled entry's data is
 	// kept here rather than deleted so it's ready to flip on rather than
 	// re-author from scratch, same spirit as consoles.js's own commented-out
@@ -569,6 +586,18 @@ var registry = []Console{
 	// figure (GlibcGuest.guestForCore).
 	{ID: "xbox360", Name: "Xbox 360", Publisher: "Microsoft", Year: 2005, Method: MethodStreamex, Cores: []string{"Xenia Canary (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true},
 	{ID: "xboxone", Name: "Xbox One", Publisher: "Microsoft", Year: 2013, Method: MethodStreamex, Cores: []string{}, MaxPlayers: 2, Enabled: false},
+	// pc — les jeux Windows, déjà installés, sous Wine, DXVK et VKD3D-Proton (chantier 97, 2026-12-05). Un jeu est un
+	// dossier sous roms/pc/, tel que son magasin l'a laissé ; ce qui se lance est le premier `.exe` de sa racine
+	// (scanner.folderGame, et `scan_dir_for` de l'adaptateur). Rien ne s'installe ni ne se monte ici. Le nom de
+	// l'émulateur ne contient aucun nom d'invité du téléphone (GlibcGuest.guestForCore).
+	{ID: "pc", Name: "PC (Windows)", Publisher: "Microsoft", Year: 1995, Method: MethodStreamex, Cores: []string{"Wine (streamex)", "Proton (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Experimental: ExperimentalGeneral, Installs: true, Enabled: true, Extensions: []string{"exe", "iso"}},
+	// steam — Steam pour Linux en Big Picture (chantier 98, 2026-12-06 ; le porteur : « Tu peux rajouter Steam dans
+	// Gameflex je vais rajouter mon compte »). Une boutique (Store) : le client se télécharge chez Valve dans
+	// installs/steam/, et y installe les jeux du compte du serveur ; un jeu est son manifeste
+	// (steamapps/appmanifest_<identifiant>.acf), lancé par Steam, qui reste derrière lui. Touch, comme la console PC :
+	// un doigt posé sur l'image clique à cet endroit. Pas d'avertissement « expérimental » : il parle d'un émulateur, et
+	// Steam n'en est pas un.
+	{ID: "steam", Name: "Steam", Publisher: "Valve", Year: 2003, Method: MethodStreamex, Cores: []string{"Steam (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Store: true, Installs: true, Enabled: true, Extensions: []string{"acf"}},
 
 	// ── Consoles jouées À DISTANCE : identifiants préfixés `rp-` ──
 	//
@@ -663,12 +692,15 @@ func All() []Console {
 //     prédicat des écrans de stockage : il ferait disparaître bios/ps2, dont
 //     le registre ne déclare rien EXPRÈS — n'importe quel dump convient.
 //
+// UNE BOUTIQUE N'EN A AUCUN (Console.Store, Steam) : ses jeux s'installent par
+// son lanceur, dans installs/<id>/.
+//
 // Lister n'est pas créer : cette fonction dit quels dossiers ont un sens, pas
 // lesquels existent. Rien ici ne supprime quoi que ce soit.
 func Stored() []Console {
 	out := make([]Console, 0, len(registry))
 	for _, console := range registry {
-		if console.Enabled && console.Method != MethodRemotePlay {
+		if console.Enabled && console.Method != MethodRemotePlay && !console.Store {
 			out = append(out, console)
 		}
 	}
@@ -735,6 +767,16 @@ func Accepts(id, filename string) bool {
 // handleStart). Empty for a console with no working core yet.
 func CoresFor(id string) []string {
 	return byID[id].Cores
+}
+
+// IsStore — cette console est-elle une boutique et son lanceur (Console.Store, Steam) ?
+func IsStore(id string) bool {
+	return byID[id].Store
+}
+
+// NameOf — le nom d'une console (« Steam », « PlayStation 5 »), vide pour un identifiant inconnu.
+func NameOf(id string) string {
+	return byID[id].Name
 }
 
 // MethodOf — le moteur d'une console (MethodRetroGaming, MethodStreamex…),
@@ -913,4 +955,9 @@ func BiosOptionalFor(id string) []string {
 	}
 
 	return []string{}
+}
+
+// HasInstalls — les jeux de cette console s'installent-ils (Console.Installs, chantier 99) ?
+func HasInstalls(id string) bool {
+	return byID[id].Installs
 }

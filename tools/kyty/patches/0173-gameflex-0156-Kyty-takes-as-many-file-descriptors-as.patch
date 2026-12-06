@@ -1,0 +1,114 @@
+From f843e214058a7eb9857f03222c50f1e6c2713362 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 10:15:51 +0100
+Subject: [PATCH] =?UTF-8?q?gameflex=200156:=20Kyty=20takes=20as=20many=20f?=
+ =?UTF-8?q?ile=20descriptors=20as=20the=20system=20allows=20(RLIMIT=5FNOFI?=
+ =?UTF-8?q?LE=20up=20to=20its=20hard=20limit),=20and=20the=20read-ahead=20?=
+ =?UTF-8?q?keeps=204096=20game=20files=20open=20at=20most:=20kept=20open,?=
+ =?UTF-8?q?=20Astro=20Bot's=20166=20724=20and=20Final=20Fantasy=20XVI's=20?=
+ =?UTF-8?q?242=20438=20files=20ran=20out=20of=20the=201024=20descriptors,?=
+ =?UTF-8?q?=20and=20the=20swapchain=20could=20no=20longer=20acquire=20an?=
+ =?UTF-8?q?=20image=20(vkAcquireNextImageKHR:=20ErrorOutOfDeviceMemory)=20?=
+ =?UTF-8?q?=E2=80=94=20the=20cause=20behind=200130's=20stops=20too?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/libs/libAmpr.cpp | 41 +++++++++++++++++++++++++++++++++--------
+ src/main.cpp         | 12 ++++++++++++
+ 2 files changed, 45 insertions(+), 8 deletions(-)
+
+diff --git a/src/libs/libAmpr.cpp b/src/libs/libAmpr.cpp
+index 18adba96..bd67210e 100644
+--- a/src/libs/libAmpr.cpp
++++ b/src/libs/libAmpr.cpp
+@@ -1131,14 +1131,37 @@ private:
+ 		uint64_t              size   = 0;
+ 		std::shared_ptr<Slot> slot;
+ 	};
+-	// One descriptor per game file, kept for the session (the files do not change while the game runs).
+-	int Descriptor(const std::filesystem::path& path) {
+-		const auto       key = Common::PathToString(path);
+-		std::scoped_lock lock(m_files_mutex);
+-		if (const auto found = m_files.find(key); found != m_files.end()) return found->second;
++	// One descriptor per game file, kept for the session (the files do not change while the game runs), for the first
++	// KeptFiles of them; past that, a read opens and closes its file (a game can read hundreds of thousands).
++	static constexpr size_t KeptFiles = 4096;
++	struct Descriptor {
++		int  fd   = -1;
++		bool kept = false;
++		~Descriptor() {
++			if (!kept && fd >= 0) ::close(fd);
++		}
++	};
++	void Open(const std::filesystem::path& path, Descriptor& descriptor) {
++		const auto key = Common::PathToString(path);
++		{
++			std::scoped_lock lock(m_files_mutex);
++			if (const auto found = m_files.find(key); found != m_files.end()) {
++				descriptor.fd   = found->second;
++				descriptor.kept = true;
++				return;
++			}
++		}
+ 		const int fd = ::open(key.c_str(), O_RDONLY | O_CLOEXEC);
+-		m_files.emplace(key, fd);
+-		return fd;
++		std::scoped_lock lock(m_files_mutex);
++		if (fd >= 0 && m_files.size() < KeptFiles) {
++			const auto [entry, inserted] = m_files.emplace(key, fd);
++			if (!inserted) ::close(fd); // Another reader opened it meanwhile.
++			descriptor.fd   = entry->second;
++			descriptor.kept = true;
++			return;
++		}
++		descriptor.fd   = fd; // Closed by the descriptor itself.
++		descriptor.kept = false;
+ 	}
+ 	void Run(std::stop_token stop) {
+ 		std::unique_lock lock(m_mutex);
+@@ -1148,7 +1171,9 @@ private:
+ 			auto job = std::move(m_jobs.front());
+ 			m_jobs.pop_front();
+ 			lock.unlock();
+-			const int fd = Descriptor(job.path);
++			Descriptor descriptor;
++			Open(job.path, descriptor);
++			const int fd = descriptor.fd;
+ 			job.slot->data.resize(static_cast<size_t>(job.size));
+ 			uint64_t got = 0;
+ 			while (fd >= 0 && got < job.size) {
+diff --git a/src/main.cpp b/src/main.cpp
+index 1b7d9457..0f03ac1c 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -14,6 +14,9 @@
+ #include <string_view>
+ #include <vector>
+ #include <magic_enum.hpp>
++#if defined(__linux__)
++#include <sys/resource.h>
++#endif
+ 
+ using namespace Common;
+ using namespace Emulator;
+@@ -485,6 +488,15 @@ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_he
+ 
+ static int Main(int argc, char* argv[]) {
+ 	InitializeThreads();
++#if defined(__linux__)
++	// GameFlex: as many descriptors as the system lets the process have. A game reads tens of thousands of files
++	// (Astro Bot 166 724, Final Fantasy XVI 242 438), and 1 024 by default ran out: the swapchain could no longer get the
++	// one it needs to acquire an image (vkAcquireNextImageKHR: ErrorOutOfDeviceMemory).
++	if (rlimit limit {}; getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < limit.rlim_max) {
++		limit.rlim_cur = limit.rlim_max;
++		setrlimit(RLIMIT_NOFILE, &limit);
++	}
++#endif
+ 
+ 	RunOptions options;
+ 	bool       show_help = false;
+-- 
+2.53.0
+

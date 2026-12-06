@@ -16,6 +16,10 @@ import Disks from "./Disks.jsx";
 import DiskAdd from "./disks/Add.jsx";
 import Disk from "./disks/Disk.jsx";
 import Update from "./Update.jsx";
+import Network from "./Network.jsx";
+import Wifi from "./network/Wifi.jsx";
+import Bluetooth from "./Bluetooth.jsx";
+import BluetoothDevice from "./bluetooth/Device.jsx";
 
 // LA CONSOLE DU PC (chantier 70, `#803` ; le porteur, 2026-11-24 : « Fait exactement comme l'Apk. Sauf qu'il y a des
 // configurations de plus pour le serveur comme port ») : l'écran d'accueil de l'APK (ConsolePanel.java), en pages
@@ -33,6 +37,10 @@ const ROUTES = [
     { path: "disks/add", page: DiskAdd },
     { path: "disks/:name", page: Disk },
     { path: "update", page: Update },
+    { path: "network", page: Network },
+    { path: "network/:ssid", page: Wifi },
+    { path: "bluetooth", page: Bluetooth },
+    { path: "bluetooth/:address", page: BluetoothDevice },
 ];
 
 export default function DesktopConsole() {

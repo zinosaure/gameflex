@@ -1,0 +1,74 @@
+From 62628490a864aa0780327cee8f65d0c0f2ded701 Mon Sep 17 00:00:00 2001
+From: nmzik <Nmzik@mail.ru>
+Date: Mon, 23 Nov 2026 19:39:25 +0100
+Subject: [PATCH 116/131] kernel: export POSIX rename
+
+(cherry picked from commit 4e90654506c8078649e2c1d22c763164406497da)
+---
+ src/libs/libKernel.cpp          |  7 +++++++
+ tests/KernelFileSystemTests.cpp | 17 +++++++++++++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/src/libs/libKernel.cpp b/src/libs/libKernel.cpp
+index 3b9058e2..23bc337e 100644
+--- a/src/libs/libKernel.cpp
++++ b/src/libs/libKernel.cpp
+@@ -1917,6 +1917,12 @@ int KYTY_SYSV_ABI rmdir(const char* path) {
+ 	return POSIX_CALL(LibKernel::FileSystem::KernelRmdir(path));
+ }
+ 
++int KYTY_SYSV_ABI rename(const char* from, const char* to) {
++	PRINT_NAME();
++
++	return POSIX_CALL(LibKernel::FileSystem::KernelRename(from, to));
++}
++
+ int64_t KYTY_SYSV_ABI lseek(int d, int64_t offset, int whence) {
+ 	PRINT_NAME();
+ 
+@@ -3379,6 +3385,7 @@ LIB_DEFINE(InitLibKernel_1_Pthread) {
+ 	LIB_FUNC_POSIX_KERNEL("VAzswvTOCzI", FileSystem::KernelUnlink);
+ 	LIB_FUNC("JGMio+21L4c", Posix::mkdir);
+ 	LIB_FUNC_POSIX_KERNEL("c7ZnT7V1B98", Posix::rmdir);
++	LIB_FUNC_POSIX_KERNEL("NN01qLRhiqU", Posix::rename);
+ 	LIB_FUNC_POSIX_KERNEL("wuCroIGjt2g", FileSystem::KernelOpen);
+ 	LIB_FUNC_POSIX_KERNEL("bY-PO6JhzhQ", FileSystem::KernelClose);
+ 	LIB_FUNC_POSIX_KERNEL("FN4gaPmuFV8", FileSystem::KernelWrite);
+diff --git a/tests/KernelFileSystemTests.cpp b/tests/KernelFileSystemTests.cpp
+index a7a4ce16..11c4a990 100644
+--- a/tests/KernelFileSystemTests.cpp
++++ b/tests/KernelFileSystemTests.cpp
+@@ -498,6 +498,22 @@ void CheckSaveRename(const std::filesystem::path &root,
+         "renamed save contents");
+ }
+ 
++void TestPosixRename(const std::filesystem::path &root) {
++  Loader::SymbolDatabase symbols;
++  Libs::InitLibKernel_1(&symbols);
++  const auto* symbol = symbols.Find(
++      {"NN01qLRhiqU", "Posix", "libkernel", Loader::SymbolType::Func});
++  Check(symbol != nullptr, "POSIX rename export resolves");
++  const auto rename =
++      reinterpret_cast<int (KYTY_SYSV_ABI *)(const char*, const char*)>(symbol->vaddr);
++  Check(rename("/savedata0/SDATA000.DAT", "/savedata0/POSIX000.DAT") == 0 &&
++            std::filesystem::exists(root / "POSIX000.DAT"),
++        "POSIX rename moves a save file");
++  Check(rename("/savedata0/SDATA000.DAT", "/savedata0/POSIX001.DAT") == -1 &&
++            *Libs::Posix::GetErrorAddr() == Libs::Posix::POSIX_ENOENT,
++        "POSIX rename of a missing file reports ENOENT");
++}
++
+ void TestRandomDevices() {
+   namespace Net = Libs::Network::Net;
+   for (const auto* path : {"/dev/urandom", "/dev/random"}) {
+@@ -3121,6 +3137,7 @@ int main(int argc, char** argv) {
+   TestAioBatches();
+   CheckSaveRename(temporary.Path(), "first-save");
+   CheckSaveRename(temporary.Path(), "replacement-save");
++  TestPosixRename(temporary.Path());
+   CheckSocketWakeup();
+   FileSystem::Shutdown();
+   CheckEtherAddressFormatting();
+-- 
+2.53.0
+

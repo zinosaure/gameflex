@@ -19,9 +19,9 @@ func TestThePhoneIssuesAndRevokesCatalogTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := login(t, service, "root", "mot-de-passe-du-porteur")
+	admin := administrator(t, service)
 
-	created := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", root, map[string]any{
+	created := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", admin, map[string]any{
 		"label": "Ami", "scopes": []string{"metadata-providers"},
 	})
 	var envelope struct {
@@ -44,7 +44,7 @@ func TestThePhoneIssuesAndRevokesCatalogTokens(t *testing.T) {
 		}
 	}
 
-	revoked := call(t, service, http.MethodDelete, "/api/v1/catalog-tokens/"+strconv.FormatInt(envelope.Item.ID, 10), root, nil)
+	revoked := call(t, service, http.MethodDelete, "/api/v1/catalog-tokens/"+strconv.FormatInt(envelope.Item.ID, 10), admin, nil)
 	if revoked.Code != http.StatusOK && revoked.Code != http.StatusNoContent {
 		t.Fatalf("révocation : %d %s", revoked.Code, revoked.Body.String())
 	}

@@ -1,0 +1,87 @@
+From e59330ce248a49192f19bf810fbed1f95796c009 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 23:47:02 +0100
+Subject: [PATCH] gameflex 0192 (chantier 95): the reserve's second pass only
+ past the image heap's ceiling. Under 0191 FF VII Rebirth on the dev (Kalm, 14
+ minutes, no error, the card at 9.7 GiB at most) sat at 8.0 GiB for a reserve
+ line at 7.9: the second pass (images the last 4 frames did not use) ran
+ nearly every frame and freed 0.5 to 3 GiB every 10 s that the tables named
+ again, 3 to 8 frames a second (20 to 25 while the reserve was idle). It now
+ runs only past the halfway line between the reserve line and the budget, the
+ line where the tables stop loading, and frees down to that line; under it
+ only the images the last 30 frames did not use go. The shader store stamp is
+ unchanged.
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 27 +++++++++++--------
+ 1 file changed, 16 insertions(+), 11 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 24f068b0..8725aa6a 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -2740,7 +2740,7 @@ void TextureCache::RunGarbageCollector() {
+ 	if (!over_reserve && m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+-	const auto collect = [&](bool allow_aggressive, bool to_reserve, uint64_t reserve_age) {
++	const auto collect = [&](bool allow_aggressive, bool to_reserve, uint64_t reserve_age, uint64_t stop_line) {
+ 		bool     pressured  = to_reserve || m_total_used_memory >= m_pressure_gc_memory;
+ 		bool     aggressive = allow_aggressive && m_total_used_memory >= m_critical_gc_memory;
+ 		uint64_t age        = 16;
+@@ -2748,7 +2748,7 @@ void TextureCache::RunGarbageCollector() {
+ 		if (to_reserve) {
+ 			// Images the last 30 frames did not use, oldest first, until the reserve is free again (8 under 0187
+ 			// and 0188: what was freed came back at once, the reserve ran nearly every frame); then, if that was not
+-			// enough, those of the last 4 frames (0191).
++			// enough and the card is past the image heap's ceiling, those of the last 4 frames (0191, 0192).
+ 			age       = reserve_age;
+ 			deletions = SIZE_MAX;
+ 		} else if (aggressive) {
+@@ -2765,7 +2765,7 @@ void TextureCache::RunGarbageCollector() {
+ 		m_lru_cache.ForEachItemBelow(tick - age, [&](ImageId id) { candidates.push_back(id); });
+ 		g_collection_probe.candidates += candidates.size();
+ 		for (const auto id: candidates) {
+-			if (deletions == 0 || (to_reserve && m_total_used_memory < reserve_line)) {
++			if (deletions == 0 || (to_reserve && m_total_used_memory < stop_line)) {
+ 				break;
+ 			}
+ 			auto owner = m_slot_images.try_get(id);
+@@ -2814,21 +2814,26 @@ void TextureCache::RunGarbageCollector() {
+ 	if (over_reserve) {
+ 		Common::GameFlex::g_reserve_collections.fetch_add(1, std::memory_order_relaxed);
+ 		g_collection_probe.reserve_passes++;
+-		collect(true, true, 30);
+-		// GameFlex (0191): still over the line, the images the last 4 frames did not use go as well, oldest first:
+-		// what the scene before left (the images of a table that left) goes at once, as much as comes in. FF VII
+-		// Rebirth under 0190: 4.3 GiB of a table that had left were still there 10 s later while the next table came.
+-		if (m_total_used_memory >= reserve_line) {
++		collect(true, true, 30, reserve_line);
++		// GameFlex (0191): still over the halfway line between the reserve line and the budget (the image heap's
++		// ceiling, 0192), the images the last 4 frames did not use go as well, oldest first: what the scene before
++		// left goes at once, as much as comes in. FF VII Rebirth under 0190: 4.3 GiB of a table that had left were
++		// still there 10 s later while the next table came. Under 0191 this second pass ran from the reserve line:
++		// at Kalm the card sat at 8.0 GiB for a line at 7.9, the pass ran nearly every frame and freed 0.5 to 3 GiB
++		// every 10 s that the tables named again (3 to 8 frames a second; 20 to 25 with the reserve idle). It now
++		// frees down to that ceiling only.
++		const auto ceiling = reserve_line + (m_graphics.GetDeviceMemoryBudget() - reserve_line) / 2u;
++		if (m_total_used_memory >= ceiling) {
+ 			g_collection_probe.young_passes++;
+-			collect(true, true, 4);
++			collect(true, true, 4, ceiling);
+ 		}
+ 	}
+ 	if (m_total_used_memory < m_trigger_gc_memory) {
+ 		return;
+ 	}
+-	collect(false, false, 0);
++	collect(false, false, 0, 0);
+ 	if (m_total_used_memory >= m_critical_gc_memory) {
+-		collect(true, false, 0);
++		collect(true, false, 0, 0);
+ 	}
+ }
+ 
+-- 
+2.53.0
+

@@ -1,0 +1,49 @@
+From ee9661ab23d1c25b428b2a6f03d43dfd7f54943a Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 21:00:31 +0100
+Subject: [PATCH] gameflex 0186 (chantier 95, P28): a reserved dst_sel in a
+ buffer descriptor reads as zero instead of stopping the emulator. FF XVI
+ hands a vertex shader (b2e99421f7f95446) a descriptor whose W selector is 3,
+ a reserved value, about 99 s into the game, now and then (one run in four):
+ the descriptor still being written, it seems. The SPIR-V emitter stopped the
+ emulator on it (shader binding resolution failed: buffer descriptor has
+ reserved dst_sel). The component now reads as zero and a line goes to the log
+ ([gameflex] reserved dst_sel ... read as zero). The variant is keyed on the
+ descriptor, so the next draw with a valid one gets its own.
+
+---
+ .../recompiler/backend/spirv/spirvEmitterMemory.cpp   | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+index eb229d18..71afe78c 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterMemory.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include <algorithm>
+ #include <bit>
++#include <cinttypes>
++#include <cstdio>
+ #include <utility>
+ 
+ namespace Libs::Graphics::ShaderRecompiler::Spirv::Emitter {
+@@ -493,8 +495,13 @@ FormattedSource ResolveFormattedSource(ValueEmitContext& ctx, const IR::MemoryIn
+ 	                                output_component);
+ 	const auto source = Format::ResolveFormattedSource(info, selector);
+ 	if (source.kind == FormattedSourceKind::Invalid) {
+-		ExitDescriptorBindingFailure(ctx.state, IR::DescriptorBindingKind::Buffers, mem.resource,
+-		                             "buffer descriptor has reserved dst_sel");
++		// A reserved selector (2 or 3) in a descriptor the game passes: FF XVI hands one to a vertex
++		// shader now and then, the descriptor still being written. The component reads as zero.
++		std::printf("[gameflex] reserved dst_sel %u read as zero: shader %016" PRIx64
++		            ", buffer %u, component %u\n",
++		            static_cast<unsigned>(selector), ctx.state.program.shader_hash,
++		            static_cast<unsigned>(mem.resource), static_cast<unsigned>(output_component));
++		return FormattedSource {};
+ 	}
+ 	return source;
+ }
+-- 
+2.53.0
+

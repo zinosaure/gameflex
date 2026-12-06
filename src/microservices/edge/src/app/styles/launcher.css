@@ -270,6 +270,16 @@ body { overflow: hidden; }
    search il faut laisser le padding top par défaut dans offcanvas body ») : sa première section, ou ses tuiles, ne
    rajoutent pas leur marge du haut. */
 .npanel > .offcanvas-body > :first-child { margin-top: 0 !important; }
+/* LE CLAVIER À L'ÉCRAN (shell/Keyboard.jsx) : le panneau du bas à la hauteur de ses touches, visible pendant son
+   glissement comme un panneau ; ses rangées sur dix colonnes égales — une lettre une colonne, Majuscule, Effacer, ?123
+   et OK une et demie, Espace le reste. */
+.offcanvas.gf-keyboard { visibility: visible; height: auto; }
+.gf-keyboard .gf-keys { max-width: 46rem; }
+.gf-key-row { display: flex; gap: .375rem; justify-content: center; }
+.gf-key { flex: 0 0 calc((100% - 9 * .375rem) / 10); padding-left: 0; padding-right: 0; }
+.gf-key.gf-key-wide { flex-basis: calc((100% - 9 * .375rem) / 10 * 1.5 + .1875rem); }
+.gf-key.gf-key-space { flex: 1 1 auto; }
+.gf-key-display { min-height: calc(1.5em + .75rem + 2px); }
 
 /* LES ÉCRANS À LISTE (En direct, Réglages, Crédits) : la liste à gauche, le détail à droite ; en portrait,
    l'un sous l'autre. Une mise en page à jetons, que la grille de Bootstrap (par largeur) ne suit pas. */

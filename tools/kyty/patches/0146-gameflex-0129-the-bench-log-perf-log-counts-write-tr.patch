@@ -1,0 +1,59 @@
+From 272ba2f7fcd2f12cf3049ea84bd4e6631683e41a Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:09:21 +0100
+Subject: [PATCH] gameflex 0129: the bench log (--perf-log) counts
+ write-tracking faults and the process's page faults per second
+
+---
+ .../presentation/performanceOverlay.cpp       | 23 ++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/presentation/performanceOverlay.cpp b/src/graphics/presentation/performanceOverlay.cpp
+index e31da243..bfe23605 100644
+--- a/src/graphics/presentation/performanceOverlay.cpp
++++ b/src/graphics/presentation/performanceOverlay.cpp
+@@ -22,6 +22,7 @@
+ #include <stop_token>
+ #include <string>
+ #include <thread>
++#include <sys/resource.h>
+ 
+ namespace Libs::Graphics {
+ 
+@@ -717,12 +718,32 @@ std::string ProfileLines(const Common::CommandThreadProfile::Report& report) {
+ void ProfileLogThread(uint32_t period_seconds) {
+ 	auto totals = Common::CommandThreadProfile::Read();
+ 	auto flips  = g_profile_flips.load(std::memory_order_relaxed);
++	// GameFlex: the write-tracking faults (guest writes to GPU-tracked pages) and the process's page faults, per
++	// second, so a freeze shows whether the game is held by faults (2026-12-02, the loading freezes).
++	auto faults = Common::DebugCounters::Get(Common::DebugCounters::Counter::GpuFaults);
++	auto page_faults = [] {
++		rusage usage {};
++		getrusage(RUSAGE_SELF, &usage);
++		return std::pair<uint64_t, uint64_t> {static_cast<uint64_t>(usage.ru_minflt), static_cast<uint64_t>(usage.ru_majflt)};
++	};
++	auto faults_os = page_faults();
+ 	for (;;) {
+ 		std::this_thread::sleep_for(std::chrono::seconds(period_seconds));
+ 		const auto next_totals = Common::CommandThreadProfile::Read();
+ 		const auto next_flips  = g_profile_flips.load(std::memory_order_relaxed);
+-		const auto text        = ProfileLines(
++		auto       text        = ProfileLines(
+             Common::CommandThreadProfile::MakeReport(totals, next_totals, next_flips - flips));
++		const auto next_faults    = Common::DebugCounters::Get(Common::DebugCounters::Counter::GpuFaults);
++		const auto next_faults_os = page_faults();
++		char       line[256];
++		std::snprintf(line, sizeof(line),
++		              "[perf] faults per second: write-tracking %.0f; page faults minor %.0f, major %.0f\n",
++		              static_cast<double>(next_faults - faults) / period_seconds,
++		              static_cast<double>(next_faults_os.first - faults_os.first) / period_seconds,
++		              static_cast<double>(next_faults_os.second - faults_os.second) / period_seconds);
++		text += line;
++		faults    = next_faults;
++		faults_os = next_faults_os;
+ 		std::fputs(text.c_str(), stdout);
+ 		std::fflush(stdout);
+ 		totals = next_totals;
+-- 
+2.53.0
+

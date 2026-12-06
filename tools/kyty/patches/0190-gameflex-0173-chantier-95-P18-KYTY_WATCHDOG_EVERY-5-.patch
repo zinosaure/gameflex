@@ -1,0 +1,64 @@
+From 9a161babf07f8cc3e6cf9d28ce98492e9eb3b3ff Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 04:14:11 +0100
+Subject: [PATCH] gameflex 0173 (chantier 95, P18): KYTY_WATCHDOG_EVERY (5 to
+ 600 s) writes the watchdog's report also while images still come, every so
+ many seconds, four times: a game that waits on a loading screen it keeps
+ drawing (Stranger of Paradise after its audio setup, 15 s in) says which
+ thread runs, what each one calls and from where in the game
+
+---
+ src/common/gameflexWatchdog.h | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/src/common/gameflexWatchdog.h b/src/common/gameflexWatchdog.h
+index 1ef4f63a..e72966eb 100644
+--- a/src/common/gameflexWatchdog.h
++++ b/src/common/gameflexWatchdog.h
+@@ -581,9 +581,19 @@ inline void WatchdogRun() {
+ 		const auto  wanted = value != nullptr ? std::strtoul(value, nullptr, 10) : 10ul;
+ 		return static_cast<uint32_t>(wanted >= 2 && wanted <= 60 ? wanted : 10);
+ 	}();
++	// GameFlex (chantier 95, P18): KYTY_WATCHDOG_EVERY (5 to 600 s): the report also while images still come, every so
++	// many seconds, four times: a game that waits on a loading screen it keeps drawing (Stranger of Paradise after its
++	// audio setup) says which thread runs, what each one calls and from where in the game.
++	static const uint32_t every = [] {
++		const char* value  = std::getenv("KYTY_WATCHDOG_EVERY");
++		const auto  wanted = value != nullptr ? std::strtoul(value, nullptr, 10) : 0ul;
++		return static_cast<uint32_t>(wanted >= 5 && wanted <= 600 ? wanted : 0);
++	}();
+ 	uint64_t last_flips = 0;
+ 	uint32_t still      = 0;
+ 	uint32_t dumps      = 0;
++	uint32_t reports    = 0;
++	uint32_t window     = 0;
+ 	for (;;) {
+ 		std::this_thread::sleep_for(std::chrono::seconds(1));
+ 		{
+@@ -611,8 +621,23 @@ inline void WatchdogRun() {
+ 			last_flips = flips;
+ 			still      = 0;
+ 			dumps      = 0;
++			if (every != 0 && reports < 4) {
++				if (window == 0) {
++					SnapshotActivity();
++				}
++				if (++window > every) {
++					reports++;
++					std::printf("[watchdog] report %u of 4 while images come (every %u s, KYTY_WATCHDOG_EVERY)\n", reports,
++					            every);
++					WatchdogDump(0);
++					SnapshotActivity();
++					window = 1;
++				}
++			}
+ 			continue;
+ 		}
++		// Images stopped: the report on a freeze takes over, from its own window.
++		window = 0;
+ 		if (flips == 0) {
+ 			continue; // Not started yet.
+ 		}
+-- 
+2.53.0
+

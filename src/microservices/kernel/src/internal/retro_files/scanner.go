@@ -102,6 +102,9 @@ type RomEntry struct {
 	// Engine — le moteur du jeu (storage.GameEngine, chantier 36), absent
 	// s'il n'est pas reconnu.
 	Engine string `json:"engine,omitempty"`
+	// InstalledOnly — un jeu PC dont il ne reste que l'installation (listing.Item.InstalledOnly, chantier 99) : il se
+	// joue, ne se télécharge pas, et ne se supprime pas d'ici (il se désinstalle depuis Réglages › PC).
+	InstalledOnly bool `json:"installedOnly,omitempty"`
 	// Ports — les ports qui acceptent ce jeu (catalogEntry.Ports, chantier 91) : le préréglage ne propose
 	// qu'eux. Absent : aucun port ne le joue.
 	Ports []string `json:"ports,omitempty"`

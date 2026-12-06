@@ -1,0 +1,341 @@
+From 0d8a56cccd6ccd6b5fae85c42d8500768af3eb0a Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 23:55:44 +0100
+Subject: [PATCH] gameflex 0142 (chantier 96): while reading ahead, new
+ programs are only asked of the compile threads (first in line), up to three
+ passes (a pixel program before its vertex programs), then the pass that
+ starts the pipelines; the GPU thread translated each new shader itself
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp        |  64 +++++++----
+ .../renderer/pipeline/pipelineCache.cpp       | 104 ++++++++++++++++--
+ .../renderer/pipeline/pipelineCache.h         |  13 ++-
+ 3 files changed, 152 insertions(+), 29 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index da99584b..18bc31be 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -753,9 +753,10 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		std::span<const uint32_t> commands;
+ 		uint32_t                  offset_dw = 0;
+ 	};
+-	std::vector<Cursor> stack {{commands}};
+-	uint32_t            packets = 0;
+-	bool                reading = true;
++	std::vector<Cursor> stack;
++	uint32_t            packets    = 0;
++	bool                reading    = true;
++	bool                requesting = false; // A pass that only asks for translations (PipelineCache).
+ 	const auto          index_address = [&](uint32_t first_index) -> const void* {
+ 		 const uint64_t size = m_index_type_and_size == 0 ? 2 : m_index_type_and_size == 1 ? 4 : 1;
+ 		 return reinterpret_cast<const void*>(m_index_base_addr + first_index * size);
+@@ -768,6 +769,9 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		for (const auto address: shaders) {
+ 			combination = combination * 0x9E3779B97F4A7C15ull + ShaderHashAt(address);
+ 		}
++		if (requesting) {
++			return combination != 0 && !m_prefetch_seen.contains(combination);
++		}
+ 		return combination != 0 && m_prefetch_seen.insert(combination).second;
+ 	};
+ 	const auto draw = [&](bool indexed, uint32_t count, const void* indices, uint32_t instances,
+@@ -787,8 +791,25 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 		}
+ 		m_renderer.GetRenderExecutor().PrefetchDraw(CurrentBuffer(), indexed, count, instances, m_index_type_and_size,
+ 		                                            indices, indirect);
+-		Common::GameFlex::g_prefetch_draws.fetch_add(1, std::memory_order_relaxed);
++		Common::GameFlex::g_prefetch_draws.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
++	};
++	const auto restore = [&] {
++		m_ctx                              = ctx;
++		m_saved_ctx                        = saved_ctx;
++		m_ucfg                             = ucfg;
++		m_sh_ctx                           = sh_ctx;
++		m_index_type_and_size              = index_type;
++		m_index_buffer_size                = index_size;
++		m_index_base_addr                  = index_base;
++		m_num_instances                    = num_instances;
++		m_num_instances_addr               = num_instances_addr;
++		m_dispatch_indirect_args_base_addr = dispatch_args_base;
++		m_draw_indirect_args_base_addr     = draw_args_base;
+ 	};
++	const auto pass = [&] {
++	stack   = {{commands}};
++	packets = 0;
++	reading = true;
+ 	while (reading && !stack.empty() && packets++ < 1'000'000u) {
+ 		auto& cursor = stack.back();
+ 		if (cursor.offset_dw >= cursor.commands.size()) {
+@@ -946,7 +967,7 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(body[3]));
+ 					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, body[0], body[1], body[2], body[3],
+ 					                                               IsAsyncComputeQueue(), 0);
+-					Common::GameFlex::g_prefetch_dispatches.fetch_add(1, std::memory_order_relaxed);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			case Pm4::IT_DISPATCH_INDIRECT: {
+@@ -963,30 +984,35 @@ void CommandProcessor::Prefetch(std::span<const uint32_t> commands) {
+ 					m_sh_ctx.SetCsWaveSize(Pm4::ComputeWaveSize(mode));
+ 					m_renderer.GetRenderExecutor().PrefetchDispatch(m_sh_ctx, 0, 0, 0, mode, IsAsyncComputeQueue(),
+ 					                                               address);
+-					Common::GameFlex::g_prefetch_dispatches.fetch_add(1, std::memory_order_relaxed);
++					Common::GameFlex::g_prefetch_dispatches.fetch_add(requesting ? 0 : 1, std::memory_order_relaxed);
+ 				}
+ 				break;
+ 			}
+ 			default: break;
+ 		}
+ 	}
+-	if (!stack.empty() && reading) {
++	if (!requesting && !stack.empty() && reading) {
+ 		Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed); // The packet budget.
+ 	}
+-	if (!stack.empty()) {
++	if (!requesting && !stack.empty()) {
+ 		Common::GameFlex::g_prefetch_stops.fetch_add(1, std::memory_order_relaxed);
+ 	}
+-	m_ctx                              = ctx;
+-	m_saved_ctx                        = saved_ctx;
+-	m_ucfg                             = ucfg;
+-	m_sh_ctx                           = sh_ctx;
+-	m_index_type_and_size              = index_type;
+-	m_index_buffer_size                = index_size;
+-	m_index_base_addr                  = index_base;
+-	m_num_instances                    = num_instances;
+-	m_num_instances_addr               = num_instances_addr;
+-	m_dispatch_indirect_args_base_addr = dispatch_args_base;
+-	m_draw_indirect_args_base_addr     = draw_args_base;
++	restore();
++	};
++	// The new programs are translated on the compile threads first, all at once: a pixel program before the vertex
++	// programs that depend on it, hence up to three passes that only ask; then the pass that starts the pipelines.
++	auto& pipelines = m_renderer.GetPipelineCache();
++	for (int round = 0; round < 3; round++) {
++		requesting = true;
++		pipelines.BeginTranslationRequests();
++		pass();
++		requesting = false;
++		if (pipelines.EndTranslationRequests() == 0) {
++			break;
++		}
++		pipelines.WaitTranslations();
++	}
++	pass();
+ }
+ 
+ Pm4ProcessResult CommandProcessor::Process(Pm4Execution&             execution,
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+index 952cf9d7..669cec2b 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+@@ -264,6 +264,22 @@ ShaderModule* PipelineCache::Program::FindModule(const ShaderRecompiler::IR::Srt
+ 	return nullptr;
+ }
+ 
++// GameFlex (chantier 96): a program asked of the compile threads while reading ahead, with copies of what its
++// translation reads (the options point to them).
++struct PipelineCache::TranslationJob {
++	ProgramKey                        key;
++	std::span<const uint32_t>         code;
++	ShaderRecompiler::CompileOptions  options;
++	std::vector<uint32_t>             user_data;
++	ShaderVertexInputInfo             vertex;
++	ShaderPixelInputInfo              pixel;
++	ShaderComputeInputInfo            compute;
++	ShaderRecompiler::ShaderSource    source;
++	ShaderRecompiler::TranslateResult translated;
++	bool                              translated_aside = false; // Not when the program calls others.
++	bool                              done             = false; // Under m_build_mutex.
++};
++
+ // GameFlex: a translation or a pipeline that held its thread 50 ms or more, in the log with that thread's name: on
+ // Thread_Gpu the game gets no image meanwhile (2026-12-02, Wukong's freezes are RADV compiling on that thread).
+ static void ReportSlowCompile(const char* what, std::chrono::steady_clock::time_point start, uint64_t hash) {
+@@ -400,6 +416,9 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 			entry = m_program_cache.insert(std::move(node)).position;
+ 		}
+ 	}
++	if (m_requesting && (entry != m_program_cache.end() || m_scan_programs.contains(m_lookup_key))) {
++		return nullptr; // Translated already: nothing to ask for.
++	}
+ 	const auto bind = [&](const ShaderModule& module) {
+ 		input_info.stage = {.module = &module, .resources = &entry->second.resources};
+ 		module.info.bindings.AdvancePushData(push_data, module.info.stage);
+@@ -458,11 +477,59 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 	options.back_code       = params.back_code;
+ 	options.dump_ir         = Config::GetShaderLogDirection() != Config::LogDirection::Silent;
+ 	options.emit_debug_info = Config::GraphicsDebugDumpEnabled();
+-	ShaderRecompiler::ShaderSource source;
++	ShaderRecompiler::ShaderSource    source;
++	ShaderRecompiler::TranslateResult translated;
++	bool                              translated_aside = false;
++	std::shared_ptr<TranslationJob>   job; // Holds the input infos its translation points to.
+ 	if (entry == m_program_cache.end()) {
+-		DumpShader(params.code, fmt::format("original/{}_{:016x}.bin",
+-		                                    ShaderRecompiler::StageName(options.stage), params.hash));
+-		source = ShaderRecompiler::PrepareShaderSource(params.code, options);
++		// GameFlex (chantier 96): asked of the compile threads while reading ahead; taken here once done.
++		if (auto found = m_translations.find(m_lookup_key); found != m_translations.end()) {
++			job = found->second;
++		}
++		if (m_requesting) {
++			if (job == nullptr && params.code.data() != nullptr) {
++				job          = std::make_shared<TranslationJob>();
++				job->key     = m_lookup_key;
++				job->code    = params.code;
++				job->options = options;
++				job->user_data.assign(options.user_data.begin(), options.user_data.end());
++				job->options.user_data = job->user_data;
++				if constexpr (std::is_same_v<InputInfo, ShaderVertexInputInfo>) {
++					job->vertex                   = input_info;
++					job->options.input_info.vertex = &job->vertex;
++				} else if constexpr (std::is_same_v<InputInfo, ShaderPixelInputInfo>) {
++					job->pixel                   = input_info;
++					job->options.input_info.pixel = &job->pixel;
++				} else {
++					job->compute                   = input_info;
++					job->options.input_info.compute = &job->compute;
++				}
++				m_translations.emplace(m_lookup_key, job);
++				{
++					std::scoped_lock lock(m_build_mutex);
++					m_build_queue.push_front({.key = {}, .stages = {}, .pipeline = {}, .translate = job});
++				}
++				m_build_ready.notify_one();
++				m_request_translations++;
++			}
++			return nullptr;
++		}
++		if (job != nullptr) {
++			{
++				std::unique_lock lock(m_build_mutex);
++				m_built_ready.wait(lock, [&] { return job->done; });
++			}
++			m_translations.erase(m_lookup_key);
++			source = std::move(job->source);
++			if (job->translated_aside) {
++				translated       = std::move(job->translated);
++				translated_aside = true;
++			}
++		} else {
++			DumpShader(params.code, fmt::format("original/{}_{:016x}.bin",
++			                                    ShaderRecompiler::StageName(options.stage), params.hash));
++			source = ShaderRecompiler::PrepareShaderSource(params.code, options);
++		}
+ 		if (source.unsupported_call_pc != UINT32_MAX) {
+ 			PipelineCacheLog("!!! TEMPORARY COMPUTE DISPATCH SKIP !!! shader=0x{:016x} pc=0x{:08x} "
+ 			                 "reason=unsupported GPU-selected callable target; rendering is incomplete",
+@@ -472,8 +539,8 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
+ 		}
+ 	}
+ 	auto* current = entry == m_program_cache.end() ? &source : entry->second.call_source.get();
+-	ShaderRecompiler::TranslateResult translated;
+-	if (current != nullptr) {
++	if (translated_aside) {
++	} else if (current != nullptr) {
+ 		if (!current->calls.empty()) {
+ 			if (entry == m_program_cache.end()) ShaderRecompiler::RefreshShaderSource(*current, runtime);
+ 			translated = ShaderRecompiler::TranslateProgram(current->linked->decoded, options);
+@@ -538,8 +605,20 @@ void PipelineCache::BuildPipelines(std::stop_token stop) {
+ 	std::unique_lock lock(m_build_mutex);
+ 	while (m_build_ready.wait(lock, stop, [this] { return !m_build_queue.empty(); })) {
+ 		auto build = std::move(m_build_queue.front());
+-		m_build_queue.pop();
++		m_build_queue.pop_front();
+ 		lock.unlock();
++		if (build.translate != nullptr) {
++			auto& job  = *build.translate;
++			job.source = ShaderRecompiler::PrepareShaderSource(job.code, job.options);
++			if (job.source.unsupported_call_pc == UINT32_MAX && job.source.calls.empty()) {
++				job.translated       = ShaderRecompiler::TranslateProgram(job.source.decoded, job.options);
++				job.translated_aside = true;
++			}
++			lock.lock();
++			job.done = true;
++			m_built_ready.notify_all();
++			continue;
++		}
+ 		if (build.compute != nullptr) {
+ 			CreatePipelineInternal(m_graphics, build.pipeline, *build.compute, m_driver_cache);
+ 			lock.lock();
+@@ -1113,6 +1192,13 @@ const ShaderModule* PipelineCache::GetComputeProgram(const HW::ComputeShaderInfo
+ 	return module;
+ }
+ 
++void PipelineCache::WaitTranslations() {
++	std::unique_lock lock(m_build_mutex);
++	m_built_ready.wait(lock, [&] {
++		return std::ranges::all_of(m_translations, [](const auto& entry) { return entry.second->done; });
++	});
++}
++
+ void PipelineCache::BeginPrefetch() {
+ 	EXIT_IF(m_scanning);
+ 	std::swap(m_program_cache, m_scan_programs);
+@@ -1139,7 +1225,7 @@ void PipelineCache::PrefetchCompute(const HW::ComputeShaderInfo& regs, ShaderCom
+ 	}
+ 	{
+ 		std::scoped_lock lock(m_build_mutex);
+-		m_build_queue.push({.key = {}, .stages = {}, .pipeline = {}, .compute = module});
++		m_build_queue.push_back({.key = {}, .stages = {}, .pipeline = {}, .compute = module});
+ 	}
+ 	m_build_ready.notify_one();
+ }
+@@ -1330,7 +1416,7 @@ PipelineCache::Pipeline* PipelineCache::GetGraphicsPipeline(const CommandBuffer&
+ 		if (m_building.insert(key).second) {
+ 			{
+ 				std::scoped_lock lock(m_build_mutex);
+-				m_build_queue.push({.key = key, .stages = stages, .pipeline = {}});
++				m_build_queue.push_back({.key = key, .stages = stages, .pipeline = {}});
+ 			}
+ 			m_build_ready.notify_one();
+ 		}
+diff --git a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+index 41de28ea..683a502b 100644
+--- a/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
++++ b/src/graphics/host_gpu/renderer/pipeline/pipelineCache.h
+@@ -227,6 +227,11 @@ public:
+ 	[[nodiscard]] bool CanPrefetch() const noexcept { return !m_builders.empty(); }
+ 	void BeginPrefetch();
+ 	void EndPrefetch();
++	// While reading ahead, a program not translated yet is only asked of the compile threads (first in line); the
++	// reading then waits for them all, and a later pass, or the draw itself, takes the translation.
++	void BeginTranslationRequests() { m_request_translations = 0; m_requesting = true; }
++	[[nodiscard]] uint32_t EndTranslationRequests() { m_requesting = false; return m_request_translations; }
++	void WaitTranslations();
+ 
+ private:
+ 	friend struct PipelineCacheTestAccess;
+@@ -292,12 +297,15 @@ private:
+ 	// KYTY_COMPILE_ASIDE: for a deferrable draw, a new shader is translated when its turn comes
+ 	// and its pipeline is built on another thread. The draw is skipped until then, so the GPU
+ 	// thread does not stop for it. Compute stays synchronous: games read what a dispatch writes.
++	struct TranslationJob; // pipelineCache.cpp
+ 	struct PipelineBuild {
+ 		GraphicsPipelineKey                key;
+ 		std::array<const ShaderModule*, 4> stages;
+ 		Pipeline                           pipeline;
+ 		// GameFlex: a compute pipeline read ahead (PrefetchCompute), from a module of m_scan_programs.
+ 		const ShaderModule*                compute = nullptr;
++		// Or a program to translate.
++		std::shared_ptr<TranslationJob>    translate;
+ 	};
+ 	// The built-in vertex stage of a layered quad, and its resources: none.
+ 	ShaderModule                          m_layered_quad;
+@@ -308,7 +316,10 @@ private:
+ 	std::unordered_set<GraphicsPipelineKey, GraphicsPipelineKeyHash> m_building;
+ 	std::mutex                            m_build_mutex;
+ 	std::condition_variable_any           m_build_ready;
+-	std::queue<PipelineBuild>             m_build_queue;
++	std::deque<PipelineBuild>             m_build_queue;
++	std::unordered_map<ProgramKey, std::shared_ptr<TranslationJob>, ProgramKeyHash> m_translations;
++	bool                                  m_requesting           = false;
++	uint32_t                              m_request_translations = 0;
+ 	std::vector<PipelineBuild>            m_built;
+ 	// GameFlex (chantier 96): the programs translated while reading ahead, apart from m_program_cache (their
+ 	// modules stay alive for the builds), the compute modules whose pipeline is on its way, and the built ones.
+-- 
+2.53.0
+

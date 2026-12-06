@@ -64,11 +64,11 @@ emulator_file() {
         switch) echo "citron_nightly-0237a9b88-linux-x86_64_v3.AppImage" ;;
         switch-eden) echo "Eden-Linux-d85bad8924-amd64-clang-pgo.AppImage" ;;
         # Lichii publie, comme Xenia, un nom SANS version : celui rangé ici la
-        # porte (sa version publiée, build-316).
-        switch2) echo "Lichii-build-316-x86_64-pgo.AppImage" ;;
+        # porte (sa version publiée, build-457).
+        switch2) echo "Lichii-build-457-x86_64-pgo.AppImage" ;;
         xbox)   echo "xemu-0.8.139-x86_64.AppImage" ;;
         wiiu)   echo "Cemu-2.6-x86_64.AppImage" ;;
-        ps3)    echo "rpcs3-v0.0.43-20607-fb6737b1_linux64.AppImage" ;;
+        ps3)    echo "rpcs3-v0.0.44-20684-67d37631_linux64.AppImage" ;;
         # La PS4 publie un ZIP qui CONTIENT l'AppImage : le fichier gardé est
         # donc le zip, et le déballage fait les deux étages (unzip, puis
         # --appimage-extract). Le pkgextract, lui, est un outil et non
@@ -80,6 +80,14 @@ emulator_file() {
         # celui rangé ici la porte, pour qu'une montée de version ne
         # retrouve pas l'ancienne sous le même nom.
         xbox360) echo "xenia_canary_linux-f9431eb.AppImage" ;;
+        # La console PC (chantier 97) : Wine, la construction wine-proton de
+        # Kron4ek en WoW64. DXVK et VKD3D-Proton se rangent à côté, dans
+        # cores/pc/ (dxvk-3.2.tar.gz, vkd3d-proton-3.2.tar.zst) : l'image les
+        # nomme dans GAMEFLEX_DXVK_FILE et GAMEFLEX_VKD3D_FILE.
+        pc)     echo "wine-proton-11.0-3-amd64-wow64.tar.xz" ;;
+        # Proton, le second émulateur du PC (chantier 99) : GE-Proton, rangé
+        # à côté de Wine dans cores/pc/. Il porte ses DXVK et VKD3D-Proton.
+        pc-proton) echo "GE-Proton11-16-x86_64.tar.gz" ;;
         *)      echo "" ;;
     esac
 }
@@ -107,7 +115,7 @@ emulator_tested() {
 # consoles rétro n'en ont pas : leur « émulateur » est un cœur libretro, que
 # l'admin télécharge depuis Réglages → Émulateurs.
 emulator_consoles() {
-    echo "switch switch-eden switch2 xbox wiiu ps3 ps4 ps5 xbox360"
+    echo "switch switch-eden switch2 xbox wiiu ps3 ps4 ps5 xbox360 pc pc-proton"
 }
 
 # emulator_console <image> — la console d'une image : le dossier cores/<console>/
@@ -115,6 +123,7 @@ emulator_consoles() {
 emulator_console() {
     case "$1" in
         switch-eden) echo "switch" ;;
+        pc-proton) echo "pc" ;;
         ports-astrohybrid) echo "ps5" ;;
         *) echo "$1" ;;
     esac

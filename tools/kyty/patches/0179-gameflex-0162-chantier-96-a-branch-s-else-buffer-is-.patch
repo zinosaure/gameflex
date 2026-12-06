@@ -1,0 +1,105 @@
+From 30405c93738f4dcda4732600b3effeebca21ff98 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:51:57 +0100
+Subject: [PATCH] gameflex 0162 (chantier 96): a branch's "else" buffer is read
+ ahead from the state before the branch, not from what its "then" buffer left:
+ since 0157 the reading follows both, and FF XVI at 1440p stopped at 102 s on
+ a pixel shader translated ahead with the dual-source blending set by the
+ other buffer (spirvEmitterModule: dual_source && binding.index > 1)
+
+---
+ src/graphics/guest_gpu/graphicsRun.cpp | 48 ++++++++++++++++++++++++--
+ 1 file changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/guest_gpu/graphicsRun.cpp b/src/graphics/guest_gpu/graphicsRun.cpp
+index e4dbd366..46ae5f38 100644
+--- a/src/graphics/guest_gpu/graphicsRun.cpp
++++ b/src/graphics/guest_gpu/graphicsRun.cpp
+@@ -766,6 +766,22 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 	const auto num_instances_addr = m_num_instances_addr;
+ 	const auto dispatch_args_base = m_dispatch_indirect_args_base_addr;
+ 	const auto draw_args_base     = m_draw_indirect_args_base_addr;
++	// GameFlex (chantier 96): the state a branch's "else" buffer starts from, the one before the branch: the reading
++	// follows both buffers, "then" first, and what "then" sets must not reach "else" (FF XVI: a pixel shader translated
++	// with the dual-source blending of the other buffer, which the recompiler cannot do, stopped the emulator).
++	struct State {
++		decltype(m_ctx)                              ctx;
++		decltype(m_saved_ctx)                        saved_ctx;
++		decltype(m_ucfg)                             ucfg;
++		decltype(m_sh_ctx)                           sh_ctx;
++		decltype(m_index_type_and_size)              index_type;
++		decltype(m_index_buffer_size)                index_size;
++		decltype(m_index_base_addr)                  index_base;
++		decltype(m_num_instances)                    num_instances;
++		decltype(m_num_instances_addr)               num_instances_addr;
++		decltype(m_dispatch_indirect_args_base_addr) dispatch_args_base;
++		decltype(m_draw_indirect_args_base_addr)     draw_args_base;
++	};
+ 	struct Cursor {
+ 		std::span<const uint32_t> commands;
+ 		uint32_t                  offset_dw = 0;
+@@ -773,6 +789,7 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		// and the end of the packets a COND_EXEC may skip in this one.
+ 		bool                      speculative     = false;
+ 		uint32_t                  speculative_end = 0;
++		std::shared_ptr<const State> start_state; // set again before this buffer's first packet (a branch's "else")
+ 	};
+ 	std::vector<Cursor> stack;
+ 	uint32_t            packets    = 0;
+@@ -833,6 +850,25 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 		                                            indices, indirect);
+ 		Common::GameFlex::g_prefetch_draws.fetch_add((requesting || collecting) ? 0 : 1, std::memory_order_relaxed);
+ 	};
++	const auto capture = [&] {
++		return std::make_shared<const State>(State {m_ctx, m_saved_ctx, m_ucfg, m_sh_ctx, m_index_type_and_size,
++		                                            m_index_buffer_size, m_index_base_addr, m_num_instances,
++		                                            m_num_instances_addr, m_dispatch_indirect_args_base_addr,
++		                                            m_draw_indirect_args_base_addr});
++	};
++	const auto apply = [&](const State& state) {
++		m_ctx                              = state.ctx;
++		m_saved_ctx                        = state.saved_ctx;
++		m_ucfg                             = state.ucfg;
++		m_sh_ctx                           = state.sh_ctx;
++		m_index_type_and_size              = state.index_type;
++		m_index_buffer_size                = state.index_size;
++		m_index_base_addr                  = state.index_base;
++		m_num_instances                    = state.num_instances;
++		m_num_instances_addr               = state.num_instances_addr;
++		m_dispatch_indirect_args_base_addr = state.dispatch_args_base;
++		m_draw_indirect_args_base_addr     = state.draw_args_base;
++	};
+ 	const auto restore = [&] {
+ 		m_ctx                              = ctx;
+ 		m_saved_ctx                        = saved_ctx;
+@@ -860,6 +896,10 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 			stack.pop_back();
+ 			continue;
+ 		}
++		if (cursor.start_state != nullptr) {
++			apply(*cursor.start_state);
++			cursor.start_state.reset();
++		}
+ 		const auto* packet    = cursor.commands.data() + cursor.offset_dw;
+ 		const auto  total_dw  = static_cast<uint32_t>(cursor.commands.size());
+ 		const auto  remaining = total_dw - cursor.offset_dw;
+@@ -962,11 +1002,13 @@ void CommandProcessor::Prefetch(std::span<const std::span<const uint32_t>> lists
+ 					const auto  else_dw     = body[12] & 0xfffffu;
+ 					const bool  has_else    = (body[0] & 0x3u) == 2u && else_buffer != nullptr && else_dw != 0;
+ 					stack.pop_back();
+-					for (const auto& [buffer, dwords, wanted]: {std::tuple {else_buffer, else_dw, has_else},
+-					                                            std::tuple {then_buffer, then_dw, true}}) {
++					const auto before = capture();
++					for (const auto& [buffer, dwords, wanted, start]:
++					     {std::tuple {else_buffer, else_dw, has_else, before},
++					      std::tuple {then_buffer, then_dw, true, std::shared_ptr<const State> {}}}) {
+ 						if (!wanted || buffer == nullptr || dwords == 0) continue;
+ 						if (readable(buffer, dwords)) {
+-							stack.push_back({.commands = {buffer, dwords}, .speculative = true});
++							stack.push_back({.commands = {buffer, dwords}, .speculative = true, .start_state = start});
+ 						} else {
+ 							Common::GameFlex::g_prefetch_stop_reasons[0].fetch_add(1, std::memory_order_relaxed);
+ 						}
+-- 
+2.53.0
+

@@ -1,0 +1,7 @@
+# Contexte : la racine du dépôt. Son propre dossier et la recette de RADV
+# corrigé (mesa/, plus ps5/mesa/, dont les deux étapes sont reprises à
+# l'identique).
+**
+!src/microservices/runtimes/streamex/consoles/steam
+!src/microservices/runtimes/streamex/consoles/ps5/mesa
+!src/microservices/runtimes/streamex/consoles/mesa

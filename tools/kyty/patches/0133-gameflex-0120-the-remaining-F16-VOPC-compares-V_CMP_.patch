@@ -1,0 +1,120 @@
+From 70e9066cfc228f1c375da1836b9c99b6ffaaf42c Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 07:27:37 +0100
+Subject: [PATCH 133/133] gameflex 0120: the remaining F16 VOPC compares
+ (V_CMP_NLG/O_F16, V_CMPX_LG/O/U/NLG_F16), after middletooth-glitch be1f7a86
+ (GTA VI)
+
+---
+ .../recompiler/frontend/decode/ShaderDecoder.h      |  6 ++++++
+ .../recompiler/frontend/decode/VectorAluOps.cpp     | 13 +++++++++++++
+ .../shader/recompiler/frontend/translate/Vector.cpp | 10 +++++++++-
+ 3 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h b/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
+index 65e3ae48..2188d91a 100644
+--- a/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
++++ b/src/graphics/shader/recompiler/frontend/decode/ShaderDecoder.h
+@@ -471,6 +471,8 @@ enum class Opcode {
+ 	V_CMP_NGE_F16,
+ 	V_CMP_NGT_F16,
+ 	V_CMP_NLE_F16,
++	V_CMP_NLG_F16,
++	V_CMP_O_F16,
+ 	V_CMP_NEQ_F16,
+ 	V_CMP_NLT_F16,
+ 	V_CMPX_LT_F16,
+@@ -479,6 +481,10 @@ enum class Opcode {
+ 	V_CMPX_GT_F16,
+ 	V_CMPX_GE_F16,
+ 	V_CMPX_NGE_F16,
++	V_CMPX_LG_F16,
++	V_CMPX_O_F16,
++	V_CMPX_U_F16,
++	V_CMPX_NLG_F16,
+ 	V_CMPX_NGT_F16,
+ 	V_CMPX_NLE_F16,
+ 	V_CMPX_NEQ_F16,
+diff --git a/src/graphics/shader/recompiler/frontend/decode/VectorAluOps.cpp b/src/graphics/shader/recompiler/frontend/decode/VectorAluOps.cpp
+index e9220a35..12dd59ea 100644
+--- a/src/graphics/shader/recompiler/frontend/decode/VectorAluOps.cpp
++++ b/src/graphics/shader/recompiler/frontend/decode/VectorAluOps.cpp
+@@ -244,6 +244,9 @@ constexpr VopcOpcodeInfo VOPC_OPCODE_LIST[] = {
+     {0xdeu, Opcode::V_CMPX_GE_F16},        {0xf9u, Opcode::V_CMPX_NGE_F16},  {0xfbu, Opcode::V_CMPX_NGT_F16},
+     {0xfcu, Opcode::V_CMPX_NLE_F16},       {0xfdu, Opcode::V_CMPX_NEQ_F16},
+     {0xfeu, Opcode::V_CMPX_NLT_F16},
++    {0xeau, Opcode::V_CMP_NLG_F16},        {0xcfu, Opcode::V_CMP_O_F16},
++    {0xddu, Opcode::V_CMPX_LG_F16},        {0xdfu, Opcode::V_CMPX_O_F16},
++    {0xf8u, Opcode::V_CMPX_U_F16},         {0xfau, Opcode::V_CMPX_NLG_F16},
+ };
+ 
+ constexpr auto VOPC_OPS = Detail::MakeOpcodeTable<0x100>(VOPC_OPCODE_LIST);
+@@ -913,6 +916,8 @@ bool IsVopcFloatCompareOpcode(Opcode opcode) {
+ 		case Opcode::V_CMP_NGE_F16:
+ 		case Opcode::V_CMP_NGT_F16:
+ 		case Opcode::V_CMP_NLE_F16:
++		case Opcode::V_CMP_NLG_F16:
++		case Opcode::V_CMP_O_F16:
+ 		case Opcode::V_CMP_NEQ_F16:
+ 		case Opcode::V_CMP_NLT_F16:
+ 		case Opcode::V_CMPX_LT_F16:
+@@ -921,6 +926,10 @@ bool IsVopcFloatCompareOpcode(Opcode opcode) {
+ 		case Opcode::V_CMPX_GT_F16:
+ 		case Opcode::V_CMPX_GE_F16:
+ 		case Opcode::V_CMPX_NGE_F16:
++		case Opcode::V_CMPX_LG_F16:
++		case Opcode::V_CMPX_O_F16:
++		case Opcode::V_CMPX_U_F16:
++		case Opcode::V_CMPX_NLG_F16:
+ 		case Opcode::V_CMPX_NGT_F16:
+ 		case Opcode::V_CMPX_NLE_F16:
+ 		case Opcode::V_CMPX_NEQ_F16:
+@@ -1562,6 +1571,10 @@ bool IsVopcCompareExec(Opcode opcode) {
+ 		case Opcode::V_CMPX_GT_F16:
+ 		case Opcode::V_CMPX_GE_F16:
+ 		case Opcode::V_CMPX_NGE_F16:
++		case Opcode::V_CMPX_LG_F16:
++		case Opcode::V_CMPX_O_F16:
++		case Opcode::V_CMPX_U_F16:
++		case Opcode::V_CMPX_NLG_F16:
+ 		case Opcode::V_CMPX_NGT_F16:
+ 		case Opcode::V_CMPX_NLE_F16:
+ 		case Opcode::V_CMPX_NEQ_F16:
+diff --git a/src/graphics/shader/recompiler/frontend/translate/Vector.cpp b/src/graphics/shader/recompiler/frontend/translate/Vector.cpp
+index a6e57f52..f5923b10 100644
+--- a/src/graphics/shader/recompiler/frontend/translate/Vector.cpp
++++ b/src/graphics/shader/recompiler/frontend/translate/Vector.cpp
+@@ -285,6 +285,7 @@ void Translator::EmitVector(const Decoder::Instruction& inst) {
+ 			EmitFloatCompare(inst, IR::ValueOpcode::FPOrdEqual32, true);
+ 			return;
+ 		case O::V_CMP_LG_F16:
++		case O::V_CMPX_LG_F16:
+ 			EmitFloatCompare(inst, IR::ValueOpcode::FPOrdNotEqual32, true);
+ 			return;
+ 		case O::V_CMP_GT_F16:
+@@ -315,6 +316,10 @@ void Translator::EmitVector(const Decoder::Instruction& inst) {
+ 		case O::V_CMPX_NLE_F16:
+ 			EmitFloatCompare(inst, IR::ValueOpcode::FPUnordGreaterThan32, true);
+ 			return;
++		case O::V_CMP_NLG_F16:
++		case O::V_CMPX_NLG_F16:
++			EmitFloatCompare(inst, IR::ValueOpcode::FPUnordEqual32, true);
++			return;
+ 		case O::V_CMP_NEQ_F16:
+ 		case O::V_CMPX_NEQ_F16:
+ 			EmitFloatCompare(inst, IR::ValueOpcode::FPUnordNotEqual32, true);
+@@ -327,7 +332,10 @@ void Translator::EmitVector(const Decoder::Instruction& inst) {
+ 		case O::V_CMPX_O_F32: EmitFloatOrderedCompare(inst, true); return;
+ 		case O::V_CMP_U_F32:
+ 		case O::V_CMPX_U_F32: EmitFloatOrderedCompare(inst, false); return;
+-		case O::V_CMP_U_F16: EmitFloatOrderedCompare(inst, false, IR::Type::F16); return;
++		case O::V_CMP_U_F16:
++		case O::V_CMPX_U_F16: EmitFloatOrderedCompare(inst, false, IR::Type::F16); return;
++		case O::V_CMP_O_F16:
++		case O::V_CMPX_O_F16: EmitFloatOrderedCompare(inst, true, IR::Type::F16); return;
+ 		case O::V_CMP_CLASS_F32:
+ 		case O::V_CMPX_CLASS_F32: EmitFloatClassCompare(inst); return;
+ 		case O::V_CMP_CLASS_F16:
+-- 
+2.53.0
+

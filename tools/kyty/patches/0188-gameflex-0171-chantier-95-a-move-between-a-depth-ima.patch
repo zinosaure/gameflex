@@ -1,0 +1,273 @@
+From b8f59648349a022816b65be0ac2283c87fcd4815 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 03:26:18 +0100
+Subject: [PATCH] gameflex 0171 (chantier 95): a move between a depth image and
+ its color form keeps the image it leaves, unregistered with its views, under
+ the image that replaces it, and the move back takes it again, a depth target
+ over the first layers of an array taking the whole array: FF XVI writes its
+ two 2048x2048x8 shadow arrays as R32 color through compute and draws into
+ them as D32 depth every frame, and five images of 64 to 128 MB were created
+ and freed a frame, one of them a depth target over the first 4 layers that
+ dropped the last 4, so that the whole array was reloaded from guest memory
+ (778 MB/s); a kept image goes with its owner or after 16 frames without a
+ move back; with the perf log, the first moves are written with the binding
+ that asked
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 167 +++++++++++++++++-
+ .../host_gpu/renderer/cache/textureCache.h    |   6 +
+ src/graphics/host_gpu/renderer/image/image.h  |   4 +
+ 3 files changed, 176 insertions(+), 1 deletion(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 4ea61fa6..b570e3d5 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -234,6 +234,32 @@ static void NoteLargeImage(const char* what, const ImageInfo& info, void* caller
+ 	            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(caller) - base));
+ }
+ 
++// GameFlex (chantier 95, P7): with the perf log, the first moves of a memory between a depth image and a color one,
++// with the binding that asked, what each form holds, and whether the image of the other form was taken back.
++static void NoteDepthMove(TextureCache::BindingType binding, const ImageInfo& requested, const ImageInfo& cached,
++                          const ImageInfo& made, bool raw, bool grow, bool retain, bool taken_back) {
++	if (!Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed)) {
++		return;
++	}
++	static std::atomic<uint32_t> lines {0};
++	if (lines.fetch_add(1, std::memory_order_relaxed) >= 48) {
++		return;
++	}
++	static constexpr std::array<const char*, 5> Names {"texture", "storage", "render target", "depth target",
++	                                                   "video out"};
++	std::printf("[gameflex] depth move (%s): %ux%u at 0x%llx, cached %u layers format %u metadata %u, requested %u "
++	            "layers format %u metadata %u type %u/%u pitch %u/%u size 0x%llx/0x%llx, made %u layers%s%s%s, %s\n",
++	            Names[static_cast<uint32_t>(binding) % Names.size()], requested.extent.width, requested.extent.height,
++	            static_cast<unsigned long long>(requested.data.address), cached.resources.layers,
++	            static_cast<uint32_t>(cached.pixel_format), static_cast<uint32_t>(cached.metadata.kind),
++	            requested.resources.layers, static_cast<uint32_t>(requested.pixel_format),
++	            static_cast<uint32_t>(requested.metadata.kind), static_cast<uint32_t>(cached.type),
++	            static_cast<uint32_t>(requested.type), cached.pitch, requested.pitch,
++	            static_cast<unsigned long long>(cached.data.size), static_cast<unsigned long long>(requested.data.size),
++	            made.resources.layers, raw ? ", raw" : "", grow ? ", grow" : "", retain ? ", retain" : "",
++	            taken_back ? "kept image taken back" : "new image");
++}
++
+ ImageId TextureCache::InsertImage(const ImageInfo& info) {
+ 	NoteLargeImage("created", info, __builtin_return_address(0));
+ 	const auto id = m_slot_images.insert(m_graphics, m_scheduler, info);
+@@ -305,6 +331,12 @@ void TextureCache::DeleteImage(ImageId id) {
+ 	if (!image.registered) {
+ 		return;
+ 	}
++	if (image.parked_id) {
++		DropParked(image);
++	}
++	if (!m_parked_owners.empty()) {
++		std::erase(m_parked_owners, id);
++	}
+ 	if (image.depth_id) {
+ 		std::erase(m_slot_images[image.depth_id].stencil_ids, id);
+ 	} else {
+@@ -714,7 +746,16 @@ ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested, BindingTyp
+ 		info.metadata     = cached.info.metadata;
+ 	}
+ 	info.htile_initial_clear  = false;
+-	const auto replacement_id = InsertImage(info);
++	// GameFlex (chantier 95, P7): a move to the other form takes back the image of that form this memory left, if it
++	// still fits (TakeParked); a depth target over the first layers of the array takes it whole.
++	const bool form_change    = info.IsDepth() != cached.info.IsDepth();
++	auto       replacement_id = form_change ? TakeParked(cached_id, info) : ImageId {};
++	const bool taken_back     = static_cast<bool>(replacement_id);
++	if (!replacement_id) {
++		replacement_id = InsertImage(info);
++	}
++	NoteDepthMove(binding, requested, cached.info, info, raw_depth_texture, grow_depth, retain_cached_layout,
++	              taken_back);
+ 	auto&      replacement    = m_slot_images[replacement_id];
+ 	replacement.usage         = cached.usage;
+ 	if (cached.binding.is_bound || cached.binding.is_target) {
+@@ -756,10 +797,122 @@ ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested, BindingTyp
+ 			metadata->second.owner = replacement_id;
+ 		}
+ 	}
++	const bool parkable = form_change && cached.backing.image != nullptr && cached.backing.samples == 1 &&
++	                      !cached.depth_id && cached.stencil_ids.empty() && !cached.info.HasStencil() &&
++	                      cached.info.metadata.compression == VideoOutCompression::Uncompressed;
++	if (parkable) {
++		ParkImage(replacement_id, cached_id);
++		return replacement_id;
++	}
++	if (!form_change && cached.parked_id && !replacement.parked_id) {
++		// A new layout within one form: the image of the other form still serves the replacement.
++		replacement.parked_id   = std::exchange(cached.parked_id, {});
++		replacement.parked_tick = cached.parked_tick;
++		m_parked_owners.push_back(replacement_id);
++	}
+ 	FreeImage(cached_id);
+ 	return replacement_id;
+ }
+ 
++// GameFlex (chantier 95, P7): FF XVI writes its two 2048x2048x8 shadow arrays as R32 color (compute) and draws into
++// them as D32 depth, every frame. Each move between the two forms created a 128 MB image, copied into it and freed
++// the other: five a frame, one of them a depth target over the first 4 layers that dropped the last 4, so that the
++// next move reloaded the whole array from guest memory. The image a move leaves is now kept, unregistered and with
++// its views, under the image that replaces it, and the move back takes it again: the copy remains, no image is
++// created or freed, and a depth target over the first layers of the array keeps the whole array. A kept image goes
++// with its owner, or once NumFramesBeforeRemoval frames pass without a move back.
++ImageId TextureCache::TakeParked(ImageId cached_id, ImageInfo& info) {
++	auto& cached = m_slot_images[cached_id];
++	if (!cached.parked_id) {
++		return {};
++	}
++	auto&       parked = m_slot_images[cached.parked_id];
++	const auto& kept   = parked.info;
++	const bool  same_backing =
++	    kept.pixel_format == info.pixel_format && kept.IsBlock() == info.IsBlock() && kept.type == info.type &&
++	    kept.extent == info.extent && kept.samples == info.samples && kept.bytes_per_block == info.bytes_per_block &&
++	    kept.tile_mode == info.tile_mode && kept.pitch == info.pitch && kept.data.address == info.data.address &&
++	    kept.resources.levels == info.resources.levels && kept.GetColorTransform() == info.GetColorTransform() &&
++	    !kept.HasStencil() && !info.HasStencil() && info.metadata.compression == VideoOutCompression::Uncompressed;
++	const bool exact = same_backing && kept.data == info.data && kept.resources == info.resources &&
++	                   std::equal(info.mip_layout.begin(), info.mip_layout.begin() + info.resources.levels,
++	                              kept.mip_layout.begin());
++	// The kept image holds the whole array the cached one holds, of which the request takes the first layers.
++	const bool whole_array =
++	    same_backing && info.resources.levels == 1 && info.resources.layers != 0 &&
++	    kept.resources.layers > info.resources.layers && info.data.size % info.resources.layers == 0 &&
++	    kept.data.size % kept.resources.layers == 0 &&
++	    kept.data.size / kept.resources.layers == info.data.size / info.resources.layers &&
++	    kept.data == cached.info.data && kept.resources == cached.info.resources;
++	// Still bound, in the form it left, by the draw being prepared: a new image, as before.
++	if ((!exact && !whole_array) || parked.binding.is_bound || parked.binding.is_target) {
++		return {};
++	}
++	const auto id = std::exchange(cached.parked_id, {});
++	if (whole_array) {
++		info.data               = kept.data;
++		info.resources          = kept.resources;
++		info.mip_layout         = kept.mip_layout;
++		info.tiling             = kept.tiling;
++		info.tiled_slice_stride = kept.tiled_slice_stride;
++		info.first_tail_level   = kept.first_tail_level;
++	}
++	m_total_used_memory -= std::min(m_total_used_memory, parked.AccountedSize());
++	parked.info         = info;
++	parked.binding      = {};
++	parked.usage        = {};
++	parked.stale_source = Common::ImageTransfers::New;
++	// As a new image: its contents come from the copy that follows, or else from guest memory.
++	parked.MarkCpuDirty();
++	parked.ClearBufferModified();
++	parked.ClearGpuModified();
++	RegisterImage(id);
++	NoteLargeImage("taken back", parked.info, __builtin_return_address(0));
++	return id;
++}
++
++void TextureCache::ParkImage(ImageId owner_id, ImageId id) {
++	auto& image = m_slot_images[id];
++	auto& owner = m_slot_images[owner_id];
++	NoteLargeImage("kept", image.info, __builtin_return_address(0));
++	if (image.parked_id) {
++		DropParked(image);
++	}
++	if (owner.parked_id) {
++		DropParked(owner);
++	}
++	if (!m_parked_owners.empty()) {
++		std::erase(m_parked_owners, id);
++	}
++	image.binding.needs_rebind |= image.binding.is_bound || image.binding.is_target;
++	image.ClearGpuModified();
++	m_download_images.erase(id);
++	if (image.info.metadata.kind == ImageMetadataKind::Htile) {
++		const auto metadata = m_surface_metas.find(image.info.metadata.range.address);
++		if (metadata != m_surface_metas.end() && metadata->second.owner == id) {
++			m_surface_metas.erase(metadata);
++		}
++	}
++	UnregisterImage(id);
++	m_total_used_memory += image.AccountedSize();
++	owner.parked_id   = id;
++	owner.parked_tick = m_gc_tick;
++	m_parked_owners.push_back(owner_id);
++}
++
++void TextureCache::DropParked(Image& owner) {
++	const auto id     = std::exchange(owner.parked_id, {});
++	auto&      parked = m_slot_images[id];
++	NoteLargeImage("freed", parked.info, __builtin_return_address(0));
++	m_total_used_memory -= std::min(m_total_used_memory, parked.AccountedSize());
++	parked.binding.needs_rebind |= parked.binding.is_bound || parked.binding.is_target;
++	if (m_scheduler.Active()) {
++		m_scheduler.DeferOperation([this, id] { m_slot_images.erase(id); });
++	} else {
++		m_slot_images.erase(id);
++	}
++}
++
+ namespace BcAlias {
+ 
+ bool Matches(const ImageInfo& requested, const ImageInfo& cached) {
+@@ -2301,6 +2454,18 @@ void TextureCache::UnmapMemory(uint64_t address, uint64_t size) {
+ void TextureCache::RunGarbageCollector() {
+ 	std::scoped_lock lock {m_lock};
+ 	const uint64_t   tick = m_gc_tick++;
++	// GameFlex (chantier 95, P7): a kept image whose memory did not move back for a while (TakeParked).
++	std::erase_if(m_parked_owners, [&](ImageId owner_id) {
++		auto* owner = m_slot_images.try_get(owner_id);
++		if (owner == nullptr || !owner->parked_id) {
++			return true;
++		}
++		if (tick - owner->parked_tick <= NumFramesBeforeRemoval) {
++			return false;
++		}
++		DropParked(*owner);
++		return true;
++	});
+ 	if (m_graphics.CanReportMemoryUsage()) {
+ 		m_total_used_memory = m_graphics.GetDeviceMemoryUsage();
+ 	}
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.h b/src/graphics/host_gpu/renderer/cache/textureCache.h
+index 963f2668..7df389de 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.h
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.h
+@@ -243,6 +243,10 @@ private:
+ 	                                           ImageId cached, ImageId merged);
+ 	[[nodiscard]] ImageId       ResolveDepthOverlap(const ImageInfo& requested, BindingType binding,
+ 	                                                ImageId cached);
++	// GameFlex (chantier 95, P7): a move between a depth image and its color form keeps the image it leaves.
++	[[nodiscard]] ImageId       TakeParked(ImageId cached, ImageInfo& info);
++	void                        ParkImage(ImageId owner, ImageId id);
++	void                        DropParked(Image& owner);
+ 	[[nodiscard]] ImageId       ExpandImage(const ImageInfo& info, ImageId source);
+ 	void                        RefreshImage(ImageId id);
+ 	void                        MaterializeColorClear(ImageId id, const ImageDesc& desc,
+@@ -295,6 +299,8 @@ private:
+ 	std::mutex                                        m_write_back_mutex;
+ 	std::vector<WriteBack>                            m_write_backs;
+ 	std::map<uint64_t, MetaDataInfo>                  m_surface_metas;
++	// GameFlex (chantier 95, P7): the images that keep a parked image (Image::parked_id).
++	std::vector<ImageId>                              m_parked_owners;
+ 	uint64_t                                          m_total_used_memory  = 0;
+ 	uint64_t                                          m_trigger_gc_memory  = 0;
+ 	uint64_t                                          m_pressure_gc_memory = 1536ull * 1024 * 1024;
+diff --git a/src/graphics/host_gpu/renderer/image/image.h b/src/graphics/host_gpu/renderer/image/image.h
+index ea73a8b0..e2fb0469 100644
+--- a/src/graphics/host_gpu/renderer/image/image.h
++++ b/src/graphics/host_gpu/renderer/image/image.h
+@@ -167,6 +167,10 @@ public:
+ 	size_t           lru_id             = 0;
+ 	// Resident image heap elements that select this image.
+ 	std::atomic<uint32_t> heap_refs {0};
++	// GameFlex (chantier 95, P7): the image of the other form of this memory (a depth image and its color form) that
++	// this one replaced, kept unregistered with its views for the move back (TextureCache::TakeParked), and when.
++	ImageId          parked_id {};
++	uint64_t         parked_tick = 0;
+ 
+ private:
+ 	friend struct ImageTestAccess;
+-- 
+2.53.0
+

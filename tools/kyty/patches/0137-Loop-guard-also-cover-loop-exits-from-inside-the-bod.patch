@@ -1,0 +1,73 @@
+From e22ff491c69d1e2c9948e9225687aadf49826a59 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 12:51:02 +0300
+Subject: [PATCH 137/139] Loop guard: also cover loop exits from inside the
+ body (breaks to a loop merge block)
+
+The sort shader's spin loop tests its exit in a body block, not in the header
+or latch, so v44's guard never applied to it and the GPU still hung.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KTb7f43s4Dst3BWjahkLqt
+---
+ .../backend/spirv/spirvEmitterInternal.h           |  3 +++
+ .../backend/spirv/spirvEmitterProgram.cpp          | 14 +++++++++++---
+ 2 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
+index 82ed8109..64eb62cf 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterInternal.h
+@@ -9,6 +9,7 @@
+ #include "graphics/shader/recompiler/ir/ShaderIR.h"
+ #include "graphics/shader/recompiler/ir/passes/ResourceMaterialization.h"
+ 
++#include <unordered_set>
+ #include <algorithm>
+ #include <array>
+ #include <cinttypes>
+@@ -176,6 +177,8 @@ struct EmitterState {
+ 	std::vector<uint32_t>      interface_variables;
+ 	// KYTY_LOOP_GUARD: per-invocation count of loop iterations (Private u32), 0 until used.
+ 	uint32_t loop_guard_variable = 0;
++	// Merge blocks of the loops emitted so far: a branch to one is a loop exit the guard can take.
++	std::unordered_set<const void*> loop_merge_blocks;
+ };
+ 
+ uint32_t TypeVoid(EmitterState& state);
+diff --git a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterProgram.cpp b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterProgram.cpp
+index e63ecad0..bcbbbd16 100644
+--- a/src/graphics/shader/recompiler/backend/spirv/spirvEmitterProgram.cpp
++++ b/src/graphics/shader/recompiler/backend/spirv/spirvEmitterProgram.cpp
+@@ -141,10 +141,17 @@ uint32_t GuardLoopCondition(ValueEmitContext& ctx, const IR::Block* block, uint3
+ 		stay = 1;
+ 	} else if (is_back_edge(term.false_block) && !is_back_edge(term.true_block)) {
+ 		stay = -1;
+-	} else if (term.loop_header && term.merge_block != nullptr) {
+-		if (term.false_block == term.merge_block && term.true_block != term.merge_block) {
++	} else {
++		// The header's exit test, or a break from inside the body to a loop's merge block.
++		if (term.loop_header && term.merge_block != nullptr) {
++			ctx.state.loop_merge_blocks.insert(term.merge_block);
++		}
++		const auto is_exit = [&](const IR::Block* target) {
++			return target != nullptr && ctx.state.loop_merge_blocks.contains(target);
++		};
++		if (is_exit(term.false_block) && !is_exit(term.true_block)) {
+ 			stay = 1;
+-		} else if (term.true_block == term.merge_block && term.false_block != term.merge_block) {
++		} else if (is_exit(term.true_block) && !is_exit(term.false_block)) {
+ 			stay = -1;
+ 		}
+ 	}
+@@ -168,6 +175,7 @@ void EmitStructuredTerminator(ValueEmitContext& ctx, const IR::Block* block) {
+ 		if (term.loop_header) {
+ 			const auto* merge = term.merge_block;
+ 			const auto* cont  = term.continue_block;
++			if (merge != nullptr) ctx.state.loop_merge_blocks.insert(merge);
+ 			if (merge != nullptr && cont != nullptr) {
+ 				ctx.state.builder.AddFunction(spv::OpLoopMerge, merge->Definition(),
+ 				                              cont->Definition(), spv::LoopControlMaskNone);
+-- 
+2.53.0
+

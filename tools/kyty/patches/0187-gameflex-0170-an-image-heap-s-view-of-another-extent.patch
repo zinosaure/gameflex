@@ -1,0 +1,63 @@
+From 2ac9e868fa6e47eb4cfd62f8f7978237e7b2ad49 Mon Sep 17 00:00:00 2001
+From: "Gino D." <25200363+zinosaure@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:19:34 +0100
+Subject: [PATCH] gameflex 0170: an image heap's view of another extent at a
+ render target's address is left out only over a render target or a storage
+ image, and never for a block-compressed texture (it is never one): a texture
+ whose memory once held another texture of another size, still in a heap, was
+ left without an image, a missing texture (Clair Obscur: Maelle's clothes in
+ grey relief); with the perf log, each view left out is written
+
+---
+ .../host_gpu/renderer/cache/textureCache.cpp  | 35 ++++++++++++++-----
+ 1 file changed, 26 insertions(+), 9 deletions(-)
+
+diff --git a/src/graphics/host_gpu/renderer/cache/textureCache.cpp b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+index 1f86d266..4ea61fa6 100644
+--- a/src/graphics/host_gpu/renderer/cache/textureCache.cpp
++++ b/src/graphics/host_gpu/renderer/cache/textureCache.cpp
+@@ -1467,15 +1467,32 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_format, bool* exclus
+ 			}
+ 			// PS5: image heaps hold a descriptor per dynamic-resolution extent of a render target,
+ 			// and only one extent at an address holds data, so heap lookups create no second one.
+-			if (!result && desc.heap &&
+-			    std::any_of(candidates.begin(), candidates.end(), [&](ImageId id) {
+-				    const auto* image = m_slot_images.try_get(id);
+-				    return image != nullptr && image->registered &&
+-					       image->heap_refs.load(std::memory_order_relaxed) != 0u &&
+-					       image->info.data.address == desc.info.data.address &&
+-					       image->info.type == desc.info.type &&
+-					       image->info.extent != desc.info.extent;
+-			    })) {
++			// GameFlex: only over a render target or a storage image, and never for a block-compressed texture
++			// (it is never one): a texture whose memory once held another texture of another size, still in a
++			// heap, was left without an image, a missing texture (Clair Obscur: Maelle's clothes in grey relief).
++			const ImageInfo* kept_extent = nullptr;
++			if (!result && desc.heap && !desc.info.IsBlock()) {
++				for (const auto id: candidates) {
++					const auto* image = m_slot_images.try_get(id);
++					if (image != nullptr && image->registered &&
++					    image->heap_refs.load(std::memory_order_relaxed) != 0u &&
++					    (image->usage.render_target || image->usage.storage) &&
++					    image->info.data.address == desc.info.data.address &&
++					    image->info.type == desc.info.type && image->info.extent != desc.info.extent) {
++						kept_extent = &image->info;
++						break;
++					}
++				}
++			}
++			if (kept_extent != nullptr) {
++				static std::atomic<uint32_t> noted {0};
++				if (Common::ImageTransfers::g_enabled.load(std::memory_order_relaxed) &&
++				    noted.fetch_add(1, std::memory_order_relaxed) < 16) {
++					std::printf("[gameflex] heap view of another extent left out: %ux%u format %u over %ux%u format %u\n",
++					            desc.info.extent.width, desc.info.extent.height,
++					            static_cast<uint32_t>(desc.info.pixel_format), kept_extent->extent.width,
++					            kept_extent->extent.height, static_cast<uint32_t>(kept_extent->pixel_format));
++				}
+ 				return {};
+ 			}
+ 		} else if (block_alias) {
+-- 
+2.53.0
+

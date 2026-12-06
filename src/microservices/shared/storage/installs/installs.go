@@ -1,13 +1,21 @@
 // Package installs — ce que le premier lancement d'un jeu installe, une fois
-// pour tous les comptes (chantier 22), rangé dans le cache du dossier :
-// `cache/installs/<console>/…` (#448, le porteur, 2026-10-24 : « ce serait pas
-// mieux de mettre le gameflex/installs dans gameflex/cache/installs ? […] ça
-// évitera de grossir le stockage sans savoir d'où ça vient »).
+// pour tous les comptes (chantier 22).
 //
-// Tout s'y refait : un jeu PS4 se redéballe depuis son .pkg, le firmware de la
-// PS3 se réinstalle, un jeu PS3 réinstalle ses données. Le serveur et le
-// téléphone rangent ici de la même façon, et l'écran Réglages › Stockage ›
-// Cache le montre et le vide, entrée par entrée.
+// DEUX SORTES, DEUX DOSSIERS (chantier 99, le porteur, 2026-12-06 : « il suffit
+// d'aller dans settings/cache et supprimer le dossier pour que le jeu soit
+// supprimé. Ce qui peut porter confusion entre ce qui est du cache et de
+// l'installation ») :
+//
+//   - LE CACHE, `cache/installs/<console>/…` (Dir) : ce que GameFlex refait
+//     seul au lancement — un jeu PS4 se redéballe depuis son .pkg, le firmware
+//     de la PS3 se réinstalle, un jeu PS3 réinstalle ses données (#448, le
+//     porteur, 2026-10-24 : « ça évitera de grossir le stockage sans savoir
+//     d'où ça vient »). Le serveur et le téléphone y rangent de la même façon,
+//     et Réglages › Stockage › Cache le montre et le vide, entrée par entrée ;
+//   - LES INSTALLATIONS, `installs/<console>/…` (InstalledDir) : ce qu'une
+//     personne a installé, et qui ne se refait pas seul — un jeu PC passé par
+//     son installateur, Steam et ses jeux. Elles se gèrent par Réglages ›
+//     Consoles › Installations, jamais par le cache.
 package installs
 
 import (
@@ -23,9 +31,15 @@ import (
 	"time"
 )
 
-// Dir — `<root>/cache/installs/<console>[/<sous-chemin>…]`.
+// Dir — `<root>/cache/installs/<console>[/<sous-chemin>…]` : le cache, ce que GameFlex refait seul.
 func Dir(root, consoleID string, sub ...string) string {
 	return filepath.Join(append([]string{root, "cache", "installs", consoleID}, sub...)...)
+}
+
+// InstalledDir — `<root>/installs/<console>[/<sous-chemin>…]` : les installations, ce qu'une personne a installé (le
+// préfixe Wine d'un jeu PC, le dossier de Steam).
+func InstalledDir(root, consoleID string, sub ...string) string {
+	return filepath.Join(append([]string{root, "installs", consoleID}, sub...)...)
 }
 
 // Les natures d'une entrée, ce que l'écran en dit.
@@ -33,6 +47,7 @@ const (
 	KindUnpacked    = "unpacked"    // un jeu PS4 déballé de son .pkg
 	KindFirmware    = "firmware"    // le firmware de la PS3 (dev_flash)
 	KindGameData    = "game-data"   // un jeu PS3 installé, ou ses données installées par lui
+	KindInstalled   = "installed"   // une installation (installs/, chantier 99) : le préfixe Wine d'un jeu PC
 	KindCompilation = "compilation" // les modules compilés par RPCS3
 	KindShaders     = "shaders"     // le cache de shaders de Mesa
 	KindOther       = "other"
@@ -101,7 +116,7 @@ func entriesOf(base, consoleID string) []Entry {
 
 	entries := []Entry{}
 	add := func(name, kind, label string) {
-		size := treeSize(filepath.Join(dir, name))
+		size := Size(filepath.Join(dir, name))
 		if size == 0 {
 			return // un dossier vide n'occupe rien : rien à montrer
 		}
@@ -151,9 +166,9 @@ func entriesOf(base, consoleID string) []Entry {
 var ErrUnknown = errors.New("entrée inconnue")
 
 // Remove — retire une entrée. Le nom doit être l'une de celles que List rend :
-// rien d'autre ne s'efface par ici, et rien hors du dossier. L'entrée est
-// d'abord renommée en dossier caché (instantané, elle quitte la liste), puis
-// effacée en fond : un jeu déballé pèse jusqu'à 145 Go. Son verrou et un
+// rien d'autre ne s'efface par ici, et rien hors du dossier. L'entrée part
+// d'abord dans la corbeille (Discard : instantané, elle quitte la liste), puis
+// s'efface en fond : un jeu déballé pèse jusqu'à 145 Go. Son verrou et un
 // déballage inachevé partent avec elle.
 func Remove(root, consoleID, name string) error {
 	consoles, err := List(root)
@@ -176,15 +191,8 @@ func Remove(root, consoleID, name string) error {
 	}
 
 	path := Dir(root, consoleID, filepath.FromSlash(name))
-	doomed := filepath.Join(filepath.Dir(path), fmt.Sprintf(".deleting-%d-%s", time.Now().UnixNano(), filepath.Base(path)))
-	if err := os.Rename(path, doomed); err != nil {
-		// Un renommage refusé (le stockage partagé d'Android, chantier 22) :
-		// effacer sur place, en attendant la fin.
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
-	} else {
-		go os.RemoveAll(doomed) //nolint:errcheck
+	if err := Discard(filepath.Join(root, "cache", "installs"), path); err != nil {
+		return err
 	}
 	for _, sibling := range []string{path + ".lock", path + ".partial"} {
 		_ = os.RemoveAll(sibling)
@@ -193,29 +201,76 @@ func Remove(root, consoleID, name string) error {
 	return nil
 }
 
-// Purge — les effacements qu'un arrêt a interrompus (`.deleting-…`), à reprendre.
+// ListInstalled — les installations d'une console (`installs/<console>/`, chantier 99) : un dossier chacune (le
+// préfixe Wine d'un jeu PC), sous son nom, avec ce qu'il pèse ; aucune sans dossier. Ni un dossier caché, ni un
+// dossier vide.
+func ListInstalled(root, consoleID string) []Entry {
+	dir := InstalledDir(root, consoleID)
+	children, err := os.ReadDir(dir)
+	if err != nil {
+		return []Entry{}
+	}
+	entries := []Entry{}
+	for _, child := range children {
+		if !child.IsDir() || hidden(child.Name()) {
+			continue
+		}
+		if size := Size(filepath.Join(dir, child.Name())); size > 0 {
+			entries = append(entries, Entry{Name: child.Name(), Label: child.Name(), Kind: KindInstalled, SizeBytes: size})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name) })
+
+	return entries
+}
+
+// RemoveInstalled — retire une installation, que ListInstalled rend : rien d'autre ne s'efface par ici, et rien hors
+// du dossier.
+func RemoveInstalled(root, consoleID, name string) error {
+	for _, entry := range ListInstalled(root, consoleID) {
+		if entry.Name == name {
+			return Discard(filepath.Join(root, "installs"), InstalledDir(root, consoleID, name))
+		}
+	}
+
+	return ErrUnknown
+}
+
+// trashName — la corbeille d'un dossier (`cache/installs/`, `installs/`) : ce qui s'efface y attend sa fin.
+const trashName = ".deleting"
+
+// Discard — efface `path`, qui est sous `base`, sans faire attendre : déplacé dans la corbeille de `base` (le même
+// disque : c'est instantané, et il quitte les listes), puis effacé en fond — un jeu pèse jusqu'à 150 Go. Un
+// déplacement refusé (le stockage partagé d'Android, chantier 22) efface sur place, en attendant la fin.
+func Discard(base, path string) error {
+	trash := filepath.Join(base, trashName)
+	if err := os.MkdirAll(trash, 0o755); err == nil {
+		doomed := filepath.Join(trash, fmt.Sprintf("%d-%s", time.Now().UnixNano(), filepath.Base(path)))
+		if err := os.Rename(path, doomed); err == nil {
+			go os.RemoveAll(doomed) //nolint:errcheck
+
+			return nil
+		}
+	}
+
+	return os.RemoveAll(path)
+}
+
+// Purge — les effacements qu'un arrêt a interrompus, à reprendre : les corbeilles du cache et des installations.
 func Purge(root string) {
-	_ = filepath.WalkDir(filepath.Join(root, "cache", "installs"), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() {
-			return nil //nolint:nilerr
-		}
-		if strings.HasPrefix(entry.Name(), ".deleting-") {
-			_ = os.RemoveAll(path)
-
-			return fs.SkipDir
-		}
-
-		return nil
-	})
+	for _, base := range []string{filepath.Join(root, "cache", "installs"), filepath.Join(root, "installs")} {
+		_ = os.RemoveAll(filepath.Join(base, trashName))
+	}
 }
 
 func hidden(name string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
-// treeSize — ce que pèse un dossier, fichiers réguliers seulement : un lien ne
-// compte pas (le téléphone en pose vers ce dossier, pas depuis lui).
-func treeSize(path string) int64 {
+// Size — ce que pèse un dossier, fichiers réguliers seulement : un lien ne
+// compte pas (le téléphone en pose vers ce dossier, pas depuis lui ; le lecteur
+// Z: d'un préfixe Wine mène à la racine).
+func Size(path string) int64 {
 	var total int64
 	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {

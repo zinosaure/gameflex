@@ -37,7 +37,7 @@ export default function Console() {
     };
     const [cores, setCores] = useState(undefined);
     const [bios, setBios] = useState(undefined);
-    const [params, setParams] = useState([]);
+    const [params, setParams] = useState(undefined);
     // DEUX LISTES D'ÉMULATEURS (le porteur, 2026-11-25 : « scinder en 2 sections les émulateurs : "Emulators" et "Mobile
     // emulators". Puis par rapport à la capacité, tu grises la section qui ne matche pas ») : ceux de ce serveur (et les
     // cœurs du rétro), puis les paquets du téléphone (`package: "phone"`, une console récente seulement) ; celle que cet
@@ -54,6 +54,7 @@ export default function Console() {
 
         setCores(undefined);
         setBios(undefined);
+        setParams(undefined);
         loadSection("cores", consoleId).then(keep(setCores));
         loadSection("bios", consoleId).then(keep(setBios));
         listEmulatorParams().then((answer) => keep(setParams)(answer.ok ? (answer.data?.emulators || []).filter((emulator) => emulator.consoleId === consoleId).sort((a,
@@ -108,10 +109,12 @@ export default function Console() {
                     </Section>
                     <Section title={t("consoles.sections.settings")} help={t("consoles.paramsHelp")} sense="modify">
                         <Rows>
-                            {streamex ? params.map((emulator) => (
+                            {/* Une boutique (Steam) n'a pas d'émulateur à régler : la ligne grisée le dit, comme pour le rétro. */}
+                            {streamex && params === undefined ? null : streamex && params.length > 0 ? params.map((emulator) => (
                                 <NavRow key={emulator.emulator} id={`cs-params-${emulator.emulator}`} icon="bi-sliders" label={paramsLabel(emulator, t)}
                                     onOpen={() => open(paramsPath(consoleId, emulator.emulator), `cs-params-${emulator.emulator}`)} />
-                            )) : <NavRow id="cs-params" icon="bi-sliders" label={t("consoles.tabParams")} help={t("consoles.paramsStreamexOnly")} opens="info" disabled />}
+                            )) : <NavRow id="cs-params" icon="bi-sliders" label={t("consoles.tabParams")}
+                                help={t(streamex ? "consoles.paramsNone" : "consoles.paramsStreamexOnly")} opens="info" disabled />}
                         </Rows>
                     </Section>
                     <Section title={t("more")} help={t("consoles.moreHelp")} sense="optional">

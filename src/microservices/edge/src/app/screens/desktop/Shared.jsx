@@ -60,6 +60,53 @@ export function useDesktop() {
     return { state, setState, act, save };
 }
 
+// LE SYSTÈME EN DIRECT (cmd/desktop/system.go) : le flux `/system/events`, lu tant que la page est ouverte — la console
+// pousse une ligne à chaque changement (une manette trouvée, un réseau qui monte), jamais par sondage. `topics` :
+// `bluetooth` (ouvert, il fait chercher les manettes), `network` (il fait chercher les réseaux). Rend `[état, setÉtat]` :
+// la réponse d'un geste s'y pose sans attendre la ligne suivante.
+export function useSystemEvents(topics) {
+    const [live, setLive] = useState(null);
+    const query = Object.keys(topics).filter((name) => topics[name]).map((name) => `${name}=1`).join("&");
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        (async () => {
+            try {
+                const response = await fetch(`/api/v1/desktop/system/events?${query}`, { signal: controller.signal });
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffered = "";
+
+                for (;;) {
+                    const { value, done } = await reader.read();
+
+                    if (done) {
+                        break;
+                    }
+                    buffered += decoder.decode(value, { stream: true });
+                    const lines = buffered.split("\n");
+                    buffered = lines.pop();
+                    const last = lines.filter(Boolean).pop();
+
+                    if (last) {
+                        setLive(JSON.parse(last));
+                    }
+                }
+            } catch {
+                // La page se ferme (le flux s'arrête avec elle), ou la console ne répond plus : l'état d'avant reste.
+            }
+        })();
+
+        return () => controller.abort();
+    }, [query]);
+
+    return [live, setLive];
+}
+
+// La force d'un signal Wi-Fi en barres (Bootstrap Icons) : une, deux, trois.
+export const signalIcon = (strength) => (strength >= 67 ? "bi-wifi" : strength >= 34 ? "bi-wifi-2" : "bi-wifi-1");
+
 // LE CADRE D'UNE PAGE : la boîte des Réglages ; l'accueil n'a pas de retour. Le guide de la page (`guides`) et le pied
 // de page sous chacune (chantier 81 : « Guide et pied de page sur toutes les pages »).
 export function DesktopPage({ title = null, parent = "/desktop", guides = null, children }) {

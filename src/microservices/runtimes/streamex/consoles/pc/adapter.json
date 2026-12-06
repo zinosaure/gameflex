@@ -1,0 +1,24 @@
+{
+  "window_name": "Wine desktop",
+  "games": {
+    "dir": "/opt/game",
+    "rules": [
+      { "extension": ".exe" },
+      { "extension": ".iso" }
+    ],
+    "scan_dir_for": { "extension": ".exe" }
+  },
+  "launch": {
+    "bin": "/opt/pc/run-pc.sh",
+    "cwd": "/opt/pc",
+    "process_group": true,
+    "without_game": true
+  },
+  "stop": { "mode": "pgroup" },
+  "gamepad": { "enabled": true, "swap_xy_from_slot": -1 },
+  "emulator_fps": { "output_line": "@ approx ([0-9.]+)fps" },
+  "tools": [
+    { "name": "route_audio" },
+    { "name": "draw_cursor" }
+  ]
+}

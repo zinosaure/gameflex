@@ -181,7 +181,7 @@ export function GameImage({ consoleId, reference, game = {}, kind, onReplace }) 
             </Section>
             <Section title={t("more")} sense="modify">
                 <Rows>
-                    <NavRow id="ap-replace" icon="bi-search" label={t(image === null ? "appearance.choose" : "appearance.replace")} help={t("appearance.replaceGameHelp")}
+                    <NavRow id="ap-replace" icon="bi-search" label={t(image === null ? "appearance.choose" : "appearance.replace")} help={t(image === null ? "appearance.chooseHelp" : "appearance.replaceGameHelp")}
                         onOpen={onReplace} />
                 </Rows>
             </Section>
