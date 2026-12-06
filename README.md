@@ -99,7 +99,6 @@ people you choose.
 ### Coming soon
 
 - **Plugins**, in their own space.
-- **PC ports** of games, playable from GameFlex.
 - **Watching sessions and data** from the administration.
 
 ### How it compares
