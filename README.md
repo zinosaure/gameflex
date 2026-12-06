@@ -211,20 +211,18 @@ should work, but has not been tried.
 - **Recent consoles,** games played in game on the server, with the on-screen controller or a real one:
   - **PlayStation 5:** Astro Bot, Black Myth: Wukong, Clair Obscur: Expedition 33, Final Fantasy VII
     Remake Intergrade, Final Fantasy XVI (with its patch, which GameFlex offers), Kingdom Hearts III,
-    Tekken 8, Richman 11. They run at about 15 to 30 frames per
+    Tekken 8. They run at about 15 to 30 frames per
     second at 540p, depending on the game; big games take a few minutes to start the first time (their
     shaders compile). On the RX 6700 XT, Final Fantasy VII Rebirth also plays, with lighter lighting, at about 23
     frames per second.
-  - **PlayStation 4:** Final Fantasy VII Remake, Final Fantasy XV Pocket Edition, Grand Theft Auto
-    V, Kingdom Hearts III, Kingdom Hearts HD 2.8 Final Chapter Prologue, Driveclub, FIFA 22, EA
-    Sports FC 27 (it plays, with minor glitches), Sonic Mania Plus. FIFA 22 and FC 27 need their
-    patch, which GameFlex offers.
-  - **PlayStation 3:** Final Fantasy XIII. **Switch:** Mini Metro, EA Sports FC 27. **Switch 2:** The
+  - **PlayStation 4:** Final Fantasy VII Remake, Grand Theft Auto V, Kingdom Hearts III, Kingdom
+    Hearts HD 2.8 Final Chapter Prologue, Driveclub, FIFA 22, EA Sports FC 27 (it plays, with minor
+    glitches). FIFA 22 and FC 27 need their patch, which GameFlex offers.
+  - **PlayStation 3:** Final Fantasy XIII. **Switch:** EA Sports FC 27. **Switch 2:** The
     Legend of Zelda: Ocarina of Time, with its saves. **Wii U:** New Super Mario Bros. U (as a disc
     image and extracted). **Xbox:** Dead or Alive 3. **Xbox 360:** Halo 3.
-  - **Windows games (PC),** on the RX 6700 XT: the Godot TPS Demo, under Wine and under Proton (about 109 frames
-    per second, also from an ISO), and SuperTuxKart, with a remapped button. **Steam:** AION 2, started from
-    GameFlex.
+  - **Windows games (PC),** on the RX 6700 XT: Final Fantasy VII Remake Intergrade, Final Fantasy VII Rebirth
+    and Final Fantasy XVI, at more than 60 frames per second. **Steam:** AION 2, started from GameFlex.
 
   Not yet playable: the Marvel games. Every game is different: see the
   known limitations in [Consoles](docs/consoles.md).
@@ -237,10 +235,8 @@ should work, but has not been tried.
 - **The Android app:** on a Samsung Galaxy S25 (Snapdragon 8 Elite, Adreno 830 graphics, 12 GB of
   RAM). The recent consoles on the phone need a Snapdragon (Adreno) graphics chip. Played on the
   phone itself:
-  - **PlayStation 4:** Final Fantasy XV Pocket Edition, Grand Theft Auto V, Kingdom Hearts III,
-    Sonic Mania Plus.
-  - **PlayStation 5:** Neptunia ReVerse at a steady 30 frames per second, Kingdom Hearts III at
-    about 15, Richman 11.
+  - **PlayStation 4:** Grand Theft Auto V, Kingdom Hearts III.
+  - **PlayStation 5:** Kingdom Hearts III, at about 15 frames per second.
 
   The other games that play on the server have not been tried on the phone yet. Played from the
   phone on the server, or on a friend's server, games run like in a browser.
