@@ -49,9 +49,16 @@ people you choose.
   same accounts and the same saves.
 - **Your Windows games and your Steam library** (experimental). A PC console plays Windows games under Wine or
   Proton, installed once for everyone; a Steam console plays the games of your Steam account, and your friends play
-  them from your server ([Consoles](docs/consoles.md)).
+  them from your server ([Consoles](docs/consoles.md)). Each Windows game's **Preset** chooses the controller drawn on
+  screen (Xbox, Nintendo Switch 2 or PlayStation) and what each of its buttons sends.
 - **Your real PS4 or PS5, from anywhere.** Remote Play goes through your GameFlex: no port to open on your router,
-  and once the console is paired, every member you allow can play it.
+  and the picture comes straight from your server, with no Sony server in between. **Turn on** wakes the console from
+  rest mode, and the controller rumbles.
+- **Register your PlayStation once.** It is registered on the server, not on each device: every member you allow
+  plays it from any browser or the app, and federation brings it to your friends' servers with nothing to register
+  again. While someone plays it, others can watch the game live ([Remote Play](docs/remote-play.md)).
+- **Start on one screen, finish on another.** Quit a game and leave it paused or running: it waits for you in
+  **Live**, under **My game in progress**, on your phone, your PC or your TV.
 - **Nothing to install to play.** A web browser is enough: Windows, macOS, Linux, Android, iOS, a smart TV. The
   screen in your hands only shows a video, so a modest phone plays a PlayStation 3 game.
 - **On an Android TV.** The Android app installs on the TV box: it runs the retro consoles itself, and the heavy
