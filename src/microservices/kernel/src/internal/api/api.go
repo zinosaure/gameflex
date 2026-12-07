@@ -49,6 +49,7 @@ type Server struct {
 	// storageRoot — le dossier de ce serveur (config.StorageDir) ; un test
 	// le remplace par un dossier à lui.
 	storageRoot string
+	addons      *addonRegistry
 	// Les ressources externes (`#808`, resources_api.go) : ouvertes au premier besoin.
 	resourcesOnce   sync.Once
 	resourceStore   *resources.Store
@@ -129,7 +130,7 @@ type Server struct {
 	discovery facade.Discovery
 }
 
-func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cfg config.Config, pool *registry.Pool) *Server {
+func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cfg config.Config, pool *registry.Pool, addonRuntime *docker.Addons) *Server {
 	// The façade pool must include the manager's SPAWNED sessions
 	// (streamex platform) alongside the registered ones — without this
 	// bridge, /streaming can never resolve a freshly launched streamex
@@ -148,6 +149,16 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 		config:      cfg,
 		pool:        pool,
 		storageRoot: config.StorageDir,
+		addons:      loadAddons(cfg.AddonOrigins, config.StorageDir),
+	}
+	if addonRuntime != nil {
+		if managed := openAddonManager(config.StorageDir, addonRuntime); managed != nil {
+			if server.addons == nil {
+				server.addons = newAddonRegistry(nil, config.StorageDir)
+			}
+			server.addons.managed = managed
+			go managed.reconcile()
+		}
 	}
 
 	// La recherche du réseau local, par la passerelle (chantier 60).
@@ -307,6 +318,7 @@ func (server *Server) Routes() http.Handler {
 	// Ce que cette installation sait faire — lu par la page AVANT la connexion,
 	// donc sans jeton (voir capabilities.go, #105).
 	mux.HandleFunc("GET /api/v1/capabilities", server.handleCapabilities)
+	server.registerAddonRoutes(mux)
 	// Retro API surface — same paths the old retrogaming service exposed,
 	// served through a chi subrouter: the stdlib ServeMux rejects the
 	// overlapping wildcard patterns (e.g. /{consoleId}/roms/{ref} vs

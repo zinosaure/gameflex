@@ -125,6 +125,8 @@ export const WEB_DEFAULTS = {
     serverName: "",
     // SA CONFIGURATION SE RÈGLE-T-ELLE DE LA PAGE (Réglages › Configuration du serveur, chantier 81) ? Un serveur seulement.
     serverConfig: false,
+    addons: false,
+    addonManagement: false,
     // LES GUIDES PROPRES À CET HÔTE (chantier 81, la vérification des capacités) : `{ sujet: [guide, ancre] }` — le
     // téléphone a les siens (ses disques, inviter quand il est le serveur) ; ailleurs, la page garde son guide général.
     // Déclarés par l'hôte, jamais déduits d'une autre capacité (le PC disait « disques de l'appareil » comme le téléphone,

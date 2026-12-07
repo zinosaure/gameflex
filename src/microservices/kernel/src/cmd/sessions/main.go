@@ -151,7 +151,7 @@ func main() {
 	// flux tomberaient.
 	server := &http.Server{
 		Addr:    ":" + config.HandlerPort,
-		Handler: logfile.HTTPLogger(api.NewServer(sessionManager, sessionCatalogs["switch"], cfg, sessionPool).Routes()),
+		Handler: logfile.HTTPLogger(api.NewServer(sessionManager, sessionCatalogs["switch"], cfg, sessionPool, docker.NewAddons(dockerClient, cfg.AddonNetwork, cfg.StackName)).Routes()),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

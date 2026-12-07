@@ -145,6 +145,10 @@ type Config struct {
 	// installation, pas seulement à la nôtre. Remplace GAMEFLEX_APP_DOWNLOAD.
 	Staging bool
 
+	// AddonOrigins maps add-on IDs to operator-configured HTTP origins.
+	AddonOrigins string
+	AddonNetwork string
+
 	// StackName — le nom que portent les conteneurs de partie de CETTE pile
 	// (étiquette gameflex.stack). Deux piles sur un même démon Docker — la
 	// pile de dev et une pile de release à côté, ou deux instances — n'adoptent,
@@ -192,6 +196,8 @@ func Load() (Config, error) {
 		EdgePort:              os.Getenv("GAMEFLEX_PORT"),
 		KernelURL:             getenv("GAMEFLEX_KERNEL_URL", "http://127.0.0.1:10201"),
 		Staging:               staging(os.Getenv("GAMEFLEX_STAGING")),
+		AddonOrigins:          os.Getenv("GAMEFLEX_ADDONS"),
+		AddonNetwork:          os.Getenv("GAMEFLEX_ADDON_NETWORK"),
 	}, nil
 }
 

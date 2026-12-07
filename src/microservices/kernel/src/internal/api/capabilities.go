@@ -84,7 +84,9 @@ func (server *Server) capabilities() map[string]any {
 		"logSettings": true,
 		// SA CONFIGURATION SE RÈGLE DE LA PAGE (Réglages › Configuration du serveur, server_config.go, chantier 81) : un
 		// serveur seulement — le téléphone et le PC n'ont ni compose ni GPU des parties à choisir.
-		"serverConfig": true,
+		"serverConfig":    true,
+		"addons":          server.addons != nil,
+		"addonManagement": server.addons != nil && server.addons.managed != nil,
 		// LES SIGNALEMENTS S'ÉCRIVENT-ILS (Réglages › Journaux, log_settings.go) ?
 		// Lu à chaque demande : éteints, l'écran d'erreur d'un lancement ne
 		// propose plus « Signaler l'erreur ». Le téléphone ne le déclare pas :

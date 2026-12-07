@@ -119,6 +119,9 @@ import RemotePlayNew from "../settings/remote-play/New.jsx";
 import { RescanPage } from "../settings/Rescan.jsx";
 import { TemplatesRoutes } from "../settings/templates/Templates.jsx";
 
+import Addon from "../settings/Addon.jsx";
+import Addons from "../settings/Addons.jsx";
+
 export const SETTINGS_ROUTES = [
     { entry: "profile", path: "profile", page: Profile },
     { entry: "profile", path: "profile/account", page: Account },
@@ -144,6 +147,9 @@ export const SETTINGS_ROUTES = [
     { entry: "profile", path: "profile/saves/:source/console/:consoleId/game/:gameId/note", page: SaveConsoleNote },
     { entry: "profile", path: "profile/favorites", page: Favorites },
     { entry: "profile", path: "profile/favorites/game", page: FavoriteGame },
+    { entry: "addons", path: "addons", page: Addons },
+    { entry: "addons", path: "addons/:addonId", page: Addon },
+    { entry: "addons", path: "addons/:addonId/pages/:pageId", page: Addon },
     { entry: "catalogGames", path: "catalog/games", page: Catalog },
     { entry: "catalogGames", path: "catalog/games/game", page: CatalogGame },
     { entry: "application", path: "application", page: ApplicationPage },

@@ -57,6 +57,8 @@ services:
             - GAMEFLEX_REMOTEPLAY_CONTROL_URL=http://${GAMEFLEX_PUBLIC_HOST:?set GAMEFLEX_PUBLIC_HOST in .env}:10205
             - GAMEFLEX_PORT_RANGE=9001-9100
             - GAMEFLEX_STAGING=${GAMEFLEX_STAGING:-}
+            - GAMEFLEX_ADDONS=${GAMEFLEX_ADDONS:-}
+            - GAMEFLEX_ADDON_NETWORK=${GAMEFLEX_ADDON_NETWORK:-${GAMEFLEX_NAME:-gameflex}_addons}
             - GAMEFLEX_RETRO_IMAGE=zinosaure/gameflex-retrogaming:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_REMOTEPLAY_IMAGE=zinosaure/gameflex-remoteplay:${GAMEFLEX_VERSION:-latest}
             - GAMEFLEX_PS3_IMAGE=zinosaure/gameflex-ps3:${GAMEFLEX_VERSION:-latest}
@@ -78,6 +80,9 @@ services:
             - ${GAMEFLEX_LIBRARY:?set GAMEFLEX_LIBRARY in .env}/cache/profiles:/profiles
             # More disks with games: one line each, <folder on this machine>:/mnt/<name>.
             # - /media/games:/mnt/games
+        networks:
+            - default
+            - addons
 
     # Accounts and sign-in.
     gameflex-credential:
@@ -247,6 +252,10 @@ services:
                   ln -sf iptables-nft-restore /usr/sbin/iptables-restore
               }
               exec docker-entrypoint.sh /usr/bin/dumb-init node server/index.mjs
+
+networks:
+    addons:
+        name: ${GAMEFLEX_ADDON_NETWORK:-${GAMEFLEX_NAME:-gameflex}_addons}
 
 volumes:
     # The VPN's keys and devices.

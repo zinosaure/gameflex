@@ -17,6 +17,7 @@ import { Rows } from "../bricks/Rows.jsx";
 import { Section } from "../bricks/Section.jsx";
 import { atUsername } from "../globals/accounts.js";
 import { CONSOLE_ICON } from "../globals/icons.js";
+import { addonPagePath, useAddonEntries } from "../libs/addons.js";
 
 // LES RÉGLAGES (le porteur, 2026-11-12 : « l'interface des settings »), en direction C (validée le 2026-11-13) :
 // Mon compte (la carte du compte, seule : elle ouvre Profil), les tuiles de ce que TOUT compte voit (Manettes,
@@ -75,6 +76,7 @@ export function useSettingsGroups() {
         {
             key: "here", sense: "play", items: [
                 item("catalogGames", "bi-disc"),
+                item("addons", "bi-puzzle", has("addons")),
                 item("invite", "bi-qr-code"),
             ],
         },
@@ -239,6 +241,7 @@ function SettingsList({ groups }) {
     const { open } = useSettingsNavigation();
     const { user, isAdmin } = useAuth();
     const { capabilities } = useData();
+    const addonSettings = useAddonEntries(can(capabilities, "addons"), "settings");
     const name = user?.display_name || user?.username || "";
     const card = can(capabilities, "accounts") && user;
     // « ACCUEIL DE L'APPLICATION » Y RAMÈNE AUSSITÔT (le porteur, 2026-11-16 : « Oui tu peux le faire », pour une page
@@ -272,6 +275,12 @@ function SettingsList({ groups }) {
                     <Rows>{group.items.map(row)}</Rows>
                 </Section>
             ))}
+            {addonSettings.length > 0 && <Section title={t("addons.contributedSettings")} sense="modify">
+                <Rows>{addonSettings.map((entry) => {
+                    const key = `addon-setting-${entry.addonId}-${entry.id}`;
+                    return <NavRow key={key} id={key} label={entry.label} icon="bi-puzzle" onOpen={() => open(addonPagePath(entry), key)} />;
+                })}</Rows>
+            </Section>}
         </SettingsPage>
     );
 }

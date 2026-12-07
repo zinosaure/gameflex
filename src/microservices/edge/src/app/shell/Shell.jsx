@@ -9,6 +9,7 @@ import { BAR_EVENTS, focusHeader } from "../libs/input.js";
 import { ICON_BUTTON, useBarToggle } from "../libs/ui.js";
 import { useFederatedSessions } from "../libs/session-pool.js";
 import { timeOf } from "../libs/format.js";
+import { addonPagePath, useAddonEntries } from "../libs/addons.js";
 
 // LA BARRE DU HAUT, la même sur chaque écran : les quatre onglets (L2 / R2), la
 // marque « Beta », les aides des boutons, la cloche, l'engrenage, l'heure.
@@ -108,7 +109,8 @@ export function Topbar({ tab }) {
     const toggle = useBarToggle();
     const navigate = useNavigate();
     const location = useLocation();
-    const { sessions, invites, devices } = useData();
+    const { sessions, invites, devices, capabilities } = useData();
+    const addonTabs = useAddonEntries(can(capabilities, "addons"), "navigation");
     // L'ONGLET REMOTE PLAY SANS CONSOLE EST GRISÉ (le porteur, 2026-11-14, chantier 53, P12 : « quand il n'y a pas de
     // console, le lien "Remote Play" dans le header devient disabled ») : aucune console enregistrée, ici ou chez un
     // serveur fédéré — rien à y allumer ni à y jouer. Il ne se touche plus, ne prend plus la lumière, et L2 / R2 le
@@ -198,6 +200,18 @@ export function Topbar({ tab }) {
                         {t(item.label)}
                     </button>
                 ))}
+                {addonTabs.map((entry) => {
+                    const path = addonPagePath(entry);
+                    const active = location.pathname === path;
+                    return (
+                        <button key={path} type="button" className={`nav-link text-nowrap ${active ? "active" : ""}`}
+                            data-nav data-key={`addon-tab-${entry.addonId}-${entry.id}`} aria-current={active ? "page" : undefined}
+                            onFocus={(event) => revealTab(event.currentTarget)}
+                            onClick={() => navigate(path, { state: { fromScreen: location.state?.fromScreen || `${location.pathname}${location.search}` } })}>
+                            {entry.label}
+                        </button>
+                    );
+                })}
             </nav>
             <div className="spacer"></div>
             {/* LES DEUX RONDS SONT DES BASCULES (libs/ui.js, useBarToggle) : à contour, pleins quand les raccourcis ou les

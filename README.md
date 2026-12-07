@@ -111,9 +111,10 @@ people you choose.
   setting that makes a game work travels to your friends with it. **Report the error** writes a failed launch to
   the server's logs, for the administrator.
 
+- **Add-ons.** Run each add-on in its own Docker container and enable it from [Settings › Add-ons](docs/plugins.md).
+
 ### Coming soon
 
-- **Plugins**, in their own space.
 - **Watching sessions and data** from the administration.
 
 ### How it compares
