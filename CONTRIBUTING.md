@@ -10,7 +10,8 @@ The open part of GameFlex is in this repository: the services and the modules th
 and the documentation.
 
 The video gateway, Remote Play, streamex and the Android app are published only as binaries: their
-source code is not here, so a pull request cannot change them. Open an issue instead.
+source code is not here, so a pull request cannot change them. Open an issue instead. The README
+says [why they stay closed](README.md#source-code).
 
 ## How a pull request travels
 

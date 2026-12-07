@@ -342,6 +342,14 @@ A few parts are only published as binaries, under the [GameFlex binary license](
 the video gateway, Remote Play, streamex (the program that runs and streams the recent consoles)
 and the Android app. They are free to use and to redistribute unmodified.
 
+**Why these parts stay closed.** GameFlex is a young and ambitious project, and the video gateway,
+Remote Play and streamex carry most of what is new in it. They took months of work, and cost time
+and money: we don't want anyone to take that code and make it their own before GameFlex can. So,
+until GameFlex is recognised for what it is worth, these three parts stay closed. The Android app
+stays closed for the same reason: it carries them. Everything else stays open source, and the
+binaries stay free to use. That is also why your support matters: see
+[Support GameFlex](#support-gameflex).
+
 **Rebuild the images yourself.** Check out the tag of a version, then:
 
 ```bash
