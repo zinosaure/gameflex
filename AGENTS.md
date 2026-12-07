@@ -114,6 +114,13 @@ behalf.
 After the person copies files into the library by hand, GameFlex needs a refresh: **Settings ›
 Rescan everything** in the web page.
 
+## Change the code
+
+If the person wants to change GameFlex itself, follow [CONTRIBUTING.md](CONTRIBUTING.md) for the
+pull request and [CODE_CONVENTIONS.md](CODE_CONVENTIONS.md) for the code: read the code around the
+change first, extend what exists instead of writing a second version, touch as few files as
+possible, and check the change in the running interface before calling it done.
+
 ## Report an issue
 
 Only with the person's agreement: an issue is public.

@@ -5,7 +5,7 @@ Thank you for wanting to help. Bug reports, ideas and pull requests are all welc
 ## What you can change
 
 The open part of GameFlex is in this repository: the services and the modules they share
-(`src/microservices/`), the web interface (`src/webapp/`), the console recipes
+(`src/microservices/`), the web interface (`src/microservices/edge/`), the console recipes
 (`src/microservices/runtimes/streamex/consoles/` and `profiles/`), our emulator patches (`tools/`)
 and the documentation.
 
@@ -27,6 +27,9 @@ but the published images do not yet.
 
 ## Before you open one
 
+- **Read [CODE_CONVENTIONS.md](CODE_CONVENTIONS.md).** It says how the code here is written —
+  naming, layout of the interface, texts and translations, API routes, Go — and how to approach a
+  change. A pull request that follows it is much easier to accept.
 - **One subject per pull request.** Say what it fixes or adds, and how you checked it.
 - **Build what you changed.** The images rebuild from this repository (see *Source code* in the
   [README](README.md)):
@@ -42,6 +45,14 @@ but the published images do not yet.
   docker run --rm -v "$PWD/src/microservices/shared:/shared:ro" \
       -v "$PWD/src/microservices/kernel/src:/src:ro" -w /src \
       -e GOFLAGS=-mod=readonly -e GOCACHE=/tmp/gocache golang:1.23-bookworm go test ./...
+  ```
+
+- **If you changed the web interface,** run its two checks, in throwaway containers:
+
+  ```bash
+  tools/audit/eslint.sh
+  docker run --rm -i -v "$PWD/src/microservices/edge/src/app:/app:ro" -w /app node:20 \
+      node - < tools/audit/i18n.js
   ```
 
 - **Follow the code around you:** its style, its naming, its comments. The documentation is in
