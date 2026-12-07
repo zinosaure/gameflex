@@ -18,37 +18,35 @@ export function addonRequest(method, body, signal) {
     };
 }
 
-export function addonError(answer, t) {
-    const keys = {
-        addon_unavailable: "unavailable",
-        addon_invalid: "invalidPackage",
-        addon_conflict: "conflict",
-        addon_repo_unavailable: "repositoryUnavailable",
-        addon_operation_failed: "operationFailed",
-    };
-    const key = keys[answer.errorCode];
-    return t(key ? `addons.${key}` : "settings.actionFailed");
-}
-
 export function useAddonEntries(enabled, area) {
     const [entries, setEntries] = useState([]);
+
     useEffect(() => {
-        if (!enabled) return;
         let request;
+
+        if (!enabled) {
+            return;
+        }
+
         function reload() {
             request?.abort();
             request = new AbortController();
             const { signal } = request;
+
             kernel("/addons/entries", { signal }).then((answer) => {
-                if (!signal.aborted) setEntries(answer.ok ? answer.data : []);
+                if (!signal.aborted) {
+                    setEntries(answer.ok ? answer.data : []);
+                }
             });
         }
         reload();
         window.addEventListener(CHANGED, reload);
+
         return () => {
             window.removeEventListener(CHANGED, reload);
             request?.abort();
         };
     }, [enabled]);
+
     return enabled ? entries.filter((entry) => entry.area === area) : [];
 }

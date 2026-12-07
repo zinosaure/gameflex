@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Install and manage Docker add-ons from Settings, and open the pages offered by enabled add-ons.
+
 ## [0.23.0] - 2026-12-06
 
 ### Changed

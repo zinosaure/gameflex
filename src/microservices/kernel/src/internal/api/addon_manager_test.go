@@ -42,6 +42,8 @@ func (runtime *addonTestRuntime) Remove(_ context.Context, id string) error {
 }
 func (runtime *addonTestRuntime) Status(context.Context, string) string { return "running" }
 
+func (runtime *addonTestRuntime) WaitReady(context.Context, string) error { return nil }
+
 type addonCatalogTransport func(*http.Request) (*http.Response, error)
 
 func (transport addonCatalogTransport) RoundTrip(request *http.Request) (*http.Response, error) {

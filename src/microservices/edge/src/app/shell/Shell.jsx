@@ -203,6 +203,7 @@ export function Topbar({ tab }) {
                 {addonTabs.map((entry) => {
                     const path = addonPagePath(entry);
                     const active = location.pathname === path;
+
                     return (
                         <button key={path} type="button" className={`nav-link text-nowrap ${active ? "active" : ""}`}
                             data-nav data-key={`addon-tab-${entry.addonId}-${entry.id}`} aria-current={active ? "page" : undefined}

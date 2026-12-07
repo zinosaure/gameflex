@@ -52,26 +52,18 @@ func (registry *addonRegistry) status(id string) addonStatus {
 	return addonStatus{ID: id, Enabled: registry.isEnabled(id)}
 }
 
-// Docker can report a start before the add-on begins serving HTTP. Give it a
-// short readiness window so the interface can refresh contributed pages once.
-func (registry *addonRegistry) awaitAddon(ctx context.Context, id string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if !registry.isEnabled(id) {
-			return false
-		}
-		if _, err := registry.manifest(ctx, id); err == nil {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-ticker.C:
-		}
+// Docker can start the process before it serves HTTP. Wait for its readiness
+// event before reading the manifest so the interface can refresh its pages once.
+func (registry *addonRegistry) awaitAddon(requestContext context.Context, identifier string) bool {
+	readinessContext, cancelReadiness := context.WithTimeout(requestContext, 15*time.Second)
+	defer cancelReadiness()
+
+	if !registry.isEnabled(identifier) || registry.managed.runtime.WaitReady(readinessContext, identifier) != nil {
+		return false
 	}
+	_, manifestError := registry.manifest(requestContext, identifier)
+
+	return manifestError == nil && registry.isEnabled(identifier)
 }
 
 type addonPage struct {

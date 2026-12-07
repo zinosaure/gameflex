@@ -18,6 +18,7 @@ import { Section } from "../bricks/Section.jsx";
 import { atUsername } from "../globals/accounts.js";
 import { CONSOLE_ICON } from "../globals/icons.js";
 import { addonPagePath, useAddonEntries } from "../libs/addons.js";
+import { Listing } from "../bricks/Listing.jsx";
 
 // LES RÉGLAGES (le porteur, 2026-11-12 : « l'interface des settings »), en direction C (validée le 2026-11-13) :
 // Mon compte (la carte du compte, seule : elle ouvre Profil), les tuiles de ce que TOUT compte voit (Manettes,
@@ -276,10 +277,11 @@ function SettingsList({ groups }) {
                 </Section>
             ))}
             {addonSettings.length > 0 && <Section title={t("addons.contributedSettings")} sense="modify">
-                <Rows>{addonSettings.map((entry) => {
+                <Listing items={addonSettings} render={(entry) => {
                     const key = `addon-setting-${entry.addonId}-${entry.id}`;
-                    return <NavRow key={key} id={key} label={entry.label} icon="bi-puzzle" onOpen={() => open(addonPagePath(entry), key)} />;
-                })}</Rows>
+
+                    return <NavRow key={key} id={key} label={entry.label} onOpen={() => open(addonPagePath(entry), key)} />;
+                }} />
             </Section>}
         </SettingsPage>
     );

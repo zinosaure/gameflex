@@ -8,6 +8,8 @@ Publish the add-on image under a version tag or digest on Docker Hub or GitHub C
 
 GameFlex starts the installed container and connects it to the dedicated add-on network. The add-on listens on port 8080 inside its container. GameFlex starts enabled add-ons when its kernel starts. The installed add-on page lets an administrator enable, disable, restart or uninstall it. Uninstalling removes the container and preserves its data volume. For persistent state, use `/data` and give your image's runtime user write access to that directory. The kernel supplies a separate Docker volume for it.
 
+Declare a Docker `HEALTHCHECK` that succeeds when the manifest is ready to serve. On a start or restart, GameFlex waits for Docker's healthy event for up to 15 seconds before reading the manifest. For an image without a health check, GameFlex reads the manifest once after Docker starts the container.
+
 GameFlex installs only the selected release and keeps its resolved Docker image ID. A registered repository can be refreshed from the add-on settings. Removing a repository from the catalog leaves its installed add-ons available.
 
 ### Publish a repository catalog
@@ -211,6 +213,7 @@ COPY addon.py addon.json ./
 ENV ADDON_HOST=0.0.0.0
 EXPOSE 8080
 USER 65532:65532
+HEALTHCHECK --interval=2s --timeout=2s CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/addon.json', timeout=1).close()"
 CMD ["python", "addon.py"]
 ```
 

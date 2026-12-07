@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { DangerRow } from "../bricks/DangerRow.jsx";
 import { EmptyRow } from "../bricks/EmptyRow.jsx";
 import { InfoRow } from "../bricks/InfoRow.jsx";
+import { Listing, useListSearch } from "../bricks/Listing.jsx";
 import { Note } from "../bricks/Note.jsx";
 import NavRow from "../bricks/NavRow.jsx";
 import { Rows } from "../bricks/Rows.jsx";
@@ -11,7 +12,7 @@ import { Section } from "../bricks/Section.jsx";
 import { SubmitRow } from "../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { TextRow } from "../bricks/TextRow.jsx";
-import { addonError, addonPagePath, addonRequest, addonsChanged } from "../libs/addons.js";
+import { addonPagePath, addonRequest, addonsChanged } from "../libs/addons.js";
 import { kernel } from "../libs/api.js";
 import { useAuth } from "../libs/data.jsx";
 import { FormButton } from "../ui/Forms.jsx";
@@ -20,11 +21,15 @@ import SettingsPage, { useSettingsNavigation } from "./SettingsPage.jsx";
 function ActionForm({ action, busy, pending, onRun }) {
     const [values, setValues] = useState({});
     const prefix = `addon-action-${action.id}`;
+
     return (
         <Section title={action.label} sense="info">
             <form onSubmit={(event) => {
                 event.preventDefault();
-                if (!busy) onRun(action.id, values);
+
+                if (!busy) {
+                    onRun(action.id, values);
+                }
             }}>
                 <Rows>
                     {action.fields?.map((field) => (
@@ -42,19 +47,20 @@ function ActionForm({ action, busy, pending, onRun }) {
 
 function AddonResult({ result, canGoBack, busy, onOpen, onBack }) {
     const { t } = useTranslation();
+    const items = result.items || [];
+    const matchingItems = useListSearch(items, (item) => `${item.title} ${item.description || ""}`);
+
     return (
         <Section title={t("addons.results")} sense="info">
-            <Rows>
-                {canGoBack && <NavRow id="addon-result-back" icon="bi-arrow-left" opens="action"
-                    label={t("addons.previousResults")} onOpen={onBack} disabled={busy} />}
+            <Listing items={matchingItems.found} overall={items.length} search={matchingItems.search} onSearch={matchingItems.onSearch}
+                placeholder={t("addons.searchResults")} searchKey="addon-result-search" empty={result.message ? null : t("addons.noResults")} head={<>
+                {canGoBack && <NavRow id="addon-result-back" opens="action" label={t("addons.previousResults")} onOpen={onBack} disabled={busy} />}
                 {result.message && <div role="status"><Note className="px-3 py-2">{result.message}</Note></div>}
-                {result.items?.map((item, index) => item.action ? (
+            </>} render={(item, index) => item.action ? (
                     <NavRow key={index} id={`addon-result-${index}`} label={item.title} help={item.description}
-                        icon="bi-file-text" opens="action" disabled={busy}
+                        opens="action" disabled={busy}
                         onOpen={() => onOpen(item.action.id, item.action.values || {}, true)} />
-                ) : <InfoRow key={index} label={item.description ? item.title : null} value={item.description || item.title} pill={false} />)}
-                {!result.message && !result.items?.length && <EmptyRow text={t("addons.noResults")} />}
-            </Rows>
+                ) : <InfoRow key={index} label={item.description ? item.title : null} value={item.description || item.title} pill={false} />} />
         </Section>
     );
 }
@@ -74,15 +80,22 @@ function AddonPage({ id, pageId }) {
 
     useEffect(() => {
         const request = new AbortController();
+
         kernel(path, { signal: request.signal }).then((response) => {
-            if (!request.signal.aborted) setAnswer(response);
+            if (!request.signal.aborted) {
+                setAnswer(response);
+            }
         });
+
         return () => {
             request.abort();
-            currentRequest.current?.abort();
-            currentRequest.current = null;
         };
     }, [path, retry]);
+
+    useEffect(() => () => {
+        currentRequest.current?.abort();
+        currentRequest.current = null;
+    }, []);
 
     const addon = answer?.data;
     const manifest = addon?.manifest;
@@ -92,18 +105,26 @@ function AddonPage({ id, pageId }) {
     const busy = Boolean(pending);
 
     async function send(operation, endpoint, method, body, onSuccess) {
-        if (currentRequest.current) return;
+        if (currentRequest.current) {
+            return;
+        }
         const request = new AbortController();
         currentRequest.current = request;
         setPending(operation);
         setError("");
         const response = await kernel(endpoint, addonRequest(method, body, request.signal));
-        if (request.signal.aborted) return;
+
+        if (request.signal.aborted) {
+            return;
+        }
         currentRequest.current = null;
         setPending("");
-        if (response.ok) onSuccess(response.data);
-        else {
-            setError(addonError(response, t));
+
+        if (response.ok) {
+            onSuccess(response.data);
+        } else {
+            setError(response.errorMessage || t("settings.actionFailed"));
+
             if (operation === "toggle" || operation === "restart" || operation === "remove") {
                 setRetry((current) => current + 1);
                 addonsChanged();
@@ -143,14 +164,16 @@ function AddonPage({ id, pageId }) {
 
     return (
         <SettingsPage title={page?.label || manifest?.name || addon?.name || id}
-            parent={pageId ? (page?.area === "navigation" ? null : "/settings") : "/settings/addons"}>
+            parent={pageId ? (page?.area === "navigation" ? null : "/settings") : "/settings/addons"}
+            guides={!pageId ? [["addons"]] : null}>
             {(!pageId || !page) && <Section title={t("addons.status")} sense="info" help={manifest?.description}>
                 <Rows>
                     {!answer && <div role="status"><EmptyRow text={t("addons.loading")} /></div>}
                     {answer && !answer.ok && <div role="alert"><EmptyRow text={t("settings.loadFailed")} /></div>}
                     {answer?.ok && pageId && !page && <EmptyRow text={t("addons.unavailable")} />}
                     {(manifest?.version || addon?.version) && <InfoRow label={t("addons.version")} value={manifest?.version || addon.version} />}
-                    {addon?.runtime && <InfoRow label={t("addons.containerStatus")} value={t(`addons.runtime.${addon.runtime}`, { defaultValue: addon.runtime })} />}
+                    {addon?.runtime && <InfoRow label={t("addons.containerStatus")}
+                        value={t(`addons.runtime.${addon.runtime}`, { defaultValue: t("addons.runtime.unavailable") })} />}
                     {addon?.enabled && !manifest && <NavRow id="addon-retry" icon="bi-arrow-clockwise"
                         label={t("addons.retry")} help={t("addons.unavailable")} opens="action" disabled={Boolean(pending)}
                         onOpen={() => { setAnswer(null); setRetry((current) => current + 1); }} />}
@@ -165,19 +188,20 @@ function AddonPage({ id, pageId }) {
                 </Rows>
             </Section>}
             {error && <div role="alert"><Note>{error}</Note></div>}
-            {!pageId && addon?.enabled && !!manifest?.pages?.length && <Section title={t("addons.pages")} sense="info">
-                <Rows>{manifest.pages.map((item) => {
+            {!pageId && addon?.enabled && !!manifest?.pages?.length && <Section title={t("more")} sense="info">
+                <Listing items={manifest.pages} render={(item) => {
                     const key = `addon-page-${item.id}`;
-                    return <NavRow key={key} id={key} label={item.label} icon="bi-puzzle"
+
+                    return <NavRow key={key} id={key} label={item.label}
                         onOpen={() => open(addonPagePath({ ...item, addonId: id }), key)} />;
-                })}</Rows>
+                }} />
             </Section>}
+            {addon?.enabled && result && <AddonResult result={result} canGoBack={results.length > 1}
+                busy={Boolean(pending)} onOpen={run} onBack={() => setResults((current) => current.slice(0, -1))} />}
             {addon?.enabled && actions?.filter((action) => !action.resultOnly).map((action) => (
                 <ActionForm key={action.id} action={action} busy={Boolean(pending)} pending={pending === action.id} onRun={run} />
             ))}
-            {addon?.enabled && result && <AddonResult result={result} canGoBack={results.length > 1}
-                busy={Boolean(pending)} onOpen={run} onBack={() => setResults((current) => current.slice(0, -1))} />}
-            {!pageId && isAdmin && addon?.managed && <Section title={t("addons.remove")} sense="danger">
+            {!pageId && isAdmin && addon?.managed && <Section title={t("danger")} sense="danger">
                 <Rows><DangerRow id="addon-remove" label={t("addons.remove")} question={t("addons.removeConfirm")}
                     disabled={busy} pending={pending === "remove"} onConfirm={remove} /></Rows>
             </Section>}
@@ -187,5 +211,6 @@ function AddonPage({ id, pageId }) {
 
 export default function Addon() {
     const { addonId, pageId } = useParams();
+
     return <AddonPage key={`${addonId}/${pageId || ""}`} id={addonId} pageId={pageId} />;
 }

@@ -31,6 +31,7 @@ type addonRuntime interface {
 	Start(ctx context.Context, id, imageID string) error
 	Stop(ctx context.Context, id string) error
 	Restart(ctx context.Context, id, imageID string) error
+	WaitReady(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
 	Status(ctx context.Context, id string) string
 }

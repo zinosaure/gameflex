@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/events"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
@@ -143,6 +146,54 @@ func (addons *Addons) Restart(ctx context.Context, id, imageID string) error {
 	}
 	timeout := 5
 	return addons.client.ContainerRestart(ctx, current.ID, container.StopOptions{Timeout: &timeout})
+}
+
+// WaitReady reads Docker health events when an image declares a health check.
+// Start the event window before inspecting so a change between the two is replayed.
+func (addons *Addons) WaitReady(waitContext context.Context, identifier string) error {
+	eventWindowStart := time.Now().Format(time.RFC3339Nano)
+	current, inspectionError := addons.inspect(waitContext, identifier)
+
+	if inspectionError != nil {
+		return fmt.Errorf("inspect add-on readiness: %w", inspectionError)
+	}
+
+	if current.State == nil || !current.State.Running {
+		return errors.New("add-on container is stopped")
+	}
+
+	if current.State.Health == nil || current.State.Health.Status == "healthy" {
+		return nil
+	}
+	eventFilters := filters.NewArgs(
+		filters.Arg("type", string(events.ContainerEventType)),
+		filters.Arg("container", current.ID),
+	)
+	messages, failures := addons.client.Events(waitContext, events.ListOptions{Since: eventWindowStart, Filters: eventFilters})
+
+	for {
+		select {
+		case <-waitContext.Done():
+			return waitContext.Err()
+		case failure, listening := <-failures:
+			if !listening || failure == nil {
+				return io.ErrUnexpectedEOF
+			}
+
+			return fmt.Errorf("listen for add-on health: %w", failure)
+		case message, listening := <-messages:
+			if !listening {
+				return io.ErrUnexpectedEOF
+			}
+
+			switch string(message.Action) {
+			case "health_status: healthy":
+				return nil
+			case string(events.ActionDie):
+				return errors.New("add-on container exited before it was ready")
+			}
+		}
+	}
 }
 
 func (addons *Addons) Remove(ctx context.Context, id string) error {

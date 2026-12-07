@@ -166,7 +166,6 @@ body { overflow: hidden; }
 @keyframes inFwd { from { opacity: 0; transform: scale(1.035); } to { opacity: 1; transform: none; } }
 @keyframes inBack { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes inSwap { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) { .gf-addon-saved { animation: inSwap .2s ease-out; } }
 
 /* ===================================================================
    LES PAGES QUI DÉFILENT EN VERTICAL (libs/pager.js) — les consoles d'un onglet et les

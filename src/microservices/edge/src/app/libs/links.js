@@ -31,6 +31,7 @@ export const GUIDES = {
     remotePlay: { icon: "bi-playstation", path: "docs/remote-play.md" },
     remoteAccess: { icon: "bi-globe", path: "docs/remote-access.md" },
     storage: { icon: "bi-device-hdd", path: "docs/storage.md" },
+    addons: { icon: "bi-puzzle", path: "docs/plugins.md" },
     troubleshooting: { icon: "bi-tools", path: "docs/troubleshooting.md" },
 };
 
