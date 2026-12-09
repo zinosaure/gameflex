@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows game installers** can start from a read-only PC library on a Windows drive.
+
 ## [0.23.0] - 2026-12-06
 
 ### Changed

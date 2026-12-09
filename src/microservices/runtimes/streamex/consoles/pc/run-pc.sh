@@ -380,8 +380,9 @@ resolution=${STREAMEX_RESOLUTION:-1280x720}
 # assez d'espace ? »). Z: est la racine du conteneur : le disque système du
 # serveur, et rien de ce qui s'y écrit ne survit à la partie. Il est retiré le
 # temps de l'installation, et l'installateur s'exécute depuis C:\GameFlex-Setup,
-# un lien vers son dossier : un installateur qui propose le disque d'où il est
-# lancé, ou le plus grand, propose C:. E: est le second disque, pour un
+# un dossier temporaire avec une copie de l'exécutable et des liens vers ses
+# fichiers voisins. Un installateur qui propose le disque d'où il est lancé,
+# ou le plus grand, propose C:. E: est le second disque, pour un
 # installateur qui ne veut pas du disque système.
 game_file="$WINEPREFIX/.gameflex-game"
 
@@ -402,11 +403,38 @@ install_game() {
     [ -z "${GAMEFLEX_PC_UPDATE:-}" ] || doing=updating
     echo "[pc] $doing the game: $exe"
     rm -f "$WINEPREFIX/dosdevices/z:" "$source"
-    ln -s "$(dirname "$exe")" "$source"
-    (cd "$source" && wine explorer /desktop=GameFlex,"$resolution" "C:\\GameFlex-Setup\\$(basename "$exe")" "$@") 9>&-
-    wineserver --wait 9>&-
-    rm -f "$source"
+
+    local preparation_status=0
+    (
+        installer_folder=$(dirname -- "$exe")
+        program=$(basename -- "$exe")
+        staging=""
+        trap 'rm -f -- "$source"; if [ -n "$staging" ]; then rm -rf -- "$staging"; fi' EXIT
+        if [[ "$installer_folder" != "$iso_root" && "$installer_folder" != "$iso_root/"* ]]; then
+            # Certains installateurs échouent lorsqu'ils sont lancés depuis le
+            # montage de la bibliothèque. Les archives restent sur leur disque,
+            # accessibles par les liens voisins.
+            staging=$(mktemp -d "${TMPDIR:-/tmp}/gameflex-setup.XXXXXXXX") || exit 1
+            cp --reflink=auto -- "$exe" "$staging/$program" || exit 1
+            chmod u+rw -- "$staging/$program" || exit 1
+            shopt -s dotglob nullglob
+            for entry in "$installer_folder"/*; do
+                [ "$entry" = "$installer_folder/$program" ] && continue
+                ln -s -- "$entry" "$staging/${entry##*/}" || exit 1
+            done
+            installer_folder=$staging
+        fi
+        ln -s -- "$installer_folder" "$source" || exit 1
+        cd "$source" || exit 1
+        wine explorer /desktop=GameFlex,"$resolution" "C:\\GameFlex-Setup\\$program" "$@" 9>&- || :
+        wineserver --wait 9>&- || :
+    ) || preparation_status=$?
     ln -s / "$WINEPREFIX/dosdevices/z:"
+    if [ "$preparation_status" -ne 0 ]; then
+        rm -f "$since"
+        echo "[pc] ERROR: cannot prepare the installer source" >&2
+        exit 1
+    fi
     for place in "$WINEPREFIX"/drive_c/users/*/Desktop \
         "$WINEPREFIX"/drive_c/ProgramData/Microsoft/Windows/"Start Menu" \
         "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/Microsoft/Windows/"Start Menu"; do
