@@ -215,6 +215,13 @@ if [ -d "$SAVES" ]; then
   [ "$renamed" -eq 0 ] || echo "[entry] sauvegardes de Citron : ${renamed} .citron_save_size → .yuzu_save_size"
 fi
 
+# ── Les profils de Citron qu'Eden ne connaît pas (#836) ──
+# Citron range ses sauvegardes sous son propre profil, parfois sous un nom
+# tronqué : Eden, qui ne le trouve pas dans sa liste, ouvre la même fenêtre
+# bloquante. Leurs jeux rejoignent le profil d'Eden (profiles.py).
+python3 -I /opt/eden-profiles.py "$XDG_DATA_HOME/eden/nand" \
+  || echo "[entry] WARNING: les profils d'Eden n'ont pas pu être rangés"
+
 # ── Bus d'accessibilité : prêt AVANT que streamex lance Eden ──
 # Eden n'écrit sa cadence que dans sa barre d'état, et streamex la lit par le
 # bus d'accessibilité. Qt n'y inscrit Eden que si org.a11y.Bus existe déjà à

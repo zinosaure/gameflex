@@ -39,6 +39,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,9 @@ type databaseEntry struct {
 	year, month, day               string
 	franchise                      string
 	users                          string // le nombre de joueurs, « 2 »
+	// names — les noms exacts de la version (No-Intro, Redump), dans l'ordre où les `.dat` les donnent : ceux qui
+	// nomment ses codes de triche (libretro_cheats.go).
+	names []string
 }
 
 // databaseIndex — les jeux d'un système, par empreinte, numéro de série et
@@ -372,11 +376,15 @@ func fetchLibretroDatabase(ctx context.Context, parts []string, target string) e
 
 // ── Lire un `.dat` clrmamepro ─────────────────────────────────────────
 
-// read — ajoute à l'index les jeux d'un `.dat` : des blocs
-// `game ( clé valeur … rom ( clé valeur … ) )`, sur une ou plusieurs lignes,
-// avec des valeurs entre guillemets ou nues (`crc 74D7BAE1`). Chaque bloc
-// commence à un `game (` : un bloc mal formé ne fait perdre que lui.
+// read — ajoute à l'index les jeux d'un `.dat` (eachDatGame).
 func (index *databaseIndex) read(path string) error {
+	return eachDatGame(path, index.add)
+}
+
+// eachDatGame — les jeux d'un `.dat` clrmamepro : des blocs `game ( clé valeur … rom ( clé valeur … ) )`, sur une ou
+// plusieurs lignes, avec des valeurs entre guillemets ou nues (`crc 74D7BAE1`). Chaque bloc commence à un `game (` : un
+// bloc mal formé ne fait perdre que lui.
+func eachDatGame(path string, visit func(datBlock)) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -405,7 +413,7 @@ func (index *databaseIndex) read(path string) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if previous.is("game") {
-			index.add(block)
+			visit(block)
 		}
 		previous = datToken{}
 	}
@@ -479,6 +487,11 @@ func (index *databaseIndex) add(block datBlock) {
 	}
 	if entry.users == "" {
 		entry.users = strings.TrimSpace(block.values["users"])
+	}
+	for _, name := range names {
+		if len(entry.names) < maxEntryNames && !slices.Contains(entry.names, name) {
+			entry.names = append(entry.names, name)
+		}
 	}
 	for _, crc := range crcs {
 		if index.byCRC[crc] == nil {

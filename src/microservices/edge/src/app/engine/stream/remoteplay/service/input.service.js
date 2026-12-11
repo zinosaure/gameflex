@@ -20,6 +20,7 @@ import { PS5_BUTTON_MAP } from "./gamepad.service.js";
 const RELEASABLE_BUTTONS = [...new Set(Object.values(PS5_BUTTON_MAP))];
 import { streamAuthToken } from "../../../../libs/server-base.js";
 import { wsUrl } from "../../../../libs/server-base.js";
+import { openSocket } from "../../../../libs/open-socket.js";
 
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -176,7 +177,7 @@ class RemoteplayInputService {
 		this.notifyStateChange({ isConnected: false, isConnecting: true });
 
 		return new Promise((resolve, reject) => {
-			const socket = new WebSocket(this.socketURL());
+			const socket = openSocket(this.socketURL());
 			this.socket = socket;
 
 			socket.onopen = () => {

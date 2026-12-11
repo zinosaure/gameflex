@@ -1,5 +1,4 @@
 // Route : /settings/consoles/<console>/appearance — son nom, son fabricant, ses fonds.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -17,6 +16,7 @@ import { useData } from "../../libs/data.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../SettingsPage.jsx";
 import { appearancePath, BackgroundThumb, consolePath, forgetSlots, useAppearanceLevels, useBackgroundSlots, useEmulated } from "../Consoles.jsx";
 import { CONSOLE_ICON } from "../../globals/icons.js";
+import { toast } from "../../shell/Shell.jsx";
 
 // L'APPARENCE D'UNE CONSOLE (chantier 53, P9, et les choix du porteur qui suivent) : ses huit images, une ligne chacune,
 // qui ouvre sa page (Remplacer) — « on n'a pas besoin du lien "Ajouter une image" car on aura toujours 8 images. On ne
@@ -31,7 +31,6 @@ import { CONSOLE_ICON } from "../../globals/icons.js";
 // et la console montre alors les siennes ; réinitialiser redemande celles des fournisseurs de cette machine.
 export default function Appearance() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId } = useParams();
     const { consoles } = useData();
     const { open } = useSettingsNavigation();
@@ -44,7 +43,7 @@ export default function Appearance() {
 
     const reset = async () => {
         const answer = await resetConsoleBackgrounds(consoleId);
-        feedback.result(answer.ok, t("appearance.resetConsoleDone"), answer.errorMessage || t("settings.actionFailed"));
+        toast(answer.ok ? t("appearance.resetConsoleDone") : answer.errorMessage || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
         if (answer.ok) {
             forgetSlots(consoleId);
@@ -56,7 +55,7 @@ export default function Appearance() {
         <SettingsPage title={t("consoles.appearance")} parent={consolePath(consoleId)} levels={levels} guides={[["consoles"], ["library", "3-get-the-emulators"]]}>
             {consoles && !entry ? <NotFound /> : (
                 <>
-                    <Section title={t("appearance.consoleTitle")} sense="modify">
+                    <Section title={t("appearance.consoleTitle")} help={t("appearance.consoleHelp")} sense="modify">
                         {!entry ? <Loading /> : (
                             <Rows>
                                 <InfoRow icon={CONSOLE_ICON} label={t("appearance.name")} value={entry.name} />

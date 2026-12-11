@@ -92,8 +92,12 @@ func (server *Server) handleFacadeWebSocket(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// Qui regarde, pour les parties privées (`#838`) : un administrateur de ce serveur les reçoit, pour en aider un autre.
+	viewer := facadeViewer{username: claims.Username, admin: admitted.RoleLevel <= auth.RoleAdmin && admitted.Fed == ""}
 	facade.Serve(socket, claims.Username, token, facade.Router{
-		Topic: server.facadeTopic,
+		Topic: func(conn *facade.Conn, wanted facade.Subscription) (func(context.Context), int, string) {
+			return server.facadeTopic(conn, wanted, viewer)
+		},
 		Commands: map[string]func(*facade.Conn, facade.Request){
 			"launch":           server.facadeLaunch,
 			"session.stop":     server.facadeStop,
@@ -106,7 +110,7 @@ func (server *Server) handleFacadeWebSocket(w http.ResponseWriter, r *http.Reque
 }
 
 // facadeTopic rend de quoi alimenter un sujet, ou pourquoi il n'existe pas.
-func (server *Server) facadeTopic(conn *facade.Conn, wanted facade.Subscription) (func(context.Context), int, string) {
+func (server *Server) facadeTopic(conn *facade.Conn, wanted facade.Subscription, viewer facadeViewer) (func(context.Context), int, string) {
 	switch {
 	case wanted.Topic == "sessions":
 		return func(ctx context.Context) {
@@ -117,7 +121,7 @@ func (server *Server) facadeTopic(conn *facade.Conn, wanted facade.Subscription)
 			defer server.pool.Unsubscribe(signals)
 
 			facade.PushOnChange(ctx, conn, facade.Push{Type: "sessions", Topic: "sessions"}, signals, func() any {
-				return server.enrichSessions(server.pool.List(), facadeViewer{username: conn.Username()})
+				return server.enrichSessions(server.pool.List(), viewer)
 			})
 		}, 0, ""
 

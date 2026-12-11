@@ -6,27 +6,23 @@
 #   ./launch.sh setup            answer the questions again (rewrites .env), then start
 #   ./launch.sh consoles ps3 switch
 #                                download recent consoles (ps3 ps4 ps5 switch switch2 wiiu xbox xbox360 pc steam)
-#   ./launch.sh wireguard        turn on the optional WireGuard VPN, to play away from home
-#                                without putting GameFlex on the Internet
 #   ./launch.sh update           download the latest version, with its docker-compose.yml
 #                                (your disks kept) and launch.sh, then restart
 #   ./launch.sh stop             stop GameFlex (your library and settings stay)
 #   ./launch.sh status           show what is running
-#   ./launch.sh logs [service]   follow the log of a service: edge, kernel, credential, gateway,
-#                                remoteplay or wireguard (the gameflex- prefix is optional)
+#   ./launch.sh logs [service]   follow the log of a service: edge, kernel, credential, gateway
+#                                or remoteplay (the gameflex- prefix is optional)
 #   ./launch.sh reset-password   set the administrator password back to the one in .env
 #                                (it only sets it at the first start; use this if you lost it)
 #
 # Every answer can also come from the environment, for an install without
 # questions: GAMEFLEX_LIBRARY, GAMEFLEX_PUBLIC_HOST, GAMEFLEX_ROOT_PASSWORD,
-# COMPOSE_PROFILES.
+# COMPOSE_PROFILES, GAMEFLEX_VPN_PORT.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 RAW=https://raw.githubusercontent.com/zinosaure/gameflex/main
 CONSOLES="ps3 ps4 ps5 switch switch2 wiiu xbox xbox360 pc steam"
-# The optional services, turned on the same way as the consoles (COMPOSE_PROFILES).
-EXTRAS="wireguard"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -218,7 +214,7 @@ setup() {
     say "GameFlex setup. Press Enter to keep the value in brackets."
     say ""
 
-    local library address password profiles
+    local library address password profiles vpn_port
     library=${GAMEFLEX_LIBRARY:-$(ask "Library folder (your games and saves)" "$(pwd)/library")}
     case "$library" in
         /*) ;;
@@ -232,6 +228,13 @@ setup() {
     password=$(ask_password "Recovery" "$(get_setting GAMEFLEX_ROOT_USERNAME | sed 's/^$/root/')" "${GAMEFLEX_ROOT_PASSWORD:-}")
     profiles=${COMPOSE_PROFILES-$(ask "Recent consoles to download ($CONSOLES), separated by spaces" \
         "$(get_setting COMPOSE_PROFILES | tr ',' ' ')")}
+    # The built-in VPN: the UDP port to forward on your router to play away from home. Settings › VPN shows it.
+    vpn_port=${GAMEFLEX_VPN_PORT:-$(ask "Port of the built-in VPN (UDP, to forward on your router to play away from home)" \
+        "$(get_setting GAMEFLEX_VPN_PORT | sed 's/^$/10204/')")}
+    case "$vpn_port" in
+        '' | *[!0-9]*) fail "the VPN port must be a number from 1024 to 65535" ;;
+    esac
+    [ "$vpn_port" -ge 1024 ] && [ "$vpn_port" -le 65535 ] || fail "the VPN port must be a number from 1024 to 65535"
 
     set_setting GAMEFLEX_LIBRARY "$library"
     set_setting GAMEFLEX_PUBLIC_HOST "$address"
@@ -240,10 +243,11 @@ setup() {
     [ -n "$(get_setting GAMEFLEX_SECRET)" ] || set_setting GAMEFLEX_SECRET "$(make_secret)"
     # shellcheck disable=SC2086 # the answer is a list: split it on spaces.
     set_setting COMPOSE_PROFILES "$(profiles_list $profiles)"
+    set_setting GAMEFLEX_VPN_PORT "$vpn_port"
 
     # From now on .env decides: Compose would otherwise prefer these variables,
     # as they came, over what was just written (a relative folder, for one).
-    unset GAMEFLEX_LIBRARY GAMEFLEX_PUBLIC_HOST GAMEFLEX_ROOT_PASSWORD COMPOSE_PROFILES
+    unset GAMEFLEX_LIBRARY GAMEFLEX_PUBLIC_HOST GAMEFLEX_ROOT_PASSWORD COMPOSE_PROFILES GAMEFLEX_VPN_PORT
 
     docker compose config --quiet || fail "the settings in .env are not valid"
     say ""
@@ -258,9 +262,9 @@ profiles_list() {
             case ",$list," in
                 *",$name,"*) continue ;;
             esac
-            case " $CONSOLES $EXTRAS " in
+            case " $CONSOLES " in
                 *" $name "*) list="${list:+$list,}$name" ;;
-                *) say "Unknown name '$name' (known: $CONSOLES $EXTRAS)." >&2 ;;
+                *) say "Unknown name '$name' (known: $CONSOLES)." >&2 ;;
             esac
         done
     done
@@ -307,23 +311,12 @@ case "${1:-}" in
         docker compose pull
         say "Consoles ready: $(get_setting COMPOSE_PROFILES)"
         ;;
-    wireguard)
-        [ -f .env ] || fail "run ./launch.sh first"
-        set_setting COMPOSE_PROFILES "$(profiles_list "$(get_setting COMPOSE_PROFILES)" wireguard)"
-        docker compose up -d gameflex-wireguard
-        say ""
-        say "WireGuard is running. Next:"
-        say "  1. Open http://$(get_setting GAMEFLEX_PUBLIC_HOST):51821 and create its administrator."
-        say "     As the host, give your home's public address or a domain name pointing to it."
-        say "  2. On your router, forward UDP port 51820 to this computer. Nothing else."
-        say "  3. Add a device on that page, and scan its QR code with the WireGuard app."
-        say "The guide: docs/remote-access.md"
-        ;;
     update)
         [ -f .env ] || fail "run ./launch.sh first"
         update_files
         docker compose pull
-        # --remove-orphans: a service the new version no longer has (gameflex-federation, now part of GameFlex) stops.
+        # --remove-orphans: a service the new version no longer has stops (gameflex-federation, now part of GameFlex;
+        # gameflex-wireguard, replaced by the built-in VPN).
         docker compose up -d --remove-orphans
         docker image prune -f >/dev/null
         say "GameFlex is up to date."

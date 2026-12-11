@@ -6,13 +6,13 @@
 // là-bas, est l'affaire de chaque utilisateur, dans Réglages › Profil › Fédération, MyFederation.jsx) :
 //
 //   /settings/federation                  « Partage » : « Accès délivrés », « Serveurs rejoints » ; « Commencer le
-//                                         partage » : « Créer un nouvel accès », « Rejoindre un serveur » ; « Plus » :
+//                                         partage » : « Délivrer un nouvel accès au serveur », « Rejoindre un serveur » ; « Plus » :
 //                                         « Partages en attente » ; puis le guide (le porteur, 2026-11-30) ;
 //   …/access                              les accès délivrés (les jetons de catalogue émis ici, si l'hôte en émet,
-//                                         `issuesCatalogTokens`) ; « Plus » : « Créer un nouvel accès » (…/new-token :
-//                                         par code d'appairage — le mode découverte et un code de six chiffres,
-//                                         chantier 60 —, par QR code — une invitation —, ou par jeton classique, montré
-//                                         une seule fois) et « Partages en attente » (…/pending : les invitations pas
+//                                         `issuesCatalogTokens`) ; « Plus » : « Délivrer un nouvel accès au serveur » (…/new-token :
+//                                         le mode appairage — le mode découverte et un code de six chiffres,
+//                                         chantiers 60 et 106 — ; ses modes alternatifs …/new-token/qr — une
+//                                         invitation — et …/new-token/token — un jeton, montré une seule fois) et « Partages en attente » (…/pending : les invitations pas
 //                                         encore échangées) ;
 //   …/tokens/<id>                         un accès : ce qu'il ouvre, partager aussi les consoles ou les fournisseurs de
 //                                         métadonnées, le révoquer ;
@@ -39,10 +39,11 @@
 // LES LISTES LUES EN ASYNCHRONE se feuillettent (Listing ; le porteur, 2026-11-14 : « Rajouter des pagination pour les
 // listes asynchrone ») : les serveurs, les jetons, et les invitations en attente.
 
-import { useFeedback } from "../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
+import i18n from "../i18n.js";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
+import { ButtonSection, saveState, useFormReply } from "../bricks/ButtonSection.jsx";
 import { DangerSection } from "../bricks/DangerSection.jsx";
 import { GuideSection } from "../bricks/GuideSection.jsx";
 import { InfoRow } from "../bricks/InfoRow.jsx";
@@ -52,7 +53,6 @@ import NavRow from "../bricks/NavRow.jsx";
 import { Rows } from "../bricks/Rows.jsx";
 import { SaveSection } from "../bricks/SaveSection.jsx";
 import { Section } from "../bricks/Section.jsx";
-import { SubmitRow } from "../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { TextRow } from "../bricks/TextRow.jsx";
 import { fetchServer, listCatalogTokens, listInvitations, listServerRegistry } from "../libs/api.js";
@@ -63,6 +63,8 @@ import { useRemoteAdmin } from "../libs/remote-admin.js";
 import SettingsPage, { NotFound, useSettingsNavigation } from "./SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "./profile/Federation.jsx";
 import { CONSOLE_ICON, RELAY_ICON } from "../globals/icons.js";
+import { toast } from "../shell/Shell.jsx";
+import { Form, FormButton, formContext } from "../ui/Forms.jsx";
 
 // Les chemins des pages de la fédération.
 export const FEDERATION = "/settings/federation";
@@ -75,7 +77,8 @@ export const at = (sub) => `${FEDERATION}/${sub}`;
 export function useLevels() {
     const { t } = useTranslation();
 
-    return { [ACCESSES]: t("fed.accessesTitle"), [PENDING]: t("fed.pendingTitle"), [JOINED]: t("fed.joinedTitle") };
+    return { [ACCESSES]: t("fed.accessesTitle"), [PENDING]: t("fed.pendingTitle"), [JOINED]: t("fed.joinedTitle"), [at("new-token")]: t("fed.newAccess"),
+        [at("add")]: t("fed.join") };
 }
 
 // La date et l'heure, celles de toute la page (libs/format.js).
@@ -157,19 +160,26 @@ export function Waiting({ item, title, parent }) {
 }
 
 // LES SERVEURS FÉDÉRÉS : la liste, et la ligne d'un serveur — son lien et ce que son listing dit de lui.
-export const serverRow = (item, listing, t, language) => ({ id: item.id, label: item.hostname || item.link, link: item.link, listing: describeListing(listing, t, language), facts: listing || null });
+// `state` : sa dernière réponse, que le kernel retient sans rien lui demander (`online`, `offline`, `refused`, vide).
+export const serverRow = (item, known, t, language) => ({ id: item.id, label: item.hostname || item.link, link: item.link,
+    listing: describeListing(known?.listing, t, language), facts: known?.listing || null, state: known?.state || "" });
 
 export const loadServers = (refreshServers, t, language) => Promise.all([listServerRegistry(), refreshServers()]).then(([registry, known]) => {
-    const listings = new Map((known || []).map((server) => [server.id, server.listing]));
+    const servers = new Map((known || []).map((server) => [server.id, server]));
 
-    return (registry.ok ? registry.items || [] : []).map((item) => serverRow(item, listings.get(item.id), t, language));
+    return (registry.ok ? registry.items || [] : []).map((item) => serverRow(item, servers.get(item.id), t, language));
 });
+
+// LA MARQUE D'UN SERVEUR FÉDÉRÉ APRÈS SON NOM (chantier 100, idée 1 ; le porteur : « un check-circle vert et cross-circle
+// rouge. C'est juste pour indiquer ») : verte, il répond et ce qui nous y relie vaut (`linked` : l'accès qu'il nous a
+// délivré, notre compte chez lui) ; rouge, il ne répond pas ou nous refuse ; rien tant qu'on ne lui a rien demandé.
+export const serverMark = (state, linked = true) => ({ checked: state === "online" && linked, crossed: state === "offline" || state === "refused" });
 
 // « POUR QUI ? » ET « DROITS À DISTANCE », LES DEUX GROUPES D'UN NOUVEL ACCÈS, écrits une fois pour ses trois méthodes —
 // code d'appairage, QR code, jeton classique (le porteur, 2026-11-30 : « les sections "Pour qui ?" et "Droit à
 // distance" sont des composants partagés »). Ses consoles se restreignent ensuite sur sa page (chantier 66) : il naît
-// avec toutes. `help` : l'aide du premier groupe quand elle dit pourquoi on ne peut pas encore créer ; `children` : le
-// bouton du formulaire, dans l'encadré du dernier.
+// avec toutes. `help` : l'aide du premier groupe quand elle dit pourquoi on ne peut pas encore créer. Le bouton suit,
+// dans sa propre section (ButtonSection, `#844`).
 // `texts` : les aides d'une connexion vers un compte (Profil › Fédération, chantier 90) à la place de celles d'un accès —
 // `{section, name}`, des clés de traduction.
 export function AccessForWhoSection({ form, help = null, texts = { section: "fed.forWhoSectionHelp", name: "fed.forWhoHelp" } }) {
@@ -186,8 +196,8 @@ export function AccessForWhoSection({ form, help = null, texts = { section: "fed
 
 // DEUX GROUPES (le porteur, 2026-11-30 : « droit à distance (que pour administration à distance), utilisations à
 // distance (fournisseur de metadata, peut me relayer) ») : « Droits à distance » — absent d'une page distante, qui ne
-// l'accorde jamais — puis « Utilisations à distance », avec le bouton.
-export function RemoteRightsSection({ values, set, children }) {
+// l'accorde jamais — puis « Utilisations à distance ».
+export function RemoteRightsSection({ values, set }) {
     const { t } = useTranslation();
     const remote = useRemoteAdmin();
 
@@ -199,10 +209,7 @@ export function RemoteRightsSection({ values, set, children }) {
                 </Section>
             )}
             <Section title={t("fed.remoteUses")} help={t("fed.remoteUsesHelp")} sense="modify">
-                <Rows>
-                    <RemoteRightsRows values={values} set={set} only={REMOTE_USE_ROWS} />
-                    <SubmitRow>{children}</SubmitRow>
-                </Rows>
+                <Rows><RemoteRightsRows values={values} set={set} only={REMOTE_USE_ROWS} /></Rows>
             </Section>
         </>
     );
@@ -257,7 +264,7 @@ export function AccessGrantRows({ side, grants, onConsoles = null, onRelayed = n
 // version, la date de son listing, les jeux qu'il prête — et sa machine. La page d'un serveur rejoint (Réglages ›
 // Fédération) et celle d'un serveur où je suis connecté (Réglages › Profil › Fédération, chantier 90) les montrent.
 // `facts` : la copie de son listing (`server.listing`), nulle tant qu'il n'y en a pas.
-export function ServerInfoSections({ link, facts }) {
+export function ServerInfoSections({ link, facts, name = null, onName = null }) {
     const { t, i18n } = useTranslation();
     const known = facts || {};
     const machine = known.machine || {};
@@ -270,6 +277,8 @@ export function ServerInfoSections({ link, facts }) {
                 <Rows>
                     {/* SON ADRESSE S'OUVRE dans un autre onglet (le porteur, 2026-11-16 : « rend le lien cliquable pour ouvrir
                         dans un nouveau tab la page ») ; dans l'application Android, au navigateur du téléphone (EXTERNAL). */}
+                    {/* SON NOM, le sien à l'ajout, changé ici (chantier 106). */}
+                    {onName && <NavRow id="fd-server-name" icon="bi-pencil" label={t("fed.nameLabel")} value={name} onOpen={onName} />}
                     <NavRow id="fd-server-link" icon="bi-link-45deg" label={t("fed.linkLabel")} help={link} opens="link" onOpen={() => openExternal(link)} />
                     <InfoRow icon="bi-tag" label={t("fed.versionLabel")} value={known.server?.version ? `GameFlex ${known.server.version}` : null} />
                     <InfoRow icon="bi-clock-history" label={t("fed.listedLabel")} value={known.updatedAt ? dateTime(known.updatedAt, i18n.language) : t("fed.noListing")} />
@@ -325,7 +334,12 @@ export function RelayedServersSection({ side, servers }) {
 
 // LES TEXTES D'UNE LIGNE DE LA FICHE, une seule source pour la fiche ET le formulaire : `fed.grant.<ligne>.label`, puis
 // `.labelIssued` / `.labelReceived` quand le libellé change de point de vue (le relais), et l'aide `.issued` / `.received`.
-const grantLabel = (t, row, side) => t(`fed.grant.${row}.label${side === "issued" ? "Issued" : "Received"}`, { defaultValue: t(`fed.grant.${row}.label`) });
+// Demandé seulement s'il existe : une clé absente, même avec sa valeur de repli, s'annonce dans la console (i18n.js).
+const grantLabel = (t, row, side) => {
+    const sided = `fed.grant.${row}.label${side === "issued" ? "Issued" : "Received"}`;
+
+    return t(i18n.exists(sided) ? sided : `fed.grant.${row}.label`);
+};
 const grantHelp = (t, row, side) => t(`fed.grant.${row}.${side}`);
 // Les droits à distance, et leur icône : les lignes que le formulaire règle, dans l'ordre de la fiche. Deux groupes : le
 // droit d'administrer d'ailleurs, puis ce que l'autre serveur utilise chez nous.
@@ -356,9 +370,8 @@ export const invitationKind = (item, t) => (item.kind === "account" ? t("invitat
 // part, `onConsoles`) ; partager aussi les fournisseurs de métadonnées (par le bouton de sa section) ; le révoquer.
 // `onScopes(scopes)` → {ok, item, detail} ; `onConsoles()` ouvre la page de ses consoles ;
 // `onRevoke()` → {ok, detail} ; `onRevoked`, après. Le jeton : `{id, label, scopes: "a,b", consoles: [...], last_used_at}`.
-export function IssuedTokenSections({ token, onScopes = null, onConsoles = null, onRemoteAdmin = null, onRelayAllowed = null, onRelayed = null, onRevoke, onRevoked }) {
+export function IssuedTokenSections({ token, onName = null, onScopes = null, onConsoles = null, onRemoteAdmin = null, onRelayAllowed = null, onRelayed = null, onRevoke, onRevoked }) {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const remote = useRemoteAdmin();
     const { servers, refreshServers } = useData();
     // LE RELAIS (chantier 83) : les serveurs fédérés directs, que cet accès peut relayer — un ami qui nous relaie un
@@ -378,9 +391,8 @@ export function IssuedTokenSections({ token, onScopes = null, onConsoles = null,
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [token.id]);
 
-    // LES DROITS À DISTANCE, PAR LE BOUTON DE LEUR SECTION (le porteur, 2026-11-25 : « Faudra rajouter des boutons pour
-    // tous les formulaires qui n'en ont pas ») : ce qui a changé part — les fournisseurs (ses portées), l'administration à
-    // distance —, la réponse en fenêtre (SaveSection) ; le premier refus s'arrête là.
+    // LES DROITS À DISTANCE, AU CHANGEMENT (`#845`) : ce qui a changé part — les fournisseurs (ses portées),
+    // l'administration à distance —, la réponse dans un toast (SaveSection) ; le premier refus s'arrête là.
     const saveRights = async (values) => {
         let next = shown;
 
@@ -426,6 +438,8 @@ export function IssuedTokenSections({ token, onScopes = null, onConsoles = null,
                 les lignes de la fiche commune (AccessGrantRows). */}
             <Section title={t("details")} help={t("fed.tokenDetailsHelp")} sense="info">
                 <Rows>
+                    {/* SON NOM, celui du serveur qui a échangé le code d'appairage, changé ici (chantier 106). */}
+                    {onName && <NavRow id={`fd-token-name-${shown.id}`} icon="bi-pencil" label={t("fed.nameLabel")} value={shown.label} onOpen={onName} />}
                     <AccessGrantRows side="issued" only={["catalog", "metadata"]} grants={{ scopes: scopesOf(shown) }} />
                     {/* Le libellé dit déjà « Dernière utilisation » : la valeur n'est que la date (chantier 59, P1). */}
                     <InfoRow icon="bi-clock-history" label={t("fed.lastUseLabel")}
@@ -443,7 +457,7 @@ export function IssuedTokenSections({ token, onScopes = null, onConsoles = null,
             {/* DROITS À DISTANCE — l'administration de ce serveur depuis celui qui tient l'accès (chantier 73), accordée ACCÈS
                 PAR ACCÈS, coupée par défaut (le porteur, 2026-11-20 : « je ne veux pas que ma smart TV puisse avoir la
                 possibilité de faire du remote admin ») — puis UTILISATIONS À DISTANCE — ses fournisseurs de métadonnées, me
-                relayer (le porteur, 2026-11-30). Chacun son bouton (SaveSection) ; jamais changés depuis une page distante :
+                relayer (le porteur, 2026-11-30). Enregistrés au changement (SaveSection, `#845`) ; jamais changés depuis une page distante :
                 le service des comptes les refuse à une session venue d'ailleurs. */}
             {onRemoteAdmin && !remote && (
                 <SaveSection id={`fd-admin-${shown.id}`} title={t("fed.remoteRights")} help={t("fed.remoteRightsHelp")}
@@ -493,7 +507,7 @@ export function IssuedTokenSections({ token, onScopes = null, onConsoles = null,
             <DangerSection id={`fd-rev-${shown.id}`} help={t("fed.revokeHelp")} label={t("fed.revokeTitle")} confirmLabel={t("fed.revoke")} question={`${t("fed.revokeConfirm")} ${shown.label}`}
                 onConfirm={async () => {
                     const answer = await onRevoke();
-                    feedback.result(answer.ok, t("fed.revoked", { name: shown.label }), answer.detail || t("settings.actionFailed"));
+                    toast(answer.ok ? t("fed.revoked", { name: shown.label }) : answer.detail || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
                     if (answer.ok) {
                         onRevoked();
@@ -507,6 +521,60 @@ export function IssuedTokenSections({ token, onScopes = null, onConsoles = null,
 // lui avait passé, les montre telles qu'elles sont maintenant.
 export const savedConsoles = new Map();
 
+// LES NOMS QU'UNE PAGE « Nom » VIENT D'ENREGISTRER (chantier 106) — `server:<id>`, `token:<id>` : la page rouverte avec
+// l'objet qu'on lui avait passé (l'historique) le montre tel qu'il est maintenant.
+export const savedNames = new Map();
+export const withSavedName = (kind, item, field = "label") => (item && savedNames.has(`${kind}:${item.id}`)
+    ? { ...item, [field]: savedNames.get(`${kind}:${item.id}`) } : item);
+
+// LE NOM PRIS DE L'AUTRE, À CHANGER (chantier 106 ; le porteur, 2026-12-10 : « On récupère le nom directement mais on
+// garde toujours la possibilité de le changer si on veut ») : la page « Nom » d'un serveur rejoint, d'un accès délivré,
+// d'une connexion — un champ, Enregistrer ; enregistré, un toast et retour à sa page. `apply(nom)` rend la réponse du
+// service des comptes. `keepEmpty` : un nom vide se garde (un serveur rejoint reprend alors son adresse).
+export function NamePage({ title, help, value, parent, levels, guides = null, keepEmpty = false, apply }) {
+    const { t } = useTranslation();
+    const { back } = useSettingsNavigation();
+    const [values, setValues] = useState({ name: value || "" });
+    const [pending, setPending] = useState(false);
+    const form = formContext(values, setValues);
+    const reply = useFormReply(values);
+    const name = values.name.trim();
+    const changed = name !== (value || "") && (keepEmpty || name !== "");
+
+    return (
+        <SettingsPage title={title} parent={parent} levels={levels} guides={guides}>
+            <Form props={{ onSubmit: async (event) => {
+                event.preventDefault();
+
+                if (!changed || pending) {
+                    return;
+                }
+                reply.clear();
+                setPending(true);
+                const answer = await apply(name);
+                setPending(false);
+
+                if (!answer.ok) {
+                    reply.failed(answer.detail || t("settings.actionFailed"));
+
+                    return;
+                }
+                toast(t("fed.nameSaved"), "success");
+                back(parent);
+            } }}>
+                <Section title={t("fed.nameLabel")} help={help} sense="modify">
+                    <Rows>
+                        <TextRow id="name" context={form} label={t("fed.nameLabel")} props={{ "data-key": "fd-name", maxLength: 100 }} />
+                    </Rows>
+                </Section>
+                <ButtonSection state={saveState(t, { changed, pending })} reply={reply.view}>
+                    <FormButton id="fd-name-save" label={t("settings.save")} isReplaced={changed} pending={pending} />
+                </ButtonSection>
+            </Form>
+        </SettingsPage>
+    );
+}
+
 // Route : /settings/federation — le partage, le commencer, ce qui attend, et le guide.
 // /settings/federation : LES DEUX BOUTS DU PARTAGE d'abord (le porteur, 2026-11-16 : « en premier lieu on voit les 2
 // liens » ; « on voit les amis avec qui on a partagé nos jeux et consoles et on voit aussi les amis qui nous ont partagé
@@ -514,7 +582,7 @@ export const savedConsoles = new Map();
 // serveurs rejoints —, chacun avec son nombre ; puis « Commencer le partage » — créer un nouvel accès, rejoindre un
 // serveur — et « Plus » — les partages en attente (le porteur, 2026-11-30 : « nouvelle section après la section
 // "Partagés", section : "Commencer le partage" avec "créer un nouvel accès" et "rejoindre un serveur". Puis la section
-// "Plus" avec "Partages en attente" ») ; puis le guide. Le mode découverte est dans « Créer un nouvel accès », avec le
+// "Plus" avec "Partages en attente" ») ; puis le guide. Le mode découverte est dans « Délivrer un nouvel accès au serveur », avec le
 // code d'appairage qu'il permet. Rien sur le jeu chez un ami : c'est le Profil.
 export default function Federation() {
     const { t } = useTranslation();

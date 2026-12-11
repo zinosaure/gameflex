@@ -54,7 +54,7 @@ import { consolePath } from "../Consoles.jsx";
 export { consolePath };
 export const gamesPath = (consoleId) => `${consolePath(consoleId)}/games`;
 export const sourcePath = (consoleId, slug) => `${gamesPath(consoleId)}/${encodeURIComponent(slug)}`;
-// Une page d'un jeu : la sienne (`game`), ou une des siennes (`patch`, `appearance`, `image`, `infos`, `match`, `forget`).
+// Une page d'un jeu : la sienne (`game`), ou une des siennes (`patch`, `appearance`, `image`, `infos`, `status`, `match`, `forget`).
 export const gamePagePath = (consoleId, slug, reference, page = "game", extra = {}) => `${sourcePath(consoleId, slug)}/${page}?${new URLSearchParams({ ref: reference, ...extra })}`;
 
 export const HERE = "here";
@@ -312,8 +312,9 @@ export const useAppearanceLevels = (consoleId, slug, title) => {
     return { ...useLevels(consoleId, slug, title), [`${sourcePath(consoleId, slug)}/appearance`]: t("consoles.appearance") };
 };
 
-// /…/games/<source>/infos|match|forget?ref= : UNE PAGE DE LA FICHE D'UN JEU D'ICI (GameMetadata.jsx) — corriger
-// ses informations (le modèle 24), « Ce n'est pas le bon jeu ? » (25), oublier une source.
+// /…/games/<source>/infos|status|forget?ref= : UNE PAGE DE LA FICHE D'UN JEU D'ICI (GameMetadata.jsx) — corriger
+// ses informations (le modèle 24), son statut, oublier une source. « Ce n'est pas le bon jeu ? » (25) a ses pages
+// (Match.jsx, Candidates.jsx).
 export function SheetPage({ titleKey, part: Part }) {
     const { t } = useTranslation();
     const { consoleId, slug, source, reference, game } = useAddressedGame();

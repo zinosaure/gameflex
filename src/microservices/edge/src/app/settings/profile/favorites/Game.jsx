@@ -34,7 +34,7 @@ function MissingFavorite({ item, state, onRemoved }) {
         setPending(true);
         const answer = await setFavorite(item, false);
         setPending(false);
-        toast(answer.ok ? t("favorites.removed", { name: splitTitle(titleOf(item)).main }) : answer.detail || t("favorites.failed"));
+        toast(answer.ok ? t("favorites.removed", { name: splitTitle(titleOf(item)).main }) : answer.detail || t("favorites.failed"), answer.ok ? "success" : "danger");
 
         if (answer.ok) {
             onRemoved();
@@ -91,7 +91,7 @@ export default function FavoriteGame() {
 
     return (
         <SettingsPage title={metadata?.title || state?.game?.title || (item ? titleOf(item) : reference)} parent={FAVORITES} levels={{ [FAVORITES]: t("settings.items.myFavorites.label") }}>
-            {!favorites.loaded || (item && state === undefined) ? <Section title={t("details")} sense="info"><Loading /></Section>
+            {!favorites.loaded || (item && state === undefined) ? <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info"><Loading /></Section>
                 : !item ? <NotFound />
                     : state.game ? <GameSheet console={state.console} game={state.game} onRemoved={leave} />
                         : <MissingFavorite item={item} state={state} onRemoved={leave} />}

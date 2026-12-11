@@ -65,8 +65,11 @@ export function useListSearch(items, textOf) {
 // chaque page les garde dans son adresse. À la manette, la lumière entre dans le panneau sur son premier filtre, B le
 // referme et la rend au bouton ; au doigt, son fond le referme. Le panneau n'est pas une page : un filtre posé sur la
 // liste.
+//
+// SOUS LE CHAMP (`under`), DANS LA BOÎTE DE LA RECHERCHE : ce qui la remplit d'un toucher — les pastilles de la recherche
+// des Réglages (`#895`, SearchChips).
 export function Listing({ items, render, loading = false, search = "", onSearch = null, placeholder = "", found = null, empty = null, noMatch = undefined, filters = null, filterCount = 0, head = null,
-    pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null, queried = false }) {
+    pageSize = 10, page = null, onPage = null, total = null, placeholderRow = null, searchKey = "sc-search", overall = null, queried = false, under = null }) {
     const { t } = useTranslation();
     const [ownPage, setOwnPage] = useState(1);
     const pager = useRef(null);
@@ -103,9 +106,20 @@ export function Listing({ items, render, loading = false, search = "", onSearch 
         setFiltering(false);
         requestAnimationFrame(() => filterButton.current?.isConnected && focusElement(filterButton.current, true));
     };
+    // LE CHAMP SUIT AUSSI CE QUI LE REMPLIT DU DEHORS (`#895` : une pastille de la recherche des Réglages) : Form.SearchText
+    // garde ce qu'on y tape et ne relit sa valeur qu'à sa naissance ; une recherche qui n'est pas la dernière tapée le
+    // refait naître, avec elle.
+    const typed = useRef(search || "");
+    const refill = useRef(0);
+
+    if ((search || "") !== typed.current) {
+        typed.current = search || "";
+        refill.current += 1;
+    }
     const searchForm = {
         values: { q: search },
         setValues: (next) => {
+            typed.current = next.q || "";
             setPage(1);
             onSearch(next.q || "");
         },
@@ -181,10 +195,11 @@ export function Listing({ items, render, loading = false, search = "", onSearch 
                                     {filterCount > 0 && <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger">{filterCount}</span>}
                                 </button>
                             )}
-                            {onSearch && <Form.SearchText name="q" context={searchForm}
+                            {onSearch && <Form.SearchText key={refill.current} name="q" context={searchForm}
                                 props={{ placeholder, autoComplete: "off", "data-nav": true, "data-key": searchKey, "aria-label": placeholder }} />}
                         </div>
                         {note && <Note className="mt-2">{note}</Note>}
+                        {under}
                     </BlockRow>
                 </Rows>
             )}
@@ -197,7 +212,7 @@ export function Listing({ items, render, loading = false, search = "", onSearch 
             {!searching && note && <Note className={first}>{note}</Note>}
             {(rows.length > 0 || head || ghosts > 0 || (blank && blankText)) && (
                 <InListing.Provider value={Boolean(onSearch)}>
-                    <Rows className={!searching && note ? "mt-3" : first}>
+                    <Rows className={`gf-listing-rows ${!searching && note ? "mt-3" : first}`}>
                         {head}
                         {loading
                             ? Array.from({ length: ghosts }, (_, index) => <React.Fragment key={`ghost-${index}`}>{placeholderRow ? placeholderRow(index) : <PlaceholderRow />}</React.Fragment>)

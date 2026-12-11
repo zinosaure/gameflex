@@ -34,11 +34,16 @@ type Server struct {
 	pairing *pairing
 	// mfa — les connexions qui attendent leur code, et la clé des secrets (mfa.go, chantier 80).
 	mfa *mfaChallenges
+	// vpn — le serveur WireGuard intégré, quand il est allumé (vpn.go, chantier 101).
+	vpn vpnState
+	// vpnClient — ceux qui suivent le client VPN de cet appareil (vpn_client.go, V4).
+	vpnClient vpnClientListeners
 }
 
 func NewServer(config config.Config, db *sql.DB, registry *presence.Registry, pushClient *web_push.Client) *Server {
 	server := &Server{config: config, db: db, presence: registry, web_push: pushClient, mux: http.NewServeMux(), accounts: newAccountsHub(), logins: newLoginLimiter(), pairing: newPairing(systemClock{}), mfa: newMfaChallenges()}
 	server.routes()
+	server.applyVPN()
 	return server
 }
 
@@ -67,6 +72,14 @@ func (server *Server) routes() {
 	// LA DOUBLE AUTHENTIFICATION (chantier 80, mfa.go) : le second temps de la connexion, puis les gestes du titulaire.
 	server.mux.HandleFunc("OPTIONS /api/v1/auth/login/mfa", handleAuthPreflight)
 	server.mux.HandleFunc("POST /api/v1/auth/login/mfa", server.handleLoginMfa)
+	// LA CONNEXION PAR LE NOM ET LE CODE, SANS LE MOT DE PASSE (`#914`, code_login.go).
+	server.mux.HandleFunc("OPTIONS /api/v1/auth/login/code", handleAuthPreflight)
+	server.mux.HandleFunc("POST /api/v1/auth/login/code", server.handleLoginCode)
+	// UN COMPTE SUSPENDU OU DÉSACTIVÉ (`#852`, `#853`, account_state.go) : le dernier temps de la connexion d'un compte
+	// que son membre a désactivé, et le geste du membre sur son propre compte.
+	server.mux.HandleFunc("OPTIONS /api/v1/auth/login/reactivate", handleAuthPreflight)
+	server.mux.HandleFunc("POST /api/v1/auth/login/reactivate", server.handleLoginReactivate)
+	server.mux.HandleFunc("POST /api/v1/auth/me/deactivate", server.withUser(server.handleDeactivateMe))
 	server.mux.HandleFunc("GET /api/v1/auth/mfa", server.withUser(server.handleMfaState))
 	server.mux.HandleFunc("POST /api/v1/auth/mfa/setup", server.withUser(server.handleMfaSetup))
 	server.mux.HandleFunc("POST /api/v1/auth/mfa/enable", server.withUser(server.handleMfaEnable))
@@ -186,6 +199,7 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("PUT /api/v1/auth/me/hidden-disks/{name}", server.withUser(server.handleHideDisk))
 	server.mux.HandleFunc("DELETE /api/v1/auth/me/hidden-disks/{name}", server.withUser(server.handleShowDisk))
 	server.mux.HandleFunc("POST /internal/federation/session", server.handleFederationSession)
+	server.mux.HandleFunc("POST /internal/federation/session/revoke", server.handleRevokeFederationSession)
 
 	// LES INVITATIONS (chantier 33) : un code à usage unique, valable 12
 	// heures, que le serveur d'en face échange contre le jeton — un jeton de
@@ -209,6 +223,7 @@ func (server *Server) routes() {
 	// nous fait confiance.
 	server.mux.HandleFunc("GET /api/v1/server-registry", server.withUser(server.withAdmin(server.handleListFederationServers)))
 	server.mux.HandleFunc("POST /api/v1/server-registry", server.withUser(server.withAdmin(server.handleAddFederationServer)))
+	server.mux.HandleFunc("PATCH /api/v1/server-registry/{id}", server.withUser(server.withAdmin(server.handleRenameFederationServer)))
 	server.mux.HandleFunc("DELETE /api/v1/server-registry/{id}", server.withUser(server.withAdmin(server.handleRemoveFederationServer)))
 	// MON COMPTE CHEZ UN SERVEUR FÉDÉRÉ (chantier 20) : le jeton qu'un membre
 	// d'ici a collé pour y jouer. Le kernel le vérifie chez l'ami avant de le
@@ -235,6 +250,13 @@ func (server *Server) routes() {
 	// GOOGLE CAST (cast.go) : l'identifiant du récepteur, lu par tout compte, réglé par un administrateur.
 	server.mux.HandleFunc("GET /api/v1/cast", server.withUser(server.handleGetCast))
 	server.mux.HandleFunc("PUT /api/v1/cast", server.withUser(server.withAdmin(server.handlePutCast)))
+	// LE VPN INTÉGRÉ (vpn.go, chantier 101) : l'interrupteur, l'adresse publique et les appareils, à un administrateur.
+	server.mux.HandleFunc("GET /api/v1/vpn", server.withUser(server.withAdmin(server.handleGetVPN)))
+	server.mux.HandleFunc("PUT /api/v1/vpn", server.withUser(server.withAdmin(server.handlePutVPN)))
+	server.mux.HandleFunc("POST /api/v1/vpn/devices", server.withUser(server.withAdmin(server.handleCreateVPNDevice)))
+	server.mux.HandleFunc("DELETE /api/v1/vpn/devices/{id}", server.withUser(server.withAdmin(server.handleDeleteVPNDevice)))
+	// Le tunnel d'un appareil, avec le jeton de l'accès qu'il tient (V4) : pas de compte connecté, le jeton suffit.
+	server.mux.HandleFunc("POST /api/v1/vpn/tunnel", server.handleVPNTunnel)
 	server.mux.HandleFunc("GET /internal/metadata/settings", server.handleInternalMetadataSettings)
 	// Le statut des consoles et des jeux (chantier 30, en base depuis le 2026-11-17 : game_status.go).
 	server.mux.HandleFunc("GET /internal/game-status", server.handleInternalGameStatuses)
@@ -313,7 +335,7 @@ func allowsCrossOrigin(path string) bool {
 
 // crossOriginAdminFamilies — ce que les réglages d'un serveur fédéré administré d'ici appellent (chantier 73) : les
 // membres, les accès délivrés et leurs invitations, les serveurs rejoints, les consoles coupées, les fournisseurs de
-// métadonnées. Chaque route y garde sa garde : une session venue d'ailleurs n'y est administrateur que si son
+// métadonnées, le VPN intégré. Chaque route y garde sa garde : une session venue d'ailleurs n'y est administrateur que si son
 // propriétaire l'a autorisé.
 var crossOriginAdminFamilies = []string{
 	"/api/v1/users",
@@ -323,6 +345,7 @@ var crossOriginAdminFamilies = []string{
 	"/api/v1/console-switches",
 	"/api/v1/metadata-services",
 	"/api/v1/cast",
+	"/api/v1/vpn",
 }
 
 func handleAuthPreflight(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +377,10 @@ func (server *Server) withUser(next func(http.ResponseWriter, *http.Request, aut
 				respondErrorCode(w, http.StatusUnauthorized, "auth_required", "Missing bearer token.")
 			case errors.Is(err, auth.ErrUserGone):
 				respondErrorCode(w, http.StatusUnauthorized, "account_gone", "User no longer exists.")
+			case errors.Is(err, auth.ErrAccountSuspended):
+				respondErrorCode(w, http.StatusUnauthorized, "account_suspended", "This account is suspended.")
+			case errors.Is(err, auth.ErrAccountDeactivated):
+				respondErrorCode(w, http.StatusUnauthorized, "account_deactivated", "This account is deactivated.")
 			default:
 				respondErrorCode(w, http.StatusUnauthorized, "auth_required", "Invalid or expired token.")
 			}

@@ -30,9 +30,9 @@ export default function Invite() {
     const copy = async () => {
         try {
             await navigator.clipboard.writeText(link);
-            toast(t("settings.copied"));
+            toast(t("settings.copied"), "success");
         } catch {
-            toast(t("settings.copyFailed"));
+            toast(t("settings.copyFailed"), "danger");
         }
     };
 

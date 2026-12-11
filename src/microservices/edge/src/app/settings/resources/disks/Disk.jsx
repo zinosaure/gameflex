@@ -41,7 +41,7 @@ export default function Disk() {
         setPending(true);
         const answer = await rescanDisk(name);
         setPending(false);
-        toast(answer.ok ? t("resources.disks.rescanned", { name }) : answer.errorMessage || t("resources.disks.rescanFailed"));
+        toast(answer.ok ? t("resources.disks.rescanned", { name }) : answer.errorMessage || t("resources.disks.rescanFailed"), answer.ok ? "success" : "danger");
 
         if (answer.ok) {
             load();
@@ -68,11 +68,12 @@ export default function Disk() {
         <SettingsPage title={disk.name} parent="/settings/resources/disks" guides={[["storage", "more-disks-of-games"]]}>
             {/* SES JEUX PAR CONSOLE : la liste des consoles des Réglages (ConsoleList), le nombre de jeux du disque sur
                 chacune ; une console ouvre sa page des Réglages (chantier 53, P13). */}
-            {!disk.present ? <Section title={t("resources.disks.contentsTitle")} sense="info"><EmptyState icon="bi-exclamation-triangle" text={text("absent")} /></Section> : (
+            {!disk.present ? <Section title={t("resources.disks.contentsTitle")} help={t("resources.disks.contentsHelp")}
+                sense="info"><EmptyState icon="bi-exclamation-triangle" text={text("absent")} /></Section> : (
                 <ConsoleList countOf={(id) => disk.consoles?.[id] || 0}
                     onOpen={(entry, rowId) => open(`/settings/consoles/${encodeURIComponent(entry.id)}`, rowId)} />
             )}
-            <Section title={t("more")} sense="modify">
+            <Section title={t("more")} help={t("resources.disks.moreHelp")} sense="modify">
                 <Rows>
                     <NavRow id="dk-rescan" icon="bi-arrow-repeat" label={t("resources.disks.rescan")}
                         help={disk.present ? t("resources.disks.rescanHelp") : text("absent")} disabled={!disk.present} pending={pending} opens="action" onOpen={rescan} />

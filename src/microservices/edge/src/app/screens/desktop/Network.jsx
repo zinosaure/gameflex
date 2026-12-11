@@ -11,12 +11,11 @@ import { Note } from "../../bricks/Note.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { call, DesktopPage, signalIcon, useSystemEvents } from "./Shared.jsx";
+import { toast } from "../../shell/Shell.jsx";
 
 export default function Network() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const [live, setLive] = useSystemEvents({ network: true });
     const network = live?.network;
@@ -45,7 +44,7 @@ export default function Network() {
                                 if (answer.ok) {
                                     setLive((current) => ({ ...current, network: answer }));
                                 } else {
-                                    feedback.failed(t("settings.actionFailed"));
+                                    toast(t("settings.actionFailed"), "danger");
                                 }
                             }} />
                         </Rows>

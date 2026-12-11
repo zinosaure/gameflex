@@ -99,10 +99,16 @@ copies and lets you delete them.
 **PC games.** Put each game in its own folder, in `roms/pc/<game>/`. A game that needs installing
 appears in **Settings › PC › Games to install**: choose where to install it, then follow its setup
 program in a session. It is installed in `installs/pc/<game>/` of that place, never in `roms/`, and
-joins the library when the session ends. Its updates go in an `updates` folder next to the setup
+joins the library when the session ends. If the setup program starts the game at its end, GameFlex
+ends the installation there and starts the game itself. An installation stopped before its end shows
+in the **Unfinished?** section of the game's page: say whether the installation is finished (the
+game joins the library) or delete it. Its updates go in an `updates` folder next to the setup
 program (`roms/pc/<game>/updates/`): each one installs from the same page, over the installed game.
-Wine and Proton play the same installation: changing the emulator of a game reinstalls nothing. The
-game runs without network access.
+A game always plays with the emulator it was installed with, Wine or Proton, and with the settings
+chosen for its installation: they are kept in the game's patch, `patches/pc/<game reference>/settings.json`.
+To change its emulator, install the game again from **Settings › PC**. The game runs without network
+access, unless an administrator turns on its **Internet** switch (in its settings before it is installed, or in its
+**Preset**): it then reaches the internet, while your home network and the server stay closed to it.
 
 **Wii U graphic packs.** Some games need a graphic pack to run well. Put each pack in its own
 folder, in `patches/wiiu/<pack name>/` (the folder holds a `rules.txt`).
@@ -117,6 +123,10 @@ time, Steam downloads itself from Valve.
 The games Steam installs join the library: install them from Steam (**Open Steam**). A game you own
 but have not installed with Steam is not listed. Steam's own rules apply to its games: Steam may
 need to be online, and a game may stay locked to its account.
+
+**Sign out** (in **Settings › PC › Steam**, under the account) makes the server forget the Steam account: its
+sign-in, the automatic sign-in and the accounts Steam remembers. The next **Sign in** opens Steam's sign-in screen.
+It is refused while a Steam game is running.
 
 | Store | ID |
 |---|---|

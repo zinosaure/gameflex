@@ -2,12 +2,16 @@
 // surface every platform converges on (Phase 2, see docs/WEBRTC_GATEWAY.md):
 // the offer (POST), the negotiation socket, the release (DELETE), viewerId
 // always in the query string. Proxied by webpack directly to
-// gateway-webrtc (no JWT: the gateway is reachable plain like the other
-// backends).
+// gateway-webrtc.
+//
+// L'OFFRE PORTE LE JETON DE LA PAGE (`#838`) : une partie privée ne se regarde que par son propriétaire et les
+// administrateurs, et la passerelle le fait vérifier au kernel. Le jeton du serveur où l'on joue (playedHost) ; aucun pour
+// une vignette d'un autre serveur (`origin`), dont les parties privées ne sortent pas.
 //
 // La passerelle du serveur que la page vise : la nôtre (un chemin relatif), ou celle de l'hôte d'une partie fédérée
 // pendant sa page (apiUrl, wsUrl : server-base.js).
 import { apiUrl, wsUrl } from "../../libs/server-base.js";
+import { playedHost, readToken } from "../../libs/api.js";
 
 // Lue à chaque appel, jamais figée à l'import : la page de jeu pose l'hôte d'une partie fédérée en arrivant.
 const BASE = () => apiUrl("/api/v1/gateway-webrtc/streams");
@@ -31,10 +35,12 @@ const streamsBase = (origin) => (origin ? `${origin}/api/v1/gateway-webrtc/strea
 // reprise ne la rejoue pas.
 // `voice` — la page de jeu négocie la voix (chantier 71) : la piste de son micro et celles des voix des autres.
 export async function gatewayViewerOffer(sessionId, hasInput, username, origin = null, { quality = null, preview = false, launch = null, resume = null, voice = false } = {}) {
+    const token = origin ? null : (playedHost()?.token || readToken());
+
     try {
         const res = await fetch(`${streamsBase(origin)}/${encodeURIComponent(sessionId)}/viewer-offer`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             // username = the browser's self-reported identity for the unified
             // connectionPool (empty for tokenless watch) — carried through
             // viewer-joined by the gateway to the child, then to the kernel.

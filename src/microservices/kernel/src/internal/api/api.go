@@ -29,6 +29,7 @@ import (
 	"gameflex/kernel/internal/manager"
 	"gameflex/kernel/internal/registry"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/metadata"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
@@ -273,6 +274,7 @@ func bridgeManagerToPool(manager *manager.Manager, pool *registry.Pool) {
 				Console:    spawned.Console,
 				Game:       spawned.Game,
 				Initiator:  spawned.Owner,
+				Private:    spawned.Private,
 				StartedAt:  spawned.StartedAt,
 				MaxPlayers: manager.Seats(spawned.Console),
 				Players:    []string{spawned.Owner},
@@ -345,6 +347,7 @@ func (server *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/steam", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleSteam)))
 	mux.HandleFunc("GET /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleGetSteamPlace)))
 	mux.HandleFunc("PUT /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handlePutSteamPlace)))
+	mux.HandleFunc("POST /api/v1/steam/sign-out", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleSteamSignOut)))
 	// LE QR D'UNE INVITATION : le dessiner, et le relire dans une image déposée.
 	mux.HandleFunc("POST /api/v1/qr", auth.Middleware(server.config.JWTSecret, localOnly(server.handleInvitationQR)))
 	mux.HandleFunc("POST /api/v1/qr/read", auth.Middleware(server.config.JWTSecret, localOnly(server.handleReadInvitationQR)))
@@ -447,6 +450,8 @@ func (server *Server) Routes() http.Handler {
 	// `/internal/players/{username}`, la seule route qu'une partie appelait
 	// hors de la sienne.
 	mux.HandleFunc("GET /internal/sessions/{id}/elsewhere/{username}", server.sessionSecret(server.handleInternalIsAlreadyPlaying))
+	// « Peut-il la regarder ? » — la passerelle, avant de donner l'image d'une partie (`#838`, handleInternalWatch).
+	mux.HandleFunc("GET /internal/sessions/{id}/watch", server.sessionSecret(server.handleInternalWatch))
 
 	return withCORS(mux)
 }
@@ -460,7 +465,15 @@ func (server *Server) handleGames(w http.ResponseWriter, r *http.Request) {
 }
 
 func (server *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": server.manager.List()})
+	// Les parties privées (`#838`) : à leur propriétaire et aux administrateurs de ce serveur, comme partout.
+	username, admin := auth.Username(r.Context()), auth.IsAdmin(r.Context()) && !auth.Federated(r.Context())
+	sessions := []manager.Session{}
+	for _, session := range server.manager.List() {
+		if !session.Private || session.Owner == username || admin {
+			sessions = append(sessions, session)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
 // handleRetroLaunch — first migration-step launch route for the retro
@@ -557,7 +570,7 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	// LES DISQUES INTERNES EN SONT (chantier 23) : la bibliothèque d'abord,
 	// puis chaque disque interne dans l'ordre de son nom. Le jeu se joue
 	// depuis le premier qui l'a, avec la console de la bibliothèque.
-	_, _, disk, err := server.findRom(r.Context(), consoleID, body.Reference)
+	gamePath, _, disk, err := server.findRom(r.Context(), consoleID, body.Reference)
 	if err != nil {
 		server.launches.fail(launchID, "session.requested", "not_in_library", "this game is not in the library")
 		writeErrorCode(w, http.StatusNotFound, "not_in_library", "this game is not in the library: add it from Settings › Games, or play it on its own server")
@@ -604,8 +617,11 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 		title = body.Reference
 	}
 
+	// LE <gameid> DU JEU (metadata.GameKey) : le dossier de ses codes de
+	// triche, `cheats/<console>/<gameid>/` (chantier 102), que la partie
+	// reçoit seul de `cheats/`.
 	record, err := server.manager.LaunchRetro(
-		r.Context(), consoleID, body.Reference, title, core, bios, username, disk,
+		r.Context(), consoleID, body.Reference, metadata.GameKey(gamePath, body.Reference), title, core, bios, username, disk,
 		manager.LaunchSettings{Resolution: body.Resolution, FPS: body.FPS, Bitrate: body.Bitrate, Language: body.Language},
 		// Les deux étapes que seul le manager connaît — conteneur créé, puis
 		// conteneur qui répond. Elles remontent par le même canal que les
@@ -914,6 +930,9 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
+	// Un paramètre réservé à l'administrateur (l'internet d'un jeu PC, #933) ne se change que par lui : le compte le dit,
+	// jamais la requête.
+	body.Choices.ByAdmin = auth.IsAdmin(r.Context())
 	session, err := server.manager.Launch(r.Context(), body.ConsoleID, username, gameIdentifier, manager.LaunchSettings{
 		Resolution:    body.Resolution,
 		FPS:           body.FPS,
@@ -981,6 +1000,11 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	server.launches.done(launchID, session.SessionID)
 	server.rememberLaunched(r.Context(), username, body.ConsoleID, session.Reference)
 	writeJSON(w, http.StatusOK, session)
+	// L'INSTALLATION D'UN JEU PC A ÉCRIT SON CORRECTIF (l'émulateur et les réglages de l'installation, que chaque
+	// lancement reprend) : Réglages › Correctifs le montre sans attendre un nouveau parcours.
+	if body.ConsoleID == "pc" && body.Install != nil && installUpdate(body.Install) == "" {
+		server.refreshSelf(listing.Patches)
+	}
 }
 
 // handleStreamexStop — see handleRetroStop's own doc for why the ownership
@@ -1150,10 +1174,15 @@ func writeErrorCode(w http.ResponseWriter, status int, code, message string) {
 // D'où l'enveloppe : au moment d'écrire l'en-tête, quoi qu'aient ajouté les
 // couches du dessous, ces trois-là sont ramenés à une valeur unique — la
 // nôtre. `Set` remplace toutes les valeurs, c'est exactement ce qu'il faut.
+//
+// `Authorization` EN TOUTES LETTRES à côté de `*` (chantier 100) : la norme ne
+// le compte pas dans le joker, et le client de la fédération (une page sur
+// n'importe quel navigateur) appelle chaque serveur d'une autre origine avec
+// son jeton. Chromium tolère encore le joker seul ; on ne bâtit pas dessus.
 func normalizeCORS(header http.Header) {
 	header.Set("Access-Control-Allow-Origin", "*")
 	header.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	header.Set("Access-Control-Allow-Headers", "*")
+	header.Set("Access-Control-Allow-Headers", "Authorization, *")
 }
 
 // corsWriter — normalise juste avant l'envoi, et laisse tout le reste passer.

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readToken } from "../../libs/api.js";
+import { CLIENT, followShellDiscovery, searchShellDiscovery } from "../../libs/client.js";
 import { useData } from "../../libs/data.jsx";
 import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernel-channel.js";
 import { useShareOrigin } from "./Invitation.jsx";
@@ -43,20 +44,29 @@ export function usePairing() {
 }
 
 // LE SUJET `discovery` : les serveurs du réseau local en mode découverte, tant que `enabled` ; `search` repose la
-// question une fois.
+// question une fois. AU CLIENT DE LA FÉDÉRATION, ni kernel ni sujet : la coquille Android cherche, et pousse la même
+// liste (chantier 100, B4.3, followShellDiscovery).
 export function useDiscovery(enabled) {
-    const channel = useOwnChannel(enabled);
+    const channel = useOwnChannel(enabled && !CLIENT);
     const [servers, setServers] = useState(null);
 
     useEffect(() => {
         if (!enabled) {
             setServers(null);
-        }
-    }, [enabled]);
-    useKernelTopic(channel, enabled ? "discovery" : null, null, (data) => setServers(data?.servers || []));
 
-    return { servers, search: () => channel?.request("discovery.search") };
+            return undefined;
+        }
+
+        return CLIENT ? followShellDiscovery(setServers) : undefined;
+    }, [enabled]);
+    useKernelTopic(channel, enabled && !CLIENT ? "discovery" : null, null, (data) => setServers(data?.servers || []));
+
+    return { servers, search: () => (CLIENT ? searchShellDiscovery() : channel?.request("discovery.search")) };
 }
+
+// Son ton (`toast`, `#901`) : un serveur l'a pris, en vert ; annulé, une information ; trop d'essais faux, un refus ;
+// expiré, un avertissement.
+const ENDED_TONES = { used: "success", cancelled: "info", too_many_failures: "danger" };
 
 // Ce qu'un code est devenu, dit à la fermeture de sa fenêtre.
 const endedText = (t, ended) => {
@@ -85,7 +95,7 @@ const leftText = (t, milliseconds) => {
 // (le porteur, 2026-11-30) —, le temps qui reste, ce serveur (son
 // nom, celui que voient ses serveurs fédérés, et son adresse : l'autre côté vérifie qu'il vise le bon) ; puis
 // « Plus » › « Annuler le code ». Elle se ferme d'elle-même quand le sujet dit que le code a servi, expiré ou été
-// annulé — `onDone(texte)` dit pourquoi.
+// annulé — `onDone(texte, ton)` dit pourquoi.
 export function PairingReveal({ created, pairing, onCancel, onDone }) {
     const { t } = useTranslation();
     const origin = useShareOrigin();
@@ -111,27 +121,46 @@ export function PairingReveal({ created, pairing, onCancel, onDone }) {
 
         if (ended || (seen.current && !alive)) {
             finished.current = true;
-            onDone(endedText(t, ended));
+            onDone(endedText(t, ended), ENDED_TONES[ended?.reason] || "warning");
         }
     }, [pairing, created.id, onDone, t]);
 
     return (
         <>
-            <Section title={t("pairing.code")} sense="modify">
+            <Section title={t("pairing.code")} help={t("pairing.codeSectionHelp")} sense="modify">
                 <p className="display-4 font-monospace text-center mb-0" data-key="pr-code" aria-label={t("pairing.code")}>{created.code}</p>
                 <Note>{t("pairing.validFor", { left: leftText(t, Date.parse(created.expires_at) - now) })}</Note>
             </Section>
-            <Section title={t("fed.serverTitle")} sense="info">
+            <Section title={t("fed.serverTitle")} help={t("pairing.serverHelp")} sense="info">
                 <Rows>
                     <InfoRow icon="bi-hdd-network" label={serverName || t("fed.urlLabel")} value={serverName ? fact(t("fed.urlLabel"), origin) : origin} help={t("pairing.thisServerHelp")} />
                 </Rows>
             </Section>
-            <Section title={t("more")} sense="modify">
+            <Section title={t("more")} help={t("pairing.moreHelp")} sense="modify">
                 <Rows>
                     <NavRow id="pr-cancel" icon="bi-x-circle" label={t("pairing.cancel")} help={t("pairing.cancelHelp")} opens="action" onOpen={onCancel} />
                 </Rows>
             </Section>
         </>
+    );
+}
+
+// LES MODES ALTERNATIFS, SOUS LE MODE APPAIRAGE (chantier 106 ; le porteur, 2026-12-10 : « Puis dans la section "mode
+// alternatives" on retrouve par QR code et par Token ») : une ligne par mode, qui ouvre sa page enfant, avec son propre
+// formulaire. Un formulaire qui vit aussi dans un panneau (s'authentifier, l'engrenage d'un jeu) change de mode sur
+// place : `opens` « action », et la ligne du code d'appairage revient avec `onCode`. `helps` : l'aide de chaque ligne,
+// `{ code, qr, token }`, déjà traduite. Seuls les modes qui ont leur geste ont leur ligne.
+export function AlternativesSection({ prefix, helps, onCode = null, onQr = null, onToken = null, opens = undefined }) {
+    const { t } = useTranslation();
+
+    return (
+        <Section title={t("pairing.alternatives")} help={t("pairing.alternativesHelp")} sense="add">
+            <Rows>
+                {onCode && <NavRow id={`${prefix}-alt-code`} icon="bi-123" label={t("pairing.byCode")} help={helps.code || t("pairing.byCodeHelp")} opens={opens} onOpen={onCode} />}
+                {onQr && <NavRow id={`${prefix}-alt-qr`} icon="bi-qr-code" label={t("pairing.byQr")} help={helps.qr} opens={opens} onOpen={onQr} />}
+                {onToken && <NavRow id={`${prefix}-alt-token`} icon="bi-key" label={t("pairing.byToken")} help={helps.token} opens={opens} onOpen={onToken} />}
+            </Rows>
+        </Section>
     );
 }
 

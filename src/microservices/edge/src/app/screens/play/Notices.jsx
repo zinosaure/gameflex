@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useButton } from "../../libs/ui.js";
+import { toastTone, useButton } from "../../libs/ui.js";
 
 // LES AVIS DE LA PAGE DE JEU — les toasts de Bootstrap, en haut au centre, par-dessus la vidéo.
 //
@@ -10,7 +10,15 @@ import { useButton } from "../../libs/ui.js";
 // (`variant: "confirm"`) attend sa réponse, deux boutons (« Toujours là ? »). Les demandes de manette n'en sont
 // plus : elles vont à la cloche et au menu (Bell.jsx, chantier 68).
 
-const VARIANTS = { error: "text-bg-danger", warning: "text-bg-warning", success: "text-bg-success" };
+// LA COULEUR D'UN AVIS DIT SON ÉTAT, LA MÊME TABLE QUE LE TOAST DU LAUNCHER (`toastTone`, libs/ui.js, `#901`) : rouge
+// (`error`), jaune, vert, bleu (`info`). UN AVIS NEUTRE EST BLANC (`#848` ; le porteur a choisi, le 2026-12-08, que les
+// avis neutres passent en blanc) ; il était noir à 75 % par-dessus la vidéo. La marge `p-3` pour tous.
+
+// PAR-DESSUS LE MENU ET SES PANNEAUX (`#919` ; le porteur, 2026-12-09 : « Envoyer une invitation ne donne aucun info de
+// retour. Ni même un toast ») : la couche des toasts de Bootstrap (1090), celle du toast du launcher, au-dessus de
+// l'offcanvas (1045). Elle était à 1020 : un avis ouvert menu ouvert (l'invitation, la demande de manette, l'orientation
+// refusée…) se lisait sous le panneau, tout entier caché en portrait. Les fenêtres de Skeleton (3010 et plus) restent
+// au-dessus.
 
 export function useNotices() {
     const [list, setList] = useState([]);
@@ -49,8 +57,8 @@ function Notice({ notice, dismiss }) {
     };
 
     return (
-        <div className={`toast show border-0 ${VARIANTS[notice.variant] || "text-bg-dark bg-opacity-75"}`} role={asks ? "alertdialog" : "status"} aria-live="polite">
-            <div className="toast-body">
+        <div className={`toast show border-0 ${toastTone(notice.variant)}`} role={asks ? "alertdialog" : "status"} aria-live="polite">
+            <div className="toast-body p-3">
                 <div>{notice.content}</div>
                 {asks && (
                     <div className="d-flex gap-2 justify-content-end mt-2">
@@ -72,7 +80,7 @@ export default function PlayNotices({ notices }) {
     }
 
     return (
-        <div className="toast-container position-absolute top-0 start-50 translate-middle-x p-3" style={{ zIndex: 1020 }}>
+        <div className="toast-container position-absolute top-0 start-50 translate-middle-x p-3">
             {list.map((notice) => <Notice key={notice.id} notice={notice} dismiss={dismiss} />)}
         </div>
     );

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { listConsoleBackgrounds } from "../../libs/api.js";
-import { consoleBackgroundPath, useImage } from "../../libs/images.js";
+import { consoleBackgroundPath, useImage, usePreloadImages } from "../../libs/images.js";
 import { useLayoutKind } from "../../libs/layout.js";
 import { consoleArt } from "../../libs/visuals.js";
 
@@ -111,6 +111,18 @@ export function ConsoleBanner({ plat }) {
             </div>
         </div>
     );
+}
+
+// LA BANDE D'UNE CONSOLE À DEUX PAS de celle affichée (le porteur, 2026-12-07, les transitions) : sa liste et ses
+// images, chargées et décodées sans rien montrer ; la grande image d'une console Remote Play aussi.
+export function ConsolePreload({ plat }) {
+    const portrait = useLayoutKind() === "portrait";
+    const consoleId = plat.kind === "console" ? plat.console.id : null;
+    const items = useBackgrounds(consoleId);
+    useRemoteImage(plat);
+    usePreloadImages(items ? items.names.slice(0, portrait ? 5 : 6).map((name) => consoleBackgroundPath(consoleId, name, STRIP_WIDTH, items.server)) : []);
+
+    return null;
 }
 
 // Le fond d'une plateforme : un nœud.

@@ -170,6 +170,7 @@ func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
 		roms = append(roms, rom)
 	}
 	annotateRoms(consoleID, roms)
+	server.withInstalledCores(r.Context(), consoleID, roms)
 
 	writeJSON(w, http.StatusOK, roms)
 }
@@ -1040,6 +1041,7 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Get("/storage/installs/pc/pending", adminOnly(server.handleStoragePendingInstalls))
 		guarded.Get("/storage/installs/pc/places", adminOnly(server.handleStorageInstallsPlaces))
 		guarded.Post("/storage/installs/pc/portable", adminOnly(server.handlePCPortable))
+		guarded.Post("/storage/installs/pc/confirm", adminOnly(server.handlePCConfirmInstall))
 		// Les paramètres des émulateurs (storage_params_api.go, #347) : les
 		// mêmes routes que sur le téléphone.
 		guarded.Get("/storage/params", adminOnly(server.handleStorageParams))
@@ -1075,6 +1077,14 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Get("/{consoleId}/roms/{ref}/patch", adminOnly(server.handleGamePatch))
 		// Son préréglage, que sa fiche montre avant « Jouer » (game_preset_api.go, chantier 95) : à tout joueur.
 		guarded.Get("/{consoleId}/roms/{ref}/preset", server.handleGamePreset)
+		// Ses codes de triche, et ceux de libretro-database téléchargés sur demande (game_cheats_api.go, chantier 102) :
+		// à tout joueur.
+		guarded.Get("/{consoleId}/roms/{ref}/cheats", server.handleGameCheats)
+		guarded.Post("/{consoleId}/roms/{ref}/cheats/download", server.handleGameCheatsDownload)
+		// Ses codes, lus, ajoutés, retirés hors d'une partie (Réglages › Consoles › un jeu, `#902`).
+		guarded.Get("/{consoleId}/roms/{ref}/cheats/codes", server.handleGameCheatCodes)
+		guarded.Post("/{consoleId}/roms/{ref}/cheats/codes", server.handleGameCheatAdd)
+		guarded.Delete("/{consoleId}/roms/{ref}/cheats/codes", server.handleGameCheatRemove)
 		guarded.Get("/{consoleId}/roms/{ref}/metadata/candidates", adminOnly(server.handleGameMetadataCandidates))
 		guarded.Post("/{consoleId}/roms/{ref}/metadata/fetch", adminOnly(server.handleGameMetadataFetch))
 		// La fiche d'un jeu fédéré, copiée dans mes métadonnées sans le jeu (federation_metadata.go ; 2026-11-16).

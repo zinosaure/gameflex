@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { focusElement, navigable, useScreenInput } from "../libs/input.js";
+import { focusElement, navigable, useScreenInput, writable } from "../libs/input.js";
 import { ICON_BUTTON, useButton } from "../libs/ui.js";
 
 // UN PANNEAU LATÉRAL : l'offcanvas de Bootstrap (ses classes), ouvert et fermé par le launcher
@@ -19,7 +19,7 @@ import { ICON_BUTTON, useButton } from "../libs/ui.js";
 //   - L'ESPACEMENT EST CELUI DE BOOTSTRAP (le porteur : « le margin/padding bottom du titre dans offcanvas est trop gros
 //     […] ça doit être normal », puis « dans search il faut laisser le padding top par défaut dans offcanvas body ») :
 //     l'en-tête garde celui de `.offcanvas-header`, le corps son padding par défaut, et rien de plus — la première chose
-//     du corps (une section, des tuiles) n'ajoute pas sa marge du haut (launcher.css, une fois).
+//     du corps (une section) n'ajoute pas sa marge du haut (launcher.css, une fois).
 // L'en-tête reste fixe au-dessus du corps, qui défile seul (`.offcanvas-body`). Au téléviseur, le rond est caché (Retour
 // est sur la télécommande).
 //
@@ -58,7 +58,10 @@ export default function SidePanel({ label, className = "", firstKey, onClose, ba
     useEffect(() => {
         // La première commande voulue si elle se focalise (au téléviseur, le rond de fermeture est caché), sinon la première du panneau.
         // `firstKey` : sa clé (`data-key`), ou son id — les cartes d'un choix (RadioRow) reçoivent la leur, `<id>-<rang>`.
-        const inPanel = navigable().filter((element) => element.closest(".npanel"));
+        // JAMAIS UN CHAMP OÙ L'ON ÉCRIT (`#905` ; le porteur, 2026-12-08 : « Le auto focus à retirer concerne ceux qui
+        // arrivent à l'ouverture d'une page/panneaux. Si c'est provoquer par une Action alors on le garde ») : le curseur
+        // n'entre dans un champ qu'au doigt, au clic ou par A. La règle, une fois, pour tous les panneaux.
+        const inPanel = navigable().filter((element) => element.closest(".npanel") && !writable(element));
         focusElement(inPanel.find((element) => element.dataset.key === firstKey || element.id === firstKey) || inPanel[0], true);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);

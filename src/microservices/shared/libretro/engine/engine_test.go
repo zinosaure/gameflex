@@ -36,45 +36,43 @@ func TestRumbleRejects(t *testing.T) {
 	}
 }
 
-// LA CADENCE DU FLUX : la part des images qui partent, régulièrement espacées
-// et la première tout de suite (2026-10-11).
-func TestPaceFrameKeepsTheChosenShare(t *testing.T) {
+// LA CADENCE DU FLUX : une image sur un pas ENTIER, la première tout de suite
+// (2026-10-11, pas entier depuis le 2026-12-07). Une part (30 sur 50) montrait
+// des pas inégaux du jeu — deux, deux, une image — à intervalle égal : les
+// sauts d'images du porteur.
+func TestTheStreamKeepsOneFrameInAWholeStride(t *testing.T) {
 	for _, cas := range []struct {
-		name         string
-		ratio        float64
-		frames, kept int
+		name      string
+		fps, want float64
+		stride    int
 	}{
-		{"toutes", 1, 600, 600},
-		{"30 sur 60", 0.5, 600, 300},
-		{"50 sur 60", 50.0 / 60, 600, 500},
-		{"30 sur 50 (PAL)", 0.6, 500, 300},
+		{"aucune cadence choisie", 59.94, 0, 1},
+		{"60 sur 59,94", 59.94, 60, 1},
+		{"120 sur 59,94", 59.94, 120, 1},
+		{"60 sur une PAL à 50", 50, 60, 1},
+		{"30 sur 59,94", 59.94, 30, 2},
+		{"30 sur une NES à 60,1", 60.0988, 30, 2},
+		{"30 sur une PAL à 50 : 25, pas 30 inégales", 50, 30, 2},
+		{"15 sur 59,94", 59.94, 15, 4},
 	} {
-		credit := 1 - cas.ratio
-		kept, run, longest := 0, 0, 0
-		for i := 0; i < cas.frames; i++ {
-			if paceFrame(&credit, cas.ratio) {
-				if i == 0 && kept != 0 {
-					t.Fatalf("%s : compte faux", cas.name)
-				}
-				kept++
-				run++
-				if run > longest {
-					longest = run
-				}
-			} else {
-				if i == 0 {
-					t.Errorf("%s : la première image ne part pas", cas.name)
-				}
-				run = 0
+		if got := outputStride(cas.fps, cas.want); got != cas.stride {
+			t.Errorf("%s : une image sur %d, attendu %d", cas.name, got, cas.stride)
+		}
+	}
+
+	for _, stride := range []int{1, 2, 4} {
+		count, last := 0, -1
+		for i := 0; i < 600; i++ {
+			if !paceFrame(&count, stride) {
+				continue
 			}
-		}
-		if kept != cas.kept {
-			t.Errorf("%s : %d images sur %d, attendu %d", cas.name, kept, cas.frames, cas.kept)
-		}
-		// À 30 sur 60, jamais deux images de suite : sinon la cadence
-		// moyenne est juste mais l'image saute par paquets.
-		if cas.ratio == 0.5 && longest > 1 {
-			t.Errorf("%s : %d images de suite", cas.name, longest)
+			if last < 0 && i != 0 {
+				t.Fatalf("pas de %d : la première image ne part pas", stride)
+			}
+			if last >= 0 && i-last != stride {
+				t.Fatalf("pas de %d : un écart de %d images à l'image %d", stride, i-last, i)
+			}
+			last = i
 		}
 	}
 }

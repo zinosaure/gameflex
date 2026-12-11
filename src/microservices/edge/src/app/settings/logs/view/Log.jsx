@@ -1,6 +1,5 @@
 // Route : /settings/logs/view/* — `*` : le chemin du journal, tel que le kernel le nomme (`q`, `nolevel`, `page` dans
 // l'adresse).
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
@@ -20,6 +19,7 @@ import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { hiddenOf, toggleHidden } from "../../../globals/filters.js";
 import { LOGS } from "../../Logs.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 // UN JOURNAL : ses 100 dernières lignes (cherchées, filtrées par niveau, 25 par page), le télécharger, le supprimer.
 
@@ -40,7 +40,6 @@ const openDownload = (href) => {
 
 function LogLines({ log }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { back } = useSettingsNavigation();
     const [entries, setEntries] = useState(null);
     const [failed, setFailed] = useState("");
@@ -80,7 +79,8 @@ function LogLines({ log }) {
                         pageSize={25}
                         placeholderRow={() => <PlaceholderRow lead={null} chevron={false} />}
                         page={Number(read("page")) || 1} onPage={(page) => update({ page })} found={t("logs.linesFound", { count: filtered.length })} empty={t("logs.noLine")}
-                        filterCount={hiddenLevels.length} filters={[switchGroup({ key: "levels", title: t("logs.filterLevel"), id: "lg-filter-level", hidden: hiddenLevels,
+                        filterCount={hiddenLevels.length} filters={[switchGroup({ key: "levels", title: t("logs.filterLevel"), help: t("logs.filterLevelHelp"), id: "lg-filter-level",
+                            hidden: hiddenLevels,
                             onChange: (value, on) => update({ nolevel: toggleHidden(hiddenLevels, value, on), page: 1 }),
                             choices: present.map((value) => ({ value, label: value === RAW_LEVEL ? t("logs.rawLine") : t(`logs.level.${value.toLowerCase()}`, { defaultValue: value }) })) })]}
                         render={(entry, index) => (
@@ -94,13 +94,13 @@ function LogLines({ log }) {
                 listings ») : le télécharger. */}
             <Section title={t("more")} help={t("logs.moreHelp")} sense="play">
                 <Rows>
-                    <NavRow id="lg-download" icon="bi-download" label={t("logs.download")} help={t("logs.downloadHelp")} opens="action" onOpen={() => openDownload(logFileUrl(log.path))} />
+                    <NavRow id="lg-download" icon="bi-download" label={t("logs.download")} help={t("logs.downloadHelp")} opens="download" onOpen={() => openDownload(logFileUrl(log.path))} />
                 </Rows>
             </Section>
             {/* LE SUPPRIMER, ici et plus sur sa ligne de la liste ; fait, retour à la liste. */}
             <DangerSection id="lg-del" help={t("logs.deleteHelp")} label={t("logs.delete")} question={t("logs.deleteConfirm")} onConfirm={async () => {
                 const answer = await deleteLog(log.path);
-                feedback.result(answer.ok, t("logs.deleted", { name: log.name }), answer.errorMessage || t("logs.deleteFailed"));
+                toast(answer.ok ? t("logs.deleted", { name: log.name }) : answer.errorMessage || t("logs.deleteFailed"), answer.ok ? "success" : "danger");
 
                 if (answer.ok) {
                     back(LOGS);

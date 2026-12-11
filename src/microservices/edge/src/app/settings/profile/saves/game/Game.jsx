@@ -1,5 +1,4 @@
 // Route : /settings/profile/saves/<source>/game/<console>/<jeu>
-import { useFeedback } from "../../../../bricks/use-feedback.jsx";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
@@ -13,10 +12,10 @@ import { deleteGameSaves } from "../../../../libs/api.js";
 import { counted, fact } from "../../../../libs/format.js";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../../SettingsPage.jsx";
 import { childPath, PlaceBody, SaveGameSlots, SAVES_GUIDES, useConsoleName, useGameSlots, useGameTitle, usePlace } from "../../Saves.jsx";
+import { toast } from "../../../../shell/Shell.jsx";
 
 export default function Game() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId, reference } = useParams();
     const place = usePlace();
     const { back } = useSettingsNavigation();
@@ -47,10 +46,10 @@ export default function Game() {
                         const answer = await deleteGameSaves(consoleId, reference, place.where.source);
 
                         if (answer.ok) {
-                            feedback.success(t("saves.deleted"));
+                            toast(t("saves.deleted"), "success");
                             back(parent);
                         } else {
-                            feedback.failed(t("saves.deleteFailed"));
+                            toast(t("saves.deleteFailed"), "danger");
                         }
                     }} />
             )}

@@ -1,5 +1,5 @@
 import { debugTrace } from "../../../../libs/log-store";
-import { isMenuHome } from "../../../libs/game-input.js";
+import { padButtons } from "../../../libs/gamepad-preferences.js";
 
 /**
  * Gamepad service
@@ -88,6 +88,15 @@ export const PS5_BUTTON_MAP = {
 	// before looking it up (input_hub.go), and "PS" is a name Takion knows.
 	[GamepadButton.Guide]: "ps",
 	[GamepadButton.Touchpad]: "touchpad",
+};
+
+// UNE DIAGONALE DE LA CROIX, SES DEUX DIRECTIONS : la manette à l'écran les envoie ainsi, et une touche réglée sur une
+// diagonale aussi (`#922`, use-streaming-connection.js).
+export const REMOTE_DIAGONALS = {
+	DPAD_UP_LEFT: ["DPAD_UP", "DPAD_LEFT"],
+	DPAD_UP_RIGHT: ["DPAD_UP", "DPAD_RIGHT"],
+	DPAD_DOWN_LEFT: ["DPAD_DOWN", "DPAD_LEFT"],
+	DPAD_DOWN_RIGHT: ["DPAD_DOWN", "DPAD_RIGHT"],
 };
 
 class GamepadService {
@@ -281,16 +290,16 @@ class GamepadService {
 			this.previousButtonValues.get(gamepad.index) || [];
 		const previousAxes = this.previousAxisStates.get(gamepad.index) || [];
 
-		// Check button state changes
-		for (let i = 0; i < gamepad.buttons.length; i++) {
-			const button = gamepad.buttons[i];
+		// Check button state changes — read through padButtons: a pad whose A/B and X/Y are swapped (#104) is read
+		// swapped, like everywhere else, and the button of a role (Home, M1, M2: #105) reads released — Home opens the
+		// PS / Menu window (PlayShell.jsx), the PS button of the console goes from its line.
+		const buttons = padButtons(gamepad);
+		for (let i = 0; i < buttons.length; i++) {
+			const button = buttons[i];
 			const previousPressed = previousButtons[i] || false;
 			const previousValue = previousButtonValues[i] ?? 0;
-			// L2 tenu, Home est le raccourci du menu (libs/game-input.js) :
-			// lu comme lâché, il n'appuie pas sur PS à chaque ouverture.
-			const menuHome = isMenuHome(gamepad, i, "remoteplay");
-			const currentPressed = button.pressed && !menuHome;
-			const currentValue = menuHome ? 0 : button.value;
+			const currentPressed = button.pressed;
+			const currentValue = button.value;
 			const valueChanged = Math.abs(currentValue - previousValue) > 0.00001;
 
 			if (previousPressed !== currentPressed || valueChanged) {

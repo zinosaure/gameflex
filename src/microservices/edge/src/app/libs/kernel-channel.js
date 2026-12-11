@@ -5,6 +5,9 @@ import { federatedServerName } from "./federated-host.js";
 import { forgetFederationToken } from "./federation.js";
 import i18n from "../i18n.js";
 import { explained, loseAuth, readToken, remoteTargetNow } from "./api.js";
+import { CLIENT } from "./client.js";
+import { followClientVPN } from "./client-vpn.js";
+import { onWake, openSocket } from "./open-socket.js";
 
 // LES ÉCHECS DU CANAL DISENT CE QUI EST ARRIVÉ, ET CHEZ QUI (le porteur, 2026-10-21 : « enlever les messages d'erreur
 // génériques comme "backend injoignable" ») — un serveur arrêté, l'adresse d'un ami muette, un jeton refusé. `server` :
@@ -58,8 +61,14 @@ const RECONNECT_MAX_MS = 10000;
 // démonte et remonte un composant en développement, et une page qui en
 // remplace une autre reprend souvent les mêmes abonnements.
 const RELEASE_GRACE_MS = 2000;
+// UN CANAL OUVERT PEUT ÊTRE MORT (#911) : coupé en silence, le navigateur le croit ouvert tant qu'il n'a rien écrit. Au
+// retour de la page (libs/open-socket.js), il envoie un `ping` ; sans aucune trame dans ce délai, il est tenu pour mort
+// et se rouvre. Le kernel répond `reply` ; un kernel plus ancien répond « type inconnu » sous le même `id`, et c'est une
+// réponse aussi.
+const PROBE_TIMEOUT_MS = 4000;
 
 const channels = new Map();
+onWake(() => channels.forEach((channel) => channel.wake()));
 
 function socketUrl(origin, token) {
     const base = origin
@@ -110,6 +119,7 @@ class KernelChannel {
         this.closed = false;
         this.retryMs = RECONNECT_FIRST_MS;
         this.retryTimer = null;
+        this.probeTimer = null;
         this.releaseTimer = null;
         this.users = 0;
         this.nextId = 1;
@@ -133,8 +143,10 @@ class KernelChannel {
         if (this.closed) {
             return;
         }
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
 
-        const socket = new WebSocket(socketUrl(this.origin, this.token));
+        const socket = openSocket(socketUrl(this.origin, this.token));
         this.socket = socket;
 
         socket.onopen = () => {
@@ -156,6 +168,9 @@ class KernelChannel {
         };
 
         socket.onmessage = (event) => {
+            // N'importe quelle trame prouve que le canal vit.
+            clearTimeout(this.probeTimer);
+            this.probeTimer = null;
             let frame;
             try {
                 frame = JSON.parse(event.data);
@@ -165,40 +180,78 @@ class KernelChannel {
             this.route(frame);
         };
 
-        socket.onclose = () => {
+        socket.onclose = () => this.lost(socket);
+    }
+
+    // lost — le socket est fermé, ou tenu pour mort : les commandes en vol le savent, les abonnés aussi, et le canal se
+    // rouvre.
+    lost(socket) {
+        if (this.socket !== socket) {
+            return;
+        }
+        this.socket = null;
+        clearTimeout(this.probeTimer);
+        this.probeTimer = null;
+        const wasOpen = this.isOpen;
+        this.isOpen = false;
+        const pending = [...this.pending.values()];
+        this.pending.clear();
+        if (wasOpen) {
+            // Une commande en vol n'aura pas de réponse : le dire plutôt
+            // que la laisser attendre. Elle a pu s'exécuter — un lancement,
+            // par exemple, va au bout côté kernel — et la liste des
+            // sessions le montrera.
+            pending.forEach((entry) => entry.resolve(connectionLost()));
+        } else if (pending.length > 0 || !this.diagnosed) {
+            this.diagnosed = true;
+            this.diagnose().then((result) => pending.forEach((entry) => entry.resolve(result)));
+        }
+        // ET ELLE NE PART PLUS. Une commande annoncée « injoignable » à son
+        // appelant restait dans la file d'attente, et partait à la
+        // prochaine ouverture : trois lancements d'un coup, des minutes
+        // plus tard, le jour où le relais a enfin laissé passer les
+        // WebSockets — trois parties pour un seul joueur (2026-10-09).
+        // L'appelant a eu sa réponse ; s'il veut réessayer, il réessaiera.
+        this.outbox.length = 0;
+        if (wasOpen) {
+            this.stateListeners.forEach((listener) => listener(false));
+        }
+        if (!this.closed) {
+            this.retryTimer = setTimeout(() => this.connect(), this.retryMs);
+            this.retryMs = Math.min(this.retryMs * 2, RECONNECT_MAX_MS);
+        }
+    }
+
+    // wake — la page revient (libs/open-socket.js) : un canal qui attend son prochain essai se rouvre tout de suite ; un
+    // canal ouvert prouve qu'il répond, sinon il se rouvre. Une ouverture qui traînait vient d'être abandonnée : son
+    // prochain essai repart du délai le plus court.
+    wake() {
+        if (this.closed) {
+            return;
+        }
+        this.retryMs = RECONNECT_FIRST_MS;
+        if (!this.socket) {
+            this.connect();
+
+            return;
+        }
+        if (!this.isOpen || this.probeTimer) {
+            return;
+        }
+        const socket = this.socket;
+        this.probeTimer = setTimeout(() => {
+            this.probeTimer = null;
             if (this.socket !== socket) {
                 return;
             }
-            this.socket = null;
-            const wasOpen = this.isOpen;
-            this.isOpen = false;
-            const pending = [...this.pending.values()];
-            this.pending.clear();
-            if (wasOpen) {
-                // Une commande en vol n'aura pas de réponse : le dire plutôt
-                // que la laisser attendre. Elle a pu s'exécuter — un lancement,
-                // par exemple, va au bout côté kernel — et la liste des
-                // sessions le montrera.
-                pending.forEach((entry) => entry.resolve(connectionLost()));
-            } else if (pending.length > 0 || !this.diagnosed) {
-                this.diagnosed = true;
-                this.diagnose().then((result) => pending.forEach((entry) => entry.resolve(result)));
-            }
-            // ET ELLE NE PART PLUS. Une commande annoncée « injoignable » à son
-            // appelant restait dans la file d'attente, et partait à la
-            // prochaine ouverture : trois lancements d'un coup, des minutes
-            // plus tard, le jour où le relais a enfin laissé passer les
-            // WebSockets — trois parties pour un seul joueur (2026-10-09).
-            // L'appelant a eu sa réponse ; s'il veut réessayer, il réessaiera.
-            this.outbox.length = 0;
-            if (wasOpen) {
-                this.stateListeners.forEach((listener) => listener(false));
-            }
-            if (!this.closed) {
-                this.retryTimer = setTimeout(() => this.connect(), this.retryMs);
-                this.retryMs = Math.min(this.retryMs * 2, RECONNECT_MAX_MS);
-            }
-        };
+            // Plus rien ne doit venir de lui : sa fermeture arriverait des minutes plus tard, ou jamais.
+            socket.onopen = null;
+            socket.onmessage = null;
+            socket.onclose = null;
+            this.lost(socket);
+            socket.close();
+        }, PROBE_TIMEOUT_MS);
+        this.write({ type: "ping", id: `ping:${this.nextId++}` });
     }
 
     write(message) {
@@ -212,6 +265,9 @@ class KernelChannel {
     }
 
     route(frame) {
+        if (frame.type === "reply" && String(frame.id || "").startsWith("ping:")) {
+            return;
+        }
         if (frame.type === "reply" && String(frame.id || "").startsWith("subscribe:")) {
             // UN ABONNEMENT REFUSÉ (un téléchargement que le kernel ne connaît plus, un sujet réservé) : ses abonnés le
             // savent, et il ne se redemande pas à la reconnexion.
@@ -345,6 +401,7 @@ class KernelChannel {
         this.refusal = refusal;
         this.closed = true;
         clearTimeout(this.retryTimer);
+        clearTimeout(this.probeTimer);
         if (channels.get(this.key) === this) {
             channels.delete(this.key);
         }
@@ -502,8 +559,9 @@ export function kernelTarget(host, token) {
 // propre kernel reconnaît (boucle locale, son origine). Une seule règle, ici,
 // plutôt qu'un `token &&` recopié à chaque appel — qui fermait le canal du
 // téléphone sans comptes.
+// Le client de la fédération (libs/client.js) n'a pas de kernel à lui : sans jeton, rien à ouvrir.
 export function kernelReachable(token) {
-    return Boolean(token) || !can("accounts");
+    return Boolean(token) || (!can("accounts") && !CLIENT);
 }
 
 // LE CANAL DE LA PAGE (chantier 85) — le nôtre, ou celui du serveur fédéré qu'on administre d'ici (chantier 73) : une
@@ -515,6 +573,10 @@ const pageTarget = () => remoteTargetNow() || { origin: "", token: readToken() |
 // reconnexion. `onRefused(raison)` : le kernel le refuse (un téléchargement qu'il ne connaît plus). Rend de quoi se
 // désabonner.
 export function subscribeTopic(topic, onData, onRefused = null) {
+    // Le client de la fédération n'a pas de canal à lui (libs/client.js) : chaque serveur pousse ses propres sujets (B3.6).
+    if (CLIENT && !remoteTargetNow()) {
+        return () => {};
+    }
     const channel = kernelChannel(pageTarget());
     channel.retain();
     const unsubscribe = channel.subscribe(topic, null, (data) => onData(data), onRefused);
@@ -527,10 +589,16 @@ export function subscribeTopic(topic, onData, onRefused = null) {
 
 // UNE COMMANDE DU CANAL (`{type, id, data}` → la réponse `reply` du même `id`, CODE_CONVENTIONS.md, « le centre de
 // messages ») : le corps qu'aurait rendu la route, plus `status` et `ok`. `download` en est une (libs/downloads.js).
-export const kernelCommand = (type, data) => kernelRequest(pageTarget(), type, data);
+export const kernelCommand = (type, data) => (CLIENT && !remoteTargetNow()
+    ? Promise.resolve({ ok: false, status: 501, data: null, errorCode: "not_served", errorMessage: explained("not_served") })
+    : kernelRequest(pageTarget(), type, data));
 
 // Les parties en cours, en direct (le sujet `sessions`).
 export const subscribeSessions = (onList) => subscribeTopic("sessions", (data) => onList(Array.isArray(data) ? data : []));
+
+// Le client VPN de cet appareil, en direct (le sujet `vpn-client`) ; au client de la fédération, sa page le tient
+// (libs/client-vpn.js).
+export const followDeviceVPN = (onView) => (CLIENT && !remoteTargetNow() ? followClientVPN(onView) : subscribeTopic("vpn-client", onView));
 
 // Les consoles Remote Play d'un serveur fédéré, en direct (le sujet `servers/<id>/devices`).
 export const subscribeFederatedDevices = (serverId, onList) => subscribeTopic(`servers/${serverId}/devices`, (data) => onList(Array.isArray(data) ? data : []));

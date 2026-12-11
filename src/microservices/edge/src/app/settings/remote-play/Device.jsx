@@ -34,10 +34,10 @@ function DeviceView({ device }) {
 
                 return;
             }
-            toast(result.errorMessage || t("rp.unlinkFailed"));
+            toast(result.errorMessage || t("rp.unlinkFailed"), "danger");
         } catch (failure) {
             console.error("échec de la dissociation de l'appareil", failure);
-            toast(t("rp.unlinkFailed"));
+            toast(t("rp.unlinkFailed"), "danger");
         }
     };
 
@@ -50,7 +50,7 @@ function DeviceView({ device }) {
                     <InfoRow icon="bi-router" label={t("remoteplay.device.ip")} value={device.ipAddress} />
                 </Rows>
             </Section>
-            <Section title={t("more")} sense="modify">
+            <Section title={t("more")} help={t("rp.deviceMoreHelp")} sense="modify">
                 <Rows>
                     <NavRow id="rp-background" lead={<RemoteBackgroundImage consoleId={backgroundConsole(device)} name={background?.name} server={background?.server} width={256} thumb />}
                         label={t("rp.background")}

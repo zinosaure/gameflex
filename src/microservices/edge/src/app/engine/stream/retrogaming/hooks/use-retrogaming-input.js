@@ -3,7 +3,7 @@ import { readToken } from "../../../../libs/api.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RETRO_BUTTON_INDEX, RETRO_DIAGONAL_BUTTONS, RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/Controllers.jsx";
 import { resolveControllerLayout } from "../../shared/controller-layout.js";
-import { useRetroPhysicalGamepadInput } from "./use-retrogaming-physical-gamepad.js";
+import { STICK_DIRECTIONS, stickToDpad, useRetroPhysicalGamepadInput } from "./use-retrogaming-physical-gamepad.js";
 import { useRetroKeyboardInput } from "./use-retrogaming-keyboard-input.js";
 import { useRetrogamingStreamingConnection } from "./use-retrogaming-streaming-connection.js";
 import { triggerRumble } from "../../../libs/rumble.js";
@@ -11,6 +11,11 @@ import { gamepadOfSeat } from "../../../libs/gamepad-presence.js";
 import { CONTROLLER_PRESETS } from "../../../controllers/presets.js";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
 import { markActivity } from "../../shared/activity-store.js";
+
+// La manette du port 0 de la PS1 (pcsx_rearmed) : celle d'origine, numérique, ou la DualShock.
+const PS1_STANDARD = 1;
+const PS1_DUALSHOCK = 517;
+
 // v1 (chantier-3): the client-side input priority gate is gone. It existed
 // because every tab of a player kept its role, so the page had to decide
 // locally which one was driving. Input is now gated where it belongs —
@@ -74,7 +79,7 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 	// que le moteur monte au démarrage depuis le 2026-10-11, décision du
 	// porteur. Le sélecteur part donc d'accord avec la console, sans
 	// attendre de réponse. (517, la DualShock, jusqu'à cette date.)
-	const [selectedControllerType, setSelectedControllerType] = useState(1);
+	const [selectedControllerType, setSelectedControllerType] = useState(PS1_STANDARD);
 	const consoles = useConsoles();
 	const consoleMeta = consoles.find((c) => c.id === session.consoleId);
 
@@ -161,13 +166,15 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		cheatsSupported,
 		rewindSupported,
 		fastForwardSupported,
-		initialCheats,
+		resizeSupported,
+		appliedCheats,
 		setCheats,
 		setControllerType,
 		queryDisks,
 		changeDisk,
 		setPaused,
 		resetConsole,
+		resizeStream,
 		connectionStats,
 		setStatsMonitoring,
 	} = useRetrogamingStreamingConnection({
@@ -222,7 +229,29 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		}
 	}, [isWatching, connect, connectRole, session.id, user?.username, context, t]);
 
-	useRetroPhysicalGamepadInput(isConnected, sendButtonWithActivity, sendAnalogWithActivity, session.consoleId, token, onPadPress);
+	// OÙ VONT LES STICKS (`#910`) — une seule règle, pour le stick dessiné (handleAnalogMove) et ceux d'une vraie
+	// manette : la PSP, son seul nub ; une console dont la manette montée a des sticks, leur déflexion ; les autres, la
+	// croix. La PS1 n'a des sticks qu'avec la DualShock du menu : avec sa manette d'origine, montée au démarrage, le
+	// stick devient la croix. Sans cela, le stick d'une vraie manette ne faisait rien sur une console sans stick, ni
+	// sur la PS1 (le porteur, 2026-12-08, Final Fantasy VII : « Pas de réaction »).
+	const sticks = session.consoleId === "psp" ? "psp"
+		: (consoleMeta?.analog || consoleMeta?.method === "streamex") && !(session.consoleId === "ps1" && selectedControllerType !== PS1_DUALSHOCK) ? "analog"
+			: "dpad";
+	const sticksRef = useRef(sticks);
+	sticksRef.current = sticks;
+
+	useRetroPhysicalGamepadInput(isConnected, sendButtonWithActivity, sendAnalogWithActivity, session.consoleId, token, onPadPress, sticksRef);
+
+	// LE CŒUR SUIT LE MENU, À CHAQUE CONNEXION (`#910`) : la manette choisie part au montage de la page, avant que la
+	// connexion ne soit ouverte, et se perdait. Une page rechargée montrait alors la manette d'origine pendant que le
+	// cœur gardait la DualShock — que Final Fantasy VII ne connaît pas : plus rien ne répondait. Le propriétaire seul :
+	// le port 0, que le menu change, est le sien.
+	useEffect(() => {
+		if (isConnected && session.consoleId === "ps1" && connectRole === "owner") {
+			setControllerType(0, selectedControllerType);
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- à chaque connexion seulement : une bascule du menu envoie la sienne
+	}, [isConnected]);
 	useRetroKeyboardInput(isConnected, sendButtonWithActivity, session.consoleId, token);
 
 	// N64's C-buttons have no digital RetroPad bit in mupen64plus_next's
@@ -270,36 +299,6 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		sendButtonWithActivity(RETRO_BUTTON_INDEX[name], 0);
 	};
 	const dpadStateRef = useRef({ up: false, down: false, left: false, right: false });
-	// LA ZONE MORTE SE MESURE SUR L'AMPLITUDE, PAS SUR CHAQUE AXE.
-	//
-	// Le stick borne sa course en cercle (Controllers.jsx : `mag > 1` divise
-	// x et y), mais le seuil était appliqué aux deux axes séparément — un
-	// test carré sur une entrée ronde. Une diagonale répartit la poussée :
-	// à 45° il fallait 0,566 d'amplitude (0,4 ÷ cos 45°) pour franchir 0,4
-	// sur les DEUX axes, contre 0,4 pour un haut ou un droite. Et dans la
-	// bande intermédiaire, RIEN ne partait — le pouce poussé plus loin que
-	// le seuil d'une direction franche, et la croix qui lisait le neutre.
-	// C'était ça, « les diagonales ne prennent pas » (2026-09-17).
-	//
-	// L'amplitude décide donc SI la croix bouge, l'angle décide ensuite de
-	// quelles directions : huit secteurs de 45°, ce qui met une diagonale à
-	// la même poussée qu'une direction franche.
-	const STICK_DPAD_DEADZONE = 0.4;
-	const stickToDpad = (x, y) => {
-		if (Math.hypot(x, y) < STICK_DPAD_DEADZONE) {
-			return { up: false, down: false, left: false, right: false };
-		}
-		// Secteur de 45° : 0 = droite, puis dans le sens des aiguilles (y
-		// croît vers le bas, comme à l'écran). Un secteur pair est une
-		// direction franche, un impair les deux qui l'encadrent.
-		const octant = (Math.round((Math.atan2(y, x) * 4) / Math.PI) + 8) % 8;
-		return {
-			up: octant >= 5 && octant <= 7,
-			down: octant >= 1 && octant <= 3,
-			left: octant >= 3 && octant <= 5,
-			right: octant === 0 || octant === 1 || octant === 7,
-		};
-	};
 	// LE STICK À L'ÉCRAN EXISTE PARTOUT ; CE QU'IL ENVOIE DÉPEND DE LA CONSOLE.
 	//
 	// Sur une NES il devient des appuis de croix — un stick est plus
@@ -312,21 +311,22 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 	// Dreamcast — qui ont toutes un vrai stick — recevaient donc des appuis
 	// de croix (2026-09-08). C'est un fait de console : il vit maintenant
 	// dans le registre des consoles (`analog`), avec les extensions et le
-	// nombre de manettes.
+	// nombre de manettes. La règle est `sticks`, plus haut : la même pour
+	// les sticks d'une vraie manette.
 	const handleAnalogMove = (name, x, y) => {
-		if (session.consoleId === "psp") {
+		if (sticks === "psp") {
 			// La PSP n'a QU'UN nub : ses deux sticks à l'écran pointent donc
 			// le même axe, plutôt qu'un second que la console n'a pas.
 			sendAnalogWithActivity(0, x, y);
 			return;
 		}
-		if (consoleMeta?.analog || consoleMeta?.method === "streamex") {
+		if (sticks === "analog") {
 			sendAnalogWithActivity(name === "RIGHT_STICK" ? 1 : 0, x, y);
 			return;
 		}
 		const next = stickToDpad(x, y);
 		const prev = dpadStateRef.current;
-		for (const dir of ["up", "down", "left", "right"]) {
+		for (const dir of STICK_DIRECTIONS) {
 			if (next[dir] === prev[dir]) {
 				continue;
 			}
@@ -473,9 +473,12 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 			// LE BOUTON RESET, au propriétaire seul, dans la section Session
 			// du menu, à côté des sauvegardes (FloatingPanel.jsx).
 			reset: resetConsole,
+			// LA TAILLE DU FLUX, au propriétaire, quand la partie sait la changer
+			// en marche (`#93`) : le panneau Vidéo du menu.
+			resize: resizeSupported ? resizeStream : null,
 			cheats: {
 				cheatsSupported,
-				initialCheats,
+				appliedCheats,
 				setCheats,
 			},
 			// LES DISQUES, à demander — jamais à déclarer. Voir queryDisks
@@ -506,17 +509,17 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 			...(session.consoleId === "ps1" ? {
 				PS1: {
 					standard: {
-						id: 1,
+						id: PS1_STANDARD,
 						load: () => {
-							setControllerType(0, 1);
-							setSelectedControllerType(1);
+							setControllerType(0, PS1_STANDARD);
+							setSelectedControllerType(PS1_STANDARD);
 						},
 					},
 					dualshock: {
-						id: 517,
+						id: PS1_DUALSHOCK,
 						load: () => {
-							setControllerType(0, 517);
-							setSelectedControllerType(517);
+							setControllerType(0, PS1_DUALSHOCK);
+							setSelectedControllerType(PS1_DUALSHOCK);
 						},
 					},
 				},

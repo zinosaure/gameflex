@@ -3,9 +3,11 @@
 // dernière utilisation. Plus bas aura la section "commencer la connexion" avec le lien "créer une nouvelle connexion".
 // Après ça dans la section "Plus", on aura "Connexions en attente" ») — une ligne par connexion, son nom (« Pour qui ? »)
 // et sa dernière utilisation ; une connexion échue le dit, en rouge. La ligne ouvre sa page.
+// QUI ET OÙ EN SOUS-TITRE (chantier 100, idée 2) : « Gino chez gameflex-dev • il y a 2 h », deux informations au plus ;
+// le détail (ce qu'est chaque appelant, son adresse) reste sur la page de la connexion.
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { counted, dateTime, fact } from "../../../libs/format.js";
+import { counted, fact, since } from "../../../libs/format.js";
 import SettingsPage, { useQueryState, useSettingsNavigation } from "../../SettingsPage.jsx";
 import { GuideSection } from "../../../bricks/GuideSection.jsx";
 import { Listing } from "../../../bricks/Listing.jsx";
@@ -13,7 +15,7 @@ import NavRow from "../../../bricks/NavRow.jsx";
 import { pill } from "../../../bricks/Pill.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { CONNECTIONS, connectionLive, FEDERATION, loadMyConnections, loadMyPending, NEW_CONNECTION, PENDING_CONNECTIONS, TOKEN_GUIDES } from "../Federation.jsx";
+import { CONNECTIONS, connectionLive, FEDERATION, loadMyConnections, loadMyPending, NEW_CONNECTION, PENDING_CONNECTIONS, TOKEN_GUIDES, whoAndWhere } from "../Federation.jsx";
 
 export default function Connections() {
     const { t, i18n } = useTranslation();
@@ -46,7 +48,9 @@ export default function Connections() {
                     placeholder={t("myFed.connectionsSearch")} page={read("page")} onPage={(page) => update({ page })}
                     render={(row) => (
                         <NavRow key={row.id} id={`mf-con-${row.id}`} icon="bi-plug" label={row.label}
-                            help={[connectionLive(row) ? null : pill(t("myFed.expired"), "danger"), row.last_used_at ? dateTime(row.last_used_at, i18n.language) : t("fed.neverUsed")]}
+                            help={row.last_connection
+                                ? [whoAndWhere(t, row.last_connection), connectionLive(row) ? since(row.last_connection.last_used_at, i18n.language) : pill(t("myFed.expired"), "danger")]
+                                : [connectionLive(row) ? null : pill(t("myFed.expired"), "danger"), t("fed.neverUsed")]}
                             onOpen={() => open(`${CONNECTIONS}/${row.id}`, `mf-con-${row.id}`, { connection: row })} />
                     )} />
             </Section>

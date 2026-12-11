@@ -28,6 +28,7 @@ import (
 	"gameflex/gatewayclient"
 	"gameflex/libretro"
 	"gameflex/libretro/biosdir"
+	"gameflex/libretro/cheats"
 	"gameflex/libretro/engine"
 	sharedsession "gameflex/session"
 	"image"
@@ -349,6 +350,13 @@ type streamMessage struct {
 	// phone says false for a desktop guest (RPCS3, xemu…), and the menu hides
 	// a switch that would do nothing (2026-10-28).
 	FastForwardSupported bool `json:"fastForwardSupported"`
+	// ResizeSupported — server -> client only, same "started" message : la partie sait changer la taille de son flux en
+	// marche (`#93`, handleResolution). Le téléphone ne le dit pas : son encodeur garde la taille du lancement, et le menu
+	// garde le choix grisé plutôt que d'en offrir un sans effet.
+	ResizeSupported bool `json:"resizeSupported"`
+	// Resolution — client -> server only, "resolution" : la taille du flux choisie en pleine partie, un libellé du
+	// panneau (« 540p », consoles.StreamSize).
+	Resolution string `json:"resolution,omitempty"`
 	// RumbleWeak/RumbleStrong — server -> client only, "rumble" message
 	// (see onRumble). 0-65535, mirroring libretro's own
 	// retro_set_rumble_state_t strength range as-is — the frontend maps
@@ -394,31 +402,6 @@ var (
 	activeChildSession   *emulationSession
 )
 
-// Cheat is one entry in a session's cheat list — the wire shape for
-// "setcheats" (client -> server, the full desired list every time) AND its
-// ack (server -> client). Code is in whatever raw format the CORE itself
-// expects (e.g. Game Genie/Pro Action Replay strings) — there's no cheat
-// database/lookup here (see libretro.CheatSet's own doc), the caller/user
-// supplies it as-is. Persisted to disk per (user, game) — see
-// saveCheatsToDisk/loadCheats — so a fresh session for the same user/game
-// starts with whatever list was last pushed, rather than empty every time.
-type Cheat struct {
-	Code        string `json:"code"`
-	Enabled     bool   `json:"enabled"`
-	Description string `json:"description,omitempty"`
-}
-
-// engineCheats — la liste telle que le moteur l'applique : le code et son
-// état, à son index. La description ne regarde que la page et le disque.
-func engineCheats(cheats []Cheat) []engine.Cheat {
-	out := make([]engine.Cheat, len(cheats))
-	for i, cheat := range cheats {
-		out[i] = engine.Cheat{Code: cheat.Code, Enabled: cheat.Enabled}
-	}
-
-	return out
-}
-
 // joinerConn is another player's seat on a controller port — see
 // serveJoinerSession (child.go). Its video, audio and input travel through
 // gatewaywebrtc, like everyone's.
@@ -461,7 +444,11 @@ type emulationSession struct {
 	// stopping se ferme quand la session s'arrête (shutdown) : les deux
 	// consommateurs d'encodeurs s'en vont. Le moteur, lui, a son propre arrêt.
 	stopping   chan struct{}
-	frameReady chan []byte
+	frameReady chan videoFrame
+	// frameGaps — l'écart de chaque image remise à l'encodeur, dans l'ordre :
+	// l'encodeur rend une tranche par image (threads=1, sliced-threads=0), que
+	// consumeVideoOutput date de l'écart suivant (voir videoFrame).
+	frameGaps chan time.Duration
 	// engine — la partie elle-même : le cœur, sa cadence, ses états, ses
 	// manettes (gameflex/libretro/engine). Posé par handleStart une fois le
 	// jeu chargé, gardé sous mu ; nil avant et après.
@@ -524,9 +511,13 @@ type emulationSession struct {
 	// être comptable.
 	audioDrops      atomic.Int64
 	audioDropsSince atomic.Value
+	// Les images que l'encodeur vidéo n'a pas prises (le `default:` d'emitFrame),
+	// et quand on l'a dit pour la dernière fois — voir reportVideoDrop.
+	videoDrops     atomic.Int64
+	videoDropsSaid atomic.Value
 
 	// maxPlayers is this session's console-specific controller-port count
-	// (see consoles.MaxPlayers) — sizes inputStates/analogStates/joiners
+	// (sessionSeats: consoles.RetroSeats) — sizes inputStates/analogStates/joiners
 	// below at handleStart. Port 0 is always the owner; ports 1..maxPlayers-1
 	// are up for grabs by joiners.
 	maxPlayers int
@@ -599,6 +590,18 @@ type emulationSession struct {
 	videoEncStarted bool
 	encoderReady    chan struct{}
 	encW, encH      int
+	// encAspect — les proportions à l'écran du canevas quand il porte les pixels du jeu, 0 quand c'est la résolution
+	// choisie, aux pixels carrés (canvasFor, #908).
+	encAspect float64
+	// gameW, gameH, gameAspect — LE JEU : la plus grande image qu'il a rendue, et ses proportions à l'écran (#908).
+	gameW, gameH int
+	gameAspect   float64
+	// capW, capH — la résolution choisie, au lancement ou en pleine partie : un plafond de pixels (#908).
+	capW, capH int
+	// videoSwap — un encodeur neuf a remplacé l'autre (refitCanvas) : le lecteur de ses tranches le relit.
+	videoSwap chan struct{}
+	// resizeMu — un changement de taille à la fois.
+	resizeMu sync.Mutex
 
 	// lastFrame/lastFrameW/lastFrameH — the most recently emitted BGRA
 	// frame, set in emitFrame — read by captureScreenshot (handleSaveState)
@@ -775,8 +778,10 @@ func (h *Handler) serveEmulationSession(w http.ResponseWriter, r *http.Request) 
 		sess = &emulationSession{
 			ws:              ws,
 			stopping:        make(chan struct{}),
-			frameReady:      make(chan []byte, 4),
+			frameReady:      make(chan videoFrame, 4),
+			frameGaps:       make(chan time.Duration, 64),
 			encoderReady:    make(chan struct{}),
+			videoSwap:       make(chan struct{}, 1),
 			audioBatchReady: make(chan []int16, 4),
 			// Initialized here, not in handleStart — activeChildSession below
 			// makes this session reachable to /session/spectate (and /join)
@@ -875,6 +880,8 @@ func (h *Handler) serveEmulationSession(w http.ResponseWriter, r *http.Request) 
 			go sess.handleChangeDisk(msg.Disk)
 		case "reset":
 			go sess.handleReset()
+		case "resolution":
+			go sess.handleResolution(msg.Resolution)
 		case "visibility":
 			sess.updateVisibility("owner", msg.Visible)
 		case "pause":
@@ -1032,8 +1039,10 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	// engine, before retro_init) so a player can join at any point during
 	// the session — see joinerConn/serveJoinerSession. NOTE: for consoles
 	// configured above 2, the core itself may ALSO need a multitap option
-	// enabled to actually read more than 2 ports — untested beyond 2.
-	maxPlayers := consoles.MaxPlayers(consoleID)
+	// enabled to actually read more than 2 ports — the PS1's is forced in
+	// engine/environment.go (forcedVariables); the others are untested
+	// beyond 2.
+	maxPlayers := sessionSeats(consoleID)
 	s.mu.Lock()
 	s.maxPlayers = maxPlayers
 	s.joiners = make([]*joinerConn, maxPlayers-1)
@@ -1096,6 +1105,28 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 		return
 	}
 
+	// LES CODES DU JEU, LUS AVANT « started » (`#884`) : c'est lui qui
+	// donne la liste au panneau de la page (sendGatewayStarted). Lus après,
+	// ils étaient appliqués au cœur, mais le panneau les croyait absents — et
+	// le premier code ajouté, la liste partant entière, écrasait les autres.
+	// Le dossier du jeu, fusionné, et ce que ce compte en a allumé (chantier
+	// 102, cheats.go). Gardés dans s.cheats même pour un cœur qui ne triche
+	// pas : sa tuile est grisée, personne ne les change. Un fichier illisible
+	// n'empêche pas la partie : le journal le dit.
+	var loaded []Cheat
+	if dir, activation := cheatPlaces(savesRoot, username, consoleID); dir != "" {
+		list, err := cheats.Load(dir, activation, username)
+		if err != nil {
+			log.Printf("[retrogaming-stream] cheats: load: %v", err)
+		}
+		loaded = list
+	}
+	if len(loaded) > 0 {
+		s.mu.Lock()
+		s.cheats = loaded
+		s.mu.Unlock()
+	}
+
 	if err := s.attachOwnerPeer(); err != nil {
 		s.sendError(err.Error())
 		return
@@ -1107,19 +1138,8 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	go s.consumeAudioOutput()
 	eng.Run()
 
-	// Persisted cheats — loaded once consoleID/reference/username are known
-	// (set above) and applied straight to the just-started core. Stored into
-	// s.cheats regardless of core support — sendOfferToBrowser reads it
-	// unconditionally, and a core the frontend already hides the Cheats tab
-	// for (cheatsSupported=false) simply never lets the player add more.
-	// Best-effort and silent beyond the log: a missing/corrupt file here
-	// should not stop a session from starting.
-	if loaded, err := loadCheats(savesRoot, username, consoleID, reference); err != nil {
-		log.Printf("[retrogaming-stream] cheats: load failed: %v", err)
-	} else if len(loaded) > 0 {
-		s.mu.Lock()
-		s.cheats = loaded
-		s.mu.Unlock()
+	// Appliqués au cœur une fois le moteur parti.
+	if len(loaded) > 0 {
 		if err := eng.SetCheats(engineCheats(loaded)); err != nil {
 			log.Printf("[retrogaming-stream] cheats: startup apply failed: %v", err)
 		}
@@ -1322,81 +1342,32 @@ func (s *emulationSession) sendRewindSupport(supported bool) {
 // Ce que le moteur rend : les images, le son, la vibration
 // =========================================================================
 
-// startVideoEncoderOnce lazily creates the video encoder at the size of the
-// FIRST frame actually emitted (software OR hardware-rendered), not
-// GetSystemAVInfo's (sometimes wrong) reported geometry — see onFrame.
-// Returns false if encoder startup failed
-// (already logged), in which case the caller must not emit this frame.
-func (s *emulationSession) startVideoEncoderOnce(w, h int) bool {
+// startVideoEncoderOnce — l'encodeur naît à la première image vraiment rendue (logicielle ou matérielle), pas à la
+// géométrie que GetSystemAVInfo annonce (parfois fausse) : son canevas suit le jeu et la résolution choisie
+// (canvasFor). Rend false si l'encodeur n'a pas démarré (déjà écrit au journal) : l'image ne part pas.
+func (s *emulationSession) startVideoEncoderOnce(w, h int, aspect float64) bool {
 	s.mu.Lock()
 	if s.videoEncStarted {
 		s.mu.Unlock()
 		return true
 	}
 	s.videoEncStarted = true
-	consoleID := s.consoleID
 	s.mu.Unlock()
 
-	// LA RÉSOLUTION D'ÉPOQUE PLUTÔT QUE LA PREMIÈRE IMAGE.
-	//
-	// Le canevas se figeait sur la première image reçue. Sur une PlayStation
-	// dont la scène d'ouverture est en 320×240, il restait à 320×240 pour
-	// TOUTE la session : chaque scène 640×480 suivante était réduite, sans
-	// retour possible (signalé le 2026-09-05).
-	//
-	// Une console rétro a une résolution connue d'avance — c'est celle de son
-	// époque, et un cœur libretro n'émettra jamais de la haute définition. Le
-	// registre partagé la porte (`consoles.NativeSize`), et c'est la même
-	// valeur que le téléphone emploie pour dimensionner son tampon.
-	//
-	// PLANCHER, pas plafond : on ne prend la valeur déclarée que si elle est
-	// PLUS GRANDE. Un cœur configuré pour rendre en interne à 2× (PPSSPP sait
-	// le faire) émet de plus grandes images, et les réduire perdrait ce que
-	// l'utilisateur vient de demander.
-	//
-	// Et on compare le nombre de PIXELS, pas chaque dimension séparément :
-	// mélanger la largeur d'une source et la hauteur d'une autre déforme
-	// l'image. Une géométrie vient d'un seul endroit, entière.
-	//
-	// Ce qui NE change pas : streamex et remoteplay. Leurs sources sont de
-	// vraies sorties HD, et cette question s'y pose autrement — c'est un
-	// autre chantier.
-	// UN CHOIX DU JOUEUR PRIME SUR TOUT LE RESTE (#150).
-	//
-	// La résolution demandée avant le lancement arrive déjà en pixels
-	// (« 640x480 ») : le kernel l'a traduite une seule fois, avec la même
-	// table que streamex et remote-play. Elle devient le canevas, et le
-	// redimensionneur d'emitFrame s'en charge image par image.
-	//
-	// Elle gagne MÊME quand elle réduit. La mise en garde du plancher
-	// ci-dessous vise un défaut IMPLICITE qui écraserait un cœur rendant à
-	// 2× ; ici c'est le joueur qui demande, et lui obéir n'est pas lui
-	// reprendre son réglage.
-	//
-	// Ce que ça coûte, et ce n'est pas gratuit : agrandir 256×240 vers 1080p
-	// se fait au plus proche voisin (engine.FitBGRA, au format du jeu, bandes noires autour), une image entière allouée à
-	// chaque trame, sans ajouter un pixel de détail.
-	//
-	// LE KERNEL POSE TOUJOURS CETTE TAILLE depuis le 2026-11-16 : le choix du
-	// joueur, ou le défaut de toutes les consoles, 720p à 60 (le porteur,
-	// 2026-11-23 : « Tu peux mettre pour tous le stream settings par défaut :
-	// 720p@60 » ; manager.normalizeLaunchSettings). La géométrie
-	// d'époque ci-dessous ne vaut plus que pour un enfant lancé sans elle.
-	chosen := false
-	if wantW, wantH, ok := chosenSize(); ok {
-		log.Printf("[retrogaming-stream] canevas: %dx%d demandé au lancement (première image %dx%d)",
-			wantW, wantH, w, h)
-		w, h = wantW, wantH
-		chosen = true
-	} else if raw := strings.TrimSpace(os.Getenv("GAMEFLEX_RESOLUTION")); raw != "" {
+	// LE JEU, C'EST CE QU'IL REND, pas la géométrie que le registre déclare (#908). Une NES s'y dit en 256x240 et rend
+	// en 256x224 (sans les lignes de bord) : partir de la déclarée étirait chaque image de 224 à 240 lignes. Une image
+	// plus grande, plus tard (la PlayStation passe de 320x240 à 640x480 entre deux scènes), agrandit le canevas
+	// (emitFrame). La résolution choisie, celle du lancement — que le kernel pose toujours, 720p par défaut
+	// (manager.normalizeLaunchSettings) —, devient un plafond.
+	capW, capH, _ := chosenSize()
+	if raw := strings.TrimSpace(os.Getenv("GAMEFLEX_RESOLUTION")); capW == 0 && raw != "" {
 		log.Printf("[retrogaming-stream] canevas: GAMEFLEX_RESOLUTION=%q illisible, ignorée", raw)
 	}
-
-	if nativeW, nativeH := consoles.NativeSize(consoleID); !chosen && nativeW*nativeH > w*h {
-		log.Printf("[retrogaming-stream] canevas: %dx%d déclaré pour %s (première image %dx%d)",
-			nativeW, nativeH, consoleID, w, h)
-		w, h = nativeW, nativeH
-	}
+	s.mu.Lock()
+	s.gameW, s.gameH, s.gameAspect, s.capW, s.capH = w, h, aspect, capW, capH
+	s.mu.Unlock()
+	cw, ch, shown := canvasFor(w, h, aspect, capW, capH)
+	log.Printf("[retrogaming-stream] canevas: %dx%d pour un jeu en %dx%d sous %dx%d", cw, ch, w, h, capW, capH)
 
 	// 0 = AUTOMATIQUE : le débit se déduit de la taille et de la cadence
 	// (voir ffmpegenc.AutoBitrate). La valeur fixe de 2000 ne pouvait être
@@ -1409,26 +1380,199 @@ func (s *emulationSession) startVideoEncoderOnce(w, h int) bool {
 	// moment. L'encodeur la garde ensuite — elle n'y règle que la part du
 	// débit de chaque image ; la durée des images, elle, suit le moteur
 	// (consumeVideoOutput).
+	encoder, err := s.startVideoEncoder(cw, ch, shown)
+	if err != nil {
+		log.Printf("[retrogaming-stream] FATAL: video encoder start failed: %v", err)
+		return false
+	}
+	s.mu.Lock()
+	s.videoEnc, s.encW, s.encH, s.encAspect = encoder, cw, ch, shown
+	s.mu.Unlock()
+	close(s.encoderReady)
+	return true
+}
+
+// LE CANEVAS ENCODÉ — #908 (le porteur, 2026-12-09 : A, « la résolution choisie devient un plafond », puis A, « la
+// page rétablit les proportions »).
+//
+// La résolution choisie devenait la taille encodée, « même quand elle réduit » (#150) : le serveur agrandissait une NES
+// de 256x224 jusqu'en 720p ou 1080p au plus proche voisin, sans un pixel de détail en plus, puis l'encodait. Encoder du
+// 1080p coûte 6,1 ms par image à libx264 sur un seul fil (720p 2,4 ms, 640x480 1,4 ms) : sous charge, l'encodeur se
+// faisait doubler et jetait des images (#92).
+//
+// LE DOUBLE DU JEU, PAS SA TAILLE. Le flux part en yuv420 : une couleur pour quatre pixels. À la taille du jeu, chaque
+// couleur couvre quatre pixels du jeu, et le pixel art bave (une lettre jaune déteint sur le gris autour) ; au double,
+// elle en couvre exactement un. Mesuré sur une vraie image de Game Boy Color qui défile (rapport #908) : 29,4 dB à la
+// taille du jeu, 36,2 dB au double, 33,4 dB pour le 720p d'avant, au débit de chacun.
+//
+// LE DOUBLE S'ARRÊTE AUX PIXELS DU 720p (doubleLimit) : il sert les petites images — NES, Super Nintendo, Game Boy,
+// Mega Drive, DS, PSP, PlayStation en 320x240 —, dont chaque pixel garde ainsi sa couleur. Une image de 640x480 a déjà
+// le détail d'une vidéo : doublée, elle coûte quatre fois plus à encoder pour une couleur qu'on ne voit pas. *Crash
+// Team Racing* (640x512) doublé en 1280x1024 sous un flux 1080p jetait encore 13 images en deux minutes sous charge.
+//
+// LE PLAFOND COMPTE LES PIXELS : un canevas n'en a jamais plus que la résolution choisie. Le double d'une DS (512x768)
+// passe sous 720p (921 600 pixels) bien qu'il soit plus haut. Un jeu qui ne tient pas, même à sa taille (une GameCube
+// rendue à 2x en interne), garde l'ancien chemin : la résolution choisie, l'image mise à ses proportions au plus
+// proche voisin, bandes noires autour, pixels carrés.
+//
+// LA PAGE DESSINE LES PROPORTIONS (`aspect` rendu, la passerelle les lui dit) : une Super Nintendo rend 256x224 et
+// s'affiche en 4:3 ; le serveur ne l'étire plus. 0 : la page montre le flux tel qu'il est.
+func canvasFor(gameW, gameH int, gameAspect float64, capW, capH int) (int, int, float64) {
+	capped := capW > 0 && capH > 0
+	// Une image minuscule (un cœur qui n'a encore rien dessiné) ne dit pas la taille du jeu : la résolution choisie,
+	// ou celle par défaut, en attendant une image plus grande.
+	if gameW < 16 || gameH < 16 {
+		if !capped {
+			capW, capH, _ = consoles.StreamSize(consoles.DefaultStreamResolution)
+		}
+
+		return capW, capH, 0
+	}
+	aspect := gameAspect
+	if !engine.PlausibleAspect(aspect) {
+		aspect = float64(gameW) / float64(gameH)
+	}
+	for _, scale := range []int{2, 1} {
+		// libx264 en yuv420 refuse une taille impaire : une ligne (ou une colonne) de plus, que l'image remplit.
+		w, h := gameW*scale, gameH*scale
+		w, h = w+w%2, h+h%2
+		if scale == 2 && w*h > doubleLimit {
+			continue
+		}
+		if !capped || w*h <= capW*capH {
+			return w, h, aspect
+		}
+	}
+
+	return capW, capH, 0
+}
+
+// gameScale — LES PIXELS DU FLUX PAR PIXEL DU JEU (#929) : 2 pour un jeu doublé, 1 à sa taille (canvasFor). Le filtre de
+// la page en tire les lignes du jeu : l'écran cathodique trace une ligne de balayage par ligne de la Super Nintendo
+// (224), pas par ligne du flux (448). 0 quand le canevas est la résolution choisie (`shown` à 0) : ses pixels ne sont
+// plus ceux du jeu. Une ligne ajoutée pour une taille impaire ne compte pas.
+func gameScale(canvasH, gameH int, shown float64) int {
+	if shown <= 0 || gameH <= 0 || canvasH < gameH {
+		return 0
+	}
+
+	return canvasH / gameH
+}
+
+// doubleLimit — les pixels du 720p : au-delà, le double du jeu ne sert plus sa couleur (canvasFor).
+const doubleLimit = 1280 * 720
+
+// canvasAspect — les proportions à donner à une image dans le canevas pour qu'elle paraisse à `aspect` sur une page
+// qui affiche le canevas à `shown` (0 : tel quel, pixels carrés). Une image aux proportions du jeu remplit le canevas.
+func canvasAspect(aspect float64, encW, encH int, shown float64) float64 {
+	if !engine.PlausibleAspect(shown) {
+		return aspect
+	}
+	canvas := float64(encW) / float64(encH)
+	if !engine.PlausibleAspect(aspect) {
+		return canvas
+	}
+
+	return aspect * canvas / shown
+}
+
+// startVideoEncoder — un encodeur à la taille `w`×`h`, démarré, et la passerelle qui apprend le flux tel qu'il part
+// (#759), les proportions de ses pixels et la hauteur choisie (#908). Le débit choisi au lancement passe avant ; sans
+// lui, celui de la taille et de la cadence du moment (ffmpegenc.AutoBitrate).
+func (s *emulationSession) startVideoEncoder(w, h int, shown float64) (*ffmpegenc.VideoEncoder, error) {
 	fps := s.currentEngine().OutputFPS()
 	bitrate := launchSetting("GAMEFLEX_BITRATE")
 	if bitrate <= 0 {
 		bitrate = ffmpegenc.AutoBitrate(w, h, fps)
 	}
 	log.Printf("[retrogaming-stream] creating encoder: %dx%d@%.2f bitrate=%dk", w, h, fps, bitrate)
-	s.videoEnc = ffmpegenc.NewVideoEncoder(w, h, fps, bitrate)
-	if err := s.videoEnc.Start(); err != nil {
-		log.Printf("[retrogaming-stream] FATAL: video encoder start failed: %v", err)
-		return false
+	encoder := ffmpegenc.NewVideoEncoder(w, h, fps, bitrate)
+	if err := encoder.Start(); err != nil {
+		return nil, err
 	}
-	s.encW, s.encH = w, h
-	// La passerelle apprend le flux tel qu'il part (#759).
-	if childGatewayClient != nil {
-		if err := childGatewayClient.SetStream(w, h, int(math.Round(fps))); err != nil {
-			log.Printf("[retrogaming-stream] flux non dit à la passerelle : %v", err)
-		}
+	s.announceStream(w, h, fps, shown)
+
+	return encoder, nil
+}
+
+// announceStream — dire à la passerelle le flux tel qu'il part : sa taille, sa cadence, les proportions de ses pixels,
+// la hauteur choisie, pour que le panneau « Vidéo » la coche même quand le jeu part plus petit, et les pixels du flux
+// par pixel du jeu (gameScale, #929).
+func (s *emulationSession) announceStream(w, h int, fps, shown float64) {
+	if childGatewayClient == nil {
+		return
 	}
-	close(s.encoderReady)
-	return true
+	s.mu.Lock()
+	ceiling, scale := s.capH, gameScale(h, s.gameH, shown)
+	s.mu.Unlock()
+	if err := childGatewayClient.SetStream(w, h, int(math.Round(fps)), shown, ceiling, scale); err != nil {
+		log.Printf("[retrogaming-stream] flux non dit à la passerelle : %v", err)
+	}
+}
+
+// currentVideoEncoder — l'encodeur du moment et la taille de son canevas ; nil avant la première image.
+func (s *emulationSession) currentVideoEncoder() (*ffmpegenc.VideoEncoder, int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.videoEnc, s.encW, s.encH
+}
+
+// handleResolution — LA TAILLE DU FLUX CHANGE EN PLEINE PARTIE (`#93` ; le porteur, 2026-12-08 : « Je n'avais pas la
+// possibilité de baisser la qualité de l'image quand j'étais en 1080p@60 », puis A) : le propriétaire la choisit dans
+// le panneau Vidéo du menu, et le jeu continue. C'est un plafond (#908) : un jeu plus petit que lui garde son canevas.
+// Un libellé inconnu ne change rien.
+func (s *emulationSession) handleResolution(label string) {
+	w, h, ok := consoles.StreamSize(label)
+	if !ok {
+		log.Printf("[retrogaming-stream] taille du flux %q inconnue : rien ne change", label)
+		return
+	}
+	s.mu.Lock()
+	s.capW, s.capH = w, h
+	s.mu.Unlock()
+	s.refitCanvas()
+}
+
+// refitCanvas — le canevas que demandent le jeu et la résolution choisie (canvasFor), s'il a changé : un encodeur neuf
+// à sa taille remplace l'autre. L'image se recale à sa première image clé ; le flux étant partagé, les spectateurs et
+// les invités passent tous à la nouvelle taille, et la passerelle le leur dit. L'ancien s'arrête une fois remplacé : ses
+// dernières tranches se jettent, et une image déjà mise à l'ancienne taille aussi (consumeVideoOutput). Un canevas
+// inchangé se redit quand même : la résolution choisie a pu changer. Avant la première image, il n'y a pas encore
+// d'encodeur : rien ne change.
+func (s *emulationSession) refitCanvas() {
+	s.resizeMu.Lock()
+	defer s.resizeMu.Unlock()
+
+	s.mu.Lock()
+	old, oldW, oldH := s.videoEnc, s.encW, s.encH
+	w, h, shown := canvasFor(s.gameW, s.gameH, s.gameAspect, s.capW, s.capH)
+	s.mu.Unlock()
+	if old == nil {
+		return
+	}
+	if oldW == w && oldH == h {
+		s.mu.Lock()
+		s.encAspect = shown
+		s.mu.Unlock()
+		s.announceStream(w, h, s.currentEngine().OutputFPS(), shown)
+
+		return
+	}
+	encoder, err := s.startVideoEncoder(w, h, shown)
+	if err != nil {
+		log.Printf("[retrogaming-stream] taille du flux %dx%d refusée, l'encodeur garde %dx%d : %v", w, h, oldW, oldH, err)
+		return
+	}
+	s.mu.Lock()
+	s.videoEnc, s.encW, s.encH, s.encAspect = encoder, w, h, shown
+	s.mu.Unlock()
+	select {
+	case s.videoSwap <- struct{}{}:
+	default:
+	}
+	_ = old.Stop()
+	log.Printf("[retrogaming-stream] taille du flux : %dx%d → %dx%d", oldW, oldH, w, h)
 }
 
 // chosenSize — la résolution du flux choisie avant le lancement, que le kernel
@@ -1469,10 +1613,28 @@ func launchSetting(name string) int {
 // onFrame — une image neuve du moteur (Config.OnFrame), déjà en BGRA : l'encodeur
 // naît à la taille de la première, puis chaque image part vers son canevas.
 func (s *emulationSession) onFrame(frame engine.Frame) {
-	if !s.startVideoEncoderOnce(frame.Width, frame.Height) {
+	if !s.startVideoEncoderOnce(frame.Width, frame.Height, frame.Aspect) {
 		return
 	}
-	s.emitFrame(frame.Pixels, frame.Width, frame.Height, frame.Aspect)
+	s.emitFrame(frame.Pixels, frame.Width, frame.Height, frame.Aspect, time.Now())
+}
+
+// videoFrame — une image pour l'encodeur, et l'heure où le jeu l'a rendue.
+//
+// CE QUE LE JEU REND, PAS UNE CADENCE SUPPOSÉE (le porteur, 2026-12-08 : « Il
+// faut que le code se base sur ce que le jeu retourne pour les retrogaming. Car
+// chaque jeu est différent. »). Le cœur ne rend une image neuve que quand elle
+// change (GET_CAN_DUPE : le moteur ne renvoie pas les doublons) : *FF VII* en
+// rend 25 par seconde sur un écran à 50, 15 en combat, aucune sur un écran
+// figé ; *Crash Team Racing* les rend toutes. Chaque image part donc datée de
+// l'écart réel depuis la précédente remise à l'encodeur — une image jetée
+// faute de place (reportVideoDrop) compte dans l'écart de la suivante.
+type videoFrame struct {
+	pixels []byte
+	at     time.Time
+	// w, h — la taille de l'image remise : celle du canevas quand elle part, qu'un changement de taille rend périmée
+	// (refitCanvas).
+	w, h int
 }
 
 // emitFrame pads/scales to the encoder's fixed canvas if the core's
@@ -1480,10 +1642,22 @@ func (s *emulationSession) onFrame(frame engine.Frame) {
 // see webrtcso STATUS.md bug #15), then hands off to frameReady —
 // non-blocking: if the encoder is falling behind, the newest frame is
 // dropped rather than queued, so real-time playback never grows a backlog.
-func (s *emulationSession) emitFrame(frame []byte, w, h int, aspect float64) {
+func (s *emulationSession) emitFrame(frame []byte, w, h int, aspect float64, at time.Time) {
 	s.mu.Lock()
-	ew, eh := s.encW, s.encH
+	ew, eh, shown := s.encW, s.encH, s.encAspect
+	// UNE IMAGE PLUS GRANDE QUE LE JEU L'AGRANDIT (#908) : la PlayStation passe de 320x240 à 640x480 entre deux
+	// scènes, et un canevas resté à la petite taille réduirait chaque grande image. Le nouveau canevas se prépare à
+	// côté (refitCanvas lance un encodeur) ; d'ici là, les images vont à l'ancien. Le jeu ne rapetisse jamais : une
+	// scène plus petite remplit le canevas du plus grand.
+	grown := w*h > s.gameW*s.gameH
+	if grown {
+		s.gameW, s.gameH, s.gameAspect = w, h, aspect
+	}
 	s.mu.Unlock()
+	if grown {
+		log.Printf("[retrogaming-stream] le jeu rend plus grand : %dx%d", w, h)
+		go s.refitCanvas()
+	}
 
 	// LES DIMENSIONS SUIVENT LE TAMPON, elles ne le précèdent pas.
 	//
@@ -1499,7 +1673,7 @@ func (s *emulationSession) emitFrame(frame []byte, w, h int, aspect float64) {
 	// les coups (signalé le 2026-09-08).
 	frameW, frameH := w, h
 	if ew > 0 && eh > 0 && (w != ew || h != eh) {
-		frame = engine.FitBGRA(frame, w, h, ew, eh, aspect)
+		frame = engine.FitBGRA(frame, w, h, ew, eh, canvasAspect(aspect, ew, eh, shown))
 		frameW, frameH = ew, eh
 	}
 
@@ -1514,9 +1688,26 @@ func (s *emulationSession) emitFrame(frame []byte, w, h int, aspect float64) {
 	s.mu.Unlock()
 
 	select {
-	case s.frameReady <- frame:
+	case s.frameReady <- videoFrame{pixels: frame, at: at, w: frameW, h: frameH}:
 	default:
+		s.reportVideoDrop()
 	}
+}
+
+// reportVideoDrop — une image que l'encodeur n'a pas pu prendre. Elle se voit
+// comme un SAUT : chaque image envoyée avance d'un pas fixe (consumeVideoOutput),
+// celle qui manque ne laisse aucun trou dans l'horodatage, le jeu bondit d'une
+// image. Ces pertes ne se comptaient pas (le porteur, 2026-12-07 : « des sauts
+// d'images »). La première se dit aussitôt, puis au plus une ligne toutes les
+// cinq secondes ; le reste se dit à l'arrêt (flushAudioDrops).
+func (s *emulationSession) reportVideoDrop() {
+	s.videoDrops.Add(1)
+	now := time.Now()
+	if said, ok := s.videoDropsSaid.Load().(time.Time); ok && now.Sub(said) < 5*time.Second {
+		return
+	}
+	s.videoDropsSaid.Store(now)
+	log.Printf("[retrogaming-stream] image : %d jetée(s) — l'encodeur vidéo ne suit pas", s.videoDrops.Swap(0))
 }
 
 // reportAudioDrops dit, au plus une fois toutes les cinq secondes, combien de
@@ -1553,8 +1744,11 @@ func (s *emulationSession) reportAudioDrops() {
 	}
 }
 
-// flushAudioDrops — ce qui restait au compte quand la partie s'arrête.
+// flushAudioDrops — ce qui restait au compte quand la partie s'arrête : le son, et les images jetées.
 func (s *emulationSession) flushAudioDrops() {
+	if dropped := s.videoDrops.Swap(0); dropped > 0 {
+		log.Printf("[retrogaming-stream] image : %d jetée(s) depuis le dernier relevé", dropped)
+	}
 	if dropped := s.audioDrops.Swap(0); dropped > 0 {
 		log.Printf("[retrogaming-stream] son : %d lots jetés depuis le dernier relevé (~%d ms de silence)",
 			dropped, dropped*10)
@@ -1635,14 +1829,35 @@ func (s *emulationSession) handleInput(player int, data []byte) {
 func (s *emulationSession) consumeVideoOutput() {
 	go func() {
 		fc := 0
+		var last time.Time
 		for {
 			select {
 			case <-s.stopping:
 				log.Printf("[retrogaming-stream] video-feed stopped after %d frames", fc)
 				return
 			case frame := <-s.frameReady:
-				if s.videoEnc != nil {
-					if err := s.videoEnc.EncodeFrame(frame); err != nil {
+				// UNE IMAGE À L'ANCIENNE TAILLE NE VA PAS AU NOUVEL ENCODEUR : il lit des octets bruts, et une image
+				// de la mauvaise taille décalerait toutes les suivantes (refitCanvas).
+				encoder, encW, encH := s.currentVideoEncoder()
+				if encoder != nil && (frame.w != encW || frame.h != encH) {
+					continue
+				}
+				if encoder != nil {
+					// L'écart depuis l'image précédente remise à l'encodeur ;
+					// la première, sans précédente, prend une image de la
+					// cadence du moment (consumeVideoOutput).
+					gap := time.Duration(0)
+					if !last.IsZero() {
+						gap = max(frame.at.Sub(last), time.Millisecond)
+					}
+					last = frame.at
+					// L'écart part AVANT l'image : sa tranche peut sortir de
+					// l'encodeur avant le retour d'EncodeFrame.
+					select {
+					case s.frameGaps <- gap:
+					default:
+					}
+					if err := encoder.EncodeFrame(frame.pixels); err != nil {
 						log.Printf("[retrogaming-stream] video-feed error: %v", err)
 					}
 					fc++
@@ -1657,24 +1872,50 @@ func (s *emulationSession) consumeVideoOutput() {
 	case <-s.encoderReady:
 	}
 
-	// LA DURÉE D'UNE IMAGE SUIT LA CADENCE DU MOMENT : un jeu PAL de LRPS2
-	// passe de 59,94 à 50 images par seconde une fois lancé, et des images
-	// horodatées à 59,94 prendraient du retard sur le son.
+	// UNE IMAGE PORTE L'ÉCART RÉEL QUI LA SÉPARE DE LA PRÉCÉDENTE (2026-12-08),
+	// mesuré quand le jeu l'a rendue (videoFrame), et non 1/50 s. Datée d'une
+	// image de la cadence, chacune faisait tourner l'horloge RTP deux fois trop
+	// lentement pour *FF VII*, et Chrome retenait et jetait les images : le
+	// porteur voyait 13 à 20 images par seconde, très en retard sur le son (voir
+	// gatewaystreams.Bridge.SendVideoFrameAfter, et le téléphone et l'AppImage,
+	// passés à l'écart avant lui). La passerelle pose l'horodatage, l'écart
+	// après celui de la précédente. Une tranche sans écart en attente (la
+	// première image) prend une image de la cadence du moment : un jeu PAL de
+	// LRPS2 passe de 59,94 à 50 images par seconde une fois lancé.
 	eng := s.currentEngine()
 
+	encoder, _, _ := s.currentVideoEncoder()
 	for {
 		select {
 		case <-s.stopping:
 			return
-		case nal := <-s.videoEnc.Output:
-			dur := time.Duration(0)
+		case <-s.videoSwap:
+			// Un encodeur neuf (refitCanvas) : ses tranches seules comptent, et les écarts en attente étaient ceux
+			// des images de l'ancien.
+			encoder, _, _ = s.currentVideoEncoder()
+			for drained := false; !drained; {
+				select {
+				case <-s.frameGaps:
+				default:
+					drained = true
+				}
+			}
+			continue
+		case nal := <-encoder.Output:
+			gap := time.Duration(0)
 			if ffmpegenc.IsVCLNal(nal) {
-				dur = time.Duration(float64(time.Second) / eng.OutputFPS())
+				select {
+				case gap = <-s.frameGaps:
+				default:
+				}
+				if gap <= 0 {
+					gap = time.Duration(float64(time.Second) / eng.OutputFPS())
+				}
 			}
 			// ONE push to the shared transport — gatewaywebrtc fans the same
 			// NAL out to every viewer, owner, joiners and spectators alike.
 			if s.gatewayClient != nil {
-				_ = s.gatewayClient.PushVideo(nal, dur)
+				_ = s.gatewayClient.PushVideoAfter(nal, gap)
 			}
 		}
 	}
@@ -1924,11 +2165,11 @@ func (s *emulationSession) sendProgress(step, detail string) {
 // CheatsPanel seeds its list from here.
 func (s *emulationSession) sendGatewayStarted() {
 	s.mu.Lock()
-	cheats := s.cheats
+	list := s.cheats
 	eng := s.engine
 	s.mu.Unlock()
 	rewindSupported := eng != nil && eng.RewindSupported()
-	s.sendMessage(streamMessage{Type: "started", SessionID: childSessionID, CheatsSupported: libretro.CheatSupported(), Cheats: cheats, RewindSupported: rewindSupported, FastForwardSupported: true})
+	s.sendMessage(streamMessage{Type: "started", SessionID: childSessionID, CheatsSupported: eng != nil && eng.CheatsSupported(), Cheats: list, RewindSupported: rewindSupported, FastForwardSupported: true, ResizeSupported: true})
 }
 
 // handleGatewayInput routes one gateway DataChannel input message to the
@@ -1989,7 +2230,9 @@ func (s *emulationSession) handleGatewayViewerLeft(viewerID string) {
 		if joiner := s.joiners[port-1]; joiner != nil {
 			leftUsername = joiner.username
 			s.joiners[port-1] = nil
-			s.clearPortLocked(port)
+			if joinerSlotIsPort() {
+				s.clearPortLocked(port)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -1997,7 +2240,9 @@ func (s *emulationSession) handleGatewayViewerLeft(viewerID string) {
 	if port <= 0 {
 		return // unknown viewer (spectator) — nothing to release
 	}
-	s.setControllerType(port, engine.DeviceNone)
+	if joinerSlotIsPort() {
+		s.setControllerType(port, engine.DeviceNone)
+	}
 	s.broadcast(streamMessage{Type: "playerleft", Username: leftUsername, Port: port})
 	log.Printf("[retrogaming-stream] gateway: joiner viewer left (port %d)", port)
 }
@@ -2031,104 +2276,6 @@ func stateFilePath(savesRoot, username, consoleID, reference string, slot int, e
 	return filepath.Join(savesRoot, username, "states", consoleID, fmt.Sprintf("%s_slot%d%s", safeName, slot, ext))
 }
 
-// cheatsDir is where one game's cheats live —
-// {savesRoot}/{username}/cheats/{reference} — a directory of small .txt
-// files, one per cheat, rather than a single JSON blob: a cheat can be
-// dropped in or hand-edited outside the app too, same spirit as a RetroArch
-// .cht folder. Keyed on reference alone (not consoleID+reference like save
-// states) — reference is already the catalog's own unique id per game (see
-// catalog.go's deriveRomID doc), and a flat "one folder per game" layout is
-// what a player poking around the volume actually expects.
-func cheatsDir(savesRoot, username, reference string) string {
-	safeName := strings.NewReplacer("/", "_", "\\", "_").Replace(reference)
-	return filepath.Join(savesRoot, username, "cheats", safeName)
-}
-
-// cheatFileName turns a cheat's description into a filesystem-safe .txt
-// name — same character substitution as stateFilePath's reference handling.
-// Falls back to a positional name for a cheat with no description (the
-// panel's Name field is optional, see CheatsPanel), since every cheat needs
-// SOME filename and two blank-named cheats can't share one file.
-func cheatFileName(description string, index int) string {
-	name := strings.TrimSpace(description)
-	if name == "" {
-		return fmt.Sprintf("cheat-%d.txt", index+1)
-	}
-	return strings.NewReplacer("/", "_", "\\", "_").Replace(name) + ".txt"
-}
-
-// loadCheats reads every .txt file in cheatsDir back into a []Cheat — the
-// exact inverse of saveCheatsToDisk. A missing directory (no cheats ever
-// saved for this game) is not an error, it's just an empty list, same
-// contract as ListSaveSlots for a game with no save states yet.
-func loadCheats(savesRoot, username, consoleID, reference string) ([]Cheat, error) {
-	_ = consoleID // kept in the signature to mirror stateFilePath's callers; cheatsDir itself doesn't need it, see its own doc
-	dir := cheatsDir(savesRoot, username, reference)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	var cheats []Cheat
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			log.Printf("[retrogaming-stream] cheats: skipping %s: %v", entry.Name(), err)
-			continue
-		}
-		// First line is "enabled=true"/"enabled=false", the rest is the
-		// code verbatim (multi-line codes are common, e.g. Game Genie).
-		lines := strings.SplitN(string(raw), "\n", 2)
-		enabled := strings.TrimSpace(lines[0]) == "enabled=true"
-		code := ""
-		if len(lines) > 1 {
-			code = strings.TrimRight(lines[1], "\n")
-		}
-		if code == "" {
-			continue
-		}
-		cheats = append(cheats, Cheat{
-			Code:        code,
-			Enabled:     enabled,
-			Description: strings.TrimSuffix(entry.Name(), ".txt"),
-		})
-	}
-	return cheats, nil
-}
-
-// saveCheatsToDisk replaces the ENTIRE on-disk cheat set for one game with
-// the given list — matches handleSetCheats' own "whole list every time"
-// contract (see its doc), so there is no separate add/remove path to keep
-// in sync here. The directory is wiped first: a cheat removed from the
-// panel must not survive as an orphan file the next time this game loads.
-func saveCheatsToDisk(savesRoot, username, consoleID, reference string, cheats []Cheat) error {
-	_ = consoleID
-	dir := cheatsDir(savesRoot, username, reference)
-	if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if len(cheats) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for i, cheat := range cheats {
-		content := fmt.Sprintf("enabled=%t\n%s", cheat.Enabled, cheat.Code)
-		path := filepath.Join(dir, cheatFileName(cheat.Description, i))
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *emulationSession) saveStatePath(savesRoot string, slot int) string {
 	s.mu.Lock()
 	consoleID, reference, username := s.consoleID, s.reference, s.username
@@ -2151,11 +2298,19 @@ func (s *emulationSession) screenshotPath(savesRoot string, slot int) string {
 // succeeded by the time this runs.
 func (s *emulationSession) captureScreenshot(savesRoot string, slot int) {
 	s.mu.Lock()
-	frame, w, h := s.lastFrame, s.lastFrameW, s.lastFrameH
+	frame, w, h, shown := s.lastFrame, s.lastFrameW, s.lastFrameH, s.encAspect
 	s.mu.Unlock()
 	if frame == nil || w == 0 || h == 0 {
 		log.Printf("[retrogaming-stream] screenshot skipped: no frame captured yet")
 		return
+	}
+	// LA VIGNETTE COMME L'ÉCRAN LA MONTRE (#908) : un canevas aux pixels du jeu, la page le dessine à ses proportions
+	// (une Super Nintendo en 4:3, pas en 512x448) ; la vignette les prend aussi, à la même hauteur.
+	if engine.PlausibleAspect(shown) {
+		if shownW := int(math.Round(float64(h) * shown)); shownW > 0 && shownW != w {
+			frame = engine.FitBGRA(frame, w, h, shownW, h, float64(shownW)/float64(h))
+			w = shownW
+		}
 	}
 
 	// frame is BGRA (engine.Frame) — image.RGBA wants R,G,B,A
@@ -2273,12 +2428,12 @@ func (s *emulationSession) handleLoadState(savesRoot string, slot int) {
 // handleSetCheats applies a full cheat list — same solo-only gate as save/
 // load state (a cheat affects the whole session's game state, not just the
 // requester's) and same owner-only reach (no "setcheats" case exists on the
-// joiner read loop, child.go). Best-effort: a core with no retro_cheat_set
-// (CheatSupported() false) just silently no-ops per-cheat inside the core
-// itself — reported upfront via the "started" message's CheatsSupported flag
-// (sendGatewayStarted) so the frontend can hide the whole tab instead of
-// letting someone type codes that visibly do nothing.
-func (s *emulationSession) handleSetCheats(cheats []Cheat) {
+// joiner read loop, child.go). Best-effort: a core with no retro_cheat_set,
+// or one whose retro_cheat_set does nothing (engine.CheatsSupported false:
+// flycast, dolphin), is reported upfront via the "started" message's
+// CheatsSupported flag (sendGatewayStarted), so the frontend greys the tile
+// instead of letting someone type codes that visibly do nothing.
+func (s *emulationSession) handleSetCheats(wanted []Cheat) {
 	if n := s.playersInGame(); n > 1 {
 		s.sendError("Cheats are only available in solo play")
 		return
@@ -2289,25 +2444,37 @@ func (s *emulationSession) handleSetCheats(cheats []Cheat) {
 		s.sendError("Set cheats failed: no running emulation session")
 		return
 	}
-	if err := eng.SetCheats(engineCheats(cheats)); err != nil {
+	// RANGÉE D'ABORD, APPLIQUÉE ENSUITE (chantier 102, cheats.Save) : les
+	// codes de ce compte dans son fichier du dossier du jeu, ce qu'il a allumé
+	// dans le sien ; la liste relue (les autres fichiers compris) est celle qui
+	// s'applique et revient à la page. Chaque code sur une ligne, ses parties
+	// jointes par « + », et borné (cheats.Code) : un code refusé ne change
+	// rien. Sans dossier (un runtime lancé à la main), la liste s'applique sans
+	// être gardée.
+	s.mu.Lock()
+	username, savesRoot, consoleID := s.username, s.savesRoot, s.consoleID
+	s.mu.Unlock()
+	var list []Cheat
+	var err error
+	if dir, activation := cheatPlaces(savesRoot, username, consoleID); dir != "" {
+		list, err = cheats.Save(dir, activation, username, wanted)
+	} else {
+		list, err = unsavedCheats(wanted)
+	}
+	if err != nil {
+		s.sendError(fmt.Sprintf("Set cheats failed: %v", err))
+		return
+	}
+	if err := eng.SetCheats(engineCheats(list)); err != nil {
 		s.sendError(fmt.Sprintf("Set cheats failed: %v", err))
 		return
 	}
 
 	s.mu.Lock()
-	s.cheats = cheats
-	consoleID, reference, username, savesRoot := s.consoleID, s.reference, s.username, s.savesRoot
+	s.cheats = list
 	s.mu.Unlock()
-	log.Printf("[retrogaming-stream] cheats applied: %d entries", len(cheats))
-	s.sendMessage(streamMessage{Type: "cheats", Cheats: cheats})
-
-	// Persisted the same "whole list every time" way it arrived — see
-	// saveCheatsToDisk's own doc. Best-effort: a write failure here doesn't
-	// undo the cheats already applied to the running core above, it only
-	// means they won't survive to the next session.
-	if err := saveCheatsToDisk(savesRoot, username, consoleID, reference, cheats); err != nil {
-		log.Printf("[retrogaming-stream] cheats: save failed: %v", err)
-	}
+	log.Printf("[retrogaming-stream] cheats applied: %d entries", len(list))
+	s.sendMessage(streamMessage{Type: "cheats", Cheats: list})
 }
 
 // handleFastForward toggles fast-forward (four frames per tick, only the last
@@ -2488,10 +2655,27 @@ func (s *emulationSession) releaseJoinerSlot(port int, mine *joinerConn) bool {
 	// Remettre à zéro l'état d'entrée de ce port, sinon une touche ou un stick
 	// maintenu à l'instant de la déconnexion reste « enfoncé » pour toujours.
 	// Sous la garde d'identité : on ne touche jamais l'état d'un port repris
-	// par quelqu'un d'autre.
-	s.clearPortLocked(port)
+	// par quelqu'un d'autre. Avec la file des places, c'est elle qui le fait,
+	// sur la bonne manette (joinerSlotIsPort).
+	if joinerSlotIsPort() {
+		s.clearPortLocked(port)
+	}
 
 	return true
+}
+
+// joinerSlotIsPort — LE CRÉNEAU D'UN JOUEUR QUI REJOINT EST-IL SA MANETTE ?
+// Seulement sans la file des places (v4). Avec elle, c'est la file qui dit
+// quelle manette tient qui (v4PortForViewer) ; le créneau ne fait que compter
+// les connexions, et ses numéros ne suivent pas les places : un appareil à deux
+// manettes en tient deux sous une seule connexion (chantier 84). Le
+// 2026-12-10 (`#965`), à trois sur une partie PS1 — deux manettes sur un
+// appareil, un joueur sur un autre —, le troisième avait le créneau 1 : en
+// partant, il débranchait la manette du joueur 2, et le jeu disait « joueur 2
+// déconnecté ». La file remet elle-même au neutre la manette qui change de
+// mains (OnPadHandover → releasePort).
+func joinerSlotIsPort() bool {
+	return v4 == nil
 }
 
 // releasePort remet un port au neutre. La file l'appelle chaque fois qu'une
@@ -2552,8 +2736,8 @@ func (s *emulationSession) shutdown() {
 		s.gatewayClient.Close()
 		s.gatewayClient = nil
 	}
-	if s.videoEnc != nil {
-		s.videoEnc.Stop()
+	if encoder, _, _ := s.currentVideoEncoder(); encoder != nil {
+		encoder.Stop()
 	}
 	if s.audioEnc != nil {
 		s.audioEnc.Stop()

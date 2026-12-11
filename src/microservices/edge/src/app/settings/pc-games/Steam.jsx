@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { SaveSection } from "../../bricks/SaveSection.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { fetchSteamAccount, fetchSteamPlace, saveSteamPlace } from "../../libs/api.js";
+import { fetchSteamAccount, fetchSteamPlace, saveSteamPlace, signOutOfSteam } from "../../libs/api.js";
 import { useAuth, useData } from "../../libs/data.jsx";
 import { playPath, useLaunch } from "../../libs/play.js";
 import PlayLaunch from "../../screens/play/Launch.jsx";
@@ -15,6 +16,7 @@ import { streamOf } from "../../screens/library/GameSettings.jsx";
 import { PlaceChoice, PlaceSpace } from "../consoles/InstallsPlaces.jsx";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { PC_GAMES, PC_STEAM } from "../PcGames.jsx";
+import { toast } from "../../shell/Shell.jsx";
 
 // STEAM (chantier 98 ; le porteur, 2026-12-06 : « Tu peux rajouter Steam dans Gameflex je vais rajouter mon compte »),
 // dans PC (le porteur, 2026-12-06 : « retire Steam dans settings/contenus pour le rajouter dans PC […] on va devoir passer
@@ -25,6 +27,8 @@ import { PC_GAMES, PC_STEAM } from "../PcGames.jsx";
 //   - « Se connecter » (« Ouvrir Steam » une fois connecté) : la partie sans jeu, Steam en Big Picture, comme un jeu
 //     qu'on lance — son écran de lancement, puis sa page de jeu, qui ramène ici en partant. La première fois, elle passe
 //     par la configuration de Steam (steam/Setup.jsx), qui demande son emplacement ;
+//   - « Se déconnecter » (`#831`), une fois connecté : Steam oublie le compte (steam_api.go) ; refusé tant que Steam
+//     est ouvert ;
 //   - l'emplacement de Steam, une fois configuré (chantier 99 ; le porteur, 2026-12-06 : « on a la possibilité de changer
 //     le pointage du disque par la suite sans devoir tout réinstaller ») : le changer ne déplace rien.
 export const STEAM_SETUP = `${PC_STEAM}/setup`;
@@ -122,6 +126,19 @@ export default function Steam() {
                         opens={configured ? "action" : undefined} disabled={!opener.steam} onOpen={configured ? opener.open : () => openPage(STEAM_SETUP, "st-open")} />
                 </Rows>
             </Section>
+            {account && (
+                <DangerSection id="st-sign-out" icon="bi-box-arrow-right" label={t("steam.signOut")} help={t("steam.signOutHelp")}
+                    question={t("steam.signOutConfirm", { account })} onConfirm={async () => {
+                        const answer = await signOutOfSteam();
+
+                        if (answer.ok) {
+                            setAccount(answer.data?.account || "");
+                            toast(t("steam.signedOut"), "success");
+                        } else {
+                            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
+                        }
+                    }} />
+            )}
             {opener.screen}
         </SettingsPage>
     );

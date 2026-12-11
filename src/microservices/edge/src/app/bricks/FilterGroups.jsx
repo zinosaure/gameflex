@@ -9,8 +9,8 @@ import { SwitchRow } from "./SwitchRow.jsx";
 
 // LES GROUPES DE FILTRES (le porteur, 2026-11-23 : « Tous les filtres doivent avoir des sections avec des titres comme
 // celui des consoles dans le frontend ») : chaque groupe sa section, sous son titre — le panneau des filtres d'une liste
-// (Listing) comme celui de la bibliothèque (Library.jsx). `groups` : `[{ key, title, help?, rows }]` ; un groupe faux est
-// sauté.
+// (Listing) comme celui de la bibliothèque (Library.jsx). `groups` : `[{ key, title, help, rows }]` ; un groupe faux est
+// sauté. Sa description est due comme celle de toute section (`#888`).
 export function FilterGroups({ groups }) {
     return groups.filter(Boolean).map((group) => (
         <Section key={group.key} title={group.title} help={group.help || null}>
@@ -51,7 +51,7 @@ export function switchGroup({ key, title, help = null, id, choices, hidden, onCh
 // LA TAILLE, le groupe de filtres des listes de jeux des Réglages (le Catalogue, les jeux d'une console) : une taille
 // minimum en Mo (`?minSize=`, 0 : tous) et « Les plus lourds d'abord » (`?sort=size`).
 export const sizeGroup = ({ t, id, minSize, onMinSize, heaviest, onHeaviest }) => ({
-    key: "size", title: t("catalog.filters.size"), rows: (
+    key: "size", title: t("catalog.filters.size"), help: t("filters.sizeHelp"), rows: (
         <>
             <RangeRow id={`${id}-min-size`} min={0} max={1000} step={10} label={t("gameAdmin.minSize")} help={t("gameAdmin.minSizeHelp")}
                 value={minSize} onChange={(value) => onMinSize(Number(value) > 0 ? Math.round(Number(value)) : null)} />
@@ -62,5 +62,5 @@ export const sizeGroup = ({ t, id, minSize, onMinSize, heaviest, onHeaviest }) =
 
 // LES STATUTS D'UN JEU, le groupe de filtres de toute liste de jeux (la bibliothèque, le Catalogue, les jeux d'une console).
 export const statusGroup = ({ t, id, hidden, onChange }) => switchGroup({
-    key: "statuses", title: t("games.status"), id, hidden, onChange, choices: GAME_STATUSES.map((status) => ({ value: status, label: t(`status.${status}`) })),
+    key: "statuses", title: t("games.status"), help: t("filters.statusesHelp"), id, hidden, onChange, choices: GAME_STATUSES.map((status) => ({ value: status, label: t(`status.${status}`) })),
 });

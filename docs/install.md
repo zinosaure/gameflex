@@ -42,8 +42,7 @@ Afterwards, the same script runs GameFlex for you:
 | `./launch.sh update` | Downloads the latest version, with its `docker-compose.yml` (your disks kept) and `launch.sh`, and restarts (see [Update GameFlex](update.md)). |
 | `./launch.sh stop` | Stops GameFlex. Your library and settings stay. |
 | `./launch.sh status` | Shows what is running. |
-| `./launch.sh logs kernel` | Follows the log of a service: `edge`, `kernel`, `credential`, `gateway`, `remoteplay` or `wireguard`. |
-| `./launch.sh wireguard` | Turns on the optional WireGuard VPN, to play away from home (see [Play away from home](remote-access.md)). |
+| `./launch.sh logs kernel` | Follows the log of a service: `edge`, `kernel`, `credential`, `gateway` or `remoteplay`. |
 | `./launch.sh setup` | Asks the questions again. |
 
 ## Step by step, without the script
@@ -115,6 +114,10 @@ shows its address and a QR code to scan with the device's camera. Each person si
 own account: create it in **Settings › Members**, with a password you give, or with **By an invitation
 link** on, which gives a link where the person chooses their own.
 
+An administrator can suspend an account there (**Suspension**): it can no longer sign in until the suspension is lifted,
+and nothing is deleted. Each person can also deactivate their own account in **Settings › Profile**, under **Danger**,
+with their password, and reactivate it by signing in again.
+
 ## What you should see
 
 - `docker compose ps` lists `gameflex-edge`, `gameflex-kernel`, `gameflex-credential`,
@@ -151,17 +154,19 @@ All settings live in `.env`.
 | `GAMEFLEX_SECRET` | yes | | The secret the services share to sign sessions; it also encrypts the metadata providers' keys (IGDB, SteamGridDB). Changing it signs everyone out, and those keys must be entered again. |
 | `GAMEFLEX_VERSION` | no | `latest` | The version of the images, such as `0.3.0`. |
 | `GAMEFLEX_PORT` | no | `10200` | The port of the web page, also announced on the local network while discovery mode is on. |
+| `GAMEFLEX_VPN_PORT` | no | `10204` | The UDP port of the built-in VPN, the one you forward on your router to play away from home. `launch.sh` asks for it; after a change, run `./launch.sh`. |
 | `GAMEFLEX_ICE_INTERFACE` | no | every physical interface | The network interfaces the video may use, such as `eth0`, separated by commas. Empty, Docker bridges and VPN tunnels (`wg0`, `tun0`) are skipped. |
 | `GAMEFLEX_ROOT_USERNAME` | no | `root` | The recovery account's user name. |
-| `GAMEFLEX_STAGING` | no | | `1` marks a test server: GameFlex writes *staging* next to its name, and **Settings › Android app** gives the APK this server builds (in `/downloads`) instead of the GitHub Release. Leave empty for a normal server. |
-| `COMPOSE_PROFILES` | no | none | The recent consoles whose images you want, separated by commas: `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc`, `steam`. Add `wireguard` for the optional VPN (see [Play away from home](remote-access.md)). |
+| `GAMEFLEX_STAGING` | no | | `1` marks a test server: GameFlex writes *staging* next to its name, and **Settings › Downloads** gives the files this server builds (in `/downloads`) instead of the GitHub Release. Leave empty for a normal server. |
+| `COMPOSE_PROFILES` | no | none | The recent consoles whose images you want, separated by commas: `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc`, `steam`. |
 | `GAMEFLEX_NAME` | no | `gameflex` | The name of the containers (`gameflex-kernel`…). Change it only to run a second GameFlex on the same computer, which then also needs other ports: `GAMEFLEX_PORT`, and the fixed ports in `docker-compose.yml`. |
 
 What can change while GameFlex runs is set in GameFlex itself, by an administrator, in **Settings › Server
 configuration**: the server's name (what federated servers, the local network discovery and authenticator apps show),
 the graphics card games run on when the machine has several (its PCI address, such as `0000:03:00.0`;
-`ls /dev/dri/by-path` lists them), and for each recent console the controllers of a game and how many games run at
-once. A new value applies from the next game.
+`ls /dev/dri/by-path` lists them), the controllers of a game on each console (from 1 to 8 for a recent console, up
+to its controller ports for a retro one), and how many games of each recent console run at once. A new value applies
+from the next game.
 
 ### Volumes
 
@@ -173,7 +178,6 @@ once. A new value applies from the next game.
 | `GAMEFLEX_LIBRARY/cache/profiles` | `/profiles` (gameflex-kernel) | Controller layouts, written by GameFlex when it starts. |
 | `/var/run/docker.sock` | same (gameflex-kernel) | Lets GameFlex start a container for each game. |
 | any other disk | `/mnt/<name>` (gameflex-kernel) | More games: add one line per disk to the volumes of `gameflex-kernel`. |
-| the Docker volume `gameflex_wireguard` | `/etc/wireguard` (gameflex-wireguard) | The optional VPN's keys and devices, once you turn it on. |
 
 **Back up `GAMEFLEX_LIBRARY`**: it holds everything that is yours, saves and accounts included.
 
@@ -189,8 +193,7 @@ Docker on this computer. Run GameFlex on a machine you trust, and don't expose p
 | `10201` | TCP | the server, for the game containers | nobody: this computer only |
 | `10202`, `10205` | TCP | the video gateway and Remote Play | nobody on the Internet: never forward them on your router. If you firewall this computer, let the web container reach them |
 | `9001`–`9100` | TCP | the running games | nobody on the Internet: never forward them on your router |
-| `51820` | UDP | the optional WireGuard VPN | the Internet: forward it on your router, once you turn the VPN on |
-| `51821` | TCP | the VPN's settings page | your network only: never forward it on your router |
+| `10204` (`GAMEFLEX_VPN_PORT`) | UDP | the built-in VPN (nothing listens until you turn it on in **Settings › VPN**) | the Internet: forward it on your router, once you turn the VPN on |
 
 ### The compose file
 
@@ -281,7 +284,13 @@ services:
         image: zinosaure/gameflex-credential:${GAMEFLEX_VERSION:-latest}
         container_name: ${GAMEFLEX_NAME:-gameflex}-credential
         restart: unless-stopped
+        ports:
+            # The built-in VPN (WireGuard), to play away from home. Nothing listens until an administrator turns it
+            # on in Settings; forward this UDP port on your router to reach it from outside. GAMEFLEX_VPN_PORT in .env.
+            - "${GAMEFLEX_VPN_PORT:-10204}:${GAMEFLEX_VPN_PORT:-10204}/udp"
         environment:
+            - GAMEFLEX_VPN_PORT=${GAMEFLEX_VPN_PORT:-10204}
+            - GAMEFLEX_PUBLIC_HOST=${GAMEFLEX_PUBLIC_HOST:?set GAMEFLEX_PUBLIC_HOST in .env}
             - GAMEFLEX_JWT_SECRET=${GAMEFLEX_SECRET:?set GAMEFLEX_SECRET in .env}
             - GAMEFLEX_INTERNAL_SECRET=${GAMEFLEX_SECRET:?set GAMEFLEX_SECRET in .env}
             - GAMEFLEX_ROOT_USERNAME=${GAMEFLEX_ROOT_USERNAME:-root}
@@ -400,54 +409,6 @@ services:
         profiles: [ "steam" ]
         entrypoint: [ "true" ]
         restart: "no"
-
-    # Optional: a WireGuard VPN (wg-easy), to play away from home without
-    # putting GameFlex on the Internet. Turn it on with `wireguard` in
-    # COMPOSE_PROFILES, then open its page at http://<GAMEFLEX_PUBLIC_HOST>:51821.
-    # The guide: docs/remote-access.md. Forward only UDP 51820 on your router,
-    # never 51821.
-    gameflex-wireguard:
-        image: ghcr.io/wg-easy/wg-easy:15
-        container_name: ${GAMEFLEX_NAME:-gameflex}-wireguard
-        profiles: [ "wireguard" ]
-        restart: unless-stopped
-        environment:
-            # Its page is for your home network, without HTTPS.
-            - INSECURE=true
-            - DISABLE_IPV6=true
-            # The devices you connect send only what goes to GameFlex through
-            # your home; the rest of their traffic stays on their own network.
-            - INIT_ENABLED=true
-            - INIT_ALLOWED_IPS=${GAMEFLEX_PUBLIC_HOST:?set GAMEFLEX_PUBLIC_HOST in .env}/32
-        volumes:
-            - wireguard:/etc/wireguard
-            - /lib/modules:/lib/modules:ro
-        ports:
-            - "51820:51820/udp"
-            - "51821:51821/tcp"
-        cap_add:
-            - NET_ADMIN
-            - SYS_MODULE
-        sysctls:
-            - net.ipv4.ip_forward=1
-            - net.ipv4.conf.all.src_valid_mark=1
-        # The image routes with the old iptables (legacy), which recent Linux
-        # systems no longer load: there it switches to nftables, which Docker
-        # itself uses.
-        entrypoint:
-            - sh
-            - -c
-            - |
-              iptables-legacy -t nat -S >/dev/null 2>&1 || {
-                  ln -sf iptables-nft /usr/sbin/iptables
-                  ln -sf iptables-nft-save /usr/sbin/iptables-save
-                  ln -sf iptables-nft-restore /usr/sbin/iptables-restore
-              }
-              exec docker-entrypoint.sh /usr/bin/dumb-init node server/index.mjs
-
-volumes:
-    # The VPN's keys and devices.
-    wireguard:
 ```
 
 ### The settings file
@@ -486,6 +447,11 @@ GAMEFLEX_VERSION=latest
 # The port of the web page.
 GAMEFLEX_PORT=10200
 
+# The UDP port of the built-in VPN, to forward on your router to play away from
+# home (an administrator turns the VPN on in Settings › VPN). After a change:
+# ./launch.sh
+GAMEFLEX_VPN_PORT=10204
+
 # The network interfaces the video may use, such as eth0 or enp5s0, separated by
 # commas. Empty: every physical interface (Docker bridges and VPN tunnels such as
 # wg0 are skipped). Set it if this computer has several networks.
@@ -501,8 +467,6 @@ GAMEFLEX_STAGING=
 
 # The recent consoles whose images you want, separated by commas: ps3, ps4,
 # ps5, switch, switch2, wiiu, xbox, xbox360, pc (Windows games) and steam.
-# Add wireguard for
-# the optional VPN that lets you play away from home (docs/remote-access.md).
 # Docker Compose reads this setting itself.
 COMPOSE_PROFILES=
 

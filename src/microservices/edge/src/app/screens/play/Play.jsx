@@ -19,6 +19,8 @@ import PlayLaunch from "./Launch.jsx";
 import PlayShell from "./PlayShell.jsx";
 import { useNotices } from "./Notices.jsx";
 import { useButton } from "../../libs/ui.js";
+import { fullscreenElement, restoreKeptOrientation } from "../../libs/orientation.js";
+import { restoreFullscreen } from "../../libs/fullscreen.js";
 
 // LA PAGE D'UNE PARTIE — /play/<session> (libs/play.js) — pour les trois plateformes, pour jouer comme
 // pour regarder. Aucun rôle dans l'adresse : propriétaire, joueur ou spectateur, c'est le serveur qui le
@@ -35,6 +37,18 @@ export default function Play() {
         loadHostCapabilities().finally(() => setReady(true));
     }, []);
 
+    // L'ÉCRAN D'AVANT LA PARTIE (`#906` ; le porteur, 2026-12-08 : « Une fois quitter la partie on retourne comme
+    // avant ») : la rotation et le plein écran choisis dans la partie ne valent que pour elle. La page quittée, quelle
+    // qu'en soit la façon (Quitter, le retour, la fin de la session, une autre adresse), l'orientation de Réglages ›
+    // Application revient, et le plein écran tel qu'il était en ouvrant la page.
+    useEffect(() => {
+        const wasFullscreen = Boolean(fullscreenElement());
+
+        return () => {
+            restoreKeptOrientation().finally(() => restoreFullscreen(wasFullscreen));
+        };
+    }, []);
+
     if (!ready) {
         return <div className="play" style={{ background: LAUNCH_SCREEN_BACKGROUND }}></div>;
     }
@@ -46,7 +60,8 @@ export default function Play() {
     );
 }
 
-// LA FIN D'UNE PARTIE, OU CE QUI L'EMPÊCHE — dite en clair, et un bouton pour partir (B aussi).
+// LA FIN D'UNE PARTIE, OU CE QUI L'EMPÊCHE — dite en clair, et un bouton pour partir (B aussi). Dans la ligne du bas, comme
+// l'écran du lancement : au centre, ils chevauchaient le logo peint dans le fond (`#855`).
 function PlayEnd({ reason, onLeave }) {
     const { t } = useTranslation();
     const button = useButton();
@@ -58,9 +73,11 @@ function PlayEnd({ reason, onLeave }) {
     }, []);
 
     return (
-        <div className="play d-flex flex-column align-items-center justify-content-center gap-3 text-center px-3" style={{ background: LAUNCH_SCREEN_BACKGROUND }} data-nav-layer>
-            <p className="fw-semibold m-0" style={{ maxWidth: "35rem" }}>{reason}</p>
-            <button type="button" className={button("main")} data-nav data-key="pe-leave" onClick={onLeave}>{t("play.back")}</button>
+        <div className="play" style={{ background: LAUNCH_SCREEN_BACKGROUND }} data-nav-layer>
+            <div className="play-line">
+                <p className="fw-semibold m-0" style={{ maxWidth: "35rem" }}>{reason}</p>
+                <button type="button" className={`${button("main")} mt-2`} data-nav data-key="pe-leave" onClick={onLeave}>{t("play.back")}</button>
+            </div>
         </div>
     );
 }
@@ -77,12 +94,17 @@ function PlayRoute() {
     // L'INTENTION DE JOUER, lue À CHAQUE RENDU (jamais figée au montage) ; dépensée, elle quitte
     // l'adresse : le lien recopié reste un lien pour regarder.
     const wantsPlay = searchParams.get("play") === "1";
+    // Le remplacement efface l'entrée de garde du retour arrière (#840, plus bas) : elle est remise aussitôt.
     const dropPlayIntent = useCallback(() => {
+        const guarded = window.history.state?.gameflexGuard;
         setSearchParams((params) => {
             params.delete("play");
 
             return params;
         }, { replace: true, state: location.state });
+        if (guarded) {
+            window.history.replaceState({ ...window.history.state, gameflexGuard: true }, "");
+        }
     }, [setSearchParams, location.state]);
 
     // LE LANCEMENT EN COURS (#191) : on arrive ici avec sa réponse, et ses étapes se poursuivent.
@@ -177,8 +199,16 @@ function PlayRoute() {
     // l'application (index.js), et les avis de la page de jeu à la place des siens.
     const skeleton = useContext(Skeleton.context);
 
-    // PARTIR : là d'où l'on venait (l'historique le porte), sinon l'écran de la console.
-    const onTerminate = useCallback(() => {
+    // Le retour arrière (plus bas) : ce que PlayShell en fait, et le départ en cours, qui ne se garde plus.
+    const backRef = useRef(null);
+    const leavingRef = useRef(false);
+
+    // PARTIR : là d'où l'on venait (l'historique le porte), sinon l'écran de la console. En reculant dans l'historique
+    // plutôt qu'en ajoutant une entrée : sinon la page de jeu resterait derrière, un retour plus loin (#840). `to` : un
+    // autre but, l'accueil d'un bouton de la manette (PlayShell.jsx, « goHome », `#946`) — un clic ne passe que son
+    // événement.
+    const onTerminate = useCallback((target = null) => {
+        const to = typeof target === "string" ? target : null;
         if (watchingRef.current) {
             reportIdle();
         }
@@ -186,8 +216,50 @@ function PlayRoute() {
         const consoleId = String(session?.consoleId || "").toLowerCase();
         const tab = platform === "device" ? "retrogaming" : platform;
         const fallback = tab && consoleId ? `/${tab}/${tab === "remoteplay" && !consoleId.startsWith("rp-") ? `rp-${consoleId}` : consoleId}` : "/live";
-        navigate(location.state?.back || fallback, { replace: true });
+        const back = location.state?.back;
+        const go = () => navigate(to || back || fallback, { replace: true });
+        // Les entrées à défaire : celle de garde, si l'on y est, et la page de jeu elle-même quand on y est venu de `back`
+        // (il est alors l'entrée d'avant). Sinon la fiche resterait deux fois dans l'historique.
+        const steps = (window.history.state?.gameflexGuard ? 1 : 0) + (back ? 1 : 0);
+        if (steps > 0) {
+            leavingRef.current = true;
+            window.addEventListener("popstate", () => {
+                if (to || `${window.location.pathname}${window.location.search}` !== back) {
+                    go();
+                }
+            }, { once: true });
+            window.history.go(-steps);
+
+            return;
+        }
+        go();
     }, [session?.platform, session?.consoleId, navigate, location.state, reportIdle]);
+    const terminateRef = useRef(onTerminate);
+    terminateRef.current = onTerminate;
+
+    // LE RETOUR ARRIÈRE (#840) : la page est une application d'une seule page, et `beforeunload` ne voit pas ce départ ;
+    // sur Android, il quittait la partie sans rien demander. La page pose une entrée de garde dans l'historique : le
+    // retour la consomme, et ouvre le menu sur « Quitter la partie » (`#918`, PlayShell, `backRef`). Qui
+    // regarde part, comme avant : `backRef` est vide pour lui.
+    useEffect(() => {
+        const guard = () => window.history.pushState({ ...window.history.state, gameflexGuard: true }, "");
+        guard();
+        const onBack = () => {
+            if (leavingRef.current || window.history.state?.gameflexGuard) {
+                return;
+            }
+            if (!backRef.current) {
+                terminateRef.current();
+
+                return;
+            }
+            guard();
+            backRef.current();
+        };
+        window.addEventListener("popstate", onBack);
+
+        return () => window.removeEventListener("popstate", onBack);
+    }, []);
 
     useEffect(() => {
         if (isRequestTimeout) {
@@ -248,6 +320,7 @@ function PlayRoute() {
                     key={session.id}
                     notices={notices}
             leaveRef={leaveRef}
+            backRef={backRef}
             user={shellUser}
             token={token}
             session={session}

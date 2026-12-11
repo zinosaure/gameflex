@@ -177,6 +177,10 @@ type param struct {
 	// d'Unreal Engine) : le préréglage d'un jeu ne le montre que pour un jeu de ce moteur, dans sa propre section
 	// (le porteur, 2026-12-04). Vide : commun à tous les jeux de l'émulateur. Il vient de la liste livrée.
 	Engine string `json:"engine,omitempty"`
+	// Admin — seul un administrateur le change (l'internet d'un jeu PC, #933 ; le porteur, 2026-12-10) : le préréglage
+	// d'un jeu le montre à tous, et un choix de lancement qui le change sans venir d'un administrateur se refuse
+	// (Choices.ByAdmin). Il vient de la liste livrée.
+	Admin bool `json:"admin,omitempty"`
 }
 
 // ParamText — les textes d'un paramètre dans une langue : son libellé, sa

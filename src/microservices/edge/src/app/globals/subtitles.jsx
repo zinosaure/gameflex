@@ -22,7 +22,7 @@ export const roomAfter = (value, max) => Math.max(0, max - Math.min(linesOf(valu
 // les sous-titres passent en mode une seule ligne et minuscule […] Et si null alors c'est un saut de ligne ») : `separator`
 // à null, une information par ligne ; « • », « - »… : toutes sur UNE ligne, jointes par lui, chaque clé commençant par
 // une minuscule (« nombre de jeux : 566 jeux • console : PlayStation 1 ») ; une phrase garde sa ligne. Toutes les briques qui portent un sous-titre le
-// prennent (NavRow, SplitRow, SwitchRow, InfoRow, RadioRow, DownloadRow, QuickTiles) ; une ligne le fond avec sa valeur.
+// prennent (NavRow, SplitRow, SwitchRow, InfoRow, RadioRow, DownloadRow) ; une ligne le fond avec sa valeur.
 // SANS LES CLÉS (le porteur, 2026-11-23 : « rajoute aussi l'argument noKey, qui par défaut c'est false. Et si c'est true
 // alors on affiche que les valeurs ») : `noKey` à true, un `fact` ne montre que sa valeur (« PlayStation 1 », « 711 Mo »),
 // une par ligne, ou sur une ligne avec un séparateur (« PlayStation 1 • 711 Mo »). Les mêmes briques le prennent.

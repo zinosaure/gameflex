@@ -14,9 +14,13 @@ import { SENSES, SenseTone, useSenseTone } from "../globals/sections.js";
 //   confirm  elle pose une question, la fenêtre de confirmation (DangerRow, useConfirm) : « ? » ;
 //   info     elle montre un renseignement : « i » ;
 //   link     elle ouvre une adresse d'un autre site, dans un autre onglet : la flèche qui sort ;
-//   action   elle agit sur place (copier, télécharger, relire, basculer, lancer) : rien.
+//   action   elle agit sur place (copier, relire, basculer, lancer, télécharger dans GameFlex) : rien.
+//   download elle télécharge un fichier sur cet appareil (le navigateur le range dans ses téléchargements) : la flèche
+//            vers le bas (le porteur, 2026-12-08, sur la page Téléchargements : « Penses à rajouter l'icône download à
+//            droite »).
 //   delete   elle supprime (après sa confirmation) : la poubelle rouge (le porteur, 2026-11-25).
-export const ROW_ENDS = { page: "bi-chevron-right", confirm: "bi-question-circle", info: "bi-info-circle", link: "bi-box-arrow-up-right", action: null, delete: "bi-trash text-danger" };
+export const ROW_ENDS = { page: "bi-chevron-right", confirm: "bi-question-circle", info: "bi-info-circle", link: "bi-box-arrow-up-right", action: null,
+    download: "bi-download", delete: "bi-trash text-danger" };
 
 // UNE ACTION QUI NE PEUT PAS SE FAIRE (le porteur, 2026-11-25 : « pour jouer quand on ne peut pas lancer la partie par
 // exemple à cause d'une connexion requise ou autre, ça doit être de couleur orange ou rouge. Pareil pour les autres si
@@ -29,7 +33,8 @@ export const BLOCKED_TONES = { warning: "amber", danger: "rose" };
 // porteur, 2026-11-13 : un bouton orphelin est une ligne) : toute la ligne se touche, ce qu'elle fait au bord droit
 // (`opens`, ROW_ENDS), la valeur actuelle sous son libellé (`value`, comme InfoRow). `lead` : une vignette ou un avatar à la place de la
 // pastille. `pending` : le geste est en cours — le tourniquet au bord droit, la ligne ne se touche plus. `disabled` :
-// grisée (sa raison en `help`), sans rien à son bord droit. `checked` : la validation verte à côté du titre — ce que la console prend sans
+// grisée (sa raison en `help`), sans rien à son bord droit. `crossed` : son contraire, la croix rouge (chantier 100 : un serveur fédéré
+// qui ne répond pas, ou qui nous refuse). `checked` : la validation verte à côté du titre — ce que la console prend sans
 // choix, une console activée, un jeu d'ailleurs déjà dans la bibliothèque (le porteur, 2026-11-23 : « au lieu d'écrire
 // Already here mets le titre avec couleur primary »).
 //
@@ -41,7 +46,7 @@ export const BLOCKED_TONES = { warning: "amber", danger: "rose" };
 // `obsolete` : une ancienne version, toute la ligne grisée (elle se touche encore : la supprimer).
 // `valueTone` : la couleur de la pastille de sa valeur (Pill : success, danger ; par défaut, celle de sa place).
 export default function NavRow({ id, icon = "bi-chevron-right", tone = null, label, help = null, value = null, valueTone = DEFAULT_PILL, lead = null, danger = false, disabled = false, pending = false,
-    progress = null, checked = false, obsolete = false, blocked = null, opens = "page", separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, onOpen }) {
+    progress = null, checked = false, crossed = false, obsolete = false, blocked = null, opens = "page", separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, onOpen }) {
     // DANS « DANGER », TOUTE LIGNE EST ROUGE (le porteur, 2026-11-25 : « Dans danger le lien Forget a source doit être en
     // rouge ») : le sens de la section le dit, une fois pour toutes. Le contexte se lit à chaque rendu, la ligne fût-elle
     // déjà rouge : derrière un `||`, un hook sauté change l'ordre des hooks d'un rendu à l'autre.
@@ -58,7 +63,7 @@ export default function NavRow({ id, icon = "bi-chevron-right", tone = null, lab
     const listed = useInListing();
     const spinsAtEnd = pending && (lead || listed);
     const text = (
-        <RowText label={blocked && listed ? <span className={`text-${blocked}`}>{label}</span> : label} value={value} help={help} checked={checked} pill={valueTone}
+        <RowText label={blocked && listed ? <span className={`text-${blocked}`}>{label}</span> : label} value={value} help={help} checked={checked} crossed={crossed} pill={valueTone}
             max={opens === "page" ? MAX_LINES : Infinity} separator={separator} noKey={noKey}>
             {known && (
                 <span className="progress gf-progress" role="progressbar" aria-label={label} aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">

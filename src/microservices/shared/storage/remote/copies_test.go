@@ -152,13 +152,23 @@ func TestUnRefusEffaceLaCopieUnSilenceLaGarde(t *testing.T) {
 	fake := newFakePeer(t, "bon-jeton")
 	copies := &remote.Copies{Dir: t.TempDir(), Every: time.Nanosecond}
 	peer := peerAt(fake, 3)
+	// SA DERNIÈRE RÉPONSE, RETENUE (chantier 100, idée 1) : rien avant la première question, puis ce qu'il a répondu.
+	if state := copies.State(peer); state != "" {
+		t.Fatalf("avant toute question : %q", state)
+	}
 	if _, err := copies.Fresh(peer); err != nil {
 		t.Fatal(err)
+	}
+	if state := copies.State(peer); state != "online" {
+		t.Fatalf("un ami qui répond : %q", state)
 	}
 
 	fake.Close()
 	if _, err := copies.Fresh(peer); err == nil || errors.Is(err, remote.ErrDenied) {
 		t.Fatalf("un ami éteint = %v", err)
+	}
+	if state := copies.State(peer); state != "offline" {
+		t.Fatalf("un ami éteint : %q", state)
 	}
 	if _, kept := copies.Header(peer); !kept {
 		t.Fatal("un ami éteint a perdu sa copie")
@@ -178,6 +188,9 @@ func TestUnRefusEffaceLaCopieUnSilenceLaGarde(t *testing.T) {
 	}
 	if _, kept := copies.Header(other); kept {
 		t.Fatal("un ami qui refuse notre jeton a gardé sa copie")
+	}
+	if state := copies.State(other); state != "refused" {
+		t.Fatalf("un ami qui refuse : %q", state)
 	}
 }
 

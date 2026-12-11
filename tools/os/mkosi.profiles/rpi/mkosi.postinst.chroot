@@ -1,0 +1,51 @@
+#!/bin/sh
+# LA PARTITION DE DÉMARRAGE DU PI (chantier 93, P5), dans /boot/firmware (mkosi.repart/00-boot.conf la copie sur la
+# partition FAT) : une seule image pour le Pi 4 et le Pi 5. Les paquets de Raspberry Pi y posent déjà ce qu'ils savent
+# (raspi-firmware et le crochet de leurs noyaux) ; ce script complète ce qui manque et écrit les deux fichiers du
+# chargeur : config.txt (quel noyau pour quel Pi) et cmdline.txt (le système, par l'identifiant de sa partition,
+# mkosi.repart/10-root.conf).
+set -eu
+fw=/boot/firmware
+mkdir -p "$fw/overlays"
+
+# Le noyau d'un modèle, sous le nom que son chargeur lit : kernel8.img (Pi 4, rpi-v8), kernel_2712.img (Pi 5).
+place_kernel() {
+    flavour=$1 name=$2
+    image=$(ls /boot/vmlinuz-*-"$flavour" 2>/dev/null | sort -V | tail -n 1)
+    [ -n "$image" ] || { echo "aucun noyau $flavour dans /boot" >&2; exit 1; }
+    cp "$image" "$fw/$name"
+    version=${image#/boot/vmlinuz-}
+    # Les arbres de périphériques et les overlays du même noyau.
+    for dir in /usr/lib/linux-image-"$version" /usr/lib/linux-image-"$version"/broadcom; do
+        [ -d "$dir" ] && find "$dir" -maxdepth 1 -name 'bcm27*.dtb' -exec cp {} "$fw/" \;
+    done
+    [ -d /usr/lib/linux-image-"$version"/overlays ] && cp -r /usr/lib/linux-image-"$version"/overlays/. "$fw/overlays/"
+    return 0
+}
+place_kernel rpi-v8 kernel8.img
+place_kernel rpi-2712 kernel_2712.img
+
+# Le micrologiciel du Pi 4 (le Pi 5 a le sien dans sa mémoire flash).
+for file in start4.elf fixup4.dat; do
+    if [ ! -f "$fw/$file" ]; then
+        found=$(find /usr/lib/raspi-firmware /usr/lib/firmware/raspi /boot -name "$file" 2>/dev/null | head -n 1)
+        [ -n "$found" ] && cp "$found" "$fw/"
+    fi
+done
+
+cat > "$fw/config.txt" <<'EOF'
+# GameFlex OS (chantier 93) : le Pi démarre en 64 bits sur son noyau, l'affichage par KMS (le pilote vc4 de Mesa).
+[all]
+arm_64bit=1
+kernel=kernel8.img
+auto_initramfs=0
+dtoverlay=vc4-kms-v3d
+disable_overscan=1
+disable_splash=1
+
+[pi5]
+kernel=kernel_2712.img
+EOF
+
+printf '%s\n' "console=tty1 root=PARTUUID=9a3c1e1f-6b1d-4c6e-9d3b-61a0f1b0c533 rootfstype=ext4 rootwait rw quiet loglevel=3 systemd.show_status=false systemd.firstboot=no" > "$fw/cmdline.txt"
+ls -la "$fw"

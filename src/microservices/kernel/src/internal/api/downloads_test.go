@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -42,6 +43,78 @@ func TestAGameFromAPeerCountsItsBytes(t *testing.T) {
 	last := finalStep(t, &downloads, id)
 	if last.Type != "done" || last.Received != int64(len(payload)) || !strings.Contains(string(last.Result), "Game.sfc") {
 		t.Fatalf("dernier état : %+v", last)
+	}
+}
+
+// UN JEU REÇU EN ARCHIVE DIT SA DÉCOMPRESSION (`#867`) : l'étape `unpack`, déplié sur annoncé, comme sur le PC et le
+// téléphone. Sans elle, la ligne restait sur « Téléchargement » à 100 % le temps de déplier l'archive.
+func TestAnArchiveFromAPeerSaysItUnpacks(t *testing.T) {
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	files := map[string][]byte{"Game.cue": []byte("FILE \"Game.bin\" BINARY"), "Game.bin": bytes.Repeat([]byte("y"), 2<<20)}
+	var announced int64
+	for name, content := range files {
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(content); err != nil {
+			t.Fatal(err)
+		}
+		announced += int64(len(content))
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var downloads facade.Downloads
+	target := filepath.Join(t.TempDir(), "roms", "psx", "Game")
+	subscribed := make(chan struct{})
+	id, err := downloads.Start(facade.DownloadJob{Owner: "claude", Total: int64(archive.Len()), Queued: true, Run: func(ctx context.Context) (int, []byte) {
+		<-subscribed
+		if _, err := importIntoLibrary(ctx, func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(archive.Bytes())), nil
+		}, target, zipExpand); err != nil {
+			return 502, facade.ErrorBody("server_failed", err.Error())
+		}
+
+		return 200, facade.OKBody(map[string]string{"name": "Game"})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, _, _, known := downloads.Subscribe(id, "claude")
+	if !known {
+		t.Fatal("salon inconnu")
+	}
+	close(subscribed)
+	var phases []string
+	var last facade.DownloadStep
+	deadline := time.After(5 * time.Second)
+	for open := true; open; {
+		select {
+		case step, more := <-steps:
+			if !more {
+				open = false
+
+				break
+			}
+			last = step
+			if step.Phase != "" && (len(phases) == 0 || phases[len(phases)-1] != step.Phase) {
+				phases = append(phases, step.Phase)
+			}
+		case <-deadline:
+			t.Fatalf("salon pas fini : %+v", last)
+		}
+	}
+	if strings.Join(phases, ",") != "unpack" && !strings.HasSuffix(strings.Join(phases, ","), ",unpack") {
+		t.Errorf("étapes : %v", phases)
+	}
+	if last.Type != "done" || last.Received != announced || last.Total != announced {
+		t.Errorf("dernier état : %+v (annoncé %d)", last, announced)
+	}
+	if content, err := os.ReadFile(filepath.Join(target, "Game.bin")); err != nil || len(content) != 2<<20 {
+		t.Errorf("Game.bin : %d %v", len(content), err)
 	}
 }
 

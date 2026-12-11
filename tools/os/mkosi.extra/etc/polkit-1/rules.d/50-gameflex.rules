@@ -1,0 +1,16 @@
+// GAMEFLEX OS : la session de GameFlex éteint et redémarre la machine, règle le réseau et l'heure, sans mot de passe —
+// il n'y a ni clavier ni autre utilisateur. Les autres demandes suivent les règles ordinaires.
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "gameflex") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var allowed = ["org.freedesktop.login1.", "org.freedesktop.NetworkManager.", "org.freedesktop.timedate1."];
+
+    for (var index = 0; index < allowed.length; index++) {
+        if (action.id.indexOf(allowed[index]) === 0) {
+            return polkit.Result.YES;
+        }
+    }
+
+    return polkit.Result.NOT_HANDLED;
+});

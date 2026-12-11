@@ -24,24 +24,36 @@ $link-hover-color-dark: #b4beff;
 // La police du launcher.
 $font-family-sans-serif: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
 
-// LES BOUTONS ET LES CHAMPS, UN SEUL ARRONDI : 6 px (le porteur, 2026-11-13 : d'abord « les boutons et les
-// form-control doivent avoir le même border-radius de 3px », puis « arrondis un peu plus les boutons et les
-// form control ») — l'arrondi par défaut de Bootstrap (.375rem), le même à chaque taille. Il remplace la
-// pilule des boutons, partout — Jouer, Bibliothèque, les puces des choix, les tuiles. Les champs :
-// form-control, form-select (qui le reprend), les groupes de champs. La case à cocher garde 4 px, à
-// l'échelle de sa petite taille ; l'interrupteur garde sa forme ronde. Un bouton qui ne porte qu'une icône
-// reste un rond (`rounded-circle`, libs/ui.js) ; un badge reste une pastille.
-$btn-border-radius: 6px;
-$btn-border-radius-sm: 6px;
-$btn-border-radius-lg: 6px;
-$input-border-radius: 6px;
-$input-border-radius-sm: 6px;
-$input-border-radius-lg: 6px;
+// UN SEUL ARRONDI, 10 px, POUR TOUT CE QUI EST ARRONDI (`$gf-radius`, exposé en `--gf-radius` à la fin de ce fichier).
+// Le porteur, 2026-11-13 : « les boutons et les form-control doivent avoir le même border-radius » ; le 2026-12-08,
+// après `#882` : « mets tous les aroundis à 10px. Celà concerne tous, que ce soit les boutons, les sections, les
+// champs, les modals (incluant skeleton), les toasts, les pastilles, etc... Tous ceux qui ont des aroundis
+// actuellement ». Le rayon de base de Bootstrap le prend à chaque taille, et la pilule aussi : les fenêtres (de
+// Skeleton comprises), les toasts, les cartes, les listes, les badges et les classes `rounded-*` le lisent. Les
+// boutons et les champs le prennent par leurs propres variables (plus bas) ; le groupe d'une section (launcher.css,
+// `.gf-list`), les boutons à icône (`ICON_BUTTON`, libs/ui.js ; `.play-round` sur l'image d'une partie), les puces
+// des lignes et la manette à l'écran par `--gf-radius`. Restent des cercles ce qui en est un, pas un arrondi :
+// l'avatar, la pastille d'état, le pouce de l'interrupteur, la roue des shaders, les touches rondes de la manette à
+// l'écran. La case à cocher garde 4 px (à 10 px, elle ressemblerait à un bouton radio ; l'application n'en montre
+// aucune).
+$gf-radius: 10px;
+$border-radius: $gf-radius;
+$border-radius-sm: $gf-radius;
+$border-radius-lg: $gf-radius;
+$border-radius-xl: $gf-radius;
+$border-radius-xxl: $gf-radius;
+$border-radius-pill: $gf-radius;
+$btn-border-radius: $gf-radius;
+$btn-border-radius-sm: $gf-radius;
+$btn-border-radius-lg: $gf-radius;
+$input-border-radius: $gf-radius;
+$input-border-radius-sm: $gf-radius;
+$input-border-radius-lg: $gf-radius;
 $form-check-input-border-radius: 4px;
 $btn-font-weight: 700;
 
-// LA LUMIÈRE (le focus) : l'anneau de Bootstrap, à l'indigo du launcher. Le jeton de la manette
-// (launcher.css, `.is-focus`) s'exprime avec ces mêmes variables.
+// L'ANNEAU D'UN CHAMP (le focus de Bootstrap), à l'indigo du launcher. La lumière de la manette, elle, inverse
+// l'élément (launcher.css, `.is-focus`, et son thème clair à la fin de ce fichier).
 $focus-ring-color: rgba(76, 93, 242, .42);
 $focus-ring-width: .2rem;
 
@@ -75,3 +87,33 @@ $offcanvas-bg-color: #0e1117;
 $carousel-indicator-active-bg-dark: #fff;
 
 @import "bootstrap/scss/bootstrap";
+
+// L'arrondi commun (plus haut), pour ce que launcher.css dessine lui-même : le groupe d'une section, les boutons ronds
+// d'une partie.
+:root {
+    --gf-radius: #{$gf-radius};
+}
+
+// LA LUMIÈRE DE LA MANETTE PASSE L'ÉLÉMENT AU THÈME CLAIR (`#859` ; launcher.css, sous le même sélecteur, pose son fond
+// clair et l'explique) : ses textes et ses valeurs colorées (Pill : `text-*-emphasis`) prennent les couleurs du thème
+// clair de Bootstrap, lisibles sur ce fond, sans un ton choisi à part. Ses fonds et ses bords aussi (`#912`) : la piste
+// d'un interrupteur éteint (`secondary-bg`, skeleton.css) restait sombre sous son libellé passé au sombre, invisible.
+:root:not(.pointing) .is-focus:not(input):not(select):not(textarea), :root:not(.pointing) .gf-row-switch:has(.is-focus) {
+    --#{$prefix}body-color: #{$body-color};
+    --#{$prefix}body-color-rgb: #{to-rgb($body-color)};
+    --#{$prefix}emphasis-color: #{$body-emphasis-color};
+    --#{$prefix}emphasis-color-rgb: #{to-rgb($body-emphasis-color)};
+    --#{$prefix}secondary-color: #{$body-secondary-color};
+    --#{$prefix}tertiary-color: #{$body-tertiary-color};
+    --#{$prefix}secondary-bg: #{$body-secondary-bg};
+    --#{$prefix}secondary-bg-rgb: #{to-rgb($body-secondary-bg)};
+    --#{$prefix}tertiary-bg: #{$body-tertiary-bg};
+    --#{$prefix}tertiary-bg-rgb: #{to-rgb($body-tertiary-bg)};
+    --#{$prefix}border-color: #{$border-color};
+    --#{$prefix}link-color: #{$link-color};
+    --#{$prefix}link-color-rgb: #{to-rgb($link-color)};
+
+    @each $color, $value in $theme-colors-text {
+        --#{$prefix}#{$color}-text-emphasis: #{$value};
+    }
+}

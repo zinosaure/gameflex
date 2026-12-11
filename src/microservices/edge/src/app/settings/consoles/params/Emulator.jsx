@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
+import { ButtonSection, saveState, useFormReply } from "../../../bricks/ButtonSection.jsx";
 import { DangerSection } from "../../../bricks/DangerSection.jsx";
 import { GuideSection } from "../../../bricks/GuideSection.jsx";
 import { InfoRow } from "../../../bricks/InfoRow.jsx";
@@ -10,10 +11,9 @@ import { Note } from "../../../bricks/Note.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SelectRow } from "../../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
+import { useAutoSave } from "../../../bricks/use-auto-save.js";
 import { deleteEmulatorPreset, fetchRequired, listEmulatorParams, writeEmulatorParams } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
 import { fact } from "../../../libs/format.js";
@@ -47,7 +47,6 @@ const inLanguage = (emulator, language) => {
         presets: (emulator.presets || []).map((preset) => ({ ...preset, name: own(preset).name || preset.name, description: own(preset).description || preset.description })),
     };
 };
-const valuesOf = (emulator) => Object.fromEntries((emulator.params || []).map((param) => [param.id, param.value]));
 
 // CE QUE PRÊTENT LES AUTRES SOURCES pour cet émulateur (le porteur, 2026-11-14 : « rajouter les paramètres venant des
 // serveurs fédérés dans presets. On rajoute des option group si possible. ») : chaque disque interne, puis chaque
@@ -91,57 +90,79 @@ const textInvalid = (value) => String(value ?? "").trim() === "" || /[\r\n]/.tes
 
 // LE FORMULAIRE D'UN ÉMULATEUR (EmulatorParams de la webapp), construit depuis son fichier : sa présentation, son
 // fichier (une ligne) et son interrupteur, son préréglage, ses paramètres, ses moteurs, l'enregistrer comme
-// préréglage — un groupe chacun, Enregistrer dans l'encadré du dernier (le formulaire couvre tous ses groupes) ;
-// supprimer le préréglage choisi (un des siens), dans « Danger ». Le préréglage se choisit parmi ceux de ce serveur,
-// puis ce que prête chaque disque interne et chaque serveur fédéré (useLentPresets), un groupe d'options chacun ;
-// choisi, il remplit les champs, et « Enregistrer » écrit ICI.
+// préréglage — un groupe chacun ; supprimer le préréglage choisi (un des siens), dans « Danger ». Le préréglage se
+// choisit parmi ceux de ce serveur, puis ce que prête chaque disque interne et chaque serveur fédéré (useLentPresets),
+// un groupe d'options chacun.
+// AU CHANGEMENT (`#845` ; le porteur, 2026-12-07 : « C'est seulement quand il y a un input ou textarea (onInput) qu'on
+// doit rajouter le bouton formulaire ») : l'interrupteur du fichier, un paramètre interrupteur ou sélecteur, un moteur
+// et le choix d'un préréglage (les champs qu'il remplit) s'écrivent ICI d'eux-mêmes (useAutoSave), et un toast le dit ;
+// les paramètres texte partent alors tels qu'ils sont enregistrés. « Enregistrer », dans l'encadré du dernier groupe,
+// reste pour ce qui se tape : les paramètres texte et « Enregistrer comme préréglage » (son nom). Il envoie tout, et
+// répond sous lui (`#917`) ; un fichier absent ou illisible, il le crée. Les champs sont à plat (`enabled`, `p:<paramètre>`,
+// `e:<moteur>`) : un changement n'emporte que lui.
+const flatOf = (emulator) => ({
+    enabled: emulator.exists ? emulator.enabled : true,
+    ...Object.fromEntries((emulator.params || []).map((param) => [`p:${param.id}`, param.value])),
+    ...Object.fromEntries(enginesOf(emulator).map(({ engine, preset, enabled }) => [`e:${engine}`, { preset, enabled }])),
+});
+
 function EmulatorForm({ initial }) {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const language = (i18n.language || "en").split("-")[0];
     const [emulator, setEmulator] = useState(() => inLanguage(initial, language));
-    const [values, setValues] = useState(() => valuesOf(initial));
-    const [enabled, setEnabled] = useState(initial.exists ? initial.enabled : true);
-    const [engines, setEngines] = useState(() => enginesOf(initial));
     const [preset, setPreset] = useState("");
     const [saveAs, setSaveAs] = useState({ on: false, name: "" });
     const [pending, setPending] = useState(false);
     const lent = useLentPresets(initial.consoleId, initial.emulator);
     const lentById = useMemo(() => new Map(lent.flatMap((source) => (source.items || []).filter((item) => !item.error).map((item) => [lentId(source, item), { source, item }]))), [lent]);
     const borrowed = lentById.get(preset) || null;
-    const saved = valuesOf(emulator);
-    const savedEngines = enginesOf(emulator);
-    const changed = !emulator.exists || Boolean(emulator.error) || enabled !== emulator.enabled
-        || emulator.params.some((param) => values[param.id] !== saved[param.id])
-        || engines.some((setting, index) => setting.preset !== savedEngines[index]?.preset || setting.enabled !== savedEngines[index]?.enabled);
+    const engines = enginesOf(emulator);
+    // Ce que l'écriture demande, depuis les champs à plat.
+    const request = (flat, presetName) => ({
+        enabled: flat.enabled,
+        values: Object.fromEntries(emulator.params.map((param) => [param.id, flat[`p:${param.id}`]])),
+        preset: presetName,
+        ...(engines.length ? { engines: engines.map(({ engine }) => ({ engine, preset: flat[`e:${engine}`]?.preset, enabled: flat[`e:${engine}`]?.enabled })) } : {}),
+    });
+    const auto = useAutoSave({
+        saved: flatOf(emulator),
+        success: t("consoles.paramsSaved"),
+        onSave: async (flat) => {
+            const answer = await writeEmulatorParams(emulator.consoleId, emulator.emulator, request(flat, ""));
+
+            // La réponse est l'émulateur relu (son fichier tel qu'enregistré).
+            if (answer.ok && answer.data?.params) {
+                setEmulator(inLanguage(answer.data, language));
+            }
+
+            return answer.ok ? answer : { ok: false, errorMessage: answer.errorMessage || t("consoles.paramsFailed") };
+        },
+    });
+    const { values, base } = auto;
+    const reply = useFormReply([values, saveAs]);
     const selected = emulator.presets.find((item) => item.id === preset) || null;
     const readOnlyNames = new Set(emulator.presets.filter((item) => !item.override).map((item) => String(item.name).trim().toLowerCase()));
     const textParams = emulator.params.filter((param) => param.type === "text");
-    const anyTextInvalid = textParams.some((param) => textInvalid(values[param.id]));
+    const anyTextInvalid = textParams.some((param) => textInvalid(values[`p:${param.id}`]));
+    const changed = !emulator.exists || Boolean(emulator.error) || saveAs.on || textParams.some((param) => values[`p:${param.id}`] !== base[`p:${param.id}`]);
     const presetNameProblem = !saveAs.on ? ""
         : !saveAs.name.trim() ? t("consoles.paramsPresetNameInvalid")
             : readOnlyNames.has(saveAs.name.trim().toLowerCase()) ? t("consoles.paramsPresetNameReadOnly") : "";
 
-    const apply = (answer) => {
-        const next = inLanguage(answer.data, language);
-        setEmulator(next);
-        setValues(valuesOf(next));
-        setEnabled(next.enabled);
-        setEngines(enginesOf(next));
-    };
-
-    // Un préréglage ne fait que REMPLIR les champs ; rien n'est écrit avant « Enregistrer ». Celui d'une autre source
-    // n'apporte que ses valeurs (le porteur, 2026-11-14 : « on charge que les données de celui-ci ») : rien ne le
-    // garde ici, sauf « Enregistrer comme préréglage », sous le nom qu'on lui donne.
+    // Un préréglage REMPLIT les champs, qui s'écrivent ici au changement. Celui d'une autre source n'apporte que ses
+    // valeurs (le porteur, 2026-11-14 : « on charge que les données de celui-ci ») : rien ne le garde comme préréglage
+    // ici, sauf « Enregistrer comme préréglage », sous le nom qu'on lui donne.
+    const fill = (filled) => auto.set(Object.fromEntries(emulator.params.filter((param) => param.id in (filled || {})).map((param) => [`p:${param.id}`, filled[param.id]])));
     const choose = (id) => {
         setPreset(id);
         const from = lentById.get(id);
 
         if (from) {
             setSaveAs({ on: false, name: "" });
-            setValues((current) => ({ ...current, ...from.item.values }));
+            fill(from.item.values);
             toast([t("consoles.presetFilledFrom", { name: lentName(from.item, t), source: from.source.name }),
-                from.item.ignored?.length ? t("consoles.presetIgnored", { list: from.item.ignored.join(", ") }) : null].filter(Boolean).join(" "));
+                from.item.ignored?.length ? t("consoles.presetIgnored", { list: from.item.ignored.join(", ") }) : null].filter(Boolean).join(" "),
+                from.item.ignored?.length ? "warning" : "success");
 
             return;
         }
@@ -149,24 +170,27 @@ function EmulatorForm({ initial }) {
         setSaveAs(chosen && chosen.override && !chosen.error ? { on: true, name: chosen.name } : { on: false, name: "" });
 
         if (chosen && !chosen.error) {
-            setValues((current) => ({ ...current, ...chosen.values }));
-            toast([t("consoles.presetFilled", { name: chosen.name }), chosen.ignored?.length ? t("consoles.presetIgnored", { list: chosen.ignored.join(", ") }) : null].filter(Boolean).join(" "));
+            fill(chosen.values);
+            toast([t("consoles.presetFilled", { name: chosen.name }), chosen.ignored?.length ? t("consoles.presetIgnored", { list: chosen.ignored.join(", ") }) : null].filter(Boolean).join(" "),
+                chosen.ignored?.length ? "warning" : "success");
         }
     };
 
+    // LE BOUTON : tout part, ce qui attendait son délai compris.
     const save = async () => {
+        auto.takeAll();
+        reply.clear();
         setPending(true);
         const presetName = saveAs.on ? saveAs.name.trim() : "";
-        const answer = await writeEmulatorParams(emulator.consoleId, emulator.emulator, {
-            enabled, values, preset: presetName,
-            ...(engines.length ? { engines: engines.map(({ engine, preset: chosen, enabled: on }) => ({ engine, preset: chosen, enabled: on })) } : {}),
-        });
+        const answer = await writeEmulatorParams(emulator.consoleId, emulator.emulator, request(values, presetName));
         setPending(false);
-        feedback.result(answer.ok, answer.data?.savedPreset ? t("consoles.paramsSavedWithPreset", { name: presetName }) : t("consoles.paramsSaved"), answer.errorMessage || t("consoles.paramsFailed"));
+        reply.result(answer.ok, answer.data?.savedPreset ? t("consoles.paramsSavedWithPreset", { name: presetName }) : t("consoles.paramsSaved"), answer.errorMessage || t("consoles.paramsFailed"));
 
-        // La réponse est l'émulateur relu (son fichier tel qu'enregistré).
         if (answer.ok && answer.data?.params) {
-            apply(answer);
+            const next = inLanguage(answer.data, language);
+            auto.setBase(flatOf(next));
+            auto.setValues(flatOf(next));
+            setEmulator(next);
             setPreset(answer.data.savedPreset || "");
 
             if (!answer.data.savedPreset) {
@@ -175,16 +199,17 @@ function EmulatorForm({ initial }) {
         }
     };
 
-    const setParam = (id, value) => setValues((current) => ({ ...current, [id]: value }));
-    const setEngine = (engine, patch) => setEngines((current) => current.map((setting) => (setting.engine === engine ? { ...setting, ...patch } : setting)));
+    const setParam = (id, value) => auto.set({ [`p:${id}`]: value });
+    const setEngine = (engine, patch) => auto.set({ [`e:${engine}`]: { ...values[`e:${engine}`], ...patch } });
 
     // LES PARAMÈTRES TEXTE, un contexte de Skeleton qui porte leur règle (une ligne, non vide) : leurs noms
-    // préfixés (`pm-<id>`), pour que leurs identifiants dans la page ne croisent ceux d'aucun autre champ.
+    // préfixés (`pm-<id>`), pour que leurs identifiants dans la page ne croisent ceux d'aucun autre champ. Ils attendent
+    // le bouton.
     const textContext = {
-        values: Object.fromEntries(textParams.map((param) => [`pm-${param.id}`, values[param.id] ?? ""])),
-        setValues: (next) => setValues((current) => ({
+        values: Object.fromEntries(textParams.map((param) => [`pm-${param.id}`, values[`p:${param.id}`] ?? ""])),
+        setValues: (next) => auto.setValues((current) => ({
             ...current,
-            ...Object.fromEntries(textParams.filter((param) => `pm-${param.id}` in next).map((param) => [param.id, next[`pm-${param.id}`]])),
+            ...Object.fromEntries(textParams.filter((param) => `pm-${param.id}` in next).map((param) => [`p:${param.id}`, next[`pm-${param.id}`]])),
         })),
         files: {},
         setFiles: () => {},
@@ -202,8 +227,9 @@ function EmulatorForm({ initial }) {
         const id = `pm-${param.id}`;
         const help = [param.description, param.config];
 
-        return param.type === "switch" ? <SwitchRow key={id} id={id} label={param.label} texts="enabled" help={help} checked={Boolean(values[param.id])} onChange={(on) => setParam(param.id, on)} />
-            : param.type === "select" ? <SelectRow key={id} id={id} label={param.label} help={help} value={String(values[param.id] ?? "")} onChange={(value) => setParam(param.id, value)}
+        return param.type === "switch" ? <SwitchRow key={id} id={id} label={param.label} texts="enabled" help={help} checked={Boolean(values[`p:${param.id}`])}
+            onChange={(on) => setParam(param.id, on)} />
+            : param.type === "select" ? <SelectRow key={id} id={id} label={param.label} help={help} value={String(values[`p:${param.id}`] ?? "")} onChange={(value) => setParam(param.id, value)}
                 options={(param.options || []).map((option) => ({ value: String(option.value), label: option.label }))} />
                 : <TextRow key={id} id={id} label={param.label} help={help} context={textContext} props={{ autoCapitalize: "off" }} />;
     };
@@ -238,7 +264,7 @@ function EmulatorForm({ initial }) {
         } }}>
             {/* LE FICHIER EST UNE LIGNE (le porteur, 2026-11-14, remarque b), comme « Le dossier » de l'Apparence : son
                 icône, son chemin en chasse fixe — plus collé dans le paragraphe. */}
-            <Section title={t("consoles.paramsFileTitle")} sense="modify">
+            <Section title={t("consoles.paramsFileTitle")} help={t("consoles.paramsFileHelp")} sense="modify">
                 {intro && (
                     <Note className="mt-0">
                         {emulator.description && <span className="d-block">{emulator.description}</span>}
@@ -258,48 +284,49 @@ function EmulatorForm({ initial }) {
                     </Rows>
                 )}
                 <Rows className={intro || emulator.file || emulator.error || !emulator.exists ? "mt-3" : ""}>
-                    <SwitchRow id="pm-enabled" label={t("consoles.paramsEnabled")} help={t("consoles.paramsEnabledHelp")} checked={Boolean(enabled)} onChange={setEnabled} />
+                    <SwitchRow id="pm-enabled" label={t("consoles.paramsEnabled")} help={t("consoles.paramsEnabledHelp")} checked={Boolean(values.enabled)}
+                        onChange={(on) => auto.set({ enabled: on })} />
                 </Rows>
             </Section>
             {(emulator.presets.length > 0 || lent.length > 0) && (
-                <Section title={t("consoles.paramsPresetsTitle")} sense="modify">
+                <Section title={t("consoles.paramsPresetsTitle")} help={t("consoles.paramsPresetsHelp")} sense="modify">
                     <Rows>
                         <SelectRow id="pm-preset" label={t("consoles.paramsPreset")} help={presetHelp} value={preset} onChange={choose} options={presetOptions} />
                     </Rows>
                 </Section>
             )}
-            {emulator.params.length > 0 && <Section title={t("consoles.tabParams")} sense="modify"><Rows>{emulator.params.map(row)}</Rows></Section>}
+            {emulator.params.length > 0 && <Section title={t("consoles.tabParams")} help={t("consoles.paramsListHelp")} sense="modify"><Rows>{emulator.params.map(row)}</Rows></Section>}
             {engines.length > 0 && (
                 <Section title={t("consoles.paramsEngines")} help={t("consoles.paramsEnginesHelp")} sense="modify">
                     <Rows>
                         {engines.map((setting) => (
                             <React.Fragment key={setting.engine}>
-                                <SelectRow id={`pm-engine-${setting.engine}`} label={setting.name || setting.engine} value={setting.preset || ""}
+                                <SelectRow id={`pm-engine-${setting.engine}`} label={setting.name || setting.engine} value={values[`e:${setting.engine}`]?.preset || ""}
                                     onChange={(chosen) => setEngine(setting.engine, { preset: chosen })}
                                     help={setting.error ? t("consoles.paramsEngineBroken", { error: setting.error }) : t("consoles.paramsEngineHelp")}
                                     options={[{ value: "", label: t("consoles.paramsEngineNone") },
                                         ...emulator.presets.filter((item) => !item.error).map((item) => ({ value: item.id, label: item.name }))]} />
                                 <SwitchRow id={`pm-engine-on-${setting.engine}`} label={t("consoles.paramsEngineEnabled")} help={fact(t("gear.engine"), setting.name || setting.engine)}
-                                    checked={Boolean(setting.enabled)} onChange={(on) => setEngine(setting.engine, { enabled: on })} />
+                                    checked={Boolean(values[`e:${setting.engine}`]?.enabled)} onChange={(on) => setEngine(setting.engine, { enabled: on })} />
                             </React.Fragment>
                         ))}
                     </Rows>
                 </Section>
             )}
-            <Section title={t("consoles.paramsSaveTitle")} sense="modify">
+            <Section title={t("consoles.paramsSaveTitle")} help={t("consoles.paramsSaveHelp")} sense="modify">
                 <Rows>
                     <SwitchRow id="pm-save-as" label={t("consoles.paramsSaveAsPreset")} help={t("consoles.paramsSaveAsPresetHelp")} checked={saveAs.on}
                         onChange={(on) => setSaveAs((current) => ({ ...current, on }))} />
                     <TextRow id="pm-preset-name" label={t("consoles.paramsPresetName")} help={t("consoles.paramsPresetNameHelp")} context={presetNameContext} />
-                    <SubmitRow>
-                        <FormButton id="pm-save" label={t("settings.save")} isReplaced={Boolean(changed)} pending={pending} disabled={anyTextInvalid || Boolean(presetNameProblem)} />
-                    </SubmitRow>
                 </Rows>
             </Section>
+            <ButtonSection state={saveState(t, { changed: Boolean(changed), broken: anyTextInvalid || Boolean(presetNameProblem), pending })} reply={reply.view}>
+                <FormButton id="pm-save" label={t("settings.save")} isReplaced={Boolean(changed)} pending={pending} disabled={anyTextInvalid || Boolean(presetNameProblem)} />
+            </ButtonSection>
             {selected?.override && (
                 <DangerSection id="pm-preset-del" label={t("consoles.paramsPresetDelete")} question={t("consoles.paramsPresetDeleteConfirm", { name: selected.name })} onConfirm={async () => {
                     const answer = await deleteEmulatorPreset(emulator.consoleId, emulator.emulator, selected.id);
-                    feedback.result(answer.ok, t("consoles.paramsPresetDeleted", { name: selected.name }), answer.errorMessage || t("consoles.paramsFailed"));
+                    toast(answer.ok ? t("consoles.paramsPresetDeleted", { name: selected.name }) : answer.errorMessage || t("consoles.paramsFailed"), answer.ok ? "success" : "danger");
 
                     if (answer.ok && answer.data?.params) {
                         setEmulator(inLanguage(answer.data, language));

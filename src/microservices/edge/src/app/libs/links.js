@@ -8,6 +8,10 @@
 // Réglages (Settings.jsx).
 export const REPOSITORY_URL = "https://github.com/zinosaure/gameflex";
 
+// UN NOUVEAU TICKET SUR LE DÉPÔT PUBLIC, au choix de ses formulaires (`.github/ISSUE_TEMPLATE/`) : la section « Signaler » de
+// la page du serveur, sur l'AppImage et sur l'APK (qui lit cette ligne à sa construction, app/build.gradle).
+export const NEW_ISSUE_URL = `${REPOSITORY_URL}/issues/new/choose`;
+
 // LA PAGE BUY ME A COFFEE DU PROJET, celle de la webapp et des documents du dépôt : « À propos » et le pied des Réglages
 // (le porteur, 2026-11-14, chantier 53, P13).
 export const COFFEE_URL = "https://buymeacoffee.com/zinosaure";
@@ -23,6 +27,9 @@ export const GUIDES = {
     install: { icon: "bi-box-arrow-in-down", path: "docs/install.md" },
     update: { icon: "bi-arrow-up-circle", path: "docs/update.md" },
     android: { icon: "bi-android2", path: "docs/android.md" },
+    appimage: { icon: "bi-pc-display", path: "docs/appimage.md" },
+    fe: { icon: "bi-tv", path: "docs/fe.md" },
+    os: { icon: "bi-device-hdd", path: "docs/os.md" },
     consoles: { icon: "bi-dpad", path: "docs/consoles.md" },
     library: { icon: "bi-collection", path: "docs/library.md" },
     controllers: { icon: "bi-controller", path: "docs/controllers.md" },

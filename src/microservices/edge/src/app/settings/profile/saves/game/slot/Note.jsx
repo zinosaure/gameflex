@@ -4,22 +4,21 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
+import { ButtonSection, saveState, useFormReply } from "../../../../../bricks/ButtonSection.jsx";
 import { Loading } from "../../../../../bricks/Loading.jsx";
 import { Rows } from "../../../../../bricks/Rows.jsx";
 import { GuideSection } from "../../../../../bricks/GuideSection.jsx";
 import { Section } from "../../../../../bricks/Section.jsx";
-import { SubmitRow } from "../../../../../bricks/SubmitRow.jsx";
 import { TextRow } from "../../../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../../../bricks/use-feedback.jsx";
 import { writeSaveNote } from "../../../../../libs/api.js";
 import { slotName } from "../../../../../screens/library/GameSettings.jsx";
 import { Form, FormButton } from "../../../../../ui/Forms.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../../../SettingsPage.jsx";
 import { gameNoteItem, isBackups, NOTE_MAX, noteKey, SAVES_GUIDES, slotNoteItem, streamexName, useBackupNotes, useConsoleGames, useConsoleName, useGameTitle, usePlace } from "../../../Saves.jsx";
+import { toast } from "../../../../../shell/Shell.jsx";
 
 export default function Note() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId, reference, slot, gameId } = useParams();
     const place = usePlace();
     const { back } = useSettingsNavigation();
@@ -27,6 +26,7 @@ export default function Note() {
     const consoleName = useConsoleName()(consoleId);
     const [draft, setDraft] = useState(null);
     const [pending, setPending] = useState(false);
+    const reply = useFormReply(draft);
     const streamex = gameId !== undefined;
     const item = streamex ? gameNoteItem(consoleId, gameId) : slotNoteItem(consoleId, reference, slot);
     const found = useGameTitle(consoleId, streamex ? null : reference, streamex ? null : place.where);
@@ -45,38 +45,39 @@ export default function Note() {
     const isReplaced = value.trim() !== saved;
 
     const save = async () => {
+        reply.clear();
         setPending(true);
         const answer = await writeSaveNote(item, value);
         setPending(false);
 
         if (answer.ok) {
-            feedback.success(t(value.trim() ? "saves.noteSaved" : "saves.noteRemoved"));
+            toast(t(value.trim() ? "saves.noteSaved" : "saves.noteRemoved"), "success");
             back(parent);
         } else {
-            feedback.failed(answer.status === 404 ? t("saves.noteNoBackup") : answer.errorMessage || t("settings.saveFailed"));
+            reply.failed(answer.status === 404 ? t("saves.noteNoBackup") : answer.errorMessage || t("settings.saveFailed"));
         }
     };
 
     const body = !isBackups(place.where) ? <NotFound /> : notes === null ? <Section><Loading /></Section> : (
-        <Section title={t("saves.noteTitle")} help={t("saves.notePageHelp")} sense="modify">
-            <Form props={{
-                onSubmit: (event) => {
-                    event.preventDefault();
+        <Form props={{
+            onSubmit: (event) => {
+                event.preventDefault();
 
-                    if (isReplaced && !pending) {
-                        save();
-                    }
+                if (isReplaced && !pending) {
+                    save();
                 }
-            }}>
+            }
+        }}>
+            <Section title={t("saves.noteTitle")} help={t("saves.notePageHelp")} sense="modify">
                 <Rows>
                     <TextRow id="sv-note" kind="longtext" label={t("saves.note")} help={t("saves.noteFieldHelp")} value={value}
                         onChange={(next) => setDraft(String(next || "").slice(0, NOTE_MAX))} props={{ maxLength: NOTE_MAX, rows: 5, disabled: pending }} />
-                    <SubmitRow>
-                        <FormButton id="sv-note-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} />
-                    </SubmitRow>
                 </Rows>
-            </Form>
-        </Section>
+            </Section>
+            <ButtonSection state={saveState(t, { changed: isReplaced, pending })} reply={reply.view}>
+                <FormButton id="sv-note-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} />
+            </ButtonSection>
+        </Form>
     );
 
     return (

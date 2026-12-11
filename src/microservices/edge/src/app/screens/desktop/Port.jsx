@@ -8,5 +8,5 @@ export default function Port() {
     const { save } = useDesktopState();
 
     return <SettingForm field="port" kind="number" title={t("desktop.port")} help={t("desktop.portHelp")} guides={[["remoteAccess"]]}
-        apply={(value) => save({ port: Number(value) })} />;
+        apply={(value, refused) => save({ port: Number(value) }, refused)} />;
 }

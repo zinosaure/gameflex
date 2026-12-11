@@ -16,10 +16,9 @@ import { PlaceholderRow } from "../bricks/PlaceholderRow.jsx";
 import { Rows } from "../bricks/Rows.jsx";
 import { SaveSection } from "../bricks/SaveSection.jsx";
 import { Section } from "../bricks/Section.jsx";
-import { SubmitRow } from "../bricks/SubmitRow.jsx";
+import { ButtonSection, saveState, useFormReply } from "../bricks/ButtonSection.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { TextRow } from "../bricks/TextRow.jsx";
-import { useFeedback } from "../bricks/use-feedback.jsx";
 import { fetchMetadataSettings, listMetadataServices, saveMetadataService, saveMetadataSettings } from "../libs/api.js";
 import { useData } from "../libs/data.jsx";
 import { counted } from "../libs/format.js";
@@ -83,7 +82,7 @@ export default function Metadata() {
             }
 
             if (items === null) {
-                toast(t("settings.metadataLoadFailed"));
+                toast(t("settings.metadataLoadFailed"), "danger");
             }
             setStatuses(items);
         });
@@ -139,8 +138,7 @@ export function MetadataStorage() {
         };
     }, []);
 
-    // SON BOUTON (le porteur, 2026-11-26 : « les sections formulaire n'ont pas de FormButton ») : la réponse en fenêtre
-    // (SaveSection). Tant qu'il se lit, grisé.
+    // AU CHANGEMENT (`#845`) : la réponse dans un toast (SaveSection). Tant qu'il se lit, grisé.
     return (
         <SaveSection id="md-storage" title={t("settings.metadataStorageTitle")} help={t("settings.metadataStorageHelp")} saved={{ onGameDisk: onGameDisk !== false }}
             disabled={onGameDisk === undefined} onSave={async (values) => {
@@ -165,9 +163,9 @@ export function MetadataStorage() {
 // garde le bouton au repos — le service des comptes refuserait (422).
 export function MetadataKeysForm({ service, status, onSaved }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const blank = () => Object.fromEntries(service.fields.map(([name]) => [name, ""]));
     const [values, setValues] = useState(blank);
+    const reply = useFormReply(values);
     const [pending, setPending] = useState(false);
     const form = formContext(values, setValues);
     const stored = status?.fields || [];
@@ -176,6 +174,7 @@ export function MetadataKeysForm({ service, status, onSaved }) {
     const missing = (status?.required || []).filter((name) => !stored.includes(name) && !typed[name]);
 
     const save = async () => {
+        reply.clear();
         setPending(true);
         const answer = await saveMetadataService(service.key, typed);
         setPending(false);
@@ -183,9 +182,9 @@ export function MetadataKeysForm({ service, status, onSaved }) {
         if (answer.ok) {
             setValues(blank());
             onSaved(answer.items);
-            feedback.success(t("settings.metadataSaved"));
+            reply.success(t("settings.metadataSaved"));
         } else {
-            feedback.failed(t("settings.metadataSaveFailed"));
+            reply.failed(t("settings.metadataSaveFailed"));
         }
     };
 
@@ -204,11 +203,11 @@ export function MetadataKeysForm({ service, status, onSaved }) {
                             help={t(`settings.metadata.${service.key}.${name}Help`)}
                             props={{ autoComplete: secret ? "new-password" : "off", placeholder: stored.includes(name) ? t("settings.stored") : "", "data-key": `md-${name}` }} />
                     ))}
-                    <SubmitRow>
-                        <FormButton id="md-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={missing.length > 0} />
-                    </SubmitRow>
                 </Rows>
             </Section>
+            <ButtonSection state={saveState(t, { changed: isReplaced, broken: missing.length > 0, pending })} reply={reply.view}>
+                <FormButton id="md-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={missing.length > 0} />
+            </ButtonSection>
         </Form>
     );
 }

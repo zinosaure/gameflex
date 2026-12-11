@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUBTITLES } from "../globals/subtitles.jsx";
-import { cancelDownload } from "../libs/downloads.js";
+import { cancelDownload, phaseHasSize, phaseText } from "../libs/downloads.js";
 import { fact, formatSize } from "../libs/format.js";
 import { focusElement } from "../libs/input.js";
 import { toast } from "../shell/Shell.jsx";
@@ -42,7 +42,7 @@ export function useDownloadCancel(running, id) {
 
         if (!answer.ok) {
             setPending(false);
-            toast(answer.status === 404 ? t("downloads.alreadyOver") : answer.errorMessage || t("settings.actionFailed"));
+            toast(answer.status === 404 ? t("downloads.alreadyOver") : answer.errorMessage || t("settings.actionFailed"), answer.status === 404 ? "info" : "danger");
         }
     };
 
@@ -56,18 +56,20 @@ export function useDownloadCancel(running, id) {
 // (« Téléchargement », puis « Décompression » pour un jeu reçu en archive), et le bouton du bord droit « Annuler » ou
 // « Retirer de la file ». La ligne elle-même n'ouvre rien. LA SEULE LIGNE D'UN TÉLÉCHARGEMENT, partout où il se voit (En
 // direct, la page d'un jeu, d'un correctif, d'un émulateur) : un écart se définit une fois. `help` remplace le sous-titre.
-export const PHASE_TEXTS = { download: "downloads.phaseDownload", unpack: "downloads.phaseUnpack", sheet: "downloads.phaseSheet", library: "downloads.phaseLibrary", copy: "downloads.phaseCopy",
-    remove: "downloads.phaseRemove" };
+// L'étape et « reçu sur total », deux `fact` que le séparateur joint (libs/downloads.js, `#867`).
+const phaseLines = (entry, t) => {
+    const received = formatSize(entry.received) || "0 B";
+
+    return [fact(t("facts.step"), t(phaseText(entry))), phaseHasSize(entry)
+        ? fact(t("facts.progress"), entry.total ? t("consoles.receivedOf", { received, total: formatSize(entry.total) }) : t("consoles.received", { received })) : null];
+};
 
 // `onCancel` : un transfert que le navigateur mène lui-même (une sauvegarde d'un serveur fédéré, Saves.jsx) — la même
 // ligne, son annulation à lui (le porteur, 2026-11-23 : « le download doit avoir la progression comme add to library »).
 export function DownloadRow({ entry, id, label, help = null, onCancel = null, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey }) {
     const { t } = useTranslation();
     const queued = entry.state === "queued";
-    const received = formatSize(entry.received) || "0 B";
-    const subtitle = help ?? (queued ? fact(t("facts.queue"), t("facts.position", { position: entry.position }))
-        : fact(t(PHASE_TEXTS[entry.phase] || "downloads.phaseDownload"), entry.total
-            ? t("consoles.receivedOf", { received, total: formatSize(entry.total) }) : t("consoles.received", { received })));
+    const subtitle = help ?? (queued ? fact(t("facts.queue"), t("facts.position", { position: entry.position })) : phaseLines(entry, t));
     const { pending, cancel } = useDownloadCancel(entry, `${id}-cancel`);
     const percent = !queued && entry.total ? Math.min(100, Math.round((entry.received / entry.total) * 100)) : null;
     const lead = queued ? <Chip icon="bi-hourglass-split" tone="slate" />

@@ -12,10 +12,12 @@ import (
 	"gameflex/libretro/gl_context"
 )
 
-// forcedVariables — les options qu'un cœur ne lit QUE si le frontal en donne
-// une valeur. La convention de libretro, « GET_VARIABLE rend false = garde
-// ton défaut », ne tient pas pour elles : leur valeur n'est affectée que dans
-// le `if (environ_cb(GET_VARIABLE, …))` du cœur. Chacune a été trouvée sur le
+// forcedVariables — ce que la console exige : les options qu'un cœur ne lit
+// QUE si le frontal en donne une valeur, et celles dont le défaut déclaré
+// éteint une fonction que GameFlex offre. La convention de libretro,
+// « GET_VARIABLE rend false = garde ton défaut », ne tient pas pour les
+// premières : leur valeur n'est affectée que dans le
+// `if (environ_cb(GET_VARIABLE, …))` du cœur. Chacune a été trouvée sur le
 // serveur en lisant la source du cœur.
 var forcedVariables = map[string]map[string]string{
 	// La DS attend un stylet (position absolue), pas une souris (relative) :
@@ -29,9 +31,28 @@ var forcedVariables = map[string]map[string]string{
 	// pcsx_rearmed : la vibration n'est appelée que si l'option est posée, et
 	// la combinaison qui bascule la manette analogique n'existe qu'une fois
 	// son masque lu.
+	//
+	// LE MULTITAP, EN PORT 2 (le porteur, 2026-12-10 : à trois sur *Crash Team
+	// Racing*, le troisième joueur dans le menu de la partie, mais pas dans le
+	// jeu). Sans multitap, la console n'a que deux prises : les ports 2 et 3
+	// du moteur n'étaient jamais lus. Branché en port 2, le port 1 du moteur
+	// en tient la prise A, qui répond comme une manette seule aux jeux sans
+	// multitap — le joueur 2 reste le joueur 2 —, et les ports 2 et 3 en
+	// tiennent les prises B et C. En port 1, au contraire, le joueur 2
+	// passerait sur la prise B du premier multitap, et la seconde prise de la
+	// console, la seule qu'un jeu à deux lit pour lui, irait au port 4 :
+	// éprouvé sur *Tekken 3*, son curseur ne bougeait plus.
 	"ps1": {
 		"pcsx_rearmed_vibration":    "enabled",
 		"pcsx_rearmed_analog_combo": "l1+r1+select",
+		"pcsx_rearmed_multitap":     "port 2",
+	},
+	// PPSSPP reçoit les codes de triche (retro_cheat_set, chantier 102) et les écrit dans son fichier, mais ne les
+	// applique que si « Internal Cheats Support » est allumée — éteinte par défaut. Sans elle, aucun code ne prenait
+	// sur la PSP : trouvé le 2026-12-08 dans une vraie partie de *Tekken - Dark Resurrection*, la vie de l'adversaire
+	// intacte, code allumé.
+	"psp": {
+		"ppsspp_cheats": "enabled",
 	},
 }
 

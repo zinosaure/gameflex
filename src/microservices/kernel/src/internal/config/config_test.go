@@ -40,3 +40,16 @@ func TestThePublicHostIsRequired(t *testing.T) {
 		t.Fatalf("Load() = %q, %v", loaded.PublicHost, err)
 	}
 }
+
+// UNE CONSOLE RÉTRO A AU PLUS SES PORTS MANETTE (`#968`) : la PS1 en a quatre, la NES deux, la PSP un seul — une console
+// Streamex va jusqu'à huit.
+func TestARetroConsoleTakesAtMostItsControllerPorts(t *testing.T) {
+	if _, err := (Live{Players: map[string]int{"ps1": 2, "nes": 2, "ps3": 8}}).Normalized(); err != nil {
+		t.Fatalf("Normalized() = %v", err)
+	}
+	for _, wrong := range []map[string]int{{"ps1": 5}, {"nes": 3}, {"psp": 2}} {
+		if _, err := (Live{Players: wrong}).Normalized(); err == nil {
+			t.Errorf("Normalized(%v) : refus attendu", wrong)
+		}
+	}
+}

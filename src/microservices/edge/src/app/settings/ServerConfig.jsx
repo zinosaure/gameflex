@@ -1,40 +1,65 @@
-// Route : /settings/server-config — la configuration du serveur (chantier 81 ; le porteur, 2026-11-25 : « On peut mettre
-// les varenv dans une section "Serveur config" dans le settings pour les administrateurs ? »). Ce qui peut changer sans
-// relancer le serveur a quitté le compose et se règle ici, gardé par le kernel (api/server_config.go) : son nom, le GPU
-// des parties, puis, pour chaque console Streamex, ses manettes et ses parties en même temps — un bouton par section
-// (le porteur, 2026-11-25), la réponse en fenêtre. Le miroir est supprimé (le porteur, 2026-11-25 : « on n'utilise plus de mirror »). Puis
-// « Détails » : ce que le compose fixe, en lecture seule et sans secret. Un serveur seulement
-// (la capacité `serverConfig`) : le téléphone et le PC n'ont rien de tout cela.
+// Route : /settings/server-config (l'index, `ServerConfig`) ; ce fichier tient aussi ce que les pages de
+// settings/server-config/ partagent.
+// LA CONFIGURATION DU SERVEUR (chantier 81 ; le porteur, 2026-11-25 : « On peut mettre les varenv dans une section
+// "Serveur config" dans le settings pour les administrateurs ? ») : ce qui peut changer sans relancer le serveur a quitté
+// le compose et se règle ici, gardé par le kernel (api/server_config.go). Le miroir est supprimé (le porteur, 2026-11-25 :
+// « on n'utilise plus de mirror »).
+//
+// LE TÉLÉPHONE ET LE PC AUSSI (chantier 106, `#954` ; le porteur, 2026-12-10 : « dans settings il manque la page Serveur
+// config. Pareil pour MB et DK ») : leur kernel n'y sert que le nom et les manettes (server_config.go du kernel mobile,
+// `#968`) ; ni compose, ni GPU, ni parties en même temps. La page ne montre que ce que la réponse porte : une clé absente,
+// sa section ou sa ligne n'existe pas.
+//
+// DÉTAILS D'ABORD, PUIS UNE PAGE PAR FORMULAIRE (`#899` ; le porteur, 2026-12-08 : « mettre la section détails en
+// premier ; ensuite lien vers les formulaires (faut respecter la règle pas plus d'un formulaire par page) ») :
+//   /settings/server-config            « Détails », ce que le compose fixe, en lecture seule et sans secret ; puis
+//                                      « Réglages », une ligne par page, ce qui est réglé en valeur ;
+//   /settings/server-config/identity   le nom du serveur et le GPU des parties : deux champs, leur bouton ;
+//   /settings/server-config/players    les manettes d'une partie, une glissière par console, au changement ;
+//   /settings/server-config/limits     les parties en même temps, de même.
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchServerConfig, saveServerConfig } from "../libs/api.js";
 import { useData } from "../libs/data.jsx";
-import { Ruleset } from "../ui/Forms.jsx";
-import SettingsPage from "./SettingsPage.jsx";
+import SettingsPage, { useSettingsNavigation } from "./SettingsPage.jsx";
 import { InfoRow } from "../bricks/InfoRow.jsx";
 import { Loading } from "../bricks/Loading.jsx";
+import NavRow from "../bricks/NavRow.jsx";
+import { Note } from "../bricks/Note.jsx";
 import { Rows } from "../bricks/Rows.jsx";
-import { SaveSection } from "../bricks/SaveSection.jsx";
-import { SelectRow } from "../bricks/SelectRow.jsx";
 import { Section } from "../bricks/Section.jsx";
-import { TextRow } from "../bricks/TextRow.jsx";
 
-// Les règles des champs sont celles du kernel (config.Live, Normalized).
-const PCI_ADDRESS = /^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$/;
-// PAR CONSOLE STREAMEX, UN SÉLECTEUR (le porteur, 2026-11-25 : « mettre le champ "Games at the same time" en selectbox pour
-// chacune des consoles » ; « Le champ "Controllers per game" c'est aussi par console. Les rétro sont toujours 2 ») : ses
-// manettes, de 1 à 8 — par défaut, les places que le registre lui donne —, et ses parties en même temps, « Sans limite »
-// puis de 1 à 8 (MaxPlayers, MaxConsoleLimit du kernel). Les consoles rétro gardent leurs places, fixes.
-const MAX_PER_CONSOLE = 8;
-const upTo = (count) => Array.from({ length: count }, (_, index) => ({ value: String(index + 1), label: String(index + 1) }));
+export const SERVER_CONFIG = "/settings/server-config";
+const SERVER_CONFIG_GUIDES = [["install"], ["update"]];
 
-// Ce qui est enregistré, tel que le kernel le reçoit : une section n'en change que sa part.
-const payloadOf = (stored) => ({ serverName: stored.serverName || "", gpu: stored.gpu || "", players: stored.players || {}, consoleLimits: stored.consoleLimits || {} });
+// PAR CONSOLE STREAMEX, UNE GLISSIÈRE (le porteur, 2026-11-25 : « Le champ "Controllers per game" c'est aussi par console.
+// Les rétro sont toujours 2 » ; `#851`, 2026-12-07 : « mettre les selectbox (des nombres) en SkeletonRange ») : ses
+// manettes, de 1 à 8 — par défaut, les places que le registre lui donne —, et ses parties en même temps, de 0 (« Sans
+// limite », dit dans le libellé : la valeur de la glissière ne montre qu'un nombre) à 8 (MaxPlayers, MaxConsoleLimit du
+// kernel). Une valeur tapée dans le champ de la glissière est ramenée entre ses bornes.
+// UNE CONSOLE RÉTRO AUSSI (`#968` ; le porteur, 2026-12-10 : « B ») : de 1 à ses ports manette, ses ports par défaut —
+// celles qui en ont plus d'un. Ses parties en même temps ne se règlent pas.
+export const MAX_PER_CONSOLE = 8;
+export const within = (raw, min, max) => Math.min(max, Math.max(min, Math.round(Number(raw)) || min));
+export const streamexOf = (consoles) => (consoles || []).filter((console) => console.method === "streamex");
+export const retroOf = (consoles) => (consoles || []).filter((console) => console.method === "retrogaming" && console.maxPlayers > 1);
 // Les places d'une console : son réglage, sinon celles du registre.
-const seatsOf = (console) => console.maxPlayers || 4;
+export const seatsOf = (console) => console.maxPlayers || 4;
 
-export default function ServerConfig() {
-    const { t } = useTranslation();
+// Ce qui est enregistré, tel que le kernel le reçoit : une page n'en change que sa part, le reste part tel qu'il est. Les
+// seules clés que ce kernel règle : le téléphone et le PC refusent les autres.
+const LIVE = { serverName: "", gpu: "", players: {}, consoleLimits: {} };
+const payloadOf = (stored) => Object.fromEntries(Object.entries(LIVE).filter(([key]) => key in stored).map(([key, empty]) => [key, stored[key] || empty]));
+
+// Ce que fixe le compose, dans l'ordre de « Détails » ; aucun sur le téléphone et le PC.
+const COMPOSE_FACTS = ["publicHost", "edgePort", "storageDir", "internalDisks", "stack", "staging"];
+
+// Le nom quand aucun n'est réglé : l'adresse publique du serveur, le nom de l'appareil ailleurs.
+export const defaultNameOf = (stored) => stored.fixed?.publicHost || stored.fixed?.deviceName || "";
+
+// LA CONFIGURATION, LUE EN OUVRANT LA PAGE : `undefined` le temps de la lecture, `null` si elle a échoué. `save(patch)`
+// envoie la configuration enregistrée avec ce changement, et garde la réponse du kernel.
+function useServerConfig() {
     const [stored, setStored] = useState(undefined);
 
     useEffect(() => {
@@ -46,95 +71,86 @@ export default function ServerConfig() {
         };
     }, []);
 
-    return (
-        <SettingsPage title={t("settings.items.serverConfig.label")} guides={[["install"], ["update"]]}>
-            {stored === undefined ? <Section><Loading /></Section>
-                : stored === null ? <Section title={t("settings.serverConfig.settings")} sense="modify"><p className="mb-0">{t("settings.loadFailed")}</p></Section>
-                    : (
-                        <>
-                            <ServerConfigForms stored={stored} onSaved={setStored} />
-                            <Section title={t("settings.serverConfig.details")} help={t("settings.serverConfig.detailsHelp")} sense="info">
-                                <Rows>
-                                    <InfoRow label={t("settings.serverConfig.publicHost")} value={stored.fixed?.publicHost || "-"} />
-                                    <InfoRow label={t("settings.serverConfig.edgePort")} value={stored.fixed?.edgePort || "-"} />
-                                    <InfoRow label={t("settings.serverConfig.storageDir")} value={stored.fixed?.storageDir || "-"} />
-                                    <InfoRow label={t("settings.serverConfig.internalDisks")} value={String(stored.fixed?.internalDisks ?? 0)} />
-                                    <InfoRow label={t("settings.serverConfig.stack")} value={stored.fixed?.stack || "-"} />
-                                    <InfoRow label={t("settings.serverConfig.staging")} value={t(stored.fixed?.staging ? "switches.on" : "switches.off")}
-                                        pill={stored.fixed?.staging ? "info" : "secondary"} />
-                                </Rows>
-                            </Section>
-                        </>
-                    )}
-        </SettingsPage>
-    );
-}
-
-// UN BOUTON PAR SECTION (le porteur, 2026-11-25 : « j'aurais mis un bouton par section au lieu de l'avoir à la fin de
-// l'avant dernière section ») : chaque section est une SaveSection, et n'enregistre que ce qu'elle montre — le reste part
-// tel qu'il est enregistré ; une valeur fausse se dit sous son champ, et le kernel la refuse aussi (sa réponse, en
-// fenêtre). Une console aux places du registre n'a pas de réglage ; « Sans limite » non plus.
-function ServerConfigForms({ stored, onSaved }) {
-    const { t } = useTranslation();
-    const { consoles } = useData();
-    const streamex = (consoles || []).filter((console) => console.method === "streamex");
-    const invalid = (key) => Ruleset.isInvalid(t(`settings.serverConfig.invalid.${key}`));
-    const rules = {
-        serverName: (data) => (data.serverName.trim().length > 40 ? invalid("serverName") : null),
-        gpu: (data) => {
-            const raw = data.gpu.trim();
-
-            return raw === "" || PCI_ADDRESS.test(raw) ? null : invalid("gpu");
-        },
-    };
-    const playerOptions = upTo(MAX_PER_CONSOLE);
-    const limitOptions = [{ value: "0", label: t("settings.serverConfig.noLimit") }, ...upTo(MAX_PER_CONSOLE)];
-    const saved = payloadOf(stored);
-    const players = Object.fromEntries(streamex.map((console) => [console.id, saved.players[console.id] || seatsOf(console)]));
-    const limits = Object.fromEntries(streamex.map((console) => [console.id, saved.consoleLimits[console.id] || 0]));
-
     const save = async (patch) => {
-        const answer = await saveServerConfig({ ...saved, ...patch });
+        const answer = await saveServerConfig({ ...payloadOf(stored), ...patch });
 
         if (answer.ok) {
-            onSaved(answer.data);
+            setStored(answer.data);
         }
 
         return answer;
     };
 
+    return { stored, save };
+}
+
+// UNE PAGE DE LA CONFIGURATION : son titre, son guide, et ce qu'elle montre une fois la configuration lue
+// (`children(stored, save)`).
+export function ServerConfigPage({ title, parent = SERVER_CONFIG, children }) {
+    const { t } = useTranslation();
+    const { stored, save } = useServerConfig();
+
     return (
-        <>
-            <SaveSection id="server-config-settings" title={t("settings.serverConfig.settings")} help={t("settings.serverConfig.settingsHelp")}
-                saved={{ serverName: saved.serverName, gpu: saved.gpu }} rules={rules} success={t("settings.serverConfig.saved")}
-                onSave={(values) => save({ serverName: values.serverName.trim(), gpu: values.gpu.trim() })}>
-                {(values, set, form) => (
+        <SettingsPage title={title} parent={parent} guides={SERVER_CONFIG_GUIDES}>
+            {stored === undefined ? <Section><Loading /></Section> : stored === null ? <Note>{t("settings.loadFailed")}</Note> : children(stored, save)}
+        </SettingsPage>
+    );
+}
+
+// Route : /settings/server-config — « Détails », puis une ligne par page de réglages. Une valeur réglée se lit sous son
+// libellé : le nom et le GPU, ou ce qui n'est pas le défaut, console par console — au-delà de deux consoles, leur nombre
+// (dix consoles réglées tiendraient quatre lignes, une valeur coupée entre deux : elles sont sur la page de la ligne).
+export default function ServerConfig() {
+    const { t } = useTranslation();
+    const { consoles } = useData();
+    const { open } = useSettingsNavigation();
+    const namesOf = (group) => Object.fromEntries(group.map((console) => [console.id, console.name]));
+    const streamexNames = namesOf(streamexOf(consoles));
+    const playerNames = { ...streamexNames, ...namesOf(retroOf(consoles)) };
+    const perConsole = (values, names, counted, none) => {
+        const set = Object.entries(values || {}).filter(([id]) => names[id]);
+
+        return !set.length ? t(`settings.serverConfig.${none}`) : set.length > 2 ? t(`settings.serverConfig.${counted}`, { count: set.length })
+            : set.map(([id, count]) => t("settings.serverConfig.perConsole", { name: names[id], count }));
+    };
+    const row = (path, icon, key, value) => (
+        <NavRow id={`sc-${path}`} icon={icon} label={t(`settings.serverConfig.${key}`)} help={t(`settings.serverConfig.${key}Help`)} value={value}
+            onOpen={() => open(`${SERVER_CONFIG}/${path}`, `sc-${path}`)} />
+    );
+
+    const fact = (fixed, key) => {
+        if (!(key in fixed)) {
+            return null;
+        }
+        const value = fixed[key];
+
+        return key === "staging" ? <InfoRow key={key} label={t(`settings.serverConfig.${key}`)} value={t(value ? "switches.on" : "switches.off")} pill={value ? "info" : "secondary"} />
+            : <InfoRow key={key} label={t(`settings.serverConfig.${key}`)} value={key === "internalDisks" ? String(value ?? 0) : value || "-"} />;
+    };
+
+    return (
+        <ServerConfigPage title={t("settings.items.serverConfig.label")} parent="/settings">
+            {(stored) => {
+                const fixed = stored.fixed || {};
+
+                return (
                     <>
-                        <TextRow id="serverName" context={form} label={t("settings.serverConfig.serverName")} help={t("settings.serverConfig.serverNameHelp")}
-                            props={{ maxLength: 40, placeholder: stored.fixed?.publicHost || "" }} />
-                        <TextRow id="gpu" context={form} label={t("settings.serverConfig.gpu")} help={t("settings.serverConfig.gpuHelp")}
-                            props={{ placeholder: "0000:c4:00.0" }} />
+                        {COMPOSE_FACTS.some((key) => key in fixed) && (
+                            <Section title={t("settings.serverConfig.details")} help={t("settings.serverConfig.detailsHelp")} sense="info">
+                                <Rows>{COMPOSE_FACTS.map((key) => fact(fixed, key))}</Rows>
+                            </Section>
+                        )}
+                        <Section title={t("settings.serverConfig.settings")} help={t("settings.serverConfig.settingsHelp")} sense="modify">
+                            <Rows>
+                                {row("identity", "bi-tag", "identity", [stored.serverName || defaultNameOf(stored) || "-",
+                                    ...("gpu" in stored ? [stored.gpu || t("settings.serverConfig.firstGpu")] : [])])}
+                                {"players" in stored && row("players", "bi-controller", "players", perConsole(stored.players, playerNames, "playersSet", "byDefault"))}
+                                {"consoleLimits" in stored && row("limits", "bi-layers", "consoleLimits", perConsole(stored.consoleLimits, streamexNames, "limitsSet", "noLimit"))}
+                            </Rows>
+                        </Section>
                     </>
-                )}
-            </SaveSection>
-            <SaveSection id="server-config-players" title={t("settings.serverConfig.players")} help={t("settings.serverConfig.playersHelp")} saved={players}
-                success={t("settings.serverConfig.saved")}
-                onSave={(values) => save({ players: Object.fromEntries(streamex.filter((console) => values[console.id] !== seatsOf(console))
-                    .map((console) => [console.id, values[console.id]])) })}>
-                {(values, set) => streamex.map((console) => (
-                    <SelectRow key={console.id} id={`players-${console.id}`} label={console.name} options={playerOptions}
-                        value={String(values[console.id] || seatsOf(console))} onChange={(raw) => set({ [console.id]: Number(raw) })} />
-                ))}
-            </SaveSection>
-            <SaveSection id="server-config-limits" title={t("settings.serverConfig.consoleLimits")} help={t("settings.serverConfig.consoleLimitsHelp")} saved={limits}
-                success={t("settings.serverConfig.saved")}
-                onSave={(values) => save({ consoleLimits: Object.fromEntries(streamex.filter((console) => values[console.id] > 0)
-                    .map((console) => [console.id, values[console.id]])) })}>
-                {(values, set) => streamex.map((console) => (
-                    <SelectRow key={console.id} id={`limit-${console.id}`} label={console.name} options={limitOptions}
-                        value={String(values[console.id] || 0)} onChange={(raw) => set({ [console.id]: Number(raw) })} />
-                ))}
-            </SaveSection>
-        </>
+                );
+            }}
+        </ServerConfigPage>
     );
 }

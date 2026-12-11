@@ -15,7 +15,8 @@
 // C'est la même discipline que pour les jeux fédérés (`srv<id>:<référence>`,
 // chantier 6) : le préfixe dit CHEZ QUI, et rien de plus. Ce qu'il faut pour
 // y aller se demande, il ne se transporte pas.
-import { readToken } from "./api.js";
+import { listServers, readToken } from "./api.js";
+import { CLIENT } from "./client.js";
 import { apiUrl } from "./server-base.js";
 import { federationSession, peerOrigin } from "./federation.js";
 
@@ -102,6 +103,13 @@ async function serverDirectory() {
     // Redemander quand on n'a rien ne coûte rien : la route est locale, et
     // c'est notre propre kernel qui répond.
     if (directory && directory.length > 0) {
+        return directory;
+    }
+
+    // Le client de la fédération n'a pas de kernel : les serveurs qu'il a rejoints, lus chez eux (libs/client.js).
+    if (CLIENT) {
+        directory = (await listServers()).data || [];
+
         return directory;
     }
 

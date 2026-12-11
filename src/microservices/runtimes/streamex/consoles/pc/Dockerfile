@@ -58,7 +58,9 @@ LABEL gameflex.prune=keep
 #   - mangohud : la cadence et le temps par image, en surimpression ou dans un
 #     journal, pour DXVK comme pour VKD3D-Proton (une couche Vulkan) ;
 #   - python3-minimal : lnk-target.py, qui lit le raccourci créé par
-#     l'installateur d'un jeu.
+#     l'installateur d'un jeu ;
+#   - slirp4netns, nftables : internet pour un jeu à qui l'administrateur l'a
+#     ouvert (#933, sandbox.sh), et seulement internet.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         openbox pulseaudio pulseaudio-utils dbus dbus-x11 \
@@ -76,6 +78,7 @@ RUN apt-get update \
         libxrandr2 libxinerama1 libxcursor1 libxi6 libxcomposite1 libxfixes3 libxrender1 \
         libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
         xz-utils zstd mangohud python3-minimal \
+        slirp4netns nftables \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=radv /radv/out/libvulkan_radeon.so /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so
@@ -100,7 +103,7 @@ RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pul
 # à leur tour (le plus récent de chacun, ou ceux que nomment leurs ARG).
 ARG WINE_FILE=wine-proton-11.0-3-amd64-wow64.tar.xz
 ARG WINE_TESTED="${WINE_FILE}"
-ARG DXVK_FILE=dxvk-3.2.tar.gz
+ARG DXVK_FILE=dxvk-3.2.1.tar.gz
 ARG VKD3D_FILE=vkd3d-proton-3.2.tar.zst
 ENV GAMEFLEX_EMULATOR_FILE=${WINE_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/pc \
     GAMEFLEX_EMULATOR_PATTERN="wine-*-amd64-wow64.tar.xz" GAMEFLEX_EMULATOR_NAME="Wine" \

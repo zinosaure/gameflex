@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { can, useData } from "../libs/data.jsx";
 import { setLanguage } from "../i18n.js";
@@ -14,68 +14,28 @@ import { Section } from "../bricks/Section.jsx";
 import { SelectRow } from "../bricks/SelectRow.jsx";
 import { SwitchRow } from "../bricks/SwitchRow.jsx";
 import { counted, fact } from "../libs/format.js";
-import { fullscreenElement } from "../libs/orientation.js";
+import { setKeptFullscreen, useKeptFullscreen } from "../libs/fullscreen.js";
 
 // APPLICATION (Settings.jsx en fait l'entrée et la route) : une seule page. Les Manettes ont leur entrée
 // (Gamepads.jsx), leur disposition sa page (Layout.jsx) ; les notifications de cet appareil viennent de Push.jsx.
 // Ce qui manque encore dans une page le dit dans la page même ; aucun faux contrôle. En direction C
-// (bricks/) : des groupes titrés, leurs lignes, le bouton d'un formulaire dans l'encadré de son groupe (SubmitRow),
-// un geste seul en ligne.
-
-// LE PLEIN ÉCRAN : l'API Fullscreen, préfixée webkit en repli.
-
-const enterFullscreen = async () => {
-    const root = document.documentElement;
-    const request = root.requestFullscreen || root.webkitRequestFullscreen;
-
-    if (!fullscreenElement() && request) {
-        await request.call(root);
-    }
-};
-
-const toggleFullscreen = async () => {
-    try {
-        if (fullscreenElement()) {
-            await (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
-        } else {
-            await enterFullscreen();
-        }
-    } catch {
-        // Un navigateur qui refuse : l'état affiché reste le vrai (fullscreenchange ne vient pas).
-    }
-};
-
-function useFullscreen() {
-    const [on, setOn] = useState(() => Boolean(fullscreenElement()));
-
-    useEffect(() => {
-        const update = () => setOn(Boolean(fullscreenElement()));
-        document.addEventListener("fullscreenchange", update);
-        document.addEventListener("webkitfullscreenchange", update);
-
-        return () => {
-            document.removeEventListener("fullscreenchange", update);
-            document.removeEventListener("webkitfullscreenchange", update);
-        };
-    }, []);
-
-    return on;
-}
+// (bricks/) : des groupes titrés, leurs lignes, le bouton d'un formulaire dans sa propre section (ButtonSection,
+// `#844`), un geste seul en ligne.
 
 // LES SERVEURS FÉDÉRÉS DONT CE COMPTE VOIT LES JEUX (le porteur, 2026-11-16 : « Je demandais à ce qu'on voit la liste
 // des serveurs fédérés en format switch pour ensuite choisir quel serveur on veut voir ou pas les jeux. […] Ça fait que
 // chaque utilisateur choisit quel serveur fédéré il a envie de voir les jeux. ») : un interrupteur par serveur fédéré de
 // ce GameFlex (`GET /servers`, son nom affiché), allumé par défaut — un serveur ajouté plus tard aussi. Éteint, ses jeux
 // quittent les bibliothèques et leurs nombres (data.jsx, `shownServers`) ; le Catalogue et les Réglages des consoles les
-// montrent toujours. Les interrupteurs s'enregistrent par le bouton de la section, sous le COMPTE (le service des
-// comptes, hidden_servers.go) : le choix suit le joueur d'un appareil à l'autre ; la réponse en fenêtre.
+// montrent toujours. Les interrupteurs s'enregistrent au changement (`#845`), sous le COMPTE (le service des comptes,
+// hidden_servers.go) : le choix suit le joueur d'un appareil à l'autre ; la réponse dans un toast.
 // Sans serveur, la boîte reste, et sa ligne grisée le dit.
 function FederatedServers() {
     const { t } = useTranslation();
     const { servers, hiddenServers, setServerShown } = useData();
     const saved = Object.fromEntries(servers.map((server) => [server.id, !hiddenServers.has(String(server.id))]));
-    // PAR LE BOUTON DE LA SECTION (le porteur, 2026-11-25 : « Faudra rajouter des boutons pour tous les formulaires qui
-    // n'en ont pas ») : chaque serveur changé part, le premier refus s'arrête là ; la réponse en fenêtre (SaveSection).
+    // AU CHANGEMENT (`#845`, SaveSection) : chaque serveur changé part, le premier refus s'arrête là ; la réponse dans un
+    // toast.
     const save = async (values) => {
         for (const server of servers) {
             if (values[server.id] !== saved[server.id]) {
@@ -152,7 +112,7 @@ function Disks() {
 // mêmes que dans le menu d'une partie (#758). Ce sont des lignes du groupe « Apparence » (le porteur, 2026-11-14 :
 // « language et orientation doivent être dans la même section "appearance" »).
 
-// /settings/application (09-application des modèles) : en tuiles, ce qui s'allume et s'éteint — les sons, le
+// /settings/application (09-application des modèles) : en interrupteurs, ce qui s'allume et s'éteint — les sons, le
 // plein écran, les consoles sans jeu, les notifications de cet appareil ; puis « Apparence » — la langue et
 // l'orientation, dans le même groupe (le porteur, 2026-11-14) —, les serveurs fédérés dont on voit les jeux, et
 // l'autorisation des notifications. Les Manettes n'y sont plus : une entrée des Réglages à elle (le porteur,
@@ -163,11 +123,14 @@ export function ApplicationPage() {
     const { capabilities, showEmpty, setShowEmpty } = useData();
     const [sounds, setSounds] = useState(soundsEnabled);
     const [turnFailed, setTurnFailed] = useState(false);
-    const fullscreen = useFullscreen();
+    // LE PLEIN ÉCRAN, GARDÉ DANS CE NAVIGATEUR (`#906`, libs/fullscreen.js) : l'interrupteur dit le réglage, et le plein
+    // écran revient au premier geste après chaque ouverture de la page.
+    const fullscreen = useKeptFullscreen();
     const orientation = useScreenOrientation();
     const turnsTheApp = can(capabilities, "screenOrientation");
     const notifies = can(capabilities, "accounts") && can(capabilities, "pushNotifications");
     const push = usePush(notifies);
+    const client = can(capabilities, "federationClient");
 
     return (
         <SettingsPage title={page.title} guides={[["controllers"], ["remoteAccess", "keep-it-safe"]]}>
@@ -175,13 +138,13 @@ export function ApplicationPage() {
                 pour les mettre en skeletonSwitch dans une section ») : les sons, le plein écran (dans un navigateur :
                 l'application Android l'occupe déjà, l'hôte le dit), les consoles sans jeu (gardé dans ce navigateur,
                 data.jsx), les notifications de cet appareil (bloquées par le navigateur : désactivé).
-                CHAQUE SECTION A SON BOUTON (le porteur, 2026-11-26 : « les sections formulaire n'ont pas de FormButton ») :
-                rien ne s'applique au changement d'un interrupteur ou d'un sélecteur ; le bouton applique, et répond en
-                fenêtre (SaveSection). Le plein écran et l'orientation d'abord : il leur faut le geste du clic. */}
+                AU CHANGEMENT (`#845`) : un interrupteur, un sélecteur s'enregistre de lui-même, et répond dans un toast
+                (SaveSection). Le plein écran et l'orientation d'abord : il leur faut le geste du clic — le délai de
+                l'enregistrement (600 ms) reste dans celui que Chrome lui laisse (5 s). */}
             <SaveSection id="ap-prefs" title={t("settings.prefsTitle")} help={t("settings.prefsHelp")} saved={{ sounds, fullscreen, showEmpty, push: push.device === true }}
                 onSave={async (values) => {
                     if (values.fullscreen !== fullscreen) {
-                        await toggleFullscreen();
+                        await setKeptFullscreen(values.fullscreen);
                     }
                     setSoundsEnabled(values.sounds);
                     setSounds(values.sounds);
@@ -220,8 +183,10 @@ export function ApplicationPage() {
                     </>
                 )}
             </SaveSection>
-            <FederatedServers />
-            <Disks />
+            {/* AU CLIENT DE LA FÉDÉRATION (chantier 100, B3.7), ni serveurs à cacher pour un compte, ni disques : l'appareil n'a
+                ni compte ni disque — ses serveurs se retirent dans Fédération. */}
+            {!client && <FederatedServers />}
+            {!client && <Disks />}
             {notifies && <PushSection push={push} />}
         </SettingsPage>
     );

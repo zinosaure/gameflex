@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
+import { brandName } from "../libs/capabilities.js";
 import { can, useData } from "../libs/data.jsx";
-import { useInputKind } from "../libs/glyphs.js";
-import Shortcuts from "./Shortcuts.jsx";
 import { lastTabPath, tabById, TABS } from "../libs/tabs.js";
 import { BAR_EVENTS, focusHeader } from "../libs/input.js";
-import { ICON_BUTTON, useBarToggle } from "../libs/ui.js";
+import { ICON_BUTTON, toastTone, useBarToggle } from "../libs/ui.js";
 import { useFederatedSessions } from "../libs/session-pool.js";
 import { timeOf } from "../libs/format.js";
+import { useBattery } from "../libs/battery.js";
+import { SUBTITLES } from "../globals/subtitles.jsx";
 
 // LA BARRE DU HAUT, la même sur chaque écran : les quatre onglets (L2 / R2), la
 // marque « Beta », les aides des boutons, la cloche, l'engrenage, l'heure.
@@ -16,15 +17,16 @@ import { timeOf } from "../libs/format.js";
 
 const TOAST_EVENT = "gameflex-edge:toast";
 
-export const toast = (text) => window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: text }));
+// `toast(texte, ton)` : `success`, `warning`, `danger`, `info` ; sans ton, un avis neutre (libs/ui.js, `toastTone`).
+export const toast = (text, tone = "") => window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { text, tone } }));
 
 export function Toast() {
-    const [state, setState] = useState({ text: "", on: false });
+    const [state, setState] = useState({ text: "", tone: "", on: false });
 
     useEffect(() => {
         let timer = 0;
         const show = (event) => {
-            setState({ text: event.detail, on: true });
+            setState({ text: event.detail.text, tone: event.detail.tone, on: true });
             clearTimeout(timer);
             timer = setTimeout(() => setState((previous) => ({ ...previous, on: false })), 3200);
         };
@@ -38,15 +40,22 @@ export function Toast() {
 
     // Le toast de Bootstrap, posé en haut au centre ; caché tant qu'il n'a rien à dire. Il DESCEND jusqu'à sa place et
     // y remonte (le porteur, 2026-11-14 : « les toasts avec slide down vers le middle-top » ; `.gf-toast`, launcher.css).
+    // SA COULEUR DIT CE QU'IL ANNONCE (`#901`, `toastTone`) ; neutre, BLANC, LE TEXTE SOMBRE (`#848`). UNE MARGE PLUS LARGE
+    // (le porteur, 2026-12-07 : « rendre les toast sur fond blanc avec padding plus large (p-3) ») : des couleurs fixes,
+    // qui ne suivent pas le thème — le fond et le texte ensemble, jamais blanc sur blanc (l'exception est écrite dans
+    // CODE_CONVENTIONS.md, § Couleurs et thème).
     return (
         <div className="toast-container position-fixed top-0 start-50 translate-middle-x mt-5 p-3">
-            <div className={`toast gf-toast ${state.on ? "show" : ""}`} role="status" aria-live="polite"><div className="toast-body">{state.text}</div></div>
+            <div className={`toast gf-toast ${toastTone(state.tone)} ${state.on ? "show" : ""}`} role="status" aria-live="polite"><div className="toast-body p-3">{state.text}</div></div>
         </div>
     );
 }
 
+// L'HEURE, ET SUR UN TÉLÉPHONE OU UNE TABLETTE LA CHARGE DEVANT (`#887` ; le porteur, 2026-12-07 : « Par exemple : 80% •
+// 23:55 ») : jointes par le séparateur des sous-titres ; rien devant tant que l'appareil ne la donne pas (libs/battery.js).
 function Clock() {
-    const { i18n } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const battery = useBattery();
     const [now, setNow] = useState(() => new Date());
 
     useEffect(() => {
@@ -55,10 +64,15 @@ function Clock() {
         return () => clearInterval(timer);
     }, []);
 
-    return <span className="clock small fw-semibold text-body-secondary">{timeOf(now, i18n.language)}</span>;
+    return (
+        <span className="clock small fw-semibold text-body-secondary">
+            {battery !== null && <span title={t("play.stats.battery")}>{`${battery}% ${SUBTITLES.separator} `}</span>}
+            {timeOf(now, i18n.language)}
+        </span>
+    );
 }
 
-// L'EN-TÊTE : « GameFlex », et la pastille « staging » quand l'hôte se déclare banc
+// L'EN-TÊTE : « GameFlex » — suivi de l'édition de l'hôte, GameFlex OS, MB, DK ou FE (`brandName`, #951) —, et la pastille « staging » quand l'hôte se déclare banc
 // d'essai (capacité `staging`, comme l'étiquette de la webapp) ; rien d'autre. PLUS DE
 // VERSION (le porteur, 2026-11-16 : « Dans le header, pas de version. Juste le pastille
 // staging quand c'est du staging. ») : elle est dans le pied des Réglages (Settings.jsx).
@@ -74,7 +88,7 @@ function Brand({ active, count, onOpen }) {
     return (
         <button type="button" className="brand btn btn-link p-0 border-0 text-reset text-decoration-none" data-nav data-key="t-live" aria-label={t("tab.live")} title={t("tab.live")}
             aria-current={active ? "page" : undefined} onClick={onOpen}>
-            GameFlex
+            {brandName(capabilities.edition)}
             <span className="badge rounded-pill text-bg-danger">{count}</span>
             {can(capabilities, "staging") && <span className="badge text-bg-warning text-uppercase">{t("brand.staging")}</span>}
         </button>
@@ -119,10 +133,6 @@ export function Topbar({ tab }) {
     // Les parties des serveurs fédérés comptent aussi (`#747`) : En direct les montre (useFederatedSessions).
     const federatedSessions = useFederatedSessions();
     const count = sessions.length + federatedSessions.length + invites.filter((invite) => !invite.endedAt).length;
-    // À sa place, la manette : les raccourcis de l'entrée en cours, visible seulement quand une
-    // manette est branchée ou que le clavier a servi (rien au doigt ou à la souris seuls).
-    const inputKind = useInputKind();
-    const [shortcutsOpen, setShortcutsOpen] = useState(false);
     const stripRef = useRef(null);
     // Sur un écran étroit, la bande des onglets défile : l'onglet actif, puis
     // celui qui reçoit le focus, y restent visibles.
@@ -137,22 +147,21 @@ export function Topbar({ tab }) {
     // Les gestes qu'aucun écran ne prend (libs/input.js) : L2/R2 parcourent
     // l'en-tête, Select ouvre et referme les réglages, Start ramène à En direct.
     useEffect(() => {
-        // L2 / R2 PARCOURENT L'EN-TÊTE (le porteur, 2026-11-12), dans l'ordre où on le voit : les
-        // onglets, le bouton des raccourcis (quand il est là), l'engrenage — sans boucler. Un onglet
-        // s'ouvre ; un bouton ne reçoit que la lumière (A l'ouvre). D'où l'on part : le bouton en
-        // lumière, sinon l'écran ouvert (les réglages : l'engrenage ; sinon son onglet).
+        // L2 / R2 PARCOURENT L'EN-TÊTE (le porteur, 2026-11-12), dans l'ordre où on le voit : les onglets, puis
+        // l'engrenage — sans boucler. Un onglet s'ouvre ; l'engrenage ne reçoit que la lumière (A l'ouvre). D'où l'on
+        // part : l'engrenage en lumière, sinon l'écran ouvert (les réglages : l'engrenage ; sinon son onglet).
         const toTab = (event) => {
-            const stops = [...TABS.map((item) => item.id).filter((id) => !off(id)), ...(document.querySelector('.topbar [data-key="shortcuts"]') ? ["shortcuts"] : []), "gear"];
+            const stops = [...TABS.map((item) => item.id).filter((id) => !off(id)), "gear"];
             const active = document.activeElement;
             const focused = active?.closest?.(".topbar") ? active.dataset.key : null;
-            const from = focused === "shortcuts" || focused === "gear" ? focused : tab === "settings" ? "gear" : tab;
+            const from = focused === "gear" || tab === "settings" ? "gear" : tab;
             const next = stops[stops.indexOf(from) + event.detail];
 
             if (!next) {
                 return;
             }
 
-            if (next === "shortcuts" || next === "gear") {
+            if (next === "gear") {
                 focusHeader(document.querySelector(`.topbar [data-key="${next}"]`));
             } else {
                 // L'onglet s'ouvre, et le bouton de l'en-tête rend la lumière : la suite part de l'onglet.
@@ -200,28 +209,18 @@ export function Topbar({ tab }) {
                 ))}
             </nav>
             <div className="spacer"></div>
-            {/* LES DEUX RONDS SONT DES BASCULES (libs/ui.js, useBarToggle) : à contour, pleins quand les raccourcis ou les
-                Réglages sont ouverts. */}
-            {/* L'HEURE À GAUCHE DES DEUX BOUTONS (le porteur, 2026-11-26 : « l'heure doit être à gauche des 2 boutons dans le
-                header. Pas au milieu »). */}
+            {/* L'EN-TÊTE : L'HEURE (ET LA BATTERIE D'UN TÉLÉPHONE), PUIS L'ENGRENAGE, ET RIEN D'AUTRE (`#894` ; le porteur,
+                2026-12-08 : « dans le header, on n'aura que l'icône settings, avec le pourcentage batterie (sur téléphone)
+                et heure. Les deux autres boutons shortcuts et federation disparaît », puis « C'est supprimer, le raccourci
+                pour la manette on en a plus » et « Juste les deux boutons qu'on retire les autres y restent ») : le panneau
+                des raccourcis est supprimé ; « Rejoindre un serveur » reste dans Réglages › Fédération (en tête des
+                Réglages du FE). L'engrenage est une bascule (libs/ui.js, useBarToggle) : plein quand les Réglages sont
+                ouverts. */}
             <Clock />
-            {inputKind && (
-                <button type="button" className={`${ICON_BUTTON} ${toggle(shortcutsOpen)}`} data-nav data-key="shortcuts" aria-label={t("shortcuts.title")} title={t("shortcuts.title")}
-                    aria-pressed={shortcutsOpen} onClick={() => setShortcutsOpen((open) => !open)}>
-                    {/* L'ICÔNE INFO (le porteur, 2026-11-18 : « l'icône manette pour ouvrir le panneau des raccourcis. Tu peux
-                        le changer pour mettre l'icône Info "I" ? »). */}
-                    <i className="bi bi-info-lg"></i>
-                </button>
-            )}
             <button type="button" className={`${ICON_BUTTON} ${toggle(tab === "settings")}`} data-nav data-key="gear" aria-label={t("settings.title")} aria-pressed={tab === "settings"}
                 onClick={() => toggleSettings(navigate, location, tab)}>
                 <i className="bi bi-gear"></i>
             </button>
-            {shortcutsOpen && inputKind && <Shortcuts kind={inputKind} onClose={() => {
-                setShortcutsOpen(false);
-                // La lumière revient sur le bouton, comme atteinte par L2 / R2 : B ou une direction la rendent à l'écran.
-                requestAnimationFrame(() => focusHeader(document.querySelector('[data-key="shortcuts"]')));
-            }} />}
         </header>
     );
 }

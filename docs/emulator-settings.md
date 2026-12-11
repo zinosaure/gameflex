@@ -158,6 +158,13 @@ runs the emulator directly and ignores every Box64 setting.
 - **Occlusion queries**: they serve lens flares, culling and automatic exposure.
 - **Performance** preset: fake occlusion queries, no readback, framebuffers.
 
+### Wine and Proton (PC)
+
+- **Frame rate limit**: **Follow the stream**, the default, holds the game to the frame rate of the stream (60 by
+  default). A game that runs faster than the stream keeps the graphics card busy for images nobody sees, and the
+  stream then gets fewer new images: about half of them for a game that fills the card. **No limit** lets the game
+  run as fast as it can. A game that fills the card without reaching 60 stays uneven: choose 30.
+
 ## If something goes wrong
 
 | What you see | What to do |

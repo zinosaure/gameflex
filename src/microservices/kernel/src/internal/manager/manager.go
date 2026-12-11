@@ -25,6 +25,7 @@ import (
 	"gameflex/kernel/internal/docker"
 	"gameflex/sessionstatus"
 	"gameflex/storage"
+	"gameflex/storage/installs"
 )
 
 var (
@@ -71,6 +72,26 @@ type Session struct {
 	// Pad — la console dont le jeu lit la manette (docker.SessionPad) : la sienne, celle qu'un port déclare (Astro
 	// Bot, sur la console des ports : la DualSense), ou celle qu'un jeu PC choisit. La page dessine celle-là.
 	Pad string `json:"pad,omitempty"`
+	// Private — LA PARTIE QUE SEUL SON PROPRIÉTAIRE VOIT (`#838`) : ce qu'un administrateur ouvre depuis les Réglages
+	// pour y travailler, pas pour jouer — le client d'une boutique sans jeu (Steam, Réglages › PC › Steam : sa
+	// connexion, sa carte bancaire, ses achats), l'installation d'un jeu PC ou d'une mise à jour (Réglages › PC).
+	// Jamais dans « En direct », ni chez les amis de la fédération (registry.Session.Private).
+	Private bool `json:"-"`
+}
+
+// gamePatchID — l'identifiant sous lequel un jeu a son correctif (emuparams) : celui qu'il porte (storage.GameTitleID),
+// ou, pour un jeu PC qui n'en a pas, sa référence dans la bibliothèque.
+func gamePatchID(console, gamePath, reference string) string {
+	if console == "pc" {
+		return reference
+	}
+
+	return storage.GameTitleID(gamePath)
+}
+
+// GamePatchID — gamePatchID, pour la fiche qui montre le préréglage d'un jeu.
+func GamePatchID(console, gamePath, reference string) string {
+	return gamePatchID(console, gamePath, reference)
 }
 
 // launchReference — la référence de bibliothèque d'un lancement : l'identifiant
@@ -89,6 +110,18 @@ func launchReference(console, gameIdentifier string, game catalog.Game) string {
 	}
 
 	return storage.RomID(console, entry)
+}
+
+// sessionTitle — le nom d'une partie : celui que le catalogue donne au jeu, sauf sur PC, où il le nomme par ce qu'il
+// lance (`#928`) — « SETUP » pour un installateur, le même pour presque tous —, et le menu de la partie, son conteneur
+// et le journal du kernel portaient ce nom. Un jeu PC s'appelle comme son dossier (installs.PCGame), le nom de son
+// installation et de ses sauvegardes. Le catalogue garde le sien, qui sert à résoudre le jeu.
+func sessionTitle(console string, game catalog.Game) string {
+	if console != "pc" || game.RelPath == "" {
+		return game.Title
+	}
+
+	return installs.PCGame(game.RelPath)
 }
 
 func (s *Session) base() *BaseSession { return &s.BaseSession }
@@ -198,7 +231,7 @@ func (manager *Manager) adoptExisting() {
 			Title:      adoptedSession.Title,
 			Core:       adoptedSession.Core,
 			Bios:       adoptedSession.Bios,
-			MaxPlayers: consoles.MaxPlayers(adoptedSession.ConsoleID),
+			MaxPlayers: manager.Seats(adoptedSession.ConsoleID),
 		}
 		manager.retro.register(record)
 		slog.Info("adopted retro session", "session_id", record.SessionID, "container", record.Container)
@@ -256,6 +289,7 @@ func (manager *Manager) sessionFromAdopted(adopted docker.AdoptedSession) *Sessi
 		Console:   adopted.Console,
 		Reference: adopted.Reference,
 		Pad:       adoptedPad(adopted),
+		Private:   adopted.Private,
 	}
 }
 
@@ -360,7 +394,8 @@ func (manager *Manager) Launch(
 		installsOn    string
 		err           error
 	)
-	if strings.TrimSpace(gameIdentifier) == "" && consoles.IsStore(console) {
+	storeClient := strings.TrimSpace(gameIdentifier) == "" && consoles.IsStore(console)
+	if storeClient {
 		game.Title = consoles.NameOf(console)
 	} else if game, err = gameCatalog.Resolve(gameIdentifier); err == nil {
 		gamePath = gameCatalog.Path(game)
@@ -401,6 +436,7 @@ func (manager *Manager) Launch(
 			return nil, err
 		}
 	}
+	game.Title = sessionTitle(console, game)
 
 	// UN PORT NE JOUE QUE LES JEUX QU'IL ACCEPTE (chantier 91) : choisi dans le préréglage (« … - ports »), il
 	// doit reconnaître cette copie, à son identifiant et à sa version — sinon le dire, plutôt que de lancer un port
@@ -411,11 +447,30 @@ func (manager *Manager) Launch(
 		}
 	}
 
+	engine, gameID := gameEngine(console, gamePath, game.RelPath), gamePatchID(console, gamePath, launchReference(console, gameIdentifier, game))
+
+	// UN JEU PC INSTALLÉ SE JOUE AVEC L'ÉMULATEUR DE SON INSTALLATION, que son correctif désigne (le porteur, 2026-12-09,
+	// « Verrouillé ») : une mise à jour aussi, qui s'exécute dans l'installation. Seule une installation choisit le sien.
+	pcInstalling := console == "pc" && settings.Install && pcUpdate == ""
+	if console == "pc" && !pcInstalling {
+		if core, ok := manager.dockerHandler.PCInstalledCore(ctx, gameID); ok && core != settings.Core {
+			slog.Info("jeu PC lancé avec l'émulateur de son installation", "jeu", game.Title, "demandé", settings.Core, "émulateur", core)
+			settings.Core = core
+		}
+	}
+
 	// LES CHOIX DU PRÉRÉGLAGE, REVALIDÉS AVANT DE RIEN ARRÊTER (chantier 95) : un choix que le préréglage du jeu
 	// n'offre pas refuse le lancement, la partie précédente du joueur intacte.
-	engine, gameID := gameEngine(console, gamePath, game.RelPath), storage.GameTitleID(gamePath)
 	if err := manager.dockerHandler.CheckLaunchChoices(ctx, console, settings.Core, engine, gameID, settings.Choices); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrChoicesRefused, err)
+	}
+
+	// L'INSTALLATION D'UN JEU PC ÉCRIT SON CORRECTIF (le porteur, 2026-12-09) : l'émulateur et le préréglage qu'elle
+	// lance, que suivront tous ses lancements. Avant la partie, qui le lit : elle part avec exactement ces valeurs.
+	if pcInstalling {
+		if err := docker.WritePCInstallPatch(settings.Core, engine, gameID, game.Title, settings.Choices); err != nil {
+			return nil, fmt.Errorf("write the game's patch: %w", err)
+		}
 	}
 
 	// Stop the player's previous session BEFORE spawning the new one so the
@@ -469,6 +524,7 @@ func (manager *Manager) Launch(
 		WithoutSource:  withoutSource,
 		InstallsOn:     installsOn,
 	}
+	spec.Private = privateLaunch(storeClient, spec)
 
 	announce("container.creating", spec.ContainerBase)
 
@@ -524,6 +580,7 @@ func (manager *Manager) Launch(
 		Console:   console,
 		Reference: spec.Reference,
 		Pad:       docker.SessionPad(console, settings.Core, settings.Choices),
+		Private:   spec.Private,
 	}
 
 	manager.sessions.register(session)
@@ -531,6 +588,13 @@ func (manager *Manager) Launch(
 
 	slog.Info("session launched", "session_id", session.SessionID, "container", session.Container, "game", session.Game, "owner", username, "port", port)
 	return session, nil
+}
+
+// privateLaunch — un lancement des Réglages, pour y travailler (Session.Private, `#838`) : le client d'une boutique
+// ouvert sans jeu, l'installation d'un jeu PC ou d'une de ses mises à jour. Un jeu qu'on joue, de la boutique ou du
+// PC, reste visible de tous.
+func privateLaunch(storeClient bool, spec docker.SpawnSpec) bool {
+	return storeClient || spec.PCInstall || spec.PCUpdate != ""
 }
 
 // runningCount counts live streamex sessions of one console — the source of
@@ -691,9 +755,14 @@ func (manager *Manager) runningCount(console string) int {
 // shared registry's count, or the container's ceiling for what it does not
 // know. ONE definition:
 // the queue the child runs and the pool the dashboard reads both take it from
-// here.
+// here. A retro console too (`#968`): what the server configuration sets, never
+// more than its core's ports (consoles.RetroSeats).
 func (manager *Manager) Seats(console string) int {
-	if count := config.CurrentLive().Players[console]; count > 0 {
+	count := config.CurrentLive().Players[console]
+	if consoles.MethodOf(console) == consoles.MethodRetroGaming {
+		return consoles.RetroSeats(console, count)
+	}
+	if count > 0 {
 		return count
 	}
 
@@ -722,7 +791,7 @@ func (manager *Manager) stopOwnedSessions(ctx context.Context, username string) 
 // plateformes, et un rappel n'est pas un réglage. Peut être nil — un appelant
 // qui ne veut rien annoncer n'a rien à fournir.
 func (manager *Manager) LaunchRetro(
-	ctx context.Context, consoleID, reference, title, core, bios, username string,
+	ctx context.Context, consoleID, reference, gameKey, title, core, bios, username string,
 	disk *docker.InternalDisk, settings LaunchSettings, progress func(step, detail string),
 ) (*RetroSession, error) {
 	announce := func(step, detail string) {
@@ -750,10 +819,12 @@ func (manager *Manager) LaunchRetro(
 		SessionID:      newSessionID(),
 		ConsoleID:      consoleID,
 		Reference:      reference,
+		GameKey:        gameKey,
 		Core:           core,
 		Bios:           bios,
 		Username:       username,
 		GameTitle:      title,
+		Seats:          manager.Seats(consoleID),
 		Resolution:     settings.Resolution,
 		FPS:            settings.FPS,
 		Bitrate:        settings.Bitrate,
@@ -806,7 +877,7 @@ func (manager *Manager) LaunchRetro(
 		Title:      title,
 		Core:       core,
 		Bios:       bios,
-		MaxPlayers: consoles.MaxPlayers(consoleID),
+		MaxPlayers: spec.Seats,
 	}
 
 	manager.retro.register(record)

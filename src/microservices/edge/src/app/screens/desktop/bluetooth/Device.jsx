@@ -1,5 +1,5 @@
-// Route : /desktop/bluetooth/:address — UNE MANETTE APPAIRÉE : son état, l'oublier (« Danger » : il faudra l'appairer
-// à nouveau).
+// Route : /desktop/bluetooth/:address — UNE MANETTE APPAIRÉE : son nom (le changer : Name.jsx), son état, l'oublier
+// (« Danger » : il faudra l'appairer à nouveau).
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
@@ -7,15 +7,15 @@ import { DangerSection } from "../../../bricks/DangerSection.jsx";
 import { EmptyRow } from "../../../bricks/EmptyRow.jsx";
 import { InfoRow } from "../../../bricks/InfoRow.jsx";
 import { Loading } from "../../../bricks/Loading.jsx";
+import NavRow from "../../../bricks/NavRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { deviceIcon } from "../Bluetooth.jsx";
 import { call, DesktopPage, useSystemEvents } from "../Shared.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 export default function Device() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const address = decodeURIComponent(useParams().address || "");
     const [live] = useSystemEvents({ bluetooth: true });
@@ -37,6 +37,8 @@ export default function Device() {
         <DesktopPage title={device.name} parent="/desktop/bluetooth" guides={[["controllers"]]}>
             <Section title={t("desktop.details")} help={t("desktop.btDetailsHelp")} sense="info">
                 <Rows>
+                    <NavRow id="dc-bt-name" icon="bi-pencil" label={t("desktop.btName")} value={device.name}
+                        onOpen={() => navigate(`/desktop/bluetooth/${encodeURIComponent(address)}/name`)} />
                     <InfoRow icon={deviceIcon(device)} label={t("desktop.btState")} value={t(device.connected ? "desktop.btConnected" : "desktop.btDisconnected")} />
                     <InfoRow icon="bi-upc" label={t("desktop.address")} value={device.address} />
                 </Rows>
@@ -45,7 +47,7 @@ export default function Device() {
                 confirmLabel={t("desktop.forget")} onConfirm={async () => {
                     const answer = await call("/system/bluetooth/forget", "POST", { address });
 
-                    feedback.result(answer.ok, t("desktop.btForgotten"), t("settings.actionFailed"));
+                    toast(answer.ok ? t("desktop.btForgotten") : t("settings.actionFailed"), answer.ok ? "success" : "danger");
                     if (answer.ok) {
                         navigate("/desktop/bluetooth");
                     }

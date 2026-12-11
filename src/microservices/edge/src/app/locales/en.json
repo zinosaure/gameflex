@@ -56,7 +56,13 @@
         "backgroundResetConfirm": "The chosen image goes; the default one comes back.",
         "backgroundResetAction": "Restore",
         "backgroundResetDone": "The default image is back.",
-        "searchDevices": "Search a device…"
+        "searchDevices": "Search a device…",
+        "devicesHelp": "The registered PlayStations, to play from GameFlex.",
+        "moreHelp": "Register another PlayStation.",
+        "deviceMoreHelp": "Its background picture, or unlink it from GameFlex.",
+        "consoleHelp": "Its model and its address on your network.",
+        "foundHelp": "The PlayStations switched on on your network.",
+        "pairingHelp": "What the console asks for to link to GameFlex."
     },
     "console": {
         "experimental": "Experimental",
@@ -71,7 +77,6 @@
         "none": "No live game.",
         "mine": "My game in progress",
         "others": "Live",
-        "showcaseHelp": "A few games from the library, until a game starts.",
         "openGame": "See the game",
         "slide": "Card {{position}} of {{count}}",
         "stop": "Stop the game",
@@ -82,7 +87,9 @@
         "stopContinue": "Continue",
         "stopOtherSureTitle": "Stop it for everyone?",
         "stopOtherSureMessage": "“{{title}}” stops right away for {{people}}. Anything the game has not saved is lost.",
-        "catalog": "Open Games"
+        "catalog": "Open Games",
+        "mineHelp": "The game you are playing right now.",
+        "othersHelp": "The games being played on this server, to watch; with none, a few games from the library."
     },
     "games": {
         "source": {
@@ -117,9 +124,47 @@
         "emulatorNotHere": "This device doesn't have this console's emulator: play it on a federated server.",
         "consoleDisabled": "This console is disabled on this server."
     },
+    "clientUpdate": {
+        "thisAppHelp": "The version installed on this device.",
+        "requested": "Installation requested: Android asks you to confirm."
+    },
+    "pin": {
+        "help": "Enter this device's PIN.",
+        "code": "PIN",
+        "unlock": "Unlock",
+        "refused": "That is not the right PIN.",
+        "forgot": "Forgot it",
+        "forgotTitle": "Forgotten PIN",
+        "forgotMessage": "The accounts signed in on this device will be signed out, and the PIN removed. The servers you joined stay.",
+        "forgotConfirm": "Sign the accounts out",
+        "setTitle": "Choose a PIN",
+        "changeTitle": "Change the PIN",
+        "offHelp": "No PIN for now: GameFlex opens without asking anything. A four-digit PIN keeps this device's accounts away from whoever walks by.",
+        "onHelp": "This PIN is asked every time GameFlex opens on this device.",
+        "new": "PIN",
+        "newHelp": "Four digits.",
+        "confirm": "Confirm the PIN",
+        "confirmHelp": "The same four digits.",
+        "fourDigits": "The PIN has four digits.",
+        "mismatch": "The two PINs are not the same.",
+        "set": "The PIN is saved: it will be asked the next time GameFlex opens.",
+        "changed": "The PIN is changed.",
+        "remove": "Remove the PIN",
+        "removeHelp": "GameFlex will open without asking anything on this device.",
+        "removeConfirm": "Remove this device's PIN?",
+        "removed": "The PIN is removed."
+    },
     "game": {
         "play": "Play",
+        "accountIs": "Account: {{name}}",
+        "notSignedIn": "Not signed in yet",
+        "federated": "Federation",
         "origin": "Source",
+        "account": "Account",
+        "accountUntil": "until {{date}}",
+        "accountUntilSignOut": "until sign-out",
+        "accountRequired": "Sign-in required",
+        "accountPair": "pair",
         "originPeer": "A federated server",
         "originLibrary": "This server",
         "size": "Size",
@@ -134,7 +179,8 @@
         "consoleDisabled": "Console disabled",
         "federationDisabled": "Federation disabled",
         "relayDisabled": "Relay disabled",
-        "accessRestricted": "Restricted access"
+        "accessRestricted": "Restricted access",
+        "accountExpired": "expired"
     },
     "settings": {
         "logoutOthers": "Log out other devices",
@@ -158,14 +204,14 @@
         "showEmpty": "Show consoles with no games",
         "licenceSoon": "Coming.",
         "orientations": {
-            "auto": "Follow the phone",
-            "clockwise": "Landscape, clockwise",
-            "anticlockwise": "Landscape, anti-clockwise",
-            "portraitHalf": "Portrait, half screen"
+            "auto": "Default",
+            "clockwise": "-90°",
+            "anticlockwise": "+90°",
+            "portraitHalf": "Half-mode"
         },
         "orientationHelp": {
-            "app": "The screen orientation, for the whole app.",
-            "browser": "The screen orientation; landscape switches the page to full screen.",
+            "app": "The screen orientation, for the whole app, until you change it here.",
+            "browser": "The screen orientation, until you change it here; landscape switches the page to full screen.",
             "portraitHalf": "For a controller clipped under the phone: the interface uses the top of the screen.",
             "browserCannot": "This browser cannot turn the screen: only a game's picture will turn.",
             "noGamepad": "Connect a controller, then press one of its buttons, to choose the half screen.",
@@ -188,10 +234,21 @@
         "copy": "Copy",
         "copied": "Copied.",
         "copyFailed": "Copying failed.",
-        "downloadRelease": "Download the latest version",
-        "downloadApk": "Download the test version",
         "appHomeFailed": "The app did not answer.",
+        "search": {
+            "placeholder": "Search the settings",
+            "recent": "Recent searches",
+            "clear": "Clear all",
+            "suggestions": "Suggestions",
+            "remove": "Remove “{{query}}”",
+            "keywords": {
+                "gamepads": "Gamepads",
+                "federation": "Federation",
+                "saves": "Saves"
+            }
+        },
         "groups": {
+            "search": "Search",
             "account": "My account",
             "server": "Server",
             "people": "People",
@@ -237,6 +294,14 @@
                 "label": "Interface height (% of the screen)",
                 "help": "Height above the controller, from {{min}} to {{max}}%."
             },
+            "pin": {
+                "label": "PIN",
+                "help": "Asked when GameFlex opens on this device."
+            },
+            "update": {
+                "label": "Update",
+                "help": "Check for a newer version of GameFlex FE, and install it."
+            },
             "gamepads": {
                 "label": "Gamepads",
                 "help": "Key mapping and on-screen gamepad."
@@ -275,7 +340,7 @@
             },
             "serverConfig": {
                 "label": "Server configuration",
-                "help": "Its name, its GPU, and for each recent console its controllers and games."
+                "help": "Its name and each console's controllers; on a server, its GPU and its games at the same time."
             },
             "logs": {
                 "label": "Logs",
@@ -291,7 +356,8 @@
             },
             "federation": {
                 "label": "Federation",
-                "help": "Share with your devices, friends and other GameFlex servers."
+                "help": "Share with your devices, friends and other GameFlex servers.",
+                "clientHelp": "The GameFlex servers this device has joined."
             },
             "cast": {
                 "label": "Google Cast",
@@ -314,8 +380,8 @@
                 "help": "The emulators, their authors and their licences."
             },
             "download": {
-                "label": "Android app",
-                "help": "Download the app for Android."
+                "label": "Downloads",
+                "help": "The GameFlex apps and the GameFlex OS image."
             },
             "appHome": {
                 "label": "App home",
@@ -356,6 +422,14 @@
             "mfa": {
                 "label": "Two-step verification",
                 "help": "A code from your authenticator app, on top of your password."
+            },
+            "vpn": {
+                "label": "VPN",
+                "help": "Play away from home, through a secure tunnel to this server."
+            },
+            "vpnClient": {
+                "label": "This device's VPN",
+                "help": "Reach your servers away from home, through their VPN."
             }
         },
         "cancel": "Cancel",
@@ -497,6 +571,7 @@
         "metadataIncluded": "Services included",
         "metadataIncludedHelp": "They work as they are, without an account.",
         "groupsHelp": {
+            "search": "Find a settings page by its name.",
             "account": "Your profile, your saves, your security.",
             "device": "What only applies to this device.",
             "here": "This server's games, and inviting someone.",
@@ -511,7 +586,7 @@
         "prefsTitle": "Preferences",
         "prefsHelp": "What only applies to this device.",
         "soundsHelp": "The interface sounds while browsing.",
-        "fullscreenHelp": "GameFlex takes the whole screen.",
+        "fullscreenHelp": "GameFlex takes the whole screen, every time it opens, until you turn it off here. In a browser, it comes back at the first touch.",
         "showEmptyHelp": "Consoles with no game yet stay in the list.",
         "pushBlocked": "Blocked by this browser: allow them in its settings.",
         "appearanceHelp": "The language and the screen orientation.",
@@ -519,7 +594,7 @@
             "settings": "Settings",
             "settingsHelp": "Server settings, applied from the next game.",
             "serverName": "Server name",
-            "serverNameHelp": "The name this server shows to others and in the authenticator app. Empty: its address.",
+            "serverNameHelp": "The name it shows to others and in the authenticator app. Empty: the server's address, or the name of the phone or PC.",
             "consoleLimits": "Games at the same time",
             "consoleLimitsHelp": "How many games of each recent console run at once. Beyond that, a launch waits for a game to end.",
             "gpu": "Games GPU",
@@ -537,12 +612,25 @@
                 "serverName": "40 characters at most.",
                 "consoleLimits": "Between 0 and 8 per console.",
                 "gpu": "A PCI address, for example 0000:c4:00.0.",
-                "players": "Between 1 and 8 per console."
+                "players": "Between 1 and 8 for a recent console, and between 1 and its controller ports for a retro console."
             },
             "noLimit": "No limit",
             "players": "Controllers per game",
-            "playersHelp": "How many players a game on each recent console accepts."
-        }
+            "playersHelp": "How many players a game on each console accepts.",
+            "playersRecent": "Recent consoles",
+            "playersRecentHelp": "How many players a game on each recent console accepts.",
+            "playersRetro": "Retro consoles",
+            "playersRetroHelp": "How many players a game on each retro console accepts: at most as many as the console has controller ports.",
+            "identity": "Identity",
+            "identityHelp": "The name it shows to others, and on a server the card that runs the games.",
+            "firstGpu": "First card",
+            "byDefault": "Default",
+            "perConsole": "{{name}}: {{count}}",
+            "playersSet": "{{count}} consoles set",
+            "limitsSet": "{{count}} consoles limited"
+        },
+        "cacheEntriesHelp": "The files the emulators have prepared, and the space they take.",
+        "cacheEntryHelp": "This file, its console and its size."
     },
     "profile": {
         "personal": "Personal information",
@@ -552,7 +640,14 @@
         "games": "Games",
         "gamesHelp": "Your games in progress and your favorite games.",
         "security": "Sessions and security",
-        "securityHelp": "What protects your account, and your accounts on other servers."
+        "securityHelp": "What protects your account, and your accounts on other servers.",
+        "deactivateTitle": "Deactivate my account",
+        "deactivateRowHelp": "Your sessions and games stop; you reactivate it by signing in again.",
+        "deactivateHelp": "Your account can no longer sign in, here or from another server, and no longer shows in the list of members you can invite. Nothing is deleted: sign in again to reactivate it.",
+        "deactivatePasswordHelp": "Your current password, to confirm it is you.",
+        "deactivate": "Deactivate",
+        "deactivateConfirm": "Deactivate your account? All your sessions, this one included, and your games in progress stop.",
+        "deactivated": "Your account is deactivated. Sign in again to reactivate it."
     },
     "join": {
         "welcome": "Welcome, {{name}}",
@@ -587,7 +682,16 @@
         "password": "Password",
         "submit": "Sign in",
         "refused": "Wrong username or password.",
-        "unreachable": "The server does not answer. Try again in a moment."
+        "unreachable": "The server does not answer. Try again in a moment.",
+        "reactivateTitle": "Your account is deactivated",
+        "reactivateHelp": "You deactivated it. Reactivate it to come in: your saves, favorites and connections are waiting for you.",
+        "reactivate": "Reactivate my account",
+        "reactivateBack": "Back",
+        "withCode": "Sign in with the code",
+        "withPassword": "Sign in with the password",
+        "code": "Two-step verification code",
+        "codeRefused": "Wrong username or code.",
+        "codeRestart": "Wrong username or code, three times: start again with your username."
     },
     "platforms": {
         "none": "No active console.",
@@ -612,6 +716,26 @@
         "gamesHelp": "This console's games."
     },
     "gear": {
+        "cheats": {
+            "sourceTitle": "Download",
+            "sourceHelp": "Cheat codes for this version of the game, which each player switches on in their game.",
+            "sourceHelpServers": "Cheat codes for this version of the game, from libretro or one of your federated servers; each player switches them on in their game.",
+            "libretro": "libretro",
+            "inBase_one": "{{count}} code in the database",
+            "inBase_other": "{{count}} codes in the database",
+            "inServer_one": "{{count}} code from this server",
+            "inServer_other": "{{count}} codes from this server",
+            "download": "Download from {{name}}",
+            "downloadHelp": "libretro-database's codes for this version of the game.",
+            "serverHelp": "All of this federated server's codes for this game.",
+            "redownload": "Download again from {{name}}",
+            "redownloadHelp": "replace the codes with their latest version",
+            "redownloadTitle": "Download again from {{name}}?",
+            "redownloadConfirm": "{{name}}'s codes are replaced with their latest version. Other codes don't change.",
+            "downloaded_one": "{{count}} code downloaded.",
+            "downloaded_other": "{{count}} codes downloaded.",
+            "downloadFailed": "The codes could not be downloaded."
+        },
         "title": "Information and settings",
         "engine": "Engine",
         "engines": {
@@ -624,6 +748,7 @@
         "emulator": "Emulator",
         "emulatorHelp": "The emulator that will run this game.",
         "emulatorPortsHelp": "The emulator that will run this game, or its port — greyed out when it does not accept this copy.",
+        "emulatorInstalled": "The game was installed with this emulator. To change it, install the game again from Settings › PC.",
         "noEmulator": "No emulator",
         "bios": "BIOS",
         "biosHelp": "The BIOS the emulator will load.",
@@ -636,14 +761,24 @@
         "frameRate": "Frame rate",
         "frameRateHelp": "60 frames per second are smoother; 30 ask half as much of the network.",
         "bitrate": "Bitrate",
+        "filter": "Picture filter",
+        "filterHelp": "How this screen draws a retro game's pixels.",
+        "filters": {
+            "sharp": "Sharp pixels",
+            "smooth": "Smooth",
+            "crt": "CRT screen"
+        },
         "bitrateHelp": "The picture bitrate; on automatic, it follows your network.",
         "saves": "Saves",
         "noSaves": "No save yet.",
         "slot": "Slot {{slot}}",
-        "quitSlot": "On quit",
+        "quitSlot": "Save on quit",
         "autoDetect": "Detect the network",
-        "autoDetectHelp": "Picks the resolution and frame rate for your network.",
-        "probeApplied": "Set to {{resolution}} at {{frameRate}} fps.",
+        "probeDone": "Network measured:",
+        "probeLatency": "Latency: {{latency}}",
+        "probeThroughput": "Download: {{throughput}}",
+        "probeSet": "Set to {{resolution}} at {{frameRate}} fps",
+        "probeAuto": "On Auto, the stream will use {{bitrate}}",
         "probeUnreachable": "The server does not answer: no setting suggested.",
         "probeFailed": "Network detection failed.",
         "peerAccount": "Your account there",
@@ -651,7 +786,6 @@
         "peerAccountManageHelp": "Add your account on this server to play there.",
         "disc": "Disc",
         "discHelp": "The disc that “Play” launches.",
-        "streamTile": "Stream",
         "preset": "Preset",
         "savesHelp": "Your saves for this game.",
         "streamexSavesHelp": "Your save for this game.",
@@ -683,6 +817,7 @@
         "gamePresetPatchedHelp": "The emulator's settings shared by every game, at the value this game's sheet gives them. What you change here applies to the next launch, without saving anything.",
         "gamePresetBroken": "This game's sheet cannot be read: {{error}}",
         "gamePresetNone": "No setting to choose for this game.",
+        "gamePresetAdminOnly": "Only an administrator changes it.",
         "gameEngineHelp": "The settings specific to {{engine}} games. What you change here applies to the next launch, without saving anything.",
         "gameEngineTitleUnknown": "Game engine",
         "gameModsTitle": "Game patch",
@@ -748,7 +883,10 @@
             "slow": "Slow",
             "normal": "Normal",
             "fast": "Fast"
-        }
+        },
+        "settings": "Settings",
+        "settingsHelp": "What Play will start: the emulator and its choices, and the picture this browser receives.",
+        "settingsRemoteHelp": "The picture this browser receives when you play on this console."
     },
     "continue": {
         "title": "Continue",
@@ -757,52 +895,17 @@
         "whereTitle": "Resume from",
         "whereHelp": "Pick up where you left off."
     },
-    "shortcuts": {
-        "title": "Shortcuts",
-        "global": "Everywhere",
-        "consoles": "Consoles",
-        "sheet": "A game's page",
-        "panels": "Panel",
-        "tabs": "Walk the header: the tabs, shortcuts, settings",
-        "home": "Live",
-        "settings": "Open or close the settings",
-        "move": "Move",
-        "console": "Previous / next console",
-        "library": "Open the library",
-        "game": "In a game",
-        "play": "Play, Continue or Resume",
-        "gameSettings": "The game's settings",
-        "search": "Search",
-        "back": "Go back",
-        "select": "Change a selector's value",
-        "activate": "Activate",
-        "close": "Close",
-        "family": {
-            "playstation": "PlayStation gamepad.",
-            "xbox": "Xbox gamepad (or unknown).",
-            "nintendo": "Gamepad with Nintendo labels.",
-            "keyboard": "Keyboard."
-        },
-        "gameMenu": "Open the game menu",
-        "gameNext": "Previous / next game",
-        "gameMenuRetro": "Open a retro game's menu",
-        "gameMenuOthers": "Open other games' menu (hold for two seconds)",
-        "keyboard": "On-screen keyboard",
-        "keyboardType": "Open the keyboard on a text field, type a key",
-        "keyboardErase": "Delete",
-        "keyboardSpace": "Space",
-        "keyboardDone": "Done"
-    },
     "credits": {
         "games": "Game information",
         "recent": "Emulators of the recent consoles",
         "recentHelp": "The recent consoles' emulators, their authors and their licenses.",
         "libretro": "Retro emulators",
         "libretroHelp": "The libretro cores, their authors and their licenses.",
-        "gamesHelp": "The games' names, dates and publishers.",
+        "gamesHelp": "The games' names, dates and publishers, and the cheat codes of each version.",
         "originOf": "The basis of {{work}}",
         "phone": "Recent consoles on the phone",
-        "searchCore": "Search a core…"
+        "searchCore": "Search a core…",
+        "gamesSectionHelp": "Where the game information and cheat codes come from."
     },
     "saves": {
         "deleteFailed": "These saves could not be deleted.",
@@ -827,7 +930,7 @@
         "notHere": "“{{title}}” is not in the library here: its save stays in the copy.",
         "gameRunning": "A game of this console is running: stop it first.",
         "wholeGame": "All slots",
-        "wholeConsole": "The whole {{name}}",
+        "wholeConsole": "The whole {{name}} console",
         "consoleHelp": "This console's saves, by game.",
         "xboxDisk": "Xbox disk",
         "xboxDiskHelp": "every Xbox game, on the console's single disk",
@@ -884,21 +987,22 @@
         "copiedAndServersHelp": "Your backups, the copies from federated servers, and your saves there.",
         "searchPlace": "Search a copy or a server…",
         "kindServer": "Federated server",
-        "kindCopy": "Copy"
+        "kindCopy": "Copy",
+        "filterKindsHelp": "Retro consoles (Retrogaming) or recent ones (Streamex)."
     },
     "federation": {
         "tokenTitle": "Play at {{server}}",
-        "tokenHelp": "Use the pairing code, the QR code or the token of your account on {{server}} to play on its consoles.",
+        "tokenHelp": "On the server “{{server}}”, open Settings › Profile › Federation › Allow a remote connection, then turn on pairing mode and type here the 6-digit code it shows. Otherwise, a QR code or a token, each valid once.",
         "tokenRefusedHelp": "{{server}} refuses the token you pasted: it was disabled, it expired or it was regenerated. Paste the new one.",
         "tokenLabel": "Token",
-        "tokenWhere": "Your account's token, in Settings › Profile › Federation at {{server}}.",
+        "tokenWhere": "Your account's token, delivered at {{server}} in Settings › Profile › Federation › Allow a remote connection.",
         "tokenUse": "Use this token",
         "tokenForget": "Forget my token",
         "playingAtTitle": "At {{server}}",
         "playingAtHelp": "You play at {{server}} with your account “{{name}}”.",
         "refusedTitle": "No game at {{server}}",
         "invitationLabel": "Invitation link",
-        "invitationHelp": "The link or QR code created at {{server}}. It works once, within 12 hours.",
+        "invitationHelp": "The link or QR code delivered at {{server}}, in Settings › Profile › Federation › Allow a remote connection. It works once, within 12 hours.",
         "invitationUse": "Use this invitation",
         "errors": {
             "peerUnreachable": "{{server}} does not answer. Check your connection, then try again.",
@@ -915,10 +1019,19 @@
             "notPairingCode": "A pairing code has 6 digits.",
             "invalidLink": "This address leads to no server. Check it, then try again."
         },
-        "tokenForgetConfirm": "Forget your token for {{server}}? You will have to paste it again to play there.",
-        "methodHelp": "What {{server}} gave you for your account.",
-        "methodLabel": "Sign in with",
-        "signedIn": "You are signed in to {{server}}."
+        "tokenForgetConfirm": "Forget your token for {{server}}? It will no longer be valid there: you will have to sign in again to play there.",
+        "signedIn": "You are signed in to {{server}}.",
+        "clientNoAccount": "No {{server}} account is signed in on this device. Sign yours in to play there.",
+        "clientAccountsHelp": "The {{server}} accounts signed in on this device: the one you choose plays.",
+        "clientAccountRefused": "{{server}} refuses {{name}}'s connection: it was revoked or has expired. Sign this account in again with a new code.",
+        "clientSignIn": "Sign in",
+        "clientSignInHelp": "Sign a {{server}} account in on this device. Accounts already signed in stay.",
+        "clientSignOut": "Sign {{name}} out",
+        "clientSignOutConfirm": "Sign {{name}} out of {{server}}? The connection is revoked there: coming back will need a new code.",
+        "clientSignedOut": "{{name}} is signed out of {{server}}.",
+        "clientSignedOutNotRevoked": "{{name}} left this device, but {{server}} did not answer: the connection still holds there. Delete it from that account, on {{server}}.",
+        "byQrHelp": "Scan or paste the invitation delivered at {{server}}.",
+        "byTokenHelp": "Paste the token delivered at {{server}}."
     },
     "logs": {
         "lastLines": "Last 100 lines",
@@ -977,7 +1090,9 @@
         "settingsRowHelp": "What gets written • the levels",
         "detailsHelp": "Where this log is.",
         "lastLinesHelp": "The last lines of the log.",
-        "moreHelp": "The whole file, to keep."
+        "moreHelp": "The whole file, to keep.",
+        "filterDatesHelp": "Only the logs written between these two dates.",
+        "filterLevelHelp": "How serious each line is. Turn one off to leave its lines out."
     },
     "push": {
         "permissionGranted": "Allowed",
@@ -1005,6 +1120,7 @@
         "virtualControllerHelp": "The console's controller your inputs are sent as.",
         "noDevice": "No controller: connect one to set up its buttons.",
         "listening": "Press one or more buttons...",
+        "menuKeyHelp": "Opens the game's menu. This key no longer goes to the game.",
         "reset": "Reset the buttons",
         "resetDone": "Buttons reset.",
         "resetConfirm": "This controller's buttons go back to the defaults. Continue?",
@@ -1045,6 +1161,33 @@
             "mappingHelp": "What each of its buttons does.",
             "mapping": "Button mapping",
             "mappingRowHelp": "Set its buttons for each virtual controller."
+        },
+        "virtualControllerSectionHelp": "The controller your inputs act as in a game.",
+        "layoutSectionHelp": "The controller drawn on the screen, to arrange.",
+        "buttons": {
+            "title": "Controller buttons",
+            "help": "What the controller's buttons do, in the pages as on every console.",
+            "swap": "Swap A/B and X/Y",
+            "swapHelp": "The bottom and right buttons trade roles, as do the left and top ones: to confirm and go back in the pages, as in games.",
+            "home": "Home",
+            "homeHelp": "The controller's center button, and what it does in a game.",
+            "m1": "M1",
+            "m1Help": "An extra button, on the back of some controllers, and what it does in a game.",
+            "m2": "M2",
+            "m2Help": "The second extra button, on the back of some controllers, and what it does in a game.",
+            "whereTitle": "Where Home, M1 and M2 are",
+            "whereHelp": "The button of this controller that plays each role: A on a row, then the button.",
+            "listening": "Press the button...",
+            "noHome": "This controller has no Home button.",
+            "noExtra": "This controller has no extra button.",
+            "standard": "This button is already one of the keys: choose Home or an extra button.",
+            "taken": "This button is already {{role}}'s.",
+            "actionsGroup": "GameFlex",
+            "menu": "Open the menu",
+            "goHome": "Go back home, the game keeps running",
+            "save": "Quick save #{{slot}}",
+            "load": "Quick load #{{slot}}",
+            "unavailable": "This action does not exist in this game."
         }
     },
     "members": {
@@ -1073,6 +1216,18 @@
         "deleteConfirm": "Delete “{{name}}”? Their saves go with the account and their games in progress stop, for good.",
         "deleted": "“{{name}}” deleted.",
         "deleteFailed": "The member could not be deleted.",
+        "suspendTitle": "Suspension",
+        "suspendSectionHelp": "A suspended account can no longer sign in, here or from another server. Nothing is deleted: once the suspension is lifted, it gets everything back.",
+        "suspended": "Account suspended",
+        "suspendedHelp": "Its sessions and games in progress stop as soon as it is suspended.",
+        "suspendedSince": "Suspended since {{at}}.",
+        "deactivatedNote": "The member deactivated their account on {{at}}: only they can reactivate it, by signing in again.",
+        "suspendConfirm": "Suspend the account of “{{name}}”? Their sessions and games in progress stop, and they cannot sign in until the suspension is lifted.",
+        "suspendAction": "Suspend",
+        "suspendedToast": "“{{name}}” is suspended.",
+        "liftedToast": "The suspension of “{{name}}” is lifted.",
+        "stateSuspended": "Suspended",
+        "stateDeactivated": "Deactivated",
         "usernameMinChars": "The username must be at least {{min}} characters.",
         "usernameChars": "Only unaccented letters, digits, dots, dashes and underscores.",
         "usernameHelp": "3 to 20 characters, no spaces; it cannot change afterwards.",
@@ -1087,15 +1242,18 @@
         "tokenLink": "Server address",
         "tokenValue": "Token",
         "tokenDuration": "Duration",
-        "tokenDurationHelp": "Starting now, two years at most.",
+        "tokenDurationHelp": "Starting now. “Until sign-out” lasts as long as the device does not sign out, or you do not delete it.",
         "tokenDurations": {
-            "1d": "1 day",
+            "2h": "2 h",
+            "6h": "6 h",
+            "24h": "24 h",
+            "72h": "72 h",
             "1w": "1 week",
             "1m": "1 month",
             "3m": "3 months",
             "6m": "6 months",
             "1y": "1 year",
-            "2y": "2 years"
+            "signout": "Until sign-out"
         },
         "tokenExtend": "Extend",
         "tokenRegenerate": "Regenerate the token",
@@ -1155,6 +1313,7 @@
         "usernameNoSpace": "No spaces.",
         "usernameMaxChars": "{{max}} characters at most.",
         "byLink": "By an invitation link",
+        "byLinkHelp": "How they get their password.",
         "byLinkOnly": "The member chooses their password by opening their link.",
         "passwordHelp": "The one they will give to sign in.",
         "accountHelp": "Their sign-in name, the name others will see, and their role.",
@@ -1166,7 +1325,9 @@
         "createSectionHelp": "Create an account: they get a link to choose their password.",
         "byLinkOff": "You give their password; they can change it later.",
         "connectionsLabel": "Active connections",
-        "noConnectionShort": "no connection"
+        "noConnectionShort": "no connection",
+        "filterRolesHelp": "Members by their role on this server.",
+        "filterAccountHelp": "Where each member's account stands."
     },
     "resources": {
         "typeLabel": "Kind",
@@ -1184,7 +1345,9 @@
             "rescanFailed": "The disk could not be read again.",
             "loadFailed": "The internal disks could not be read.",
             "contentsTitle": "Its games",
-            "rescanHelp": "Find what was added to the disk by hand."
+            "rescanHelp": "Find what was added to the disk by hand.",
+            "contentsHelp": "The consoles this disk holds games for.",
+            "moreHelp": "Read this disk's contents again."
         },
         "filePath": "Path",
         "gpu": "{{gpu}} graphics card",
@@ -1239,10 +1402,6 @@
     },
     "fed": {
         "searchServer": "Search a server…",
-        "shareAs": "Share with",
-        "shareAsHelp": "A six-digit code to type on a nearby device, an invitation to scan or send, or a token and an address to copy, shown only once.",
-        "shareToken": "Token",
-        "shareQr": "QR code",
         "remoteRights": "Remote rights",
         "serversSearch": "Search a server…",
         "serversEmpty": "No joined server.",
@@ -1255,7 +1414,7 @@
             "catalog": "Games"
         },
         "createdTitle": "Token for {{label}}",
-        "createdHelp": "Send both values to your friend: they will paste them into “Join a server”.",
+        "createdHelp": "Send both values to your friend: they will paste them into “Join another GameFlex server”.",
         "onceOnly": "The token will not be shown again: copy it now.",
         "linkLabel": "Server address",
         "done": "Copied",
@@ -1271,8 +1430,6 @@
         "unreachable": "Server unreachable, or token refused.",
         "added": "Server added.",
         "nameLabel": "Display name",
-        "namePlaceholder": "Server name",
-        "nameHelp": "Its name in your list.",
         "urlLabel": "Address",
         "gameflexUrlHelp": "The address of their GameFlex server.",
         "tokenLabel": "Access token",
@@ -1289,15 +1446,13 @@
         "serverTitle": "Server",
         "removeHelp": "Its games leave your catalogue; those already copied here stay.",
         "lastUseLabel": "Last used",
+        "callerKinds": {"server": "Server", "phone": "Phone", "client": "GameFlex FE"},
         "revokeTitle": "Revoke this access",
         "revokeHelp": "That server sees nothing from here any more, at once.",
         "serversTitle": "Servers",
         "tokensTitle": "Accesses",
-        "join": "Join a server",
+        "join": "Join another GameFlex server",
         "joinHelp": "With a friend's pairing code, QR code or token.",
-        "joinMethodTitle": "Method",
-        "joinMethod": "Join with",
-        "joinMethodHelp": "What your friend sent you.",
         "createToken": "Create the token",
         "serversHelp": "The servers whose games you can see and download.",
         "tokensHelp": "Each access opens your games to one server, until you revoke it.",
@@ -1326,7 +1481,7 @@
         "joinedHelp": "What other servers share with you.",
         "pendingTitle": "Pending shares",
         "pendingEmpty": "No pending invitation.",
-        "newAccess": "Create a new access",
+        "newAccess": "Deliver a new access to this server",
         "newAccessHelp": "Invite a friend to see your games.",
         "pendingHelp": "Invitations not used yet.",
         "allowed": "Allowed",
@@ -1390,11 +1545,21 @@
         "pendingMoreHelp": "Shares created here that a friend has not used yet.",
         "forWhoSectionHelp": "The server or device you open this access to.",
         "accessName": "Name",
-        "shareMethodHelp": "How your friend will receive this access.",
         "remoteUses": "Remote uses",
         "remoteUsesHelp": "What the other server can use on yours.",
         "relayTitle": "Relay federated servers",
-        "vramLabel": "Video memory"
+        "vramLabel": "Video memory",
+        "newAccessQr": "Deliver an access by QR code",
+        "newAccessToken": "Deliver an access by token",
+        "byQrHelp": "An invitation to scan or to send to your friend.",
+        "byTokenHelp": "A token and this server's address, to copy on the other server.",
+        "joinQr": "Join by QR code",
+        "joinToken": "Join by token",
+        "joinByQrHelp": "Scan or paste the invitation the other server gave you.",
+        "joinByTokenHelp": "Copy the other server's link and the token it issued to you.",
+        "nameSaved": "Name saved.",
+        "serverNameHelp": "This server's name in your list: the one it gave itself when you joined it. Empty, it goes back to its address.",
+        "accessNameHelp": "This access's name: the one of the server that typed the pairing code, or the one you gave it."
     },
     "invitations": {
         "create": "Create the invitation",
@@ -1409,7 +1574,6 @@
         "done": "Done",
         "fieldLabel": "Invitation link",
         "serverFieldHelp": "The link you received, or the one in its QR code. It works once, within 12 hours.",
-        "nameHelp": "Optional: its name in your list.",
         "imageLabel": "Or the image of the QR",
         "imageHelp": "A screenshot or a photo of the QR code.",
         "imageReading": "Reading the QR…",
@@ -1421,7 +1585,7 @@
         "revoked": "Invitation for {{name}} revoked.",
         "pageTitle": "GameFlex invitation",
         "pageHelp": "This link opens in your own GameFlex.",
-        "pageServer": "To see this server's games, paste this link in Settings › Federation › Joined servers › Join a server.",
+        "pageServer": "To see this server's games, paste this link in Settings › Federation › Joined servers › Join another GameFlex server.",
         "pageAccount": "For an account: Settings › Profile › Federation › Sign in at federated servers.",
         "pageValid": "Valid once, within 12 hours.",
         "pageCopy": "Copy the link",
@@ -1448,7 +1612,9 @@
         "shareHelp": "Through an app on this device.",
         "doneHelp": "Close the invitation.",
         "pageLink": "Invitation link",
-        "pageOpen": "Go to GameFlex"
+        "pageOpen": "Go to GameFlex",
+        "linkSectionHelp": "The invitation as a link.",
+        "moreHelp": "Keep the invitation, share it or finish."
     },
     "consoles": {
         "paramsHelp": "The settings of this console's emulators.",
@@ -1559,6 +1725,7 @@
         "sourceUnreachable": "Unreachable",
         "sourceDenied": "Refuses our token",
         "sourceLacks": "Doesn't have it",
+        "sourceNotForDevice": "Not for this device",
         "removing": "Removing {{name}}: its progress is in Live › Notifications.",
         "receivedOf": "{{received}} of {{total}}",
         "received": "{{received}} received",
@@ -1614,7 +1781,18 @@
         "mobileEmulatorsRowHelp": "The ones the phone runs.",
         "biosRowHelp": "The files its emulators ask for.",
         "orphansSearch": "Search a title or an identifier…",
-        "paramsPresetNameOff": "Turn on “Save as preset” to give it a name."
+        "paramsPresetNameOff": "Turn on “Save as preset” to give it a name.",
+        "listHelp": "This server's consoles, with their games and emulators.",
+        "switchSectionHelp": "Whether this console starts on this server.",
+        "requiredDetailsHelp": "Its state on this server.",
+        "usageHelp": "What games use by default.",
+        "statusNowHelp": "How this console runs today, and who said so.",
+        "paramsFileHelp": "The emulator and the settings file it reads.",
+        "paramsPresetsHelp": "A ready set of settings to apply.",
+        "paramsListHelp": "The emulator's settings for this console.",
+        "paramsSaveHelp": "Save these settings, or keep them as a preset.",
+        "filterGamesHelp": "Consoles that have no game in the library yet.",
+        "filterStatesHelp": "Enabled and disabled consoles."
     },
     "gameAdmin": {
         "found_one": "{{count}} game",
@@ -1643,10 +1821,10 @@
         "meta": {
             "serverCopyBest": "Copy the same game's sheet",
             "serverHelp": "This server's sheets that match this game.",
+            "servicesTitle": "Services",
             "peerDenied": "{{service}} refuses our token.",
             "peerNotLending": "{{service}} does not lend its games' sheets yet.",
             "saved": "Sheet corrected.",
-            "clear": "Clear this field",
             "listHelp": "several: separated by commas",
             "precision": "Release precision",
             "precisionHelp": "Many games are only known by their year.",
@@ -1711,14 +1889,14 @@
         "patchHelp": "Its settings for this game.",
         "appearanceHelp": "Its information and images.",
         "fixInfos": "Fix the information",
-        "fixInfosHelp": "Title, release, publisher, status…",
+        "fixInfosHelp": "Title, release, publisher, genres…",
+        "statusPage": "Status and history",
         "wrongGame": "Not the right game?",
         "matchHelp": "Pick it at a service.",
         "cacheHelp": "Its cache, images included.",
         "removeHelp": "The game leaves the library; its saves stay.",
         "removeDiskHelp": "The game leaves the {{name}} disk; its saves stay.",
         "patchFolder": "Folder",
-        "patchFetchHelp": "Choose a source to download this patch.",
         "patchConfirm": "The patch of {{name}} comes to this server from {{source}}.",
         "patchConfirmSized": "The patch of {{name}} ({{size}}) comes to this server from {{source}}.",
         "patchNoSource": "No source: an internal disk or a joined server becomes one.",
@@ -1781,7 +1959,7 @@
         "matchElsewhere": "Its sheet comes from its source: it is corrected there.",
         "sections": {
             "detailsHelp": "What GameFlex knows about this game.",
-            "appearance": "Patches, appearance and status",
+            "appearance": "Patches and appearance",
             "appearanceHelp": "What changes the game or its sheet.",
             "play": "Play now or later",
             "playHelp": "Launch it, or keep it among your favorites.",
@@ -1790,7 +1968,19 @@
             "moreHelp": "Its saves, and correcting the recognized game."
         },
         "searchSource": "Search a source…",
-        "serverKind": "Federated server"
+        "serverKind": "Federated server",
+        "patchDetailsHelp": "This game's patch and its state.",
+        "listHelp": "The games this source brings.",
+        "patchSourcesHelp": "The sources this patch downloads from.",
+        "cheatsHelp": "This game's codes, which each player switches on in their game.",
+        "cheatsUnsupported": "Its emulator does not apply cheats.",
+        "cheatsListHelp": "Your codes first, then the database's and other accounts' codes, which each player switches on in their game.",
+        "cheatsSearch": "Search a code",
+        "cheatAdded": "Code “{{name}}” added.",
+        "cheatRemoved": "Code “{{name}}” deleted.",
+        "cheatDetailsHelp": "A code you added to this game.",
+        "cheatYours": "You",
+        "cheatDeleteHelp": "Remove it from this game, for every account."
     },
     "layout": {
         "editorTitle": "Button positions",
@@ -1827,7 +2017,8 @@
         "axisYHelp": "From 0 (top) to 1 (bottom).",
         "sizeHelp": "In pixels.",
         "slotTitle": "Layout",
-        "deleteHelp": "The positions you placed are lost; the controller goes back to its original layout."
+        "deleteHelp": "The positions you placed are lost; the controller goes back to its original layout.",
+        "slotSectionHelp": "This controller's saved layouts."
     },
     "play": {
         "cancel": "Cancel",
@@ -1842,6 +2033,8 @@
         "reportFailed": "Could not report — try again",
         "conflict": "You are already playing {{title}} elsewhere: one game at a time.",
         "conflictGo": "Go back to it",
+        "emulators": "Install the emulator",
+        "emulatorsAskAdmin": "An administrator can install it in Settings › Consoles.",
         "notFound": "This game cannot be found: it may have ended.",
         "afk": "No input for a while: touch the controller, or you lose it in {{seconds}} seconds.",
         "shaders": "Compiling shaders: {{count}}",
@@ -1887,36 +2080,51 @@
             "giveTitle": "Give my place"
         },
         "info": {
-            "console": "Console",
-            "owner": "Started by",
             "duration": "Duration",
-            "server": "Server",
-            "watchOnly": "You are watching without an account: the controller is not available."
+            "watchOnly": "You are watching without an account: the controller is not available.",
+            "title": "Details",
+            "help": "What GameFlex knows about this game.",
+            "helpConsole": "What GameFlex knows about this console."
+        },
+        "session": {
+            "state": "Play time",
+            "running": "Running",
+            "runningFor": "Running for {{time}}"
+        },
+        "buttons": {
+            "unfold": "Show the other buttons",
+            "fold": "Fold the buttons"
         },
         "menu": {
             "open": "Game menu",
-            "slide": "Slide left to open the menu",
             "title": "Game",
-            "hold": "Hold L2 + R2 + Home for two seconds to open the menu",
-            "resume": "Resume",
             "quit": "Quit the game",
             "quitHelp": "Back to the library, choosing what happens to the game.",
-            "game": "Game",
             "controller": "Controller",
             "picture": "Video",
             "sound": "Sound",
-            "leave": "Leave",
             "quitHelpWatching": "Stop watching and go back to the library.",
-            "together": "Invitation",
-            "resumeTile": "Back to the game"
+            "together": "Invitations",
+            "session": "Session",
+            "mouse": "Mouse",
+            "control": "Control",
+            "screen": "Screen",
+            "game": "Game",
+            "console": "Console",
+            "timeTravel": "Time travel",
+            "input": "Input",
+            "quitTile": "Back to the library",
+            "quitTileWatching": "Stop watching",
+            "stream": "Stream settings"
         },
         "quit": {
-            "title": {
-                "leave": "Quit this game?",
-                "watch": "Stop watching?",
-                "return": "Give the controller back and quit?"
+            "section": "On leaving",
+            "sectionHelp": "What becomes of the game when you leave it.",
+            "switch": {
+                "kill": "End the game when leaving",
+                "pause": "Pause the game when leaving",
+                "standby": "Put the console to sleep when leaving"
             },
-            "what": "What to do with the game?",
             "choice": {
                 "kill": "Quit and end the game",
                 "standby": "Put the console to sleep, then quit",
@@ -1927,11 +2135,12 @@
                 "leave": "You leave, the game goes on: you will find it where it is.",
                 "pause": "The game freezes and waits for you; coming back resumes it at once.",
                 "kill": "The game ends for everyone.",
-                "standby": "You watch the console go to sleep; the game ends as soon as it is off."
+                "standby": "You watch the console go to sleep; the game ends as soon as it is off.",
+                "watch": "You stop watching; the game goes on without you.",
+                "return": "The controller goes back to whoever lent it, and you leave the game."
             },
             "save": "Save the state when leaving",
             "saveHelp": "To pick up later at exactly this moment.",
-            "submit": "Quit",
             "confirm": {
                 "leave": "Quit",
                 "watch": "Stop watching",
@@ -1958,7 +2167,9 @@
             "loadConfirm": "The game goes back to this state: anything not saved since is lost.",
             "delete": "Delete",
             "deleteConfirm": "This state is deleted for good.",
-            "tile": "Save, load"
+            "tile": "Save, load",
+            "slotHelp": "The game's picture at the moment it was saved.",
+            "moreHelp": "Resume this save, or overwrite it with the current game."
         },
         "disk": {
             "title": "Disc",
@@ -1966,41 +2177,64 @@
             "number": "Disc {{number}}",
             "inserted": "In the console",
             "failed": "The game refused the disc change.",
-            "listTitle": "Discs"
+            "listTitle": "Discs",
+            "listHelp": "This game's discs, to swap during the game."
         },
         "timeTravel": {
             "rewind": "Rewind",
-            "fastForward": "Fast forward"
+            "fastForward": "Fast forward",
+            "anyKey": "Press any key to go back to normal",
+            "rewindHelp": "The game runs backwards.",
+            "fastForwardHelp": "The game runs faster."
         },
         "cheats": {
             "title": "Cheats",
-            "help": "The game's cheat codes.",
+            "help": "A code added here is offered to the other accounts, switched off.",
             "name": "Name",
             "namePlaceholder": "Infinite lives",
             "code": "Code",
             "codePlaceholder": "The code, as you found it",
-            "codeHelp": "One line per part of a multi-part code.",
+            "codeHelp": "The parts of a multi-part code, one per line or separated by a +.",
+            "tooLong": "{{max}} characters at most, all parts included.",
             "add": "Add",
             "update": "Update the code",
-            "list": "Your codes for this game",
+            "list": "This game's codes",
+            "origin": "Source",
+            "fromLibretro": "libretro cheat database",
+            "fromServer": "{{name}}, federated server",
+            "fromAServer": "A federated server",
             "apply": "Apply this code",
             "applyHelp": "Turn this code on in the game.",
             "delete": "Delete",
+            "found_one": "{{count}} code",
+            "found_other": "{{count}} codes",
             "none": "No code for this game.",
-            "deleteConfirm": "This code is removed from your codes for this game.",
+            "deleteConfirm": "This code is removed for every account.",
             "addTitle": "Add a code",
-            "usageTitle": "Use"
+            "usageTitle": "Use",
+            "tile": "Add, turn on",
+            "listHelp": "Your codes first, then the database's and other accounts' codes, to switch on in your game.",
+            "moreHelp": "Add a code you know.",
+            "usageHelp": "This code in the current game.",
+            "codeSectionHelp": "The code, as the emulator reads it."
         },
         "reset": {
-            "title": "Reset the console",
-            "help": "Like the console's reset button: the game starts over.",
-            "confirmTitle": "Reset the console?",
+            "confirmTitle": "Restart the console?",
             "confirmMessage": "The game starts over from the beginning; anything not saved is lost.",
-            "confirm": "Reset"
+            "confirm": "Restart",
+            "tileHelp": "The game starts over",
+            "restart": {
+                "console": "Restart the console",
+                "pc": "Restart the PC"
+            }
         },
         "pad": {
             "label": "On-screen controller",
             "help": "The controller's buttons on the screen."
+        },
+        "touchpad": {
+            "label": "Touchpad",
+            "help": "The controller's touchpad, on the screen. Hidden, it still responds to your finger."
         },
         "haptic": {
             "label": "Haptic feedback",
@@ -2008,11 +2242,12 @@
         },
         "dualShock": {
             "label": "DualShock controller",
-            "help": "Instead of the original PS1 pad."
+            "help": "Instead of the original PS1 pad: its two sticks, for games that support it. An older game does not answer it; with the original pad, the left stick moves the D-pad."
         },
         "mouseMode": {
             "label": "Mouse mode",
-            "help": "The right stick moves the mouse; the right trigger left-clicks, the left one right-clicks."
+            "help": "The right stick moves the mouse; R3 (pressing the right stick) left-clicks, L3 right-clicks.",
+            "pcOnly": "For PC games only"
         },
         "rumble": {
             "label": "Rumble",
@@ -2024,7 +2259,8 @@
             "text": "Text",
             "textHelp": "The text to type into the game.",
             "send": "Type into the game",
-            "missing": "Not typed, missing from the emulator's keyboard: {{characters}}"
+            "missing": "Not typed, missing from the emulator's keyboard: {{characters}}",
+            "tile": "Type into the game"
         },
         "sound": {
             "label": "Game sound",
@@ -2063,7 +2299,8 @@
         },
         "fullscreen": {
             "label": "Fullscreen",
-            "help": "The game on the whole screen."
+            "help": "The game on the whole screen.",
+            "already": "Already full screen"
         },
         "video": {
             "title": "Video",
@@ -2077,7 +2314,12 @@
             "singleConsole": "The picture arrives already encoded by the console: a single stream.",
             "singleKind": "This kind of game has a single stream.",
             "short": "The stream this screen receives.",
-            "streamTitle": "This screen's stream"
+            "streamTitle": "This screen's stream",
+            "streamHelp": "The quality of the picture you receive.",
+            "probeStream": "Stream set to {{stream}}",
+            "resizeHelp": "The maximum size of the game's picture, for everyone watching it.",
+            "pictureTitle": "This screen's picture",
+            "pictureHelp": "How the game's pixels are drawn, on this screen only."
         },
         "stats": {
             "panel": "Statistics",
@@ -2139,6 +2381,7 @@
             "confirm": "Invite {{name}} to this game?",
             "send": "Invite",
             "sent": "Invitation sent to {{name}}",
+            "sentPush": "{{name}} is not online: the invitation will reach them as a notification",
             "failed": "The invitation could not be sent.",
             "none": "No other member."
         },
@@ -2186,30 +2429,50 @@
         "noPad": "No controller left",
         "noPadTile": "All controllers are taken",
         "menuHelp": {
-            "game": "What touches the game: save states, disc, codes.",
             "sound": "The game's sound, and the players' voices.",
-            "picture": "The picture: its quality, full screen, orientation, measures.",
+            "picture": "The picture: its quality, casting to a TV, the stats.",
             "pad": "This device's controller.",
             "players": "Who holds each of the console's controllers.",
             "together": "Bring someone into the game.",
-            "leave": "What ends the game, or resets it.",
-            "pads": "The controllers of this device, and the place of each."
+            "pads": "The controllers of this device, and the place of each.",
+            "stream": "This game's picture and sound.",
+            "session": "The running game: its status, restarting it, stopping it.",
+            "mouse": "A PC game's mouse, driven by the controller.",
+            "control": "Playing from this device: the controller, and depending on the game the keyboard.",
+            "screen": "How the game is shown on this device.",
+            "game": "The running game: its details and, depending on the console, its saves, its cheats and its discs.",
+            "console": "The console in use: its details.",
+            "timeTravel": "Rewind the game, or speed it up.",
+            "input": "This device's controllers."
         },
         "castUnavailable": "This browser can't send the picture to a TV: open this page in Google Chrome.",
         "castNoReceiver": "No Google Cast receiver is set on this server.",
         "gamepadTipHome": "Game menu: Home. On a keyboard: Esc.",
-        "gamepadTipChord": "Game menu: hold L2 + R2 + Home for two seconds. On a keyboard: Esc.",
+        "homeChoice": {
+            "ps": "PS",
+            "psHelp": "Press the console's PS button",
+            "menu": "Menu",
+            "menuHelp": "Open the game menu"
+        },
         "pads": {
             "title": "Connected controllers",
             "pad": "Pad {{number}}",
             "named": "{{name}} (Pad {{pad}})",
-            "none": "No controller plugged into this device.",
+            "none": "No controller yet. Press a button on the controller to make it appear.",
             "off": "Disabled",
             "waiting": "Waiting",
             "free": "No place",
             "releaseTitle": "{{label}}: give up its place?",
             "releaseMessage": "Its place goes to the next waiting controller, or stays free.",
-            "release": "Give up its place"
+            "release": "Give up its place",
+            "seatHelp": "Its place in this game: giving it up leaves it to the next waiting controller.",
+            "mappingHelp": "What each of its buttons does on the {{controller}} controller, in every game that uses it. A button set here applies at once.",
+            "mappingHelpPc": "What each of its buttons does on the game's {{controller}} controller. A button set here applies at once; what each button does in the game is set in its preset."
+        },
+        "rotate": {
+            "left": "Rotate left",
+            "right": "Rotate right",
+            "help": "The screen turned a quarter, for this game."
         }
     },
     "form": {
@@ -2247,7 +2510,9 @@
         "consoles": "No. of consoles",
         "firstUse": "First use",
         "service": "Service",
-        "comeBack": "Time to come back"
+        "comeBack": "Time to come back",
+        "step": "Step",
+        "progress": "Progress"
     },
     "units": {
         "games_one": "{{count}} game",
@@ -2283,7 +2548,9 @@
         "resources_one": "{{count}} resource",
         "resources_other": "{{count}} resources",
         "controllers_one": "{{count}} controller",
-        "controllers_other": "{{count}} controllers"
+        "controllers_other": "{{count}} controllers",
+        "codes_one": "{{count}} code",
+        "codes_other": "{{count}} codes"
     },
     "downloads": {
         "cancel": "Cancel",
@@ -2299,7 +2566,6 @@
         "dequeueHelp": "Remove it from the queue.",
         "queued": "{{name}} waits its turn (no. {{position}}).",
         "percent": "{{percent}}%",
-        "running": "Downloading",
         "pending": "{{name}} is already queued or downloading.",
         "phaseCopy": "Filing into your copies",
         "state": {
@@ -2373,9 +2639,22 @@
         "setAction": "Choose",
         "imageSet": "New image: {{kind}}.",
         "replaceTitle": "Replace the image",
-        "searchImage": "Search an image…"
+        "searchImage": "Search an image…",
+        "consoleHelp": "What GameFlex knows about this console.",
+        "currentHelp": "The picture in place today.",
+        "previewHelp": "The picture as it shows.",
+        "slotDetailsHelp": "Where this picture comes from.",
+        "slotMoreHelp": "Choose another picture.",
+        "kindDetailsHelp": "What kind of picture this is."
     },
     "kernelErrors": {
+        "steam_running": "Steam is open: quit its session, then sign out.",
+        "no_cheats": "libretro-database has no codes for this version of the game.",
+        "peer_no_cheats": "This federated server has no codes for this game.",
+        "peer_cheats_not_lending": "This federated server doesn't lend its cheat codes yet: its version is older.",
+        "cheats_unsupported": "This game's emulator doesn't apply cheat codes.",
+        "source_unavailable": "libretro-database isn't answering right now.",
+        "cheats_write": "The codes could not be saved.",
         "disk_read_only": "The game's disk is read-only: turn off “Keep metadata on the games' disk” in Settings › Metadata provider.",
         "games_not_ready": "The game list is still being read: try again in a moment.",
         "game_present": "A game of this console carries these metadata again: they are kept.",
@@ -2388,6 +2667,7 @@
         "account_no_access": "This account no longer has access to this server.",
         "admin_only": "Administrators only.",
         "already_installed": "It is already here: delete it first to get another version.",
+        "no_shortcut": "The installer made no shortcut: GameFlex cannot tell which program starts the game. Start the installation again.",
         "auth_required": "Your session is no longer valid: sign in again.",
         "bad_request": "The server did not understand the request. Reload the page, then try again.",
         "bios_missing": "This console's BIOS is missing.",
@@ -2444,6 +2724,7 @@
         "share_failed": "This share could not give this file.",
         "status_failed": "The status could not be saved.",
         "storage_failed": "The server could not read or write its files. Try again.",
+        "device_storage_failed": "This device could not keep this setting: its storage is full or blocked.",
         "token_refused": "This server refuses this token.",
         "too_many_sessions": "Too many games running on this server: try again once one has ended.",
         "unknown_game_id": "This game does not exist at the service: nothing changed.",
@@ -2461,6 +2742,11 @@
         "password_wrong": "The current password is wrong.",
         "own_account": "For your own account, change your password.",
         "own_account_delete": "You cannot delete your own account.",
+        "account_suspended": "This account is suspended. Ask an administrator to lift the suspension.",
+        "account_deactivated": "This account is deactivated. Sign in again to reactivate it.",
+        "own_account_suspend": "You cannot suspend your own account: deactivate it from your profile.",
+        "last_admin": "You are the last active administrator: make someone else an administrator before deactivating your account.",
+        "device_owner": "The account of this device's owner cannot be deactivated.",
         "root_locked": "The root account is not changed here.",
         "name_taken": "This name is already taken.",
         "too_many_attempts": "Too many attempts: try again in a few minutes.",
@@ -2479,15 +2765,33 @@
         "server_config_serverName": "40 characters at most.",
         "server_config_consoleLimits": "Between 0 and 8 per console.",
         "server_config_gpu": "A PCI address, for example 0000:c4:00.0.",
-        "server_config_players": "Between 1 and 8 per console.",
+        "server_config_players": "Between 1 and 8 for a recent console, and between 1 and its controller ports for a retro console.",
         "not_installed": "This game is not installed: an administrator installs it in Settings › PC.",
         "install_admin_only": "Only an administrator installs a game.",
         "installs_disk_absent": "The disk of this installation is not plugged in.",
         "update_needs_install": "This game is not installed here by its installer: the update has nothing to update.",
-        "update_not_found": "This update is no longer in the game's “updates” folder."
+        "update_not_found": "This update is no longer in the game's “updates” folder.",
+        "bad_cheat": "This code is empty or too long.",
+        "cheat_exists": "This code is already in the game's list.",
+        "not_your_cheat": "Only the account that added this code can remove it."
     },
     "download": {
-        "title": "App"
+        "android": "Android app",
+        "androidHelp": "GameFlex on an Android phone or tablet: a full server, or access to another server.",
+        "fe": "GameFlex FE",
+        "feHelp": "The app that joins a GameFlex server without being one, for an Android TV or box.",
+        "appimage": "PC app (AppImage)",
+        "appimageHelp": "All of GameFlex, without Docker, on a Linux PC or a Raspberry Pi.",
+        "os": "GameFlex OS",
+        "osHelp": "A system to write to a USB stick or an SD card: the device starts straight into GameFlex.",
+        "apk": "The app (APK)",
+        "pc": "PC (x86-64)",
+        "pi": "Raspberry Pi (64-bit ARM)",
+        "pcChecksum": "PC: checksum",
+        "piChecksum": "Raspberry Pi: checksum",
+        "staging": "This server's test version",
+        "release": "Latest published version",
+        "unpublished": "Not published yet"
     },
     "project": {
         "help": "GameFlex's public repository, on GitHub.",
@@ -2507,6 +2811,12 @@
         "updateHelp": "Move to a new version, and go back if needed.",
         "android": "GameFlex on Android",
         "androidHelp": "The app: your GameFlex on the phone, and a server for the people around you.",
+        "appimage": "GameFlex on a Linux PC",
+        "appimageHelp": "The PC app (AppImage): your GameFlex in its window, and a server for the people around you.",
+        "fe": "GameFlex FE",
+        "feHelp": "Play your servers' games on a TV, a stick, a phone or a computer, without a server of its own.",
+        "os": "GameFlex OS",
+        "osHelp": "A PC or a Raspberry Pi that starts straight into GameFlex, from a USB stick or an SD card.",
         "consoles": "Consoles",
         "consolesHelp": "For each console: its folder, its game formats, the files it needs.",
         "library": "Organize your library",
@@ -2542,7 +2852,10 @@
         "security": "Report a vulnerability",
         "securityHelp": "Privately, without opening a public issue.",
         "licenceTextTitle": "GameFlex's licence",
-        "licenceTextHelp": "The repository's LICENSE file."
+        "licenceTextHelp": "The repository's LICENSE file.",
+        "guidesSectionHelp": "GameFlex's guides, in English.",
+        "licencesSectionHelp": "The licences of GameFlex and of what it uses.",
+        "contributeSectionHelp": "Help build GameFlex, or report a vulnerability."
     },
     "common": {
         "error": "Error",
@@ -2689,7 +3002,10 @@
             "ip": "IP address",
             "sessionActive": "Someone is connected",
             "status": "Status",
-            "type": "Type"
+            "type": "Type",
+            "systemVersion": "System software",
+            "paired": "Paired on",
+            "lastSeen": "Last game"
         }
     },
     "catalog": {
@@ -2702,7 +3018,9 @@
         "filters": {
             "favorites": "Favorites",
             "size": "Size",
-            "consoles": "Consoles"
+            "consoles": "Consoles",
+            "favoritesHelp": "The games you like best.",
+            "consolesHelp": "Each console's games. Turn one off to leave its games out of the list."
         },
         "onlyFavorites": "Only my favorites",
         "onlyFavoritesHelp": "Only your favorite games.",
@@ -2732,7 +3050,8 @@
         },
         "resourceHelp": "An external resource of this server ({{kind}})",
         "resourceSource": "External resource",
-        "moreHelp": "Its saves, at its source."
+        "moreHelp": "Its saves, at its source.",
+        "gamesHelp": "Each game, its console and where it comes from."
     },
     "favorites": {
         "add": "Add to my favorites",
@@ -2759,17 +3078,18 @@
     "myFed": {
         "title": "Accounts",
         "help": "Play on other GameFlex servers with your account there, and here from another server or a device.",
-        "servers": "Connection to federated servers",
+        "servers": "Sign in to a federated server",
         "serversHelp": "Your accounts on this GameFlex's federated servers, to play there.",
         "serversTitle": "Federated servers",
         "serversListHelp": "Sign in to one of them with your account there to play there.",
         "serversEmpty": "No federated server.",
-        "connections": "My account to a federated server",
+        "connections": "Allow a remote connection",
         "connectionsHelp": "The servers and devices that play here with your account.",
         "connectionsTitle": "Connections",
         "connectionsListHelp": "Each connection lets a server or a device play here with your account, until it expires.",
         "connectionsEmpty": "No connection to your account.",
         "connectionUnnamed": "No name",
+        "whoAt": "{{who}} at {{where}}",
         "connectionNoAddress": "Unknown address",
         "revoke": "Revoke the connection",
         "revokeHelp": "The server or device can no longer play here with your account. Other connections do not change.",
@@ -2785,12 +3105,13 @@
         "expired": "expired",
         "accountTitle": "Your account",
         "signOut": "Sign out",
-        "signOutHelp": "Forgets your {{server}} token: to play there again, you will have to sign in again.",
+        "signOutHelp": "Your connection to {{server}} will no longer be valid: to play there again, you will have to sign in again.",
         "signOutConfirm": "Sign out of {{server}}? You will have to sign in again to play there.",
         "signedOut": "You are signed out of {{server}}.",
+        "signedOutNotRevoked": "You are signed out here, but {{server}} did not answer: your connection is still valid there. Delete it from your account on that server.",
         "startTitle": "Start a connection",
         "startHelp": "Let another server or a device play here with your account.",
-        "newConnection": "Create a new connection",
+        "newConnection": "Deliver a new federated connection",
         "newConnectionHelp": "With a pairing code, a QR code or a token.",
         "pendingTitle": "Pending connections",
         "pendingHelp": "Invitations not used yet.",
@@ -2798,7 +3119,6 @@
         "pendingListHelp": "An invitation works once, for 12 hours.",
         "pendingEmpty": "No pending connection.",
         "pendingDetailHelp": "Who it is for, how long it lasts once used, and until when it waits.",
-        "methodHelp": "How the other server or the device will receive this connection.",
         "forWhoSectionHelp": "The server or device that will play here with your account.",
         "forWhoHelp": "The name of this connection, to recognise it in your list.",
         "durationTitle": "Validity",
@@ -2815,7 +3135,12 @@
         "tokenSectionHelp": "What to paste on the other server or the device.",
         "regenerateHelp": "A new token replaces the old one, which stops working at once. Other connections do not change.",
         "regenerateConfirm": "Regenerate the token of “{{label}}”? The old one stops working at once.",
-        "shareAsHelp": "A six-digit code to type on a nearby device, an invitation to scan or send, or a token and an address to copy."
+        "accountHelp": "The account you play with on that server.",
+        "newConnectionQr": "Deliver a connection by QR code",
+        "newConnectionToken": "Deliver a connection by token",
+        "byQrHelp": "An invitation to scan from the other server or device.",
+        "byTokenHelp": "A token and this server's address, to copy on the other server or device.",
+        "connectionNameHelp": "This connection's name: the one of the server or device that typed the pairing code, or the one you gave it."
     },
     "invite": {
         "qrTitle": "Scan it",
@@ -2828,11 +3153,11 @@
         "networkTitle": "Network",
         "network": "It opens wherever this server can be reached, most often on the same Wi-Fi.",
         "accountTitle": "Accounts",
-        "account": "Everyone signs in with their own account: opening the address creates none."
+        "account": "Everyone signs in with their own account: opening the address creates none.",
+        "goodToKnowHelp": "What to know before inviting someone."
     },
     "pairing": {
         "code": "Pairing code",
-        "create": "Create the code",
         "validFor": "Valid once, {{left}} left.",
         "leftMinutes": "{{minutes}} min {{seconds}} s",
         "leftSeconds": "{{seconds}} s",
@@ -2859,12 +3184,27 @@
         "accountCodeHelp": "Enter the code shown by {{server}}.",
         "codeUse": "Use this code",
         "errors": {
-            "pairingClosed": "This server is not waiting for a code. Create a pairing code on it, then try again.",
-            "accountPairingClosed": "Your account is not waiting for a code on {{server}}. Create a pairing code there, then try again.",
-            "invitationRefused": "Code refused: it was already used, has expired or does not exist. Create another one.",
+            "pairingClosed": "This server is not in pairing mode. Turn it on there, then try again.",
+            "accountPairingClosed": "Your account is not in pairing mode on {{server}}. Turn it on there, then try again.",
+            "invitationRefused": "Code refused: it was already used, has expired or does not exist. Turn on pairing mode again for a new one.",
             "notPairingCode": "A pairing code has 6 digits.",
             "invalidLink": "This address leads to no server. Check it, then try again."
-        }
+        },
+        "codeSectionHelp": "To type on the device that joins this server.",
+        "serverHelp": "The server the device is about to join.",
+        "moreHelp": "Cancel this code before it expires.",
+        "activate": "Turn on pairing mode",
+        "activateTitle": "Turn on pairing mode?",
+        "activateServer": "This server will show a 6-digit code, valid once for 5 minutes. The server that types it, with this server's address, receives this access under its own name.",
+        "activateAccount": "Your account will show a 6-digit code, valid once for 5 minutes. The server or device that types it, with this server's address, signs in to your account under its own name.",
+        "alternatives": "Other ways",
+        "alternativesHelp": "A QR code or a token, each valid once.",
+        "byQr": "By QR code",
+        "byToken": "By token",
+        "byCode": "By pairing code",
+        "byCodeHelp": "The 6-digit code of pairing mode, the simplest.",
+        "modeTitle": "Pairing mode",
+        "joinHelp": "On the other server, open Settings › Federation › Deliver a new access to this server and turn on pairing mode: type here its address and the code it shows."
     },
     "fedService": {
         "failed": "The operation failed.",
@@ -2979,7 +3319,13 @@
         "galleryHelp": "Every component's example, one after another, with its code.",
         "mockupsTitle": "Chantier 81 mockups",
         "mockupsHelp": "Example pages, drawn with the components.",
-        "openSheet": "{{code}} sheet"
+        "openSheet": "{{code}} sheet",
+        "componentsHelp": "The interface's building blocks, and what each does.",
+        "moreHelp": "See every component in a row, or the mockups.",
+        "detailsHelp": "This component, its file and its role.",
+        "argsHelp": "What it takes, and its default value.",
+        "appliedHelp": "The pages built on this template.",
+        "usedByHelp": "The templates this component goes into."
     },
     "mfa": {
         "title": "Two-step verification",
@@ -3020,6 +3366,10 @@
         "disable": "Turn off",
         "disableHelp": "Your password and a code from your app to turn it off.",
         "cannotDisable": "Required ({{by}}): it cannot be turned off.",
+        "manageTitle": "Manage",
+        "manageHelp": "Make new recovery codes, or turn off two-step verification.",
+        "disableTitle": "Turn off two-step verification",
+        "notEnabled": "Two-step verification is off.",
         "memberTitle": "Two-step verification",
         "requireMember": "Require two-step verification",
         "requireMemberHelp": "The member turns it on at their next sign-in, and can no longer turn it off.",
@@ -3044,19 +3394,49 @@
         "serverHelp": "What applies to every account of this server."
     },
     "desktop": {
-        "open": "Open",
-        "start": "Start the server",
-        "stop": "Stop the server",
-        "running": "The server is running.",
+        "gameflex": "GameFlex",
+        "os": "GameFlex OS",
+        "gameflexHelp": "Play on this machine, or on a friend's GameFlex.",
+        "gameflexHelpPhone": "This machine's first account, created from this phone.",
+        "createAdmin": "Create the administrator",
+        "openGameflex": "Open GameFlex",
+        "openHelp": "The library, the games and the settings.",
+        "openFirst": "Create the administrator and start playing",
+        "openFirstHelp": "GameFlex first asks for a username and a password for the administrator account.",
+        "serverSwitch": "GameFlex server",
+        "serverSwitchHelp": "GameFlex on this machine, for the devices that connect to it.",
+        "serverState": "State",
+        "serverStarted": "Started",
+        "serverOff": "Stopped",
+        "serverStart": "Start the server",
+        "serverStartHelp": "Starts GameFlex on this machine, for the devices that connect to it.",
+        "serverStartConfirm": "Start this machine's GameFlex server?",
+        "serverStop": "Stop the server",
+        "serverStopHelp": "Stops GameFlex on this machine: no device can connect to it any more.",
+        "serverStopConfirm": "Stop this machine's GameFlex server? No device will be able to connect to it any more.",
+        "serverDetailsHelp": "The server's state, and where to reach it.",
+        "serverOperations": "Operations",
+        "serverOperationsHelp": "Start, stop or restart the server, each after a confirmation.",
+        "serverOperationsHelpOs": "Start or restart the server, each after a confirmation.",
+        "serverReport": "Report",
+        "serverReportHelp": "A problem with the server, to tell GameFlex's makers about.",
+        "serverReportIssue": "Report a problem",
+        "serverReportIssueHelp": "A new issue on GitHub, visible to everyone.",
+        "restartConfirm": "Restart this machine's GameFlex server?",
+        "controllers": "Controllers",
+        "controllersHelp": "This machine's Bluetooth controllers.",
         "stopped": "The server is stopped.",
-        "restart": "Restart",
+        "restart": "Restart the server",
         "restartHelp": "Stops the server and starts it again.",
         "invite": "Invite to join",
-        "inviteHelp": "This PC's QR code and address.",
+        "inviteHelp": "This machine's QR code and address.",
         "join": "Join a server",
         "server": "Server",
         "port": "Port",
-        "portHelp": "The GameFlex server port on this PC. Changing it restarts the server.",
+        "portHelp": "The GameFlex server port on this machine. Changing it restarts the server.",
+        "vpnPort": "VPN port",
+        "vpnPortHelp": "The UDP port of the built-in VPN, to open on your router to play away from home. Changing it restarts the server.",
+        "portInvalid": "A port between 1024 and 65535.",
         "storage": "Storage",
         "location": "Location",
         "locationHelp": "The GameFlex folder: games, BIOS files, emulators, saves and accounts. Changing it restarts the server.",
@@ -3064,7 +3444,7 @@
         "rootPassword": "Root password",
         "adminsCount": "{{count}} administrator(s)",
         "about": "About",
-        "machine": "This PC",
+        "machine": "This machine",
         "version": "Version",
         "accounts": "Accounts",
         "root": "Root",
@@ -3077,10 +3457,10 @@
         "resetRootConfirm": "Root's old password will no longer work.",
         "newPassword": "New password",
         "newPasswordHelp": "Copy it: it will not be shown again.",
-        "inviteTitle": "This PC's address",
+        "inviteTitle": "This machine's address",
         "address": "Address",
         "startFailed": "The server does not start: {{detail}}",
-        "localOnly": "The console only opens on this PC.",
+        "localOnly": "The console only opens on this machine.",
         "joinHelp": "Open another GameFlex in this window.",
         "joinSection": "Server address",
         "joinSectionHelp": "Open a friend's GameFlex, with your account there.",
@@ -3103,14 +3483,14 @@
         "disksCount": "{{count}} disk(s)",
         "disksNone": "No disk.",
         "disksTitle": "Added disks",
-        "disksHelp": "Other game folders on this PC, on another disk or a USB stick.",
+        "disksHelp": "Other game folders on this machine, on another disk or a USB stick.",
         "diskAdd": "Add a disk",
-        "diskAddHelp": "A hard drive, a USB drive, or another folder of this PC.",
+        "diskAddHelp": "A hard drive, a USB drive, or another folder of this machine.",
         "diskAddText": "The folder must contain at least one of the roms, bios, cores, params or patches folders.",
         "diskName": "Name",
         "diskNameHelp": "Its name: letters, digits, a dot, a hyphen or an underscore.",
         "diskFolder": "Folder",
-        "diskFolderHelp": "Its full path on this PC, for example /media/games.",
+        "diskFolderHelp": "Its full path on this machine, for example /media/games.",
         "diskAddConfirm": "Add",
         "diskAdded": "Disk “{{name}}” added.",
         "diskState": "State",
@@ -3141,7 +3521,7 @@
         "thisApp": "This application",
         "updateCheck": "Check for an update",
         "updateSearching": "Searching…",
-        "updateAvailable": "Available: version {{version}} ({{size}})",
+        "updateAvailable": "Available: version {{version}} built {{date}} ({{size}})",
         "updateLatest": "This is the latest version.",
         "updateInstall": "Install version {{version}}",
         "updateDownloading": "Downloading: {{received}}",
@@ -3150,22 +3530,23 @@
         "updateNotAppImage": "GameFlex is not running from an AppImage: it cannot update itself.",
         "relaunch": "Restart GameFlex",
         "relaunchHelp": "Version {{version}} is installed: GameFlex stops, then starts again on it. A game in progress stops too.",
-        "serverHelp": "The port where this PC serves GameFlex.",
+        "serverHelp": "This machine's GameFlex server: start it, stop it, invite people to join it, its ports.",
+        "serverHelpOs": "This machine's GameFlex server, running while it is on: restart it, invite people to join it, its ports.",
         "storageHelp": "Where the games are: the GameFlex folder and the extra disks.",
         "rootAccountHelp": "The recovery account: it signs in from this machine or its network only, and only creates administrator accounts.",
-        "aboutHelp": "The GameFlex update, and this PC.",
+        "aboutHelp": "The GameFlex update, and this machine.",
         "accountsHelp": "The accounts of this server.",
-        "joinedHelp": "The servers this PC has already joined.",
+        "joinedHelp": "The servers this machine has already joined.",
         "joinedServerHelp": "The address of this server.",
         "joinedMoreHelp": "Open this server again in the window.",
-        "disksMoreHelp": "Add a folder of games of this PC.",
+        "disksMoreHelp": "Add a folder of games of this machine.",
         "diskDetailsHelp": "Its folder, whether it is there, and its free space.",
-        "thisAppHelp": "The version installed on this PC.",
+        "thisAppHelp": "The version installed on this machine.",
         "updateSectionHelp": "Look for a newer version, and install it.",
         "diskRemoved": "The disk {{name}} is removed.",
         "joinRemoved": "This server is removed.",
         "system": "System",
-        "systemHelp": "The network, Bluetooth controllers, turning this machine off or restarting it.",
+        "systemHelp": "The network, turning this machine off or restarting it.",
         "network": "Network",
         "networkNone": "Not connected",
         "bluetooth": "Bluetooth controllers",
@@ -3207,12 +3588,14 @@
         "wifiForgetConfirm": "Forget this network?",
         "wifiForgotten": "Network forgotten.",
         "forget": "Forget",
-        "btPaired": "Paired controllers",
-        "btPairedHelp": "They connect by themselves when they are turned on.",
-        "btNoPaired": "No paired controller.",
+        "btPaired": "Paired devices",
+        "btPairedHelp": "They reconnect by themselves when they are turned on.",
+        "btNoPaired": "No paired device.",
         "btPair": "Pair a controller",
         "btPairHelp": "Put the controller in pairing mode (its light blinks), then choose it here.",
         "btSearching": "Looking for controllers…",
+        "btNotSearching": "Bluetooth isn't searching right now: it starts again on its own.",
+        "btUnnamed": "Controller {{address}}",
         "btPairAction": "Pair",
         "btPairing": "Pairing…",
         "btFailed": "Pairing failed: put the controller in pairing mode again, then retry.",
@@ -3220,15 +3603,41 @@
         "btConnected": "Connected",
         "btDisconnected": "Not connected",
         "btAbsent": "This machine has no Bluetooth.",
-        "btDetailsHelp": "This controller's state.",
+        "btDetailsHelp": "This device's state.",
         "btState": "State",
-        "btGone": "This controller is no longer paired.",
-        "btForget": "Forget this controller",
+        "btName": "Name",
+        "btNameHelp": "The name this machine gives the device, to tell two controllers apart. Empty, it takes back its own.",
+        "btNameInvalid": "A name on one line, 40 characters at most.",
+        "btGone": "This device is no longer paired.",
+        "btForget": "Forget this device",
         "btForgetHelp": "It will need to be paired again to be used.",
-        "btForgetConfirm": "Forget this controller?",
-        "btForgotten": "Controller forgotten.",
+        "btForgetConfirm": "Forget this device?",
+        "btForgotten": "Device forgotten.",
         "diskPlugged": "Plugged-in disks",
-        "diskPluggedHelp": "Choose a plugged-in disk: its name and folder fill in."
+        "diskPluggedHelp": "Choose a plugged-in disk: its name and folder fill in.",
+        "pair": "Configure from a phone",
+        "pairHelp": "Scan this code with the GameFlex app for Android (GameFlex OS › Configure GameFlex OS), then type in the app the code this screen will show.",
+        "pairClosed": "The phone “{{name}}” has been paired since this machine started. To pair another phone, restart it.",
+        "pairNoNetwork": "This machine is on no network: plug in a cable, or a keyboard and a mouse to set up Wi-Fi.",
+        "phones": "Paired phones",
+        "phonesHelp": "The phones that configure this machine from the GameFlex app for Android.",
+        "phonesRowHelp": "Configure this machine from a phone, and the paired phones.",
+        "phonesNone": "None",
+        "phonesCount_one": "{{count}} phone",
+        "phonesCount_other": "{{count}} phones",
+        "phonesEmpty": "No paired phone.",
+        "phonePaired": "Paired on {{date}}",
+        "phoneForget": "Forget this phone",
+        "phoneSelf": "This phone",
+        "phoneSelfHelp": "Paired on {{date}}. To remove it: “Forget this machine”, in the app.",
+        "phoneForgetMessage": "“{{name}}” will no longer configure this machine unless it is paired again.",
+        "phoneForgotten": "Phone forgotten.",
+        "federation": "Federated servers",
+        "federationHelp": "The servers whose games this machine shows: join one, sign in to it.",
+        "federationServersHelp": "The servers whose games this machine sees and downloads.",
+        "federationJoinHelp": "With its address and the code of its pairing mode.",
+        "federationServerHelp": "The name it gives itself, and its address.",
+        "federationNeedsAdmin": "First create this machine's administrator: it joins its federated servers and signs in to them under that account."
     },
     "switches": {
         "on": "On",
@@ -3244,14 +3653,16 @@
         "open": "On",
         "muted": "Muted",
         "fullscreen": "Fullscreen",
-        "normal": "Normal"
+        "normal": "Normal",
+        "started": "Started",
+        "stopped": "Stopped"
     },
     "dangerHelp": "What cannot be undone.",
-    "feedback": {
-        "ok": "OK"
-    },
     "filters": {
-        "all": "All"
+        "all": "All",
+        "statusesHelp": "How well each game runs here. Turn one off to leave its games out of the list.",
+        "sizeHelp": "Leave small games out, or see the heaviest first.",
+        "sourcesHelp": "Where the games come from. Turn one off to leave its games out of the list."
     },
     "castPage": {
         "title": "Send to TV",
@@ -3264,7 +3675,7 @@
         "title": "Keyboard",
         "space": "Space",
         "done": "OK",
-        "symbols": "?123",
+        "symbols": "#+=",
         "letters": "ABC",
         "shift": "Shift",
         "erase": "Delete",
@@ -3278,7 +3689,6 @@
         "password": "Password",
         "confirm": "Confirm the password",
         "submit": "Create the account",
-        "signOut": "Leave",
         "failed": "The account was not created.",
         "signInFailed": "The account is created: sign in with it."
     },
@@ -3320,6 +3730,7 @@
         "reinstallHere": "The game is already installed here: its installer will run again in this installation.",
         "reinstallConfirm": "{{name}} is already installed on {{place}}. Run its installation again in the same place?",
         "portableTaken": "This game is already installed on its source's disk.",
+        "unfinishedStatus": "Unfinished",
         "unfinishedOn": "Unfinished installation",
         "updatesSection": "Updates",
         "updatesSectionHelp": "The updates placed in the game's “updates” folder. Each one installs in a session, over the installed game: its saves and settings stay.",
@@ -3328,10 +3739,19 @@
         "updateTitle": "Install the update",
         "updateConfirm": "Install {{update}} on {{name}} ({{place}})? It runs in a session.",
         "updateGo": "Install",
-        "removeUnfinished": "Delete the unfinished installation ({{place}})",
-        "removeUnfinishedHelp": "An installation stopped before the end. Starting the installation again at the same place resumes it.",
-        "removeUnfinishedConfirm": "Delete the unfinished installation of {{name}} on {{place}}?",
-        "unfinishedRemoved": "Unfinished installation deleted ({{place}})."
+        "unfinishedSection": "Unfinished?",
+        "unfinishedSectionHelp": "When an installation stopped before its end: say whether the game is installed, or delete what it left. Starting the installation again at the same place resumes it.",
+        "unfinishedDone": "Installation finished?",
+        "unfinishedDoneHelp": "The game joins the installed games of this place.",
+        "unfinishedDoneConfirm": "Was {{name}} installed on {{place}}? It will join the installed games.",
+        "unfinishedDoneGo": "It is installed",
+        "unfinishedRemove": "Delete the unfinished installation?",
+        "unfinishedRemoveHelp": "What the installer put on this place is deleted.",
+        "unfinishedRemoveConfirm": "Delete the unfinished installation of {{name}} on {{place}}? What the installer put there is deleted.",
+        "unfinishedRemoveGo": "Delete",
+        "unfinishedConfirmed": "{{name}} is installed on {{place}}.",
+        "unfinishedRemoved": "Unfinished installation deleted ({{place}}).",
+        "detailsHelp": "This PC game and where it is installed."
     },
     "installsPlace": {
         "disk": "Location",
@@ -3357,12 +3777,280 @@
         "setupHelp": "First choose where to keep Steam and its games.",
         "setupPlaceHelp": "Where to keep Steam and its games. Continue opens Steam so you can sign in; the location can be changed later in Settings › PC › Steam, without reinstalling anything.",
         "setupDiskHelp": "The disk to keep Steam and its games on.",
-        "setupGo": "Continue"
+        "setupGo": "Continue",
+        "signOut": "Sign out",
+        "signOutHelp": "Steam forgets this account on this server: its games stay installed, but you will have to sign in again to play them.",
+        "signOutConfirm": "Sign {{account}} out of Steam? You will have to sign in again in Steam to play its games.",
+        "signedOut": "Signed out of Steam."
     },
     "installs": {
         "uninstall": "Uninstall",
         "uninstallHelp": "Removes the installed game. The saves stay; reinstalling it needs its source.",
         "confirm": "Uninstall {{name}}?",
         "uninstalled": "{{name}} uninstalled."
+    },
+    "vpn": {
+        "loadFailed": "Could not read the VPN's state.",
+        "modeTitle": "VPN",
+        "modeHelp": "An encrypted tunnel that lets your devices reach this server away from home, as if they were on its network.",
+        "mode": "VPN to use",
+        "modeRowHelp": "The one that takes your devices to this server.",
+        "off": "Off",
+        "builtin": "Built-in VPN",
+        "offHelp": "GameFlex does not start its VPN. On the same network, no VPN is needed; from outside, you can still use the VPN of your choice.",
+        "builtinHelp": "GameFlex links your GameFlex devices and servers directly over WireGuard, with no other VPN to install. Its port must be opened on your router.",
+        "turnedOn": "Built-in VPN turned on",
+        "turnedOff": "Built-in VPN turned off",
+        "outsideTitle": "Away from home",
+        "outsideHelp": "What your devices need to reach this server from outside.",
+        "state": "State",
+        "running": "Running",
+        "waiting": "Waiting for the public address",
+        "starting": "Starting…",
+        "stopped": "Off",
+        "problems": {
+            "vpn_port_busy": "Another program already uses the port",
+            "vpn_no_address": "This server has no address on its network",
+            "vpn_failed": "The VPN could not start"
+        },
+        "port": "Port to open on your router",
+        "portHelpHome": "Forward it to this device on your router. It changes on the app's home screen: Server › VPN port.",
+        "portHelpServer": "Forward it to this server on your router. It changes on the server: GAMEFLEX_VPN_PORT in its .env file, then ./launch.sh.",
+        "endpoint": "Public address",
+        "endpointHelp": "The one your devices reach from outside. Not an address proxied by Cloudflare or another service.",
+        "endpointFormHelp": "The public IP address of your internet connection, or a name that leads straight to it, followed by the port if it is not {{port}}. Not a name proxied by Cloudflare or another service: the VPN does not go through them.",
+        "endpointSaved": "Public address saved",
+        "endpointRemoved": "Public address removed",
+        "endpointInvalid": "This is not an address: a name or an IP address, and maybe :port.",
+        "endpointFirst": "Give the public address first.",
+        "devicesTitle": "Devices",
+        "devicesHelp": "The devices that can connect through the VPN.",
+        "noDevice": "No device.",
+        "newDevice": "Add a device",
+        "newDeviceHelp": "A phone or a PC with the WireGuard app.",
+        "newDeviceTitle": "For which device",
+        "newDeviceFormHelp": "It gets its QR code and its configuration file, to open in the WireGuard app.",
+        "deviceName": "Device name",
+        "deviceNameHelp": "To recognize it in the list.",
+        "deviceNamePlaceholder": "My phone",
+        "create": "Create",
+        "createdTitle": "Configuration of {{label}}",
+        "createdHelp": "Scan this QR code with the WireGuard app, or open the file in it. It is shown only once.",
+        "qrAlt": "QR code of the WireGuard configuration",
+        "config": "Configuration",
+        "configHelp": "The text of the file, to paste in the WireGuard app.",
+        "download": "Download the file",
+        "downloadHelp": "The .conf file, to open in the WireGuard app.",
+        "done": "I kept the configuration",
+        "doneHelp": "Back to the devices.",
+        "neverConnected": "Never connected",
+        "deviceHelp": "This device and its connection.",
+        "lastSeen": "Last connection",
+        "address": "Address in the VPN",
+        "traffic": "Exchanged",
+        "received": "To the server",
+        "sent": "To the device",
+        "added": "Added on",
+        "access": "Its access",
+        "accessHelp": "Removing this access also removes its tunnel.",
+        "accessServer": "Federated server",
+        "accessAccount": "{{account}}'s account",
+        "manual": "Added by hand",
+        "refusedTitle": "Refused",
+        "refused": {
+            "account_suspended": "Account suspended",
+            "account_deactivated": "Account deactivated",
+            "access_expired": "Access expired"
+        },
+        "remove": "Remove this device",
+        "removeHelp": "It will no longer be able to connect.",
+        "removeConfirm": "{{label}} will no longer be able to connect through the VPN.",
+        "removeAction": "Remove",
+        "removed": "{{label}} removed",
+        "moreHelp": "Give the VPN to a device without GameFlex.",
+        "createdMoreHelp": "Keep the configuration, then go back to the VPN.",
+        "clientOnNote": "This device's servers' VPN is enabled: choosing the built-in VPN disables it. This device does one or the other."
+    },
+    "vpnClient": {
+        "loadFailed": "Could not read this device's VPN state.",
+        "title": "Servers' VPN",
+        "help": "Away from home, this device reaches the servers you joined through their built-in VPN. At home, it reaches them directly.",
+        "use": "Go through the servers' VPN",
+        "useHelp": "Each server is tried directly first; only those that do not answer go through their VPN.",
+        "turnedOn": "Servers' VPN enabled.",
+        "turnedOff": "Servers' VPN disabled.",
+        "serverOnNote": "This device's built-in VPN is running: enabling this turns it Off. This device does one or the other.",
+        "allow": "Allow the VPN",
+        "allowHelp": "Android's window that lets GameFlex open a VPN.",
+        "serversTitle": "Joined servers",
+        "serversHelp": "How this device reaches each of your servers.",
+        "noServer": "No joined server.",
+        "states": {
+            "off": "No VPN",
+            "checking": "Checking…",
+            "direct": "Direct",
+            "tunnel": "Through the VPN",
+            "unreachable": "Unreachable",
+            "noVPN": "No built-in VPN",
+            "refused": "Refused"
+        },
+        "problems": {
+            "unsupported": "Not available on this device yet.",
+            "noNetworkManager": "Not available on this system yet.",
+            "browser": "Not available in a browser yet. If this device has the WireGuard app, it can reach a server through its VPN: the server's administrator creates the access in Settings › VPN › Add a device (a QR code or a .conf file). On Android, the GameFlex FE app does it by itself.",
+            "mountFailed": "This device's system refused the VPN.",
+            "vpnPermission": "Android must allow GameFlex to open a VPN. It keeps only one at a time: the one you already use would be turned off.",
+            "noScreen": "Open GameFlex on this device to allow it."
+        }
+    },
+    "submit": {
+        "state": {
+            "unchanged": "Nothing has changed.",
+            "changed": "Changes to save.",
+            "broken": "A field needs to be filled in or fixed.",
+            "pending": "Sending…"
+        },
+        "code": {
+            "idle": "No code entered.",
+            "ready": "Ready."
+        },
+        "mfaRenew": {
+            "idle": "Your password and a code from the app are required.",
+            "ready": "Ready: the old codes will stop working."
+        },
+        "mfaDisable": {
+            "idle": "Your password and a code from the app are required.",
+            "ready": "Ready: two-factor authentication will be turned off.",
+            "required": "This server requires it for your account: it stays on."
+        },
+        "mfaEnable": {
+            "idle": "The code shown by the app is required.",
+            "ready": "Ready: two-factor authentication will be turned on."
+        },
+        "mfaStart": {
+            "idle": "Your password is required.",
+            "ready": "Ready: the key will be shown."
+        },
+        "myFedCreate": {
+            "idle": "The connection's name and duration are required.",
+            "ready": "Ready: the connection will be issued."
+        },
+        "myFedExtend": {
+            "idle": "A duration is required.",
+            "ready": "Ready: the connection will be extended."
+        },
+        "vpnCreate": {
+            "idle": "The device's name is required.",
+            "ready": "Ready: the device will be added."
+        },
+        "rpRegister": {
+            "idle": "The console's details are required.",
+            "ready": "Ready: the console will be added."
+        },
+        "cheatAdd": {
+            "idle": "No code entered.",
+            "ready": "Ready: the code will be added.",
+            "unsupported": "This game's emulator does not apply cheat codes."
+        },
+        "diskAdd": {
+            "idle": "The disk's name and folder are required.",
+            "ready": "Ready: the disk will be added."
+        },
+        "desktopJoin": {
+            "idle": "The server's address is required.",
+            "ready": "Ready: the address will be checked."
+        },
+        "wifiConnect": {
+            "idle": "The network's password is required.",
+            "ready": "Ready: the machine will connect."
+        },
+        "accessCreate": {
+            "idle": "The access's name is required.",
+            "ready": "Ready: the access will be issued."
+        },
+        "serverJoin": {
+            "idleCode": "The server's address and its 6-digit code are required.",
+            "idleInvitation": "An invitation is required.",
+            "idleToken": "The server's link and its token are required.",
+            "ready": "Ready: the server will be checked, then added."
+        },
+        "steamSetup": {
+            "ready": "Ready: Steam will open.",
+            "unavailable": "The Steam console is not available on this server."
+        },
+        "memberCreate": {
+            "idle": "The member's username and display name are required.",
+            "ready": "Ready: the account will be created."
+        },
+        "pcInstall": {
+            "ready": "Ready: the installation will start at this location.",
+            "readyReinstall": "Ready: the game will be installed again at this location.",
+            "readyPortable": "Ready: the game will be kept as it is, without installing.",
+            "done": "This game is already ready at this location.",
+            "unavailable": "The PC console is not available on this server."
+        },
+        "metaRefetch": {
+            "ready": "Ready: the sheet from {{name}} will be read again."
+        },
+        "metaCopy": {
+            "ready": "Ready: the sheet from {{name}} will be copied."
+        },
+        "metaStatus": {
+            "none": "No emulator is installed for this game."
+        },
+        "metaForget": {
+            "idle": "No source chosen.",
+            "ready": "Ready: {{source}} will be forgotten, after confirmation."
+        },
+        "saveSend": {
+            "idle": "No server chosen.",
+            "ready_one": "Ready: the save will go to {{count}} server.",
+            "ready_other": "Ready: the save will go to {{count}} servers."
+        },
+        "probe": {
+            "idle": "Nothing measured yet.",
+            "measuring": "Measuring…",
+            "measured": "Measured at {{at}}: {{latency}}, {{throughput}}."
+        },
+        "keyboardSend": {
+            "idle": "No text entered.",
+            "ready": "Ready."
+        },
+        "federatedSignIn": {
+            "idleCode": "The 6-digit code is required.",
+            "idleInvitation": "An invitation is required.",
+            "idleToken": "The token is required.",
+            "ready": "Ready: the connection to {{server}} will be checked."
+        },
+        "login": {
+            "idle": "Your username and password are required.",
+            "ready": "Ready."
+        },
+        "loginCode": {
+            "idle": "Your username and the code from your authenticator app are required.",
+            "ready": "Ready."
+        },
+        "join": {
+            "idle": "A password, then its confirmation, are required.",
+            "ready": "Ready."
+        },
+        "pinUnlock": {
+            "idle": "The code's 4 digits are required."
+        },
+        "reactivate": {
+            "ready": "Ready: your account will be reactivated."
+        },
+        "rootSetup": {
+            "idle": "A username and a confirmed password are required.",
+            "ready": "Ready: the account will be created, then opened."
+        },
+        "recoveryCodes": {
+            "idle": "Not copied yet.",
+            "copied": "Copied: store them before going on."
+        },
+        "pairingMode": {
+            "ready": "Ready: a 6-digit code will show for 5 minutes.",
+            "idleDuration": "The connection's duration is required."
+        }
     }
 }

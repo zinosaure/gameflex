@@ -58,7 +58,7 @@ export function ProjectPage() {
     return (
         <SettingsPage title={page.title}>
             {PROJECT_GROUPS.map((group) => (
-                <Section key={group.key} title={t(`project.${group.key}Title`)} help={group.key === "project" ? t("project.help") : null} sense="optional">
+                <Section key={group.key} title={t(`project.${group.key}Title`)} help={t(group.key === "project" ? "project.help" : `project.${group.key}SectionHelp`)} sense="optional">
                     <Rows>
                         {group.rows.map((row) => (
                             <NavRow key={row.key} id={`pj-${row.key}`} icon={row.icon} label={t(`project.${row.key}`)} help={t(`project.${row.key}Help`)}

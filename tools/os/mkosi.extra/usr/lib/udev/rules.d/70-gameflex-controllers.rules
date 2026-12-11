@@ -1,0 +1,9 @@
+# GAMEFLEX OS (chantier 93) : LES MANETTES QUE LA FENÊTRE LIT PAR LEUR NŒUD HID. Chromium (Electron) ne lit pas une
+# manette Nintendo (Pro Controller, Joy-Con) comme les autres : il lui parle lui-même, par /dev/hidraw*, et ignore son
+# périphérique d'entrée. Ces nœuds sont à root seul : la manette appairée, prise par le noyau (hid-nintendo), restait
+# invisible de la page — « Manettes connectées » vide, aucune navigation (vu sur un vrai Pi 4 le 2026-12-07). Les
+# manettes Sony passent aussi par ce nœud pour la vibration. `uaccess` les donne à la session active (logind), comme le
+# reste des manettes ; avant 73-seat-late.rules, qui l'applique. En USB comme en Bluetooth : le nom du périphérique HID
+# porte le bus, le fabricant et le produit (`0005:057E:2009.0003`).
+KERNEL=="hidraw*", KERNELS=="*:057E:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:054C:*", TAG+="uaccess"

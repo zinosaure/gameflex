@@ -36,7 +36,7 @@ function ListedLine({ items }) {
 // « Le lien Vidéo n'est pas affiché comme sur 2 lignes comme on s'est dit »), puis son aide.
 // `pill` : la valeur en pastille, sur sa ligne, au-dessus de l'aide (Pill : success, danger, info) — une ligne qui ouvre
 // une page (NavRow) l'a toujours.
-export function RowText({ label, value = null, help, checked = false, max = Infinity, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, pill = null, children = null }) {
+export function RowText({ label, value = null, help, checked = false, crossed = false, max = Infinity, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, pill = null, children = null }) {
     // Avec un séparateur, la valeur et l'aide ne font qu'UNE ligne de sous-titre, la valeur d'abord.
     // Hors des Réglages, un listing garde son sous-titre en texte, « a • b » (globals/backoffice.js). Une ligne qui demande
     // une information par ligne (`separator` à null : l'historique d'un statut) garde sa forme, même dans un listing.
@@ -58,6 +58,9 @@ export function RowText({ label, value = null, help, checked = false, max = Infi
                 {/* CHOISI (le porteur, 2026-11-25 : « au lieu de mettre en bold et couleur primary, on mettra un petit icône
                     check en vert à côté du titre ») : l'émulateur en service, une console activée, un jeu déjà ici. */}
                 {checked && <i className="bi bi-check-circle-fill text-success ms-2" role="img" aria-label="✓"></i>}
+                {/* SON CONTRAIRE (chantier 100, idée 1 ; le porteur : « un check-circle vert et cross-circle rouge. C'est juste
+                    pour indiquer ») : un serveur fédéré qui ne répond pas, ou qui refuse ce qui nous y relie. */}
+                {crossed && <i className="bi bi-x-circle-fill text-danger ms-2" role="img" aria-label="✗"></i>}
             </span>
             {listed ? items.length > 0 && <ListedLine items={items} /> : (
                 <>

@@ -3,14 +3,13 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChoiceRow } from "../../bricks/ChoiceRow.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
-import { IconAddon } from "../../bricks/IconAddon.jsx";
+import { FieldButton } from "../../bricks/FieldButton.jsx";
 import { Listing, useListSearch } from "../../bricks/Listing.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
+import { ButtonSection, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { discoverDevices, registerDevice } from "../../libs/api.js";
 import { useData } from "../../libs/data.jsx";
 import { fact } from "../../libs/format.js";
@@ -28,13 +27,13 @@ import { HOST_TYPES, PSN_ACCOUNT_ID_URL, restoreLight, ROOT } from "../RemotePla
 // d'administration n'en a pas, et le service appairerait sinon une PS5 par défaut.
 export default function NewDevice() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { back } = useSettingsNavigation();
     const { refreshDevices } = useData();
     const [values, setValues] = useState(() => ({ hostType: "PS5", ip: "", name: "", identifier: "", pin: "" }));
     const [pending, setPending] = useState(false);
     const [discovering, setDiscovering] = useState(false);
     const [found, setFound] = useState([]);
+    const reply = useFormReply(values);
     const shown = useListSearch(found, (device) => [device.name, device.ip, device.hostType].join(" "));
     const title = t("remoteplay.addDevice");
 
@@ -60,7 +59,7 @@ export default function NewDevice() {
 
         if (!result.ok) {
             restoreLight("rp-discover");
-            toast(result.errorMessage || t("remoteplay.register.discoverFailed"));
+            toast(result.errorMessage || t("remoteplay.register.discoverFailed"), "danger");
 
             return;
         }
@@ -68,7 +67,7 @@ export default function NewDevice() {
         restoreLight("rp-found-", "rp-discover");
 
         if (!(result.data || []).length) {
-            toast(t("remoteplay.register.discoverEmpty"));
+            toast(t("remoteplay.register.discoverEmpty"), "warning");
         }
     };
 
@@ -82,22 +81,23 @@ export default function NewDevice() {
     };
 
     const submit = async () => {
+        reply.clear();
         setPending(true);
 
         try {
             const result = await registerDevice({ name: values.name, ip: values.ip, identifier: values.identifier, pin: values.pin, hostType: values.hostType });
 
             if (result.ok) {
-                feedback.success(t("remoteplay.register.success"));
+                toast(t("remoteplay.register.success"), "success");
                 refreshDevices();
                 back(ROOT);
 
                 return;
             }
-            feedback.failed(result.errorMessage || t("remoteplay.register.failure"));
+            reply.failed(result.errorMessage || t("remoteplay.register.failure"));
         } catch (failure) {
             console.error("échec de l'enregistrement de l'appareil", failure);
-            feedback.failed(t("remoteplay.register.failure"));
+            reply.failed(t("remoteplay.register.failure"));
         }
         setPending(false);
         restoreLight("rp-register");
@@ -112,17 +112,17 @@ export default function NewDevice() {
                     submit();
                 }
             } }}>
-                <Section title={t("rp.consoleTitle")} sense="info">
+                <Section title={t("rp.consoleTitle")} help={t("rp.consoleHelp")} sense="info">
                     <Rows>
                         <ChoiceRow id="rp-type" label={t("remoteplay.device.type")} value={values.hostType} options={HOST_TYPES.map((type) => [type, type])}
                             onChange={(hostType) => setValues((previous) => ({ ...previous, hostType }))} />
                         <TextRow id="ip" label={t("remoteplay.register.ip")} help={t("remoteplay.register.ipHelp")} context={form} props={{ placeholder: t("remoteplay.register.ipPlaceholder") }}
-                            addon={<IconAddon id="rp-discover" icon={discovering ? "bi-hourglass-split" : "bi-search"} label={t("remoteplay.register.discover")} disabled={discovering}
+                            addon={<FieldButton id="rp-discover" label={t("remoteplay.register.discover")} disabled={discovering}
                                 onClick={discover} />} />
                     </Rows>
                 </Section>
                 {(found.length > 0 || discovering) && (
-                    <Section title={t("remoteplay.register.discoverResultsLabel")} sense="modify">
+                    <Section title={t("remoteplay.register.discoverResultsLabel")} help={t("rp.foundHelp")} sense="modify">
                         <Listing items={shown.found} loading={discovering} search={shown.search} onSearch={shown.onSearch} placeholder={t("rp.searchDevices")}
                             searchKey="rp-found-search" render={(device) => (
                             <NavRow key={device.ip} id={`rp-found-${device.ip}`} icon="bi-playstation" label={device.name || device.ip}
@@ -133,7 +133,7 @@ export default function NewDevice() {
                 {/* L'IDENTIFIANT PSN S'OBTIENT AILLEURS (RemotePlay.jsx) : le lien du site qui le donne est dans l'aide de son
                     champ, DANS l'encadré — une action qui concerne un groupe y vit (le porteur, 2026-11-13) — et la manette
                     l'atteint. Sur le téléphone, l'adresse s'ouvre dans le navigateur (MainActivity). */}
-                <Section title={t("rp.pairingTitle")} sense="modify">
+                <Section title={t("rp.pairingTitle")} help={t("rp.pairingHelp")} sense="modify">
                     <Rows>
                         <TextRow id="name" label={t("remoteplay.register.name")} help={t("remoteplay.register.nameHelp")} context={form}
                             props={{ placeholder: t("remoteplay.register.namePlaceholder") }} />
@@ -142,11 +142,12 @@ export default function NewDevice() {
                                 data-key="rp-psn">{t("remoteplay.register.getViaPsnLogin")}</a></>} />
                         <TextRow id="pin" kind="number" min={0} max={99999999} step={1} label={t("remoteplay.register.pin")} help={t("remoteplay.register.pinHelp")} context={form}
                             props={{ placeholder: t("remoteplay.register.pinPlaceholder") }} />
-                        <SubmitRow>
-                            <FormButton id="rp-register" label={t("remoteplay.register.submit")} isReplaced={isReplaced} pending={pending} disabled={invalid} />
-                        </SubmitRow>
                     </Rows>
                 </Section>
+                <ButtonSection state={pending ? t("submit.state.pending") : !isReplaced ? t("submit.rpRegister.idle") : invalid ? t("submit.state.broken") : t("submit.rpRegister.ready")}
+                    reply={reply.view}>
+                    <FormButton id="rp-register" label={t("remoteplay.register.submit")} isReplaced={isReplaced} pending={pending} disabled={invalid} />
+                </ButtonSection>
             </Form>
             <GuideSection guides={[["remotePlay", "add-your-console"]]} />
         </SettingsPage>

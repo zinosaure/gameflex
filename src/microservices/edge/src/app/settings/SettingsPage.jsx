@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from "react";
+import React, { useContext, useEffect, useRef } from "react";
 import { InSettings } from "../globals/backoffice.js";
+import { IndexedRoute } from "../globals/settings-index.js";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toRemote, useRemoteAdmin } from "../libs/remote-admin.js";
@@ -171,6 +172,28 @@ function useInitialFocus(box) {
     }, [location.pathname]);
 }
 
+// LA PAGE ET L'INDEX DE LA RECHERCHE (`#895`, globals/routes.js) : hors de la version publiée, une page sans paramètre
+// dont la route n'a pas de titre, ou dont le titre affiché n'est plus celui de l'index, le dit dans la console
+// (`[recherche]`, comme `[section]` pour une description oubliée) : la recherche la montrerait sous un autre nom, ou pas.
+const reportIndex = process.env.NODE_ENV !== "production";
+
+function useIndexedTitle(title) {
+    const { t } = useTranslation();
+    const route = useContext(IndexedRoute);
+    const indexed = route?.title ? t(route.title) : null;
+
+    useEffect(() => {
+        if (!reportIndex || !route || route.search === false || /[:*]/.test(route.path)) {
+            return;
+        }
+        if (!indexed) {
+            console.warn(`[recherche] page absente de l'index : /settings/${route.path}`);
+        } else if (typeof title === "string" && title !== indexed) {
+            console.warn(`[recherche] titre « ${title} », l'index dit « ${indexed} » : /settings/${route.path}`);
+        }
+    }, [route, title, indexed]);
+}
+
 // `title` : le titre de la page. `parent` : la page que B rouvre ; `null` pour la liste des réglages, que B quitte
 // (sans fil d'Ariane : rien n'est au-dessus d'elle). Pas de sous-titre : l'en-tête ne porte que le rond, le titre et le
 // fil (PageHeader). `enter` : où BAS mène depuis Retour (PageHeader). `levels` : `{ adresse: nom }`, les niveaux
@@ -179,6 +202,7 @@ function useInitialFocus(box) {
 // 2026-11-25 : « n'oublie pas de mettre le guide et footer dans chaque page ») — une page qui l'écrit elle-même dans son
 // contenu ne le donne pas ici.
 export default function SettingsPage({ title, parent = "/settings", enter = null, levels = {}, guides = null, children }) {
+    useIndexedTitle(title);
     const navigate = useNavigate();
     const location = useLocation();
     const { back } = useSettingsNavigation();

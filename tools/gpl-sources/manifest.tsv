@@ -31,6 +31,9 @@
 # dans notre archive et donnés sur demande. Les constructions suivantes citent le dépôt officiel et
 # les patchs de ce dépôt (tools/kyty/patches, tools/shadps4/patches) au commit qui les a produites.
 
+ps3/rpcs3-v0.0.44-20699-10714e5f_linux64.AppImage	upstream	https://github.com/RPCS3/rpcs3@10714e5f6158ae72c1cd444dda3d524ce29b156b	-	-
+ps3/rpcs3-0.0.44-20699-forky-r1-x86_64.zip	repackaged	https://github.com/RPCS3/rpcs3@10714e5f6158ae72c1cd444dda3d524ce29b156b	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07 src/microservices/runtimes/streamex/consoles/emulators.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh ps3 x86_64
+ps3/rpcs3-0.0.44-20699-forky-r1-aarch64.zip	repackaged	https://github.com/RPCS3/rpcs3@10714e5f6158ae72c1cd444dda3d524ce29b156b	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh ps3 aarch64
 ps3/rpcs3-v0.0.44-20684-67d37631_linux64.AppImage	upstream	https://github.com/RPCS3/rpcs3@67d376314e61f6505b59cbe63734dacbac8528b4	-	-
 ps3/rpcs3-0.0.43-20508-forky-r1-x86_64.zip	repackaged	https://github.com/RPCS3/rpcs3@8e26652c85bb5658965fa5731d9a0309ca10b42b	src/mobileapp/tools/assemble-appimage.sh@43050ecf src/mobileapp/tools/assemble-glibc.sh@43050ecf src/microservices/runtimes/streamex/consoles/emulators.sh@43050ecf	src/mobileapp/tools/assemble-appimage.sh ps3 x86_64
 ps3/rpcs3-0.0.44-20684-forky-r1-aarch64.zip	repackaged	https://github.com/RPCS3/rpcs3@67d376314e61f6505b59cbe63734dacbac8528b4	src/mobileapp/tools/assemble-appimage.sh@a4839896 src/mobileapp/tools/assemble-glibc.sh@72911402	src/mobileapp/tools/assemble-appimage.sh ps3 aarch64
@@ -75,13 +78,18 @@ ps5/kyty_emulator-gameflex-KytyPS5-2026-10-26-597137e	ours	https://github.com/Ky
 ps5/kyty-2026-10-26+box64-d653d0ebe-forky-r1-aarch64.zip	ours	https://github.com/KytyPS5/KytyPS5@597137e8b19aa86d64710cd38064bb14a7ca3e44 https://github.com/ptitSeb/box64@d653d0ebefeba2c9abe13a5c4c13663bbd242549	tools/kyty@006bc43c tools/box64@006bc43c tools/box64/bundle.sh@e92f5609	tools/kyty/build.sh; tools/box64/build.sh; tools/box64/bundle.sh
 ps5/kyty-2026-10-26+box64-d653d0ebe-forky-r1-x86_64.zip	repackaged	https://github.com/KytyPS5/KytyPS5@597137e8b19aa86d64710cd38064bb14a7ca3e44	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609 src/microservices/runtimes/streamex/consoles/emulators.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh ps5 x86_64
 
+switch/Eden-Linux-34de325f73-amd64-clang-pgo.AppImage	upstream	https://git.eden-emu.dev/eden-emu/eden@34de325f733e0edd07dacbd3feb82328d99573de	-	-
 switch/Eden-Linux-d85bad8924-amd64-clang-pgo.AppImage	upstream	https://git.eden-emu.dev/eden-emu/eden@d85bad89248fcae68f812d7e1c937436261404cb	-	-
 switch/eden-d85bad8924-gameflex-r1-aarch64.zip	ours	https://git.eden-emu.dev/eden-emu/eden@d85bad89248fcae68f812d7e1c937436261404cb	tools/eden@72911402 src/mobileapp/tools/assemble-appimage.sh@72911402 src/mobileapp/tools/assemble-glibc.sh@72911402	tools/eden/build.sh; src/mobileapp/tools/assemble-appimage.sh switch-eden aarch64
 switch/eden-de7e6e01d4-gameflex-r4-aarch64.zip	ours	https://git.eden-emu.dev/eden-emu/eden@de7e6e01d43e8cf2ec193d74fa053b0d7949955f	tools/eden@7394ceab src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609	tools/eden/build.sh; src/mobileapp/tools/assemble-appimage.sh switch-eden aarch64
 switch/eden-de7e6e01d4-gameflex-r4-x86_64.zip	repackaged	https://git.eden-emu.dev/eden-emu/eden@v0.2.1	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh switch-eden x86_64
+switch/eden-34de325f73-gameflex-r1-aarch64.zip	ours	https://git.eden-emu.dev/eden-emu/eden@34de325f733e0edd07dacbd3feb82328d99573de	tools/eden@66049d07 src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07	tools/eden/build.sh; src/mobileapp/tools/assemble-appimage.sh switch-eden aarch64
+switch/eden-34de325f73-gameflex-r1-x86_64.zip	repackaged	https://git.eden-emu.dev/eden-emu/eden@v0.2.1	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh switch-eden x86_64
 switch/citron_nightly-0237a9b88-linux-x86_64_v3.AppImage	upstream	https://github.com/citron-neo/emulator@0237a9b88a5047b9940ab3b3c3412d71cf8e50be	-	-
 switch/citron-0237a9b88-forky-r3-x86_64.zip	repackaged	https://github.com/citron-neo/emulator@0237a9b88a5047b9940ab3b3c3412d71cf8e50be	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609 src/microservices/runtimes/streamex/consoles/emulators.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh switch x86_64
 switch/citron-0237a9b88-forky-r3-aarch64.zip	repackaged	https://github.com/citron-neo/emulator@0237a9b88a5047b9940ab3b3c3412d71cf8e50be	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh switch aarch64
+switch2/Lichii-build-596-x86_64-pgo.AppImage	upstream	https://github.com/zortos293/Lichii@bacd3eeb4ba4e33197e0f977fc485105993f0b02	-	-
+switch2/lichii-build-596-forky-r1-aarch64.zip	repackaged	https://github.com/zortos293/Lichii@bacd3eeb4ba4e33197e0f977fc485105993f0b02	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh switch2 aarch64
 switch2/Lichii-build-457-x86_64-pgo.AppImage	upstream	https://github.com/zortos293/Lichii@de70d31c8a442da764fee678c0035e8ae9777206	-	-
 switch2/lichii-build-457-forky-r1-aarch64.zip	repackaged	https://github.com/zortos293/Lichii@de70d31c8a442da764fee678c0035e8ae9777206	src/mobileapp/tools/assemble-appimage.sh@a4839896 src/mobileapp/tools/assemble-glibc.sh@72911402	src/mobileapp/tools/assemble-appimage.sh switch2 aarch64
 switch2/lichii-build-150-forky-r1-aarch64.zip	repackaged	https://github.com/zortos293/Lichii@17baed716da04fd743fbd8f9604bec96eab0a123	src/mobileapp/tools/assemble-appimage.sh@c980602d src/mobileapp/tools/assemble-glibc.sh@c980602d	src/mobileapp/tools/assemble-appimage.sh switch2 aarch64
@@ -90,10 +98,14 @@ wiiu/Cemu-2.6-x86_64.AppImage	upstream	https://github.com/cemu-project/Cemu@v2.6
 wiiu/cemu-2.6-fced55a-forky-r2-x86_64.zip	repackaged	https://github.com/cemu-project/Cemu@v2.6	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609 src/microservices/runtimes/streamex/consoles/emulators.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh wiiu x86_64
 wiiu/cemu-2.6-fced55a-forky-r2-aarch64.zip	repackaged	https://github.com/cemu-project/Cemu@fced55a9dee09292587d509c30904494d4f6e8f2	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh wiiu aarch64
 
+xbox/xemu-0.8.140-x86_64.AppImage	upstream	https://github.com/xemu-project/xemu@v0.8.140	-	-
+xbox/xemu-0.8.140-forky-r1-x86_64.zip	repackaged	https://github.com/xemu-project/xemu@v0.8.140	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07 src/microservices/runtimes/streamex/consoles/emulators.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh xbox x86_64
+xbox/xemu-0.8.140-forky-r1-aarch64.zip	repackaged	https://github.com/xemu-project/xemu@v0.8.140	src/mobileapp/tools/assemble-appimage.sh@66049d07 src/mobileapp/tools/assemble-glibc.sh@66049d07	src/mobileapp/tools/assemble-appimage.sh xbox aarch64
 xbox/xemu-0.8.139-x86_64.AppImage	upstream	https://github.com/xemu-project/xemu@v0.8.139	-	-
 xbox/xemu-0.8.139-forky-r1-x86_64.zip	repackaged	https://github.com/xemu-project/xemu@v0.8.139	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609 src/microservices/runtimes/streamex/consoles/emulators.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh xbox x86_64
 xbox/xemu-0.8.139-forky-r1-aarch64.zip	repackaged	https://github.com/xemu-project/xemu@v0.8.139	src/mobileapp/tools/assemble-appimage.sh@e92f5609 src/mobileapp/tools/assemble-glibc.sh@e92f5609	src/mobileapp/tools/assemble-appimage.sh xbox aarch64
 
+xbox360/xenia_canary_linux-47c5fe5.AppImage	upstream	https://github.com/xenia-canary/xenia-canary@47c5fe5dc793e91ad6dc0f319a50705bae994b6b	-	-
 xbox360/xenia_canary_linux-f9431eb.AppImage	upstream	https://github.com/xenia-canary/xenia-canary@f9431eb953f850e4d566773da0295413a0f8ac03	-	-
 
 # L'HISTORIQUE DE GAMEBOX (le porteur, 2026-10-27 : il garde les anciennes versions de nos
@@ -126,6 +138,8 @@ xbox/xemu-0.8.136-forky-r2-x86_64.zip	repackaged	https://github.com/xemu-project
 xbox/xemu-0.8.136-forky-r2-aarch64.zip	repackaged	https://github.com/xemu-project/xemu@v0.8.136	src/mobileapp/tools/assemble-appimage.sh@3e4c29f2 src/mobileapp/tools/assemble-glibc.sh@3e4c29f2	src/mobileapp/tools/assemble-appimage.sh xbox aarch64
 ports/Zelda64Recompiled-v1.2.2-Linux-X64.zip	upstream	https://github.com/Zelda64Recomp/Zelda64Recomp@v1.2.2	-	-
 pc/wine-proton-11.0-3-amd64-wow64.tar.xz	upstream	https://github.com/Kron4ek/Wine-Builds@proton-11.0-3	-	-
+pc/dxvk-3.2.1.tar.gz	upstream	https://github.com/doitsujin/dxvk@v3.2.1	-	-
 pc/dxvk-3.2.tar.gz	upstream	https://github.com/doitsujin/dxvk@v3.2	-	-
 pc/vkd3d-proton-3.2.tar.zst	upstream	https://github.com/HansKristian-Work/vkd3d-proton@v3.2	-	-
+pc/GE-Proton11-17-x86_64.tar.gz	upstream	https://github.com/GloriousEggroll/proton-ge-custom@GE-Proton11-17	-	-
 pc/GE-Proton11-16-x86_64.tar.gz	upstream	https://github.com/GloriousEggroll/proton-ge-custom@GE-Proton11-16	-	-

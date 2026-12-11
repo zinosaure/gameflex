@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { can, isOwnSession, useAuth, useData, usePlatforms } from "../../libs/data.jsx";
-import { focusElement, useScreenInput } from "../../libs/input.js";
+import { enterHeader, focusElement, useScreenInput } from "../../libs/input.js";
 import { goDown, recalledGame } from "../../libs/memory.js";
-import { resolveUsers, wakeDevice } from "../../libs/api.js";
+import { wakeDevice } from "../../libs/api.js";
 import { subscribeFederatedDevices } from "../../libs/kernel-channel.js";
 import { useDeviceStatus } from "../../engine/stream/remoteplay/hooks/use-device-status.js";
 import { federationSession, peerHost, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
@@ -18,12 +18,12 @@ import { useVerticalPager } from "../../libs/pager.js";
 import { recalledConsole, rememberConsole, rememberTab, tabById } from "../../libs/tabs.js";
 import { Topbar } from "../../shell/Shell.jsx";
 import { ICON_BUTTON, STATUS_DOT, useButton } from "../../libs/ui.js";
-import { ConsoleBanner, useVisual } from "./ConsoleVisual.jsx";
+import { ConsoleBanner, ConsolePreload, useVisual } from "./ConsoleVisual.jsx";
+import { deviceOrigin, RemoteDetails } from "./RemoteDetails.jsx";
 import SidePanel from "../../shell/SidePanel.jsx";
 import { StreamPanel, streamOf, streamSummaryOf } from "./GameSettings.jsx";
 import { withNetworkBitrate } from "../../engine/stream/shared/libs/network-probe.js";
-import { InfoRow } from "../../bricks/InfoRow.jsx";
-import { QuickTiles } from "../../bricks/QuickTiles.jsx";
+import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
@@ -67,18 +67,6 @@ import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
 
 // Le réveil attend au plus 30 s que la console se dise en ligne (WAKE_TIMEOUT_MS de RemotePlay.jsx).
 const WAKE_TIMEOUT_MS = 30_000;
-
-// D'OÙ VIENT UNE CONSOLE REMOTE PLAY : « Ce serveur », ou le serveur fédéré qui la prête — sur son écran, la petite ligne
-// au-dessus de son nom, comme la provenance d'un jeu sur sa fiche (le porteur, 2026-11-16 : « pour Remoteplay, rajoute
-// la source de la console comme pour les jeux » ; Library.jsx, Sheet), et la ligne « Provenance » de son engrenage.
-const deviceOrigin = (device, servers, t) => {
-    if (!device?.serverId) {
-        return t("rp.sourceHere");
-    }
-    const server = (servers || []).find((entry) => String(entry.id) === String(device.serverId));
-
-    return server?.hostname || server?.link || device.source || "";
-};
 
 export default function Platforms({ tab }) {
     const { t } = useTranslation();
@@ -270,14 +258,14 @@ export default function Platforms({ tab }) {
             const opened = server ? await peerHost(server) : { ok: false };
 
             if (!opened.ok) {
-                toast(t("rp.wakeNoAccount"));
+                toast(t("rp.wakeNoAccount"), "warning");
 
                 return;
             }
             host = opened.host;
         }
         const answer = await wakeDevice(String(device.id).replace(/^srv\d+:/, ""), host);
-        toast(answer.ok ? t("rp.wakeSent") : answer.errorMessage || t("rp.wakeFailed"));
+        toast(answer.ok ? t("rp.wakeSent") : answer.errorMessage || t("rp.wakeFailed"), answer.ok ? "success" : "danger");
 
         if (answer.ok) {
             setWaking((previous) => ({ ...previous, [device.id]: Date.now() + WAKE_TIMEOUT_MS }));
@@ -424,11 +412,14 @@ export default function Platforms({ tab }) {
     };
 
     useScreenInput({
-        // HAUT et BAS changent de console ; GAUCHE et DROITE ne font rien (« on passe que par des shortcuts »).
+        // HAUT et BAS changent de console ; GAUCHE et DROITE ne font rien (« on passe que par des shortcuts »). HAUT sur la
+        // première console entre dans l'en-tête, au clavier comme à la croix (le porteur, 2026-12-07, `#858`).
         direction: (direction) => {
             document.activeElement?.blur?.();
 
-            if (plats.length && (direction === "up" || direction === "down")) {
+            if (direction === "up" && pager.target === 0) {
+                enterHeader();
+            } else if (plats.length && (direction === "up" || direction === "down")) {
                 pager.step(direction === "down" ? 1 : -1);
             }
 
@@ -488,6 +479,7 @@ export default function Platforms({ tab }) {
                     </section>
                 ))}
             </div>
+            {pager.ahead.map((index) => <ConsolePreload key={plats[index].id} plat={plats[index]} />)}
             {/* Le geste de la console affichée, fixé en bas à gauche : Bibliothèque. Ses réglages sont dans
                 Réglages › Administration › Consoles (le porteur, 2026-11-12) ; un appareil Remote Play a son bouton et son
                 engrenage. */}
@@ -587,69 +579,36 @@ function Slide({ plat, device }) {
 // de choisir le flux et de voir les informations de la console seulement. Comme pour les game info mais avec moins
 // d'information. ») — le panneau de l'engrenage d'un jeu, réduit :
 //   - en tête, sa grande image (ConsoleBanner) ;
-//   - UNE tuile, « Flux », qui ouvre le panneau du flux d'un jeu (StreamPanel, GameSettings.jsx) : le choix de
-//     l'UTILISATEUR, retenu dans ce navigateur pour cet appareil (la clé de son écran, `plat.id`), qui part avec la
-//     connexion (`connect`, plus haut). Une console d'ici et une console d'un serveur fédéré se règlent de la même façon,
-//     par tout compte : plus de réglage au serveur, posé par un administrateur pour tout le monde (le porteur,
-//     2026-11-16 : « C'est l'utilisateur qui choisit. ») ;
-//   - « Informations » : son type, son adresse, son état, qui y joue (« En jeu », le nom que le service des comptes donne),
-//     d'où elle vient.
+//   - « Réglages » et son lien « Réglages du flux » (`#889`, plus de tuiles), qui ouvre le panneau du flux d'un jeu
+//     (StreamPanel, GameSettings.jsx) : le choix de l'UTILISATEUR, retenu dans ce navigateur pour cet appareil (la clé
+//     de son écran, `plat.id`), qui part avec la connexion (`connect`, plus haut). Une console d'ici et une console d'un
+//     serveur fédéré se règlent de la même façon, par tout compte : plus de réglage au serveur, posé par un
+//     administrateur pour tout le monde (le porteur, 2026-11-16 : « C'est l'utilisateur qui choisit. ») ;
+//   - « Informations » : son type, son adresse, son état, qui y joue, d'où elle vient (RemoteDetails.jsx).
 function RemotePanel({ plat, device, session, onClose }) {
     const { t } = useTranslation();
-    const { user } = useAuth();
-    const { servers } = useData();
     const [sub, setSub] = useState(null);
     const [, redraw] = useState(0);
-    const [player, setPlayer] = useState("");
-    const busy = Boolean(session);
-
-    // Qui y joue : son nom affiché, que le service des comptes donne ; son identifiant sinon.
-    useEffect(() => {
-        if (!session?.owner) {
-            setPlayer("");
-
-            return undefined;
-        }
-        let cancelled = false;
-        setPlayer(session.owner);
-        resolveUsers([session.owner]).then((answer) => {
-            if (!cancelled && answer.ok && answer.item?.[session.owner]) {
-                setPlayer(answer.item[session.owner]);
-            }
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [session?.owner]);
 
     const closeSub = () => {
         setSub(null);
         setTimeout(() => focusElement(document.querySelector('.npanel [data-key="rt-stream"]'), true), 0);
     };
-    const status = busy ? t("rp.status.busy") : t(`rp.status.${device.status}`, { defaultValue: device.status || "" });
-    const tiles = [
-        { id: "rt-stream", icon: "bi-broadcast", tone: "sky", label: t("gear.streamTile"), wide: true,
-            value: streamSummaryOf(streamOf(plat.id), t), onClick: () => setSub("stream") },
-    ];
 
     return (
         <>
             <SidePanel label={plat.name} className="gear" firstKey="p-close" onClose={onClose}>
                 <ConsoleBanner plat={plat} />
-                <QuickTiles items={tiles} />
-                <Section title={t("details")} sense="info">
+                {/* Le flux, une section et son lien comme dans l'engrenage d'un jeu (`#889`, plus de tuiles). */}
+                <Section title={t("gear.settings")} help={t("gear.settingsRemoteHelp")} sense="modify">
                     <Rows>
-                        <InfoRow icon="bi-playstation" label={t("remoteplay.device.type")} value={device.hostType} />
-                        <InfoRow icon="bi-router" label={t("remoteplay.device.ip")} value={device.ipAddress} />
-                        <InfoRow icon={busy ? "bi-people" : "bi-power"} label={t("remoteplay.device.status")} value={status} />
-                        {busy && <InfoRow icon="bi-person" label={t("rp.playing")} value={isOwnSession(session, user?.username) ? t("rp.playingYou") : player} />}
-                        <InfoRow icon="bi-hdd-network" label={t("game.origin")} value={deviceOrigin(device, servers, t)} />
+                        <NavRow id="rt-stream" icon="bi-broadcast" label={t("gear.stream")} value={streamSummaryOf(streamOf(plat.id), t)} onOpen={() => setSub("stream")} />
                     </Rows>
                 </Section>
+                <RemoteDetails device={device} session={session} />
             </SidePanel>
             {sub === "stream" && (
-                <StreamPanel choiceKey={plat.id} remotePlay onClose={closeSub} onChanged={() => redraw((value) => value + 1)} />
+                <StreamPanel choiceKey={plat.id} remotePlay serverId={device.serverId || null} onClose={closeSub} onChanged={() => redraw((value) => value + 1)} />
             )}
         </>
     );

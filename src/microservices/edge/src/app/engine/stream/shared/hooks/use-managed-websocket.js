@@ -1,4 +1,5 @@
 import { useCallback, useRef } from "react";
+import { openSocket } from "../../../../libs/open-socket.js";
 
 // useManagedWebSocket — the WebSocket plumbing retro-gaming's and
 // streamex's connection hooks each hand-rolled (JSON send/parse, the
@@ -22,7 +23,7 @@ export function useManagedWebSocket() {
     const sendJSONRef = useRef(null);
 
     const openManaged = useCallback((url, { onOpen, onMessage, onClose, onError } = {}) => {
-        const socket = new WebSocket(url);
+        const socket = openSocket(url);
         wsRef.current = socket;
 
         const sendJSON = (message) => {

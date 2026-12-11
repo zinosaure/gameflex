@@ -8,12 +8,11 @@ import { InfoRow } from "../../../bricks/InfoRow.jsx";
 import NavRow from "../../../bricks/NavRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { call, DesktopPage, useDesktopState, useJoin } from "../Shared.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 export default function JoinedServer() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const { state, setState } = useDesktopState();
     const origin = decodeURIComponent(useParams().origin || "");
@@ -51,7 +50,7 @@ export default function JoinedServer() {
                 confirmLabel={t("desktop.remove")} onConfirm={async () => {
                     const answer = await call("/join", "DELETE", { origin: server.origin });
 
-                    feedback.result(answer.ok, t("desktop.joinRemoved"), t("settings.actionFailed"));
+                    toast(answer.ok ? t("desktop.joinRemoved") : t("settings.actionFailed"), answer.ok ? "success" : "danger");
                     if (answer.ok) {
                         setState(answer);
                         navigate("/desktop/join");

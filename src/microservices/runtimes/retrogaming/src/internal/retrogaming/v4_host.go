@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"gameflex/auth"
@@ -43,7 +44,7 @@ func startV4Host(sessionID string) {
 		SessionID:      sessionID,
 		PlatformID:     "retrogaming",
 		Owner:          os.Getenv("GAMEFLEX_SESSION_OWNER"),
-		MaxPlayers:     consoles.MaxPlayers(consoleID),
+		MaxPlayers:     sessionSeats(consoleID),
 		JWTPublicKey:   auth.PublicKeyFromEnv(),
 		KernelURL:      os.Getenv("GAMEFLEX_KERNEL_URL"),
 		InternalSecret: os.Getenv("GAMEFLEX_INTERNAL_SECRET"),
@@ -93,7 +94,17 @@ func startV4Host(sessionID string) {
 	})
 
 	log.Printf("[retrogaming-child %s] chantier-4 host ready (owner=%q console=%q maxPlayers=%d)",
-		sessionID, os.Getenv("GAMEFLEX_SESSION_OWNER"), consoleID, consoles.MaxPlayers(consoleID))
+		sessionID, os.Getenv("GAMEFLEX_SESSION_OWNER"), consoleID, sessionSeats(consoleID))
+}
+
+// sessionSeats — les places de CETTE partie : celles que le kernel a posées
+// (GAMEFLEX_MAX_PLAYERS, « Manettes par partie », `#968`), jamais plus que les
+// prises du cœur ; sans elles, les prises du cœur. L'hôte de la partie (qui
+// rejoint) et le moteur (ses ports) les prennent ici.
+func sessionSeats(consoleID string) int {
+	set, _ := strconv.Atoi(os.Getenv("GAMEFLEX_MAX_PLAYERS"))
+
+	return consoles.RetroSeats(consoleID, set)
 }
 
 // v4ControllerName — le compte dont les mains tiennent ce siège (1 = port 0), l'emprunteur pendant un prêt ; "" sans

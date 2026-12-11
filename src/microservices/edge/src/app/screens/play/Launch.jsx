@@ -1,11 +1,13 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { LaunchBackdrop } from "../../engine/stream/shared/SessionStream.jsx";
 import { LAUNCH_SCREEN_BACKGROUND } from "../../engine/stream/shared/launch-backdrop.js";
 import { reportLaunchFailure } from "../../libs/api.js";
-import { can, useData } from "../../libs/data.jsx";
+import { can, useAuth, useData } from "../../libs/data.jsx";
 import { useScreenInput } from "../../libs/input.js";
 import { useButton } from "../../libs/ui.js";
+import { consolePath } from "../../settings/Consoles.jsx";
 
 // L'ÉCRAN DU LANCEMENT (#191, #287, chantier 35) — le même partout où l'on attend une partie : dès le
 // clic sur « Jouer » (la réponse du kernel peut prendre des minutes), puis sur la page de jeu jusqu'à
@@ -24,6 +26,8 @@ export default function PlayLaunch({ label, steps = [], failure = null, backdrop
     const { t } = useTranslation();
     const button = useButton();
     const { capabilities } = useData();
+    const { isAdmin } = useAuth();
+    const navigate = useNavigate();
     const [report, setReport] = useState(null);
     const current = steps.length ? steps[steps.length - 1] : null;
     const stepLabel = (step) => (step ? t(`streaming.connection.step.${step}`) : null);
@@ -63,6 +67,15 @@ export default function PlayLaunch({ label, steps = [], failure = null, backdrop
                                 )}
                                 <span className="fw-semibold text-danger">{t("play.failed")}</span>
                                 {(stepLabel(failure.step) || failure.error) && <span className="small text-break">{[stepLabel(failure.step), failure.error].filter(Boolean).join(" — ")}</span>}
+                                {/* L'ÉMULATEUR QUI MANQUE (`#869`) : ses émulateurs pour un administrateur — ceux du téléphone pour
+                                    une console récente sur le téléphone —, sinon à qui le demander. */}
+                                {failure.emulator && (isAdmin ? (
+                                    <button type="button" className={`${button("main")} mt-2`} data-nav data-key="pl-emulators"
+                                        onClick={() => navigate(`${consolePath(failure.emulator.consoleId)}/${failure.emulator.streamex && capabilities?.emulatorPackage === "phone"
+                                            ? "mobile-cores" : "cores"}`)}>
+                                        {t("play.emulators")}
+                                    </button>
+                                ) : <span className="small text-white-50">{t("play.emulatorsAskAdmin")}</span>)}
                             </>
                         )}
                     </div>

@@ -10,15 +10,14 @@ import SettingsPage, { PROFILE } from "../SettingsPage.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
+import { ButtonSection, saveState, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 
 export default function Account() {
     const { t } = useTranslation();
     const { user, refreshMe } = useAuth();
-    const feedback = useFeedback();
     const [values, setValues] = useState({ username: user?.username || "", display_name: user?.display_name || "" });
+    const reply = useFormReply(values);
     const [pending, setPending] = useState(false);
     const form = formContext(values, setValues, {
         username: () => Ruleset.isDisabled(t("profile.usernameFixed")),
@@ -37,15 +36,16 @@ export default function Account() {
     const invalid = Boolean(form.rulesets.display_name(values));
 
     const save = async () => {
+        reply.clear();
         setPending(true);
         const result = await updateMe({ display_name: values.display_name.trim() });
         setPending(false);
 
         if (result.ok) {
             await refreshMe();
-            feedback.success(t("settings.saved"));
+            reply.success(t("settings.saved"));
         } else {
-            feedback.failed(result.detail || t("settings.saveFailed"));
+            reply.failed(result.detail || t("settings.saveFailed"));
         }
     };
 
@@ -62,11 +62,11 @@ export default function Account() {
                     <Rows>
                         <TextRow id="username" label={t("settings.username")} help={t("settings.usernameHelp")} context={form} />
                         <TextRow id="display_name" label={t("settings.displayName")} help={t("settings.displayNameHelp")} context={form} props={{ "data-key": "pr-display-name" }} />
-                        <SubmitRow>
-                            <FormButton id="pr-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={invalid} />
-                        </SubmitRow>
                     </Rows>
                 </Section>
+                <ButtonSection state={saveState(t, { changed: isReplaced, broken: invalid, pending })} reply={reply.view}>
+                    <FormButton id="pr-save" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={invalid} />
+                </ButtonSection>
             </Form>
             <GuideSection guides={[["install", "6-sign-in"], ["remoteAccess", "keep-it-safe"]]} />
         </SettingsPage>

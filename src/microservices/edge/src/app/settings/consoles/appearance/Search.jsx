@@ -28,11 +28,16 @@ export default function SlotSearch() {
     const levels = useAppearanceLevels(consoleId, slot);
 
     return (
-        <SettingsPage title={t(name ? "appearance.replaceSlotTitle" : "appearance.chooseSlotTitle", { slot })} parent={parent} levels={levels} guides={[["consoles"], ["library", "3-get-the-emulators"]]}>
-            {!valid ? <NotFound /> : read === undefined ? <Section title={t("appearance.searchTitle")} sense="modify"><Loading /></Section> : (
+        <SettingsPage
+            title={t(name ? "appearance.replaceSlotTitle" : "appearance.chooseSlotTitle", { slot })}
+            parent={parent}
+            levels={levels}
+            guides={[["consoles"], ["library", "3-get-the-emulators"]]}
+        >
+            {!valid ? <NotFound /> : read === undefined ? <Section title={t("appearance.searchTitle")} help={t("appearance.searchConsoleHelp")} sense="modify"><Loading /></Section> : (
                 <>
                     {name && (
-                        <Section title={t("appearance.current")} sense="info">
+                        <Section title={t("appearance.current")} help={t("appearance.currentHelp")} sense="info">
                             <SlotPreview consoleId={consoleId} name={name} server={read.server} />
                         </Section>
                     )}

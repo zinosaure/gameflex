@@ -318,6 +318,10 @@ func (conn *Conn) dispatch(request Request) {
 		conn.subscribe(request)
 	case "unsubscribe":
 		conn.unsubscribe(request)
+	case "ping":
+		// LA PAGE VÉRIFIE QUE LE CANAL VIT (#911) : coupé en silence, son navigateur le croit ouvert tant qu'il n'a
+		// rien écrit. Elle le demande à son retour, et quand l'image d'une partie s'arrête (libs/kernel-channel.js).
+		conn.Reply(request.ID, http.StatusOK, OKBody(nil))
 	default:
 		command, known := conn.router.Commands[request.Type]
 		if !known {

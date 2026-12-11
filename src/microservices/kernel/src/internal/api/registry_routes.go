@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sharedauth "gameflex/auth"
+	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/registry"
 )
@@ -203,6 +204,34 @@ func (server *Server) handleInternalIsAlreadyPlaying(w http.ResponseWriter, r *h
 type facadeViewer struct {
 	username      string
 	forceSpectate bool
+	// admin — un administrateur de CE serveur (auth.RoleAdmin), connecté ici : pas une session ouverte depuis un autre
+	// serveur, qui ne fait que jouer (localOnly).
+	admin bool
+}
+
+// seesPrivate — UNE PARTIE PRIVÉE (`#838`) se montre à son propriétaire et aux administrateurs de ce serveur : un
+// administrateur peut demander de l'aide à un autre (le porteur, 2026-12-07 : « Mais jamais avec un membre normal ou
+// meme un non-membre »).
+func (viewer facadeViewer) seesPrivate(session registry.Session) bool {
+	return viewer.username != "" && (viewer.username == session.Initiator || viewer.admin)
+}
+
+// viewerOf — celui qu'un jeton nomme, pour décider d'une partie privée : vérifié et admis comme à toute route gardée
+// (un compte retiré, un jeton coupé ne passent pas) ; root ne regarde rien. Sans jeton valide : personne.
+func (server *Server) viewerOf(token string) facadeViewer {
+	if token == "" {
+		return facadeViewer{}
+	}
+	claims, err := auth.ParseToken(server.config.JWTSecret, token)
+	if err != nil {
+		return facadeViewer{}
+	}
+	claims, admitted := auth.Admit(claims)
+	if !admitted || claims.RoleLevel == auth.RoleRoot {
+		return facadeViewer{}
+	}
+
+	return facadeViewer{username: claims.Username, admin: claims.RoleLevel <= auth.RoleAdmin && claims.Fed == ""}
 }
 
 // handleFacadeControlRequest — POST /api/v1/sessions/{id}/control-request.
@@ -223,6 +252,11 @@ type facadeViewer struct {
 func (server *Server) enrichSessions(list []registry.Session, viewer facadeViewer) []registry.Session {
 	out := make([]registry.Session, 0, len(list))
 	for _, session := range list {
+		// UNE PARTIE PRIVÉE (`#838`) : ni aux membres, ni à la route publique, ni aux amis de la fédération (leur
+		// spectateur n'a pas de nom).
+		if session.Private && !viewer.seesPrivate(session) {
+			continue
+		}
 		// chantier-4: where a child owns its session, what it reported wins.
 		// Everything below then works off the child's truth instead of the
 		// kernel's own bookkeeping — which is the point: two copies is what
@@ -352,11 +386,18 @@ func sessionHasSpectator(session registry.Session, username string) bool {
 // retro-gaming spectate WS already treats it.
 func (server *Server) handlePublicSession(w http.ResponseWriter, r *http.Request) {
 	session, found := server.pool.Lookup(r.PathValue("id"))
-	if !found {
+	// Une partie privée n'existe que pour son propriétaire et les administrateurs, jeton à l'appui (`#838`) ; ils la
+	// lisent en spectateurs, comme tout le monde ici. Une partie publique se lit sans jeton, et sans nom.
+	viewer := facadeViewer{forceSpectate: true}
+	if found && session.Private {
+		viewer = server.viewerOf(auth.BearerToken(r))
+		viewer.forceSpectate = true
+	}
+	if !found || (session.Private && !viewer.seesPrivate(session)) {
 		writeErrorCode(w, http.StatusNotFound, "session_not_found", "session not found")
 		return
 	}
-	session = server.enrichSessions([]registry.Session{session}, facadeViewer{forceSpectate: true})[0]
+	session = server.enrichSessions([]registry.Session{session}, viewer)[0]
 
 	// writeJSON already wraps the payload in the {success, data} envelope —
 	// passing a pre-wrapped map here produced a DOUBLED data field and the
@@ -364,6 +405,20 @@ func (server *Server) handlePublicSession(w http.ResponseWriter, r *http.Request
 	// on the cast receiver: it fell into the remoteplay fallback branch and
 	// the viewer offer hit "session id is required").
 	writeJSON(w, http.StatusOK, session)
+}
+
+// handleInternalWatch — GET /internal/sessions/{id}/watch : la passerelle demande, avant de donner l'image d'un flux,
+// si celui qui la demande peut la voir (`#838`). Son jeton arrive en Authorization, tel que la page l'a envoyé. 204 : il
+// peut — une partie publique, une partie que le kernel ne connaît pas (le flux d'un lancement en attente, l'intro) ; 403
+// : une partie privée, et ni son propriétaire ni un administrateur de ce serveur.
+func (server *Server) handleInternalWatch(w http.ResponseWriter, r *http.Request) {
+	session, found := server.pool.Lookup(r.PathValue("id"))
+	if found && session.Private && !server.viewerOf(auth.BearerToken(r)).seesPrivate(session) {
+		writeErrorCode(w, http.StatusForbidden, "private_session", "this session is private")
+
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleSessionBoot — POST /internal/sessions/{id}/boot : un child dit où en est son démarrage (« booting », l'avancée

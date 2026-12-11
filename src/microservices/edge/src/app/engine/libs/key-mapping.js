@@ -23,11 +23,6 @@ import { fetchKeyMapping } from "../../libs/api.js";
 // dans une partie chez un serveur fédéré. Elle y partait avec le jeton de l'hôte, sur notre adresse : un 401, et une
 // manette sans sa correspondance.
 
-import { positionalButtonIndex } from "../controllers/default-mapping.js";
-
-// Les tables par défaut vivent dans controllers/default-mapping.js (partagées avec le launcher).
-export { positionalButtonIndex };
-
 // Stable device id for a pad — some browsers report an EMPTY gamepad.id,
 // which would silently skip auto-mapping and never match the saved rows.
 export function gamepadDeviceId(pad) {
@@ -138,6 +133,23 @@ export async function loadKeyMapping(physicalDeviceId, controllerName) {
     setCachedKeyMapping(physicalDeviceId, controllerName, mapping);
     return mapping;
 }
+
+// HOME, DANS LA LISTE DES TOUCHES (`#946`, issue #130 ; le porteur, 2026-12-10 : « dans la liste des touches pour mapping,
+// il faudra rajouter HOME qui peut aussi être mapper par une touche de la manette […] Il peut aussi choisir que le bouton
+// L2 ou R2 ouvre le menu. Sur les jeux rétro ces touche son inutile ») : une touche ou un accord réglé sur HOME ouvre le
+// menu de la partie, comme le bouton Home par défaut — même quand Home revient à l'accueil (PlayShell.jsx :
+// usePadActions pour une manette, le gestionnaire d'Échap pour le clavier, qui l'arrête avant le jeu). Ce n'est pas un
+// bouton de la manette virtuelle : il n'atteint jamais le jeu, et chaque famille le retient où elle lit la
+// correspondance d'une manette (resolveBitIndex au rétro, heldProfileIds en streamex, padButtonNames au Remote Play).
+export const MENU_BUTTON = "HOME";
+
+// Une entrée réglée sur HOME est-elle tenue ? `held` : les entrées enfoncées, en chaînes (le rang d'un bouton, le `code`
+// d'une touche) ; `pressed`, s'il est donné : l'entrée qu'on vient d'enfoncer, qui doit en faire partie.
+export const menuInputHeld = (mapping, held, pressed = null) => Object.entries(mapping || {}).some(([input, name]) => {
+    const codes = input.split("+");
+
+    return name === MENU_BUTTON && (pressed === null || codes.includes(pressed)) && codes.every((code) => held.has(code));
+});
 
 // Resolves a physical input (button index or keyboard code, always looked up
 // as a string key) to a virtual button name, or undefined if this device has

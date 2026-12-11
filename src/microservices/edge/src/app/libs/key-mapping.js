@@ -1,5 +1,6 @@
 import { deleteKeyMapping, saveKeyMapping } from "./api.js";
 import { AUTO_MAP_CONTROLLERS, defaultMappingForController } from "../engine/controllers/default-mapping.js";
+import { padButtons } from "../engine/libs/gamepad-preferences.js";
 
 // LA CORRESPONDANCE DES TOUCHES D'UNE MANETTE PHYSIQUE (libs/key-mapping.js de la webapp) : pour un
 // appareil (`gamepad.id`) et une manette virtuelle, `{ "<bouton ou accord>": "<nom du bouton virtuel>" }`,
@@ -28,7 +29,7 @@ export async function applyAutoMapping(deviceId, deviceType = "gamepad") {
     let applied = 0;
 
     for (const controllerName of AUTO_MAP_CONTROLLERS) {
-        const mapping = defaultMappingForController(controllerName, deviceId);
+        const mapping = defaultMappingForController(controllerName);
 
         if (mapping && (await saveKeyMapping(deviceId, deviceType, controllerName, mapping)).ok) {
             applied += 1;
@@ -82,6 +83,49 @@ export function captureKeyboardChord({ onChange, onDone, idleMs = 8000 }) {
     return stop;
 }
 
+// ÉCOUTER UN BOUTON sur une manette, tel qu'elle l'envoie — sans l'échange A/B ni les rôles (#105 : le bouton qui joue
+// Home, M1 ou M2) : le premier appuyé, rendu à son relâchement (`onDone(rang)`) ; rien pendant `idleMs` :
+// `onDone(null)`. Rend de quoi l'arrêter.
+export function captureGamepadButton(gamepadIndex, { onDone, idleMs = 8000 }) {
+    const started = performance.now();
+    let raf = 0;
+    let previous = null;
+    let chosen = null;
+    const pressed = (button) => Boolean(button?.pressed) || (typeof button?.value === "number" && button.value > 0.5);
+
+    const check = () => {
+        const buttons = Array.from((navigator.getGamepads?.() || [])[gamepadIndex]?.buttons || []);
+
+        if (previous === null || previous.length !== buttons.length) {
+            previous = buttons.map(pressed);
+        }
+        buttons.forEach((button, index) => {
+            const down = pressed(button);
+
+            if (down && !previous[index] && chosen === null) {
+                chosen = index;
+            }
+            previous[index] = down;
+        });
+
+        if (chosen !== null && !previous[chosen]) {
+            onDone(chosen);
+
+            return;
+        }
+
+        if (chosen === null && performance.now() - started > idleMs) {
+            onDone(null);
+
+            return;
+        }
+        raf = requestAnimationFrame(check);
+    };
+    raf = requestAnimationFrame(check);
+
+    return () => cancelAnimationFrame(raf);
+}
+
 // ÉCOUTER UN ACCORD sur une manette : chaque bouton enfoncé s'ajoute (« 4+5 ») ; l'accord est fini
 // quand tous sont relâchés — à la manette, aucun clic n'est nécessaire pour le valider (la webapp
 // attend un clic). `onChange` à chaque bouton ajouté, `onDone` à la fin ; rien d'enfoncé pendant
@@ -98,7 +142,7 @@ export function captureGamepadChord(gamepadIndex, { onChange, onDone, idleMs = 8
         const pad = (navigator.getGamepads?.() || [])[gamepadIndex];
 
         if (pad) {
-            const buttons = pad.buttons || [];
+            const buttons = padButtons(pad);
 
             if (previous === null || previous.length !== buttons.length) {
                 previous = buttons.map(pressed);

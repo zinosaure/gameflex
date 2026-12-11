@@ -18,39 +18,47 @@ export const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (char
 // d'un autre (Live.jsx ; le porteur, 2026-10-25 : deux confirmations « pour éviter les erreurs »). La seconde s'ouvre une
 // fois la première refermée, jamais par-dessus elle : la lumière ne se perd pas entre les deux, et revient à la fin sur
 // ce qui avait ouvert la première. Seul le `onConfirm` de la dernière agit.
+//
+// UN CHOIX (`choice`, `#880`) : le choix est dans le corps, le pied n'a qu'Annuler (la variante `choice` de skeleton.js).
+// `body` est alors une fonction qui reçoit `pick(action)` : la fenêtre se referme, PUIS l'action part — elle peut ouvrir
+// un panneau sans que la fenêtre qui s'en va lui reprenne la lumière.
 export function useConfirm() {
     const skeleton = useContext(Skeleton.context);
     const { t } = useTranslation();
 
     // `body` : un contenu à la place du message — un champ à remplir avant de confirmer (la note d'un backup ; le porteur,
-    // 2026-11-16 : « mets le champ note dans un modal skeleton au lieu de l'afficher plus bas »), un choix (quitter une
-    // partie, Menu.jsx). Il vit dans le portail de Skeleton, sous son fournisseur : son propre état, et ce qu'il garde se
-    // lit à la confirmation.
+    // 2026-11-16 : « mets le champ note dans un modal skeleton au lieu de l'afficher plus bas »). Il vit dans le portail
+    // de Skeleton, sous son fournisseur : son propre état, et ce qu'il garde se lit à la confirmation. Quitter une partie
+    // n'y passe plus : c'est un panneau du menu depuis `#918` (Menu.jsx, QuitPanel).
     //
-    // `whenClosed` : le geste attend que la fenêtre soit refermée — quitter une partie démonte la page de jeu, et la
-    // fenêtre posée dans son élément en plein écran (skeleton.js) partirait avec elle avant d'avoir fini de se refermer.
     // `cancelLabel` : le mot du refus quand « Annuler » ne dit pas ce qu'il fait (une demande de manette : « Garder »).
-    return useCallback(function confirm({ title, message = null, body = null, confirmLabel, cancelLabel = null, onConfirm, onCancel = null, then = null, whenClosed = false },
-        opener = document.activeElement) {
+    return useCallback(function confirm({ title, message = null, body = null, confirmLabel, cancelLabel = null, onConfirm, onCancel = null, then = null,
+        choice = false }, opener = document.activeElement) {
         let release = () => {};
         let confirmed = false;
-        const id = skeleton.modal.open(body || <span>{message || title}</span>, {
-            variant: "confirm",
+        let picked = null;
+        let id = null;
+        const pick = (action) => {
+            picked = action;
+            skeleton.modal.close(id);
+        };
+        id = skeleton.modal.open((typeof body === "function" ? body(pick) : body) || <span>{message || title}</span>, {
+            variant: choice ? "choice" : "confirm",
             title: message || body ? escapeHtml(title) : null,
             confirmLabel: escapeHtml(confirmLabel || title),
             cancelLabel: escapeHtml(cancelLabel || t("settings.cancel")),
-            onConfirm: then || whenClosed ? () => { confirmed = true; } : onConfirm,
+            onConfirm: then ? () => { confirmed = true; } : onConfirm,
             onCancel,
             onClose: () => {
                 release();
 
-                if (confirmed && then) {
-                    confirm(then, opener);
+                if (picked) {
+                    picked();
 
                     return;
                 }
                 if (confirmed) {
-                    onConfirm();
+                    confirm(then, opener);
 
                     return;
                 }

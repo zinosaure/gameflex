@@ -96,6 +96,9 @@ COPY src/microservices/runtimes/streamex/consoles/steam/entrypoint.sh /entrypoin
 COPY src/microservices/runtimes/streamex/consoles/steam/run-steam.sh /opt/steam-run/run-steam.sh
 COPY src/microservices/runtimes/streamex/consoles/steam/system.pa /opt/pulse/system.pa
 COPY src/microservices/runtimes/streamex/consoles/steam/adapter.json /opt/adapter.json
+# LOGIND, TENU PAR STREAMEX (`#839`) : « Éteindre » dans Steam appelle logind, absent du conteneur ; streamex répond à
+# sa place (adapter.json, `answer_power`), et le bus système doit le lui permettre.
+COPY src/microservices/runtimes/streamex/consoles/steam/dbus-login1.conf /usr/share/dbus-1/system.d/org.freedesktop.login1.conf
 
 # LA MANETTE : la même que la console PC, une manette Xbox 360 (045e:028e).
 # Steam Input la reconnaît, et son remappage reste possible dans Steam.

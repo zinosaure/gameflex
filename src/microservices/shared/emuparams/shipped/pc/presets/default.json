@@ -1,10 +1,10 @@
 {
   "name": "Default",
-  "description": "The values GameFlex recommends: the Xbox controller, Windows 10, and the game decides its frame rate.",
+  "description": "The values GameFlex recommends: the Xbox controller, Windows 10, no internet, and the game decides its frame rate.",
   "translations": {
     "fr": {
       "name": "Par défaut",
-      "description": "Les valeurs que recommande GameFlex : la manette Xbox, Windows 10, et le jeu décide de sa cadence."
+      "description": "Les valeurs que recommande GameFlex : la manette Xbox, Windows 10, pas d'internet, et le jeu décide de sa cadence."
     }
   },
   "override": false,
@@ -13,6 +13,7 @@
     "controller": "xbox",
     "windowsVersion": "win10",
     "frameRate": "auto",
+    "internet": false,
     "performanceOverlay": false
   }
 }

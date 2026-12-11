@@ -91,7 +91,7 @@ export function InvitationReveal({ link, expiresAt, title, onDone, canShare = tr
             } else if (navigator.share) {
                 await navigator.share({ url: link, title, text: title });
             } else {
-                toast(t("invitations.shareUnavailable"));
+                toast(t("invitations.shareUnavailable"), "warning");
             }
         } catch {
             // Partage abandonné : rien à dire.
@@ -100,9 +100,8 @@ export function InvitationReveal({ link, expiresAt, title, onDone, canShare = tr
 
     return (
         <>
-            <Section title={title} sense="modify">
-                <Note className="mt-0">{help || t("invitations.revealHelp")}</Note>
-                <div className="text-center mt-3">
+            <Section title={title} help={help || t("invitations.revealHelp")} sense="modify">
+                <div className="text-center">
                     {image === false ? <Note className="mt-0">{t("invitations.qrUnavailable")}</Note> : image
                         ? <img src={image.url} alt={t("invitations.qrAlt")} className="rounded img-fluid bg-white p-2" width="240" height="240" />
                         : <span className="spinner-border" role="status"></span>}
@@ -110,14 +109,14 @@ export function InvitationReveal({ link, expiresAt, title, onDone, canShare = tr
                 {/* Sa validité, en ligne atténuée sous le code — plus une alerte (le porteur, 2026-11-16). */}
                 <Note>{t(validity || "invitations.validUntil", { at: dateTime(expiresAt, i18n.language, "") })}</Note>
             </Section>
-            <Section title={t("invitations.linkTitle")} sense="modify">
+            <Section title={t("invitations.linkTitle")} help={t("invitations.linkSectionHelp")} sense="modify">
                 <Rows>
                     <CopyField id="iv-link" label={t("invitations.linkLabel")} help={t("invitations.linkHelp")} value={link} />
                 </Rows>
             </Section>
-            <Section title={t("more")} sense="modify">
+            <Section title={t("more")} help={t("invitations.moreHelp")} sense="modify">
                 <Rows>
-                    {!inApp && <NavRow id="iv-download" icon="bi-download" label={t("invitations.download")} disabled={!image} opens="action" onOpen={download} />}
+                    {!inApp && <NavRow id="iv-download" icon="bi-download" label={t("invitations.download")} disabled={!image} opens="download" onOpen={download} />}
                     {canShare && <NavRow id="iv-share" icon="bi-share" label={t("invitations.share")} help={t("invitations.shareHelp")} opens="action" onOpen={share} />}
                     {onDone && <NavRow id="iv-done" icon="bi-check2" label={t("invitations.done")} help={t("invitations.doneHelp")} opens="action" onOpen={onDone} />}
                 </Rows>
@@ -130,10 +129,12 @@ export function InvitationReveal({ link, expiresAt, title, onDone, canShare = tr
 // son QR (lue par le kernel), qui le remplit — deux lignes de son groupe, le choix de l'image dans la sienne
 // (FileRow, Form.File de Skeleton). Form.File range l'image dans `files` ; elle se lit aussitôt, et la liste se vide :
 // c'est le lien qui compte, pas le fichier. Il sert aussi hors des réglages (l'engrenage d'un jeu,
-// FederatedAccount.jsx) : FileRow y mène la manette jusqu'au choix de l'image, que Skeleton dessine seul.
-// `children` : la dernière ligne du groupe — le bouton du formulaire qui l'envoie, dans son encadré (SubmitRow).
-export function InvitationField({ id, value, onChange, label, help, children = null }) {
+// FederatedAccount.jsx) : FileRow y mène la manette jusqu'au choix de l'image, que Skeleton dessine seul. Le bouton qui
+// l'envoie suit, dans sa propre section (ButtonSection, `#844`).
+export function InvitationField({ id, value, onChange, label, help }) {
     const { t } = useTranslation();
+    // L'IMAGE D'UN QR SE LIT AU KERNEL (`/qr/read`) : le client de la fédération, qui n'en a pas, prend le lien seul.
+    const readsImages = !can(useData().capabilities, "federationClient");
     const [reading, setReading] = useState(false);
     const [picked, setPicked] = useState({ qr: [] });
     const picker = useRef(null);
@@ -149,12 +150,12 @@ export function InvitationField({ id, value, onChange, label, help, children = n
         });
 
         if (!answer.ok || !answer.data?.text) {
-            toast(t(`invitations.errors.${answer.errorCode || "noQR"}`, { defaultValue: t("invitations.errors.noQR") }));
+            toast(t(`invitations.errors.${answer.errorCode || "noQR"}`, { defaultValue: t("invitations.errors.noQR") }), "danger");
 
             return;
         }
         onChange(answer.data.text);
-        toast(t("invitations.imageRead"));
+        toast(t("invitations.imageRead"), "success");
     };
 
     const pickContext = {
@@ -176,8 +177,10 @@ export function InvitationField({ id, value, onChange, label, help, children = n
         <div ref={picker}>
             <Rows>
                 <TextRow id={id} label={label} help={help} value={value} onChange={(next) => onChange(next || "")} props={{ type: "url", placeholder: "https://…/invite/…" }} />
-                <FileRow id="qr" label={t("invitations.imageLabel")} help={reading ? t("invitations.imageReading") : t("invitations.imageHelp")} upload={{ context: pickContext }} maxFileSize={null} />
-                {children}
+                {readsImages && (
+                    <FileRow id="qr" label={t("invitations.imageLabel")} help={reading ? t("invitations.imageReading") : t("invitations.imageHelp")} upload={{ context: pickContext }}
+                        maxFileSize={null} />
+                )}
             </Rows>
         </div>
     );

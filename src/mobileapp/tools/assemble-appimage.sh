@@ -2,30 +2,31 @@
 # Assemble le bundle de l'émulateur de bureau d'une console — tel que son projet
 # le publie, complété de ce qu'il suppose du système.
 #
-#   tools/assemble-appimage.sh <console> [x86_64|aarch64]
+#   tools/assemble-appimage.sh <console> [x86_64|aarch64] [bibliothèque]
 #
-#   tools/assemble-appimage.sh xbox              → downloads/xemu-x86_64.zip
+#   tools/assemble-appimage.sh xbox x86_64 <bibliothèque> → downloads/xemu-x86_64.zip
 #   tools/assemble-appimage.sh ps3 aarch64       → downloads/rpcs3-aarch64.zip
-#   tools/assemble-appimage.sh wiiu              → downloads/cemu-x86_64.zip
+#   tools/assemble-appimage.sh wiiu x86_64 <bibliothèque> → downloads/cemu-x86_64.zip
 #   tools/assemble-appimage.sh switch aarch64    → downloads/citron-aarch64.zip
 #   tools/assemble-appimage.sh switch-eden aarch64 → downloads/eden-aarch64.zip
 #   tools/assemble-appimage.sh switch2 aarch64 → downloads/lichii-aarch64.zip
 #   tools/assemble-appimage.sh ps4               → downloads/shadps4-x86_64.zip
-#   tools/assemble-appimage.sh ps5               → downloads/kyty-x86_64.zip
+#   tools/assemble-appimage.sh ps5 x86_64 <bibliothèque> → downloads/kyty-x86_64.zip
 #
 #   → Xserver.ensureGuest le pose sous guests/<invité> en gardant l'arborescence
 #     (RUNPATH $ORIGIN/../lib, qt.conf à côté du binaire), et GlibcGuest lance
 #     usr/bin/<binaire> sous le traceur. Le runtime d'abord : la fermeture se
 #     calcule CONTRE lui (tools/assemble-glibc.sh <arch>).
 #
-# LA VERSION EST CELLE DU SERVEUR. En x86_64, le fichier vient de l'adresse que
-# déclare `runtimes/streamex/consoles/emulators.sh` — celle que lisent les images
-# de console (#145), dont l'en-tête dit déjà : « le téléphone épingle ses
-# versions sur celles d'ici ». Il ne le faisait pas : cet assembleur prenait la
-# DERNIÈRE release de GitHub, si bien que le RPCS3 de l'appareil (build 19985)
-# n'était pas celui du serveur (19749). Le serveur ne tourne pas en aarch64 :
-# ces adresses-là sont déclarées ici, à la même version quand l'amont la publie,
-# sinon à la plus proche (dit à côté de chacune).
+# LA VERSION EST CELLE DU SERVEUR. En x86_64, le fichier est celui du serveur :
+# `emulator_file` de `runtimes/streamex/consoles/emulators.sh` (celui que les
+# images de console déballent), pris dans `cores/<console>/` de la bibliothèque
+# donnée en troisième argument. Depuis le chantier 63, l'émulateur n'a plus
+# d'adresse chez l'éditeur dans emulators.sh (`emulator_url` est parti, et cet
+# assembleur l'appelait encore : l'x86_64 ne s'assemblait plus, 2026-12-10). Le
+# serveur ne tourne pas en aarch64 : ces adresses-là sont déclarées ici, à la
+# même version quand l'amont la publie, sinon à la plus proche (dit à côté de
+# chacune).
 #
 # RIEN DE L'ÉMULATEUR N'EST EXÉCUTÉ : l'hôte ne sait pas lancer d'arm64, et
 # `--appimage-extract` est une exécution. Une AppImage est un runtime ELF suivi
@@ -60,10 +61,10 @@ set -euo pipefail
 # une console sans bundle pour l'ABI de l'appareil n'y est jamais proposée.
 guest_of() {
     case "$1" in
-        xbox)   echo "xemu xemu https://github.com/xemu-project/xemu/releases/download/v0.8.139/xemu-0.8.139-aarch64.AppImage" ;;
-        # La même build que le serveur : 20684 est publiée pour les deux
+        xbox)   echo "xemu xemu https://github.com/xemu-project/xemu/releases/download/v0.8.140/xemu-0.8.140-aarch64.AppImage" ;;
+        # La même build que le serveur : 20699 est publiée pour les deux
         # architectures (19749 ne l'était pas, d'où 19751 jusqu'au 2026-10-08).
-        ps3)    echo "rpcs3 rpcs3 https://github.com/RPCS3/rpcs3-binaries-linux-arm64/releases/download/build-67d376314e61f6505b59cbe63734dacbac8528b4/rpcs3-v0.0.44-20684-67d37631_linux_aarch64.AppImage" ;;
+        ps3)    echo "rpcs3 rpcs3 https://github.com/RPCS3/rpcs3-binaries-linux-arm64/releases/download/build-10714e5f6158ae72c1cd444dda3d524ce29b156b/rpcs3-v0.0.44-20699-10714e5f_linux_aarch64.AppImage" ;;
         # Cemu ne publie aucune RELEASE aarch64, et la 2.6 du serveur n'a pas
         # de recompilateur AArch64 (seulement PPCRecompilerX64*) : elle
         # n'interpréterait le PowerPC qu'instruction par instruction. Sa CI, si :
@@ -82,13 +83,13 @@ guest_of() {
         # NOTRE construction de la même nocturne (tools/eden/) : le HeapTracker
         # de l'Eden d'Android sur Linux arm64, qui garde ses zones mémoire sous
         # le plafond d'Android (#434). Un AppDir archivé, rangé dans downloads/.
-        switch-eden) echo "eden eden file:///dl/eden-d85bad8924-gameflex-aarch64.AppDir.tar.gz" ;;
+        switch-eden) echo "eden eden file:///dl/eden-34de325f73-gameflex-aarch64.AppDir.tar.gz" ;;
         # LA SWITCH 2 (#644) : Lichii, fork d'Eglantine, sa version publiée,
-        # la même que le serveur (build-457, commit de70d31), en aarch64 — sans
+        # la même que le serveur (build-596, commit bacd3ee), en aarch64 — sans
         # profil PGO : depuis build-457, l'éditeur ne publie plus d'aarch64 PGO.
         # L'officielle : sans le HeapTracker de notre Eden (#434). Pas d'x86_64
         # pour l'appareil.
-        switch2) echo "lichii lichii https://github.com/zortos293/Lichii/releases/download/build-457/lichii-linux-aarch64.AppImage" ;;
+        switch2) echo "lichii lichii https://github.com/zortos293/Lichii/releases/download/build-596/lichii-linux-aarch64.AppImage" ;;
         # La PS4 en aarch64 n'est pas une AppImage de l'amont : c'est « Box64 +
         # NOTRE shadPS4 x86_64 », assemblé par tools/box64/bundle.sh (chantier
         # 17) — shadPS4 construit avec un réglage qui ramène sa plage d'adresses
@@ -125,8 +126,9 @@ phone_x86_64_of() {
 }
 
 if [ "${1:-}" != "--inner" ]; then
-    console="${1:?usage: assemble-appimage.sh <console> [x86_64|aarch64]}"
+    console="${1:?usage: assemble-appimage.sh <console> [x86_64|aarch64] [bibliothèque]}"
     arch="${2:-x86_64}"
+    library="${3:-}"
     HERE=$(cd "$(dirname "$0")/.." && pwd)                 # src/mobileapp
     CONSOLES="${HERE}/../microservices/runtimes/streamex/consoles"
     # shellcheck source=../../microservices/runtimes/streamex/consoles/emulators.sh
@@ -134,10 +136,20 @@ if [ "${1:-}" != "--inner" ]; then
     read -r guest binary arm_url <<< "$(guest_of "$console")"
     [ -n "${guest:-}" ] || { echo "✗ « $console » n'a pas d'émulateur de bureau" >&2; exit 2; }
     case "$arch" in
-        x86_64)  url=$(phone_x86_64_of "$console"); [ -n "$url" ] || url=$(emulator_url "$console") ;;
+        x86_64)  url=$(phone_x86_64_of "$console") ;;
         aarch64) url="$arm_url" ;;
         *) echo "✗ architecture inconnue : $arch" >&2; exit 2 ;;
     esac
+    # Le fichier du serveur, monté en lecture seule : curl le lit en file://.
+    library_mount=()
+    if [ "$arch" = x86_64 ] && [ -z "$url" ]; then
+        [ -n "$library" ] || { echo "✗ $console x86_64 prend le fichier du serveur : donne la bibliothèque (le dossier qui porte cores/)" >&2; exit 2; }
+        file=$(emulator_file "$console")
+        cores="$(readlink -f "$library")/cores/$(emulator_console "$console")"
+        [ -n "$file" ] && [ -f "$cores/$file" ] || { echo "✗ $console : ${file:-aucun fichier} absent de $cores" >&2; exit 1; }
+        library_mount=(-v "$cores":/cores:ro)
+        url="file:///cores/$file"
+    fi
     [ -n "$url" ] && [ "$url" != "-" ] || { echo "✗ $console : aucun build $arch publié" >&2; exit 2; }
     DL="${HERE}/../microservices/edge/src/public/downloads"
     [ -f "${DL}/glibc-${arch}.zip" ] || { echo "✗ assemble d'abord le runtime : tools/assemble-glibc.sh ${arch}" >&2; exit 1; }
@@ -173,7 +185,7 @@ if [ "${1:-}" != "--inner" ]; then
     # chemin absent le créerait, vide, à root).
     console_mount=()
     [ -d "${CONSOLES}/${console}" ] && console_mount=(-v "${CONSOLES}/${console}":/console:ro)
-    docker run --rm -e GITHUB_TOKEN -v "${OUT}":/out -v "${DL}":/dl:ro "${console_mount[@]}" \
+    docker run --rm -e GITHUB_TOKEN -v "${OUT}":/out -v "${DL}":/dl:ro "${console_mount[@]}" "${library_mount[@]}" \
         -v "$(readlink -f "$0")":/assemble.sh:ro "$IMAGE" \
         bash /assemble.sh --inner "$guest" "$binary" "$url" "$arch" "${tool:--}" "$templates" "$stamp"
     cp "${OUT}/${guest}-${arch}.zip" "${DL}/${guest}-${arch}.zip"

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"gameflex/storage"
 	"gameflex/storage/installs"
 )
 
@@ -39,6 +40,10 @@ type layout struct {
 	idOf func(name string) string
 	// title — ce qu'un dossier dit du jeu, vide quand rien ne se lit.
 	title func(dir string) string
+	// key — l'identifiant du jeu que le dossier dit, quand ce n'est pas son nom (la Wii U : le code produit de son
+	// meta.xml, que storage.GameTitleID lit au jeu ; le nom du dossier est la moitié basse de son titre, chiffrée
+	// dans le jeu).
+	key func(dir string) string
 	// profile — le `*` du parent est le PROFIL de l'émulateur (la Switch) :
 	// une sauvegarde restaurée passe sous le profil d'ici.
 	profile bool
@@ -122,8 +127,19 @@ var layouts = map[string]layout{
 
 			return ""
 		},
+		key: func(dir string) string {
+			raw, _ := os.ReadFile(filepath.Join(dir, "meta", "meta.xml"))
+
+			return storage.WiiUProductCode(raw)
+		},
 	},
 	"xbox": {files: []string{"xemu/xbox_hdd.qcow2", "xemu/eeprom.bin"}},
+	// LE PC (`#900` ; le porteur, 2026-12-08 : « a rajouter settings/profile/saves/here les sauvegardes des jeux pc et
+	// Steam (si possible) ») : le profil Windows de ce compte pour chaque jeu, ses Documents, AppData et Saved Games, où
+	// un jeu range ses sauvegardes et ses réglages (la partie le monte, kernel docker.go). Un dossier par jeu, nommé par
+	// installs.PCGame. Le préfixe Wine du jeu, à tous les comptes, n'en est pas, ni les caches de shaders. Steam n'y est
+	// pas : un seul dossier pour tout le serveur, sous aucun compte GameFlex.
+	"pc": {parents: []string{"profiles"}, idOf: plainID},
 }
 
 // Consoles — les consoles dont les sauvegardes se copient, dans l'ordre de
@@ -132,7 +148,7 @@ var layouts = map[string]layout{
 // documentation). La copier sur une supposition rangerait peut-être des
 // sauvegardes où Xenia ne les lit pas — elle attend une vraie sauvegarde.
 func Consoles() []string {
-	return []string{"ps3", "ps4", "ps5", "switch", "wiiu", "xbox"}
+	return []string{"ps3", "ps4", "ps5", "switch", "wiiu", "xbox", "pc"}
 }
 
 // Supported — cette console se copie-t-elle ?
@@ -156,6 +172,9 @@ type Game struct {
 	Path      string    `json:"path,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	SizeBytes int64     `json:"sizeBytes"`
+	// Key — l'identifiant de son jeu quand le dossier en dit un autre que son nom (layout.key) : metadata.NameSaves
+	// le cherche aussi dans la bibliothèque.
+	Key string `json:"-"`
 }
 
 // consoleDir — `streamex/<console>` d'un rangement.
@@ -234,6 +253,9 @@ func Games(tree string) []Game {
 				}
 				if game.Title == "" && layouts[console].title != nil {
 					game.Title = layouts[console].title(full)
+				}
+				if game.Key == "" && layouts[console].key != nil {
+					game.Key = layouts[console].key(full)
 				}
 			}
 			if game.UpdatedAt.IsZero() {

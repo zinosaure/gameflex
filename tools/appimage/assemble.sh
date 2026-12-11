@@ -33,6 +33,7 @@ cp /in/docs/LICENSE /in/docs/LICENSE-BINARIES.md /in/docs/THIRD-PARTY-NOTICES.md
 cp -a /in/web "$app/usr/share/gameflex/web"
 mkdir -p "$app/usr/share/gameflex/window"
 cp /in/window/main.js /in/window/guide.js /in/window/package.json "$app/usr/share/gameflex/window/"
+cp /opt/window/qrcode.js "$app/usr/share/gameflex/window/"
 # Electron tel que publié (son LICENSE et LICENSES.chromium.html avec lui). Son chrome-sandbox ne sert pas : la fenêtre
 # part sans le bac à sable de Chromium (window.go dit pourquoi).
 cp -a /opt/electron "$app/usr/lib/gameflex/electron"

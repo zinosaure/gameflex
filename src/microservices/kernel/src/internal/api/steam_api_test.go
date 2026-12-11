@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gameflex/kernel/internal/catalog"
+	"gameflex/kernel/internal/docker"
 	"gameflex/storage"
 	"gameflex/storage/listing"
 )
@@ -53,6 +54,91 @@ func TestTheSteamAccountIsItsPublicName(t *testing.T) {
 	write(`"users" { "1" { "AccountName" "a" "PersonaName" "Premier" } "2" { "PersonaName" "Second" } }`)
 	if got := steamAccount(path); got != "Premier" {
 		t.Fatalf("sans MostRecent : %q, attendu Premier", got)
+	}
+}
+
+// SE DÉCONNECTER DE STEAM (`#831`) : le jeton vidé, la connexion automatique vidée, les comptes connus effacés — le
+// reste des fichiers tel quel ; et rien à faire sans Steam.
+func TestSigningOutOfSteamForgetsTheAccount(t *testing.T) {
+	root := t.TempDir()
+	if err := steamSignOut(root); err != nil {
+		t.Fatalf("sans Steam : %v", err)
+	}
+	base := filepath.Join(docker.SteamHome(root), ".steam")
+	files := map[string]string{
+		filepath.Join(base, "registry.vdf"): `"Registry"
+{
+	"HKCU"
+	{
+		"Software"
+		{
+			"Valve"
+			{
+				"Steam"
+				{
+					"language"		"french"
+					"AutoLoginUser"		"connexion_secrete"
+					"Rate"		"30000"
+				}
+			}
+		}
+	}
+}
+`,
+		filepath.Join(base, "debian-installation", "local.vdf"): `"MachineUserConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"ConnectCache"
+				{
+					"acbc5e7b1"		"jeton{avec}des\"accolades"
+				}
+				"Autre"		"garde"
+			}
+		}
+	}
+}
+`,
+		steamLoginUsers(root): `"users" { "1" { "AccountName" "connexion_secrete" "PersonaName" "Gixi" } }`,
+	}
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := steamSignOut(root); err != nil {
+		t.Fatal(err)
+	}
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return string(raw)
+	}
+	registry := read(filepath.Join(base, "registry.vdf"))
+	if strings.Contains(registry, "connexion_secrete") || !strings.Contains(registry, `"AutoLoginUser"		""`) ||
+		!strings.Contains(registry, `"language"		"french"`) || !strings.Contains(registry, `"Rate"		"30000"`) {
+		t.Fatalf("registry.vdf :\n%s", registry)
+	}
+	local := read(filepath.Join(base, "debian-installation", "local.vdf"))
+	if strings.Contains(local, "jeton") || !strings.Contains(local, "\"ConnectCache\"\n\t\t\t\t{\n\t\t\t\t}") || !strings.Contains(local, `"Autre"		"garde"`) {
+		t.Fatalf("local.vdf :\n%s", local)
+	}
+	if _, err := os.Stat(steamLoginUsers(root)); !os.IsNotExist(err) {
+		t.Fatalf("loginusers.vdf toujours là : %v", err)
+	}
+	if got := steamAccount(steamLoginUsers(root)); got != "" {
+		t.Fatalf("compte après la déconnexion : %q", got)
 	}
 }
 

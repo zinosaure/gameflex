@@ -136,12 +136,13 @@ async function requestCastSession(applicationId) {
 // here previously swallowed delivery failures silently (confirmed via real
 // testing — the receiver launched and the sender reported success, but the
 // message never arrived, with zero error surfaced anywhere).
-async function sendSessionIdToReceiver(sessionId) {
+// `filter` : le filtre de l'image d'un jeu rétro sur l'écran qui envoie (#929), que la TV reprend ; null sinon.
+async function sendSessionIdToReceiver(sessionId, filter) {
     const session = cast.framework.CastContext.getInstance().getCurrentSession();
     if (!session) {
         throw castError("failed");
     }
-    await session.sendMessage(CUSTOM_NAMESPACE, { sessionId });
+    await session.sendMessage(CUSTOM_NAMESPACE, filter ? { sessionId, filter } : { sessionId });
 }
 
 function currentWebSession() {
@@ -153,7 +154,8 @@ function currentWebSession() {
 
 // DEUX ENVOYEURS, UNE SEULE FAÇON DE S'EN SERVIR (#124 ; le porteur, 2026-11-26 : « le cast to tv c'est toutes les
 // plateformes qui utilise ») — la page de la partie prend celui que l'hôte déclare (`castLink`) et ne connaît que ceci :
-//   - `start(applicationId, sessionId)` : choisir la TV (une première fois), puis lui dire la partie ; une promesse ;
+//   - `start(applicationId, sessionId, filter)` : choisir la TV (une première fois), puis lui dire la partie, et le
+//     filtre de l'image d'un jeu rétro (#929) ; une promesse ;
 //   - `stop()` : arrêter le cast ;
 //   - `casting()` : l'état connu tout de suite ;
 //   - `watch(onChange)` : l'état quand il change hors de la page (la TV arrêtée depuis la notification du téléphone) ;
@@ -161,11 +163,11 @@ function currentWebSession() {
 
 // LE SDK CAST DE CHROME : tout navigateur Chrome, quel que soit l'hôte.
 const webCaster = {
-    async start(applicationId, sessionId) {
+    async start(applicationId, sessionId, filter = null) {
         if (!currentWebSession()) {
             await requestCastSession(applicationId);
         }
-        await sendSessionIdToReceiver(sessionId);
+        await sendSessionIdToReceiver(sessionId, filter);
     },
     stop() {
         if (currentWebSession()) {
@@ -180,7 +182,8 @@ const webCaster = {
 // qu'elles interceptent — comme `gameflex://home`, il marche aussi chez un serveur rejoint. La WebView du téléphone
 // caste par Android (TvCast.java) ; la fenêtre du PC ouvre la page de cast de l'hôte dans le navigateur du système
 // (window/main.js, screens/access/Cast.jsx) et répond aussitôt qu'ici rien ne caste :
-//   - `gameflex://cast?application=<id>&session=<id>` : le sélecteur de TV d'Android, puis la partie au récepteur ;
+//   - `gameflex://cast?application=<id>&session=<id>[&filter=<filtre>]` : le sélecteur de TV d'Android, puis la partie
+//     au récepteur, avec le filtre de l'image d'un jeu rétro (#929) ;
 //   - `gameflex://cast?stop=1` ; `gameflex://cast?state=1` : redire l'état.
 // L'application répond par l'évènement `gameflex-cast` de la fenêtre : `{ casting, error, cancelled }` — `cancelled`, le
 // sélecteur refermé sans choisir de TV.
@@ -193,7 +196,7 @@ function askApp(query) {
 }
 
 const appCaster = {
-    start(applicationId, sessionId) {
+    start(applicationId, sessionId, filter = null) {
         return new Promise((resolve, reject) => {
             const answered = (event) => {
                 window.removeEventListener(APP_EVENT, answered);
@@ -205,7 +208,7 @@ const appCaster = {
                 }
             };
             window.addEventListener(APP_EVENT, answered);
-            askApp({ application: applicationId, session: sessionId });
+            askApp({ application: applicationId, session: sessionId, ...(filter ? { filter } : {}) });
         });
     },
     stop() {

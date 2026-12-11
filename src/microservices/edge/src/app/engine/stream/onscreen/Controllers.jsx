@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { listButtonPositioning, readToken } from "../../../libs/api.js";
+import { CLIENT } from "../../../libs/client.js";
 import { getHapticFeedback, useGamepadPreferences } from "../../libs/gamepad-preferences.js";
 import { DEFAULT_PAD_OPACITY, forgetPadOpacity, publishPadOpacity, usePadOpacity } from "./pad-opacity.js";
 import { logThrottled } from "../../../libs/log-store.js";
@@ -223,7 +224,7 @@ function PlaceButton({
 				// La bande qui le porte ne reçoit rien (voir ControllerLayout) :
 				// le bouton, lui, doit. Le stick flottant aussi : le toucher là où on le voit le prend.
 				pointerEvents: "auto",
-				borderRadius: padShape ? 12 : "50%",
+				borderRadius: padShape ? "var(--gf-radius)" : "50%",
 				zIndex: editable && isSelected ? 3 : 2,
 				// Les sticks invisibles : rien de dessiné au repos, le stick apparaît sous le pouce. Il reste touchable là.
 				opacity: floats && invisible && !anchor ? 0 : undefined,
@@ -288,7 +289,7 @@ function PlaceButton({
 					userSelect: "none",
 					touchAction: "none",
 					...look.face({ pressed: isPressed, selected: editable && isSelected, diagonal }),
-					...(padShape ? { borderRadius: 12 } : {}),
+					...(padShape ? { borderRadius: "var(--gf-radius)" } : {}),
 				} : {
 					// Le glyphe s'éclaircit sous l'appui : le fond pressé est
 					// de la MÊME teinte que lui, il y disparaîtrait sinon.
@@ -306,7 +307,7 @@ function PlaceButton({
 					...(!diagonal ? {
 						boxShadow: "1px 1px 5px rgba(0, 0, 0, 0.5)",
 						textShadow: "1px 1px 5px rgba(0, 0, 0, 0.5)",
-						borderRadius: padShape ? 12 : "50%",
+						borderRadius: padShape ? "var(--gf-radius)" : "50%",
 						// Pressé : la même teinte, plus dense. C'est déjà le
 						// langage du pouce du stick juste en dessous (0,35 →
 						// 0,75), plutôt qu'une couleur étrangère au pad. Sans
@@ -398,12 +399,13 @@ export const PAD_COLUMN_WIDTH = 160;
 
 // LA MANETTE, REMONTÉE EN PORTRAIT (le porteur, 2026-10-23 : « remonter les boutons et le menu d'au moins 60 px ; les
 // sticks sont trop collés au bord du bas du téléphone ») — le geste de retour et la barre de navigation d'Android sont
-// là. Le bouton du menu ne suit plus cette marge depuis le 2026-11-17 : il descend en bas à droite (use-streaming-menu.js).
+// là. Le bouton du menu ne suit plus cette marge depuis le 2026-11-17 : il est l'un des ronds en bas à droite, à 15 px
+// du coin, depuis le 2026-12-09 (`#926`, PlayShell.jsx).
 const PORTRAIT_LIFT = 60;
 
 // LA MANETTE, AU-DESSUS DE LA RANGÉE DU MENU (le porteur, 2026-11-03 : « les
-// boutons menus sont intercalés »). Le bouton et ses pastilles font 48 px : à
-// 64 px de plus, le bas des sticks passe au-dessus d'eux.
+// boutons menus sont intercalés »). Le bouton et ses pastilles faisaient 48 px, à 24 px du bas : à 64 px de plus,
+// le bas des sticks passe au-dessus d'eux. Les ronds qui les remplacent (`#926`) font 31 px, à 15 px du bas.
 //
 // PUIS TOUTE LA MANETTE REMONTÉE, SANS RIEN REDIMENSIONNER (le porteur, 2026-11-17 : « Le but était de remonter les
 // boutons, pas de redimensionner. C'était juste le margin bottom qu'il fallait augmenter ») : 60 px de plus en
@@ -676,7 +678,9 @@ export default function ControllerLayout({
 		}
 		setInternalLayout(CONTROLLER_PRESETS[name].buttons);
 		setFetchedOpacity(null);
-		if (!token) {
+		// Au client de la fédération, ni jeton ni service des comptes : la disposition est gardée sur l'appareil (B3.7,
+		// deviceCredential de libs/client.js), et se lit sans jeton.
+		if (!token && !CLIENT) {
 			return undefined;
 		}
 		let cancelled = false;

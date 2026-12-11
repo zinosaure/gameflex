@@ -1,5 +1,4 @@
 // Route : /settings/metadata/<service> — un fournisseur et ses clés.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
@@ -15,7 +14,6 @@ import { METADATA, METADATA_SERVICES, MetadataKeysForm, readMetadataServices } f
 // lien direct, un rechargement). Un service sans compte, ou inconnu, n'a pas de page.
 export default function MetadataService() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { service: key } = useParams();
     const location = useLocation();
     const { back } = useSettingsNavigation();
@@ -35,7 +33,7 @@ export default function MetadataService() {
                 }
 
                 if (items === null) {
-                    toast(t("settings.metadataLoadFailed"));
+                    toast(t("settings.metadataLoadFailed"), "danger");
                 }
                 setStatus((items || []).find((entry) => entry.service === key) || null);
             });
@@ -66,10 +64,10 @@ export default function MetadataService() {
                             const answer = await removeMetadataService(service.key);
 
                             if (answer.ok) {
-                                feedback.success(t("settings.metadataRemoved", { name }));
+                                toast(t("settings.metadataRemoved", { name }), "success");
                                 back(METADATA);
                             } else {
-                                feedback.failed(t("settings.actionFailed"));
+                                toast(t("settings.actionFailed"), "danger");
                             }
                         }} />
                 </>

@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { ButtonSection, saveState, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { DangerRow } from "../../bricks/DangerRow.jsx";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
@@ -10,10 +11,10 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { SaveSection } from "../../bricks/SaveSection.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
+import { useAutoSave } from "../../bricks/use-auto-save.js";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { isAdministrator } from "../../globals/accounts.js";
 import { createUser, deleteUser, newMemberLink, resetMember, resetMemberMfa, updateUser } from "../../libs/api.js";
 import { useAuth } from "../../libs/data.jsx";
@@ -23,6 +24,7 @@ import { Form, FormButton, formContext, Ruleset, shownProblem as shownProblemOf 
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { awaiting, day, lockReason, memberName, MemberPending, MEMBERS, MEMBERS_GUIDES, passwordState, ROLE_ADMIN, ROLE_USER, useMember, withoutCode } from "../Members.jsx";
 import { CONSOLE_ICON } from "../../globals/icons.js";
+import { toast } from "../../shell/Shell.jsx";
 import { passwordAccepted, refusalText } from "../../libs/password.js";
 
 // UN MEMBRE (nouveau, ou existant) — le porteur, 2026-11-14 : « username, display name, role et password doivent être
@@ -41,9 +43,13 @@ import { passwordAccepted, refusalText } from "../../libs/password.js";
 // (InvitationReveal, sans « Partager », comme « Mon QR »), puis s'ouvre sur sa page. Tant qu'il attend, « Plus » lui donne
 // un nouveau lien (l'ancien ne vaut plus ; sans confirmation : rien ne se perd) ; une fois rejoint, « Danger » réinitialise
 // son mot de passe — la fenêtre de Skeleton, puis le lien.
+//
+// D'UN MEMBRE EXISTANT, LE RÔLE S'ENREGISTRE AU CHANGEMENT (`#845` ; le porteur, 2026-12-07 : « C'est seulement quand il
+// y a un input ou textarea (onInput) qu'on doit rajouter le bouton formulaire ») : son interrupteur part seul, un toast
+// le dit (useAutoSave) ; le nom affiché, qui se tape, attend « Enregistrer ». Un nouveau membre, lui, n'existe qu'à
+// « Créer » : tout y attend le bouton.
 export function MemberForm({ member: given, locked = null }) {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { open, back } = useSettingsNavigation();
     const navigate = useNavigate();
     const location = useLocation();
@@ -65,7 +71,22 @@ export function MemberForm({ member: given, locked = null }) {
     const [linking, setLinking] = useState(false);
     // Le lien qu'on vient de créer, montré une fois : `{code, expires_at, kind}`.
     const [revealed, setRevealed] = useState(null);
-    const admin = isAdministrator(values.role_level);
+    const reply = useFormReply(values);
+    const role = useAutoSave({
+        saved: { role_level: String(member?.role_level ?? ROLE_USER) }, disabled: !editing || Boolean(locked),
+        success: () => t("members.updated", { name: memberName(member) }),
+        onSave: async (next) => {
+            const answer = await updateUser(member.id, { role_level: parseInt(next.role_level, 10) });
+
+            if (answer.ok && answer.item) {
+                setUpdated(answer.item);
+            }
+
+            return answer.ok ? answer : { ok: false, detail: refusalText(t, answer) || t("members.saveFailed") };
+        },
+    });
+    const roleLevel = editing ? role.values.role_level : values.role_level;
+    const admin = isAdministrator(roleLevel);
 
     // L'IDENTIFIANT (le porteur, 2026-11-25 : « pas d'espace, minimum 3 characters et max 20 ») : la règle du service des
     // comptes (users_handlers.go, `usernamePattern`), dite dans l'ordre où on la rencontre en tapant.
@@ -87,13 +108,18 @@ export function MemberForm({ member: given, locked = null }) {
         password: () => (editing ? Ruleset.isDisabled(passwordState(t, i18n.language, member))
             : values.byLink ? Ruleset.isDisabled(t("members.passwordByLink")) : null),
     });
-    const changed = !editing || values.display_name !== member.display_name || values.role_level !== String(member.role_level);
+    const changed = !editing || values.display_name !== member.display_name;
     const givesPassword = !editing && !values.byLink;
     const invalid = Object.values(problems).some(Boolean) || (givesPassword && !passwordAccepted(values.password));
+    // Un nouveau membre : ce qui manque encore, un champ à corriger, ou prêt (`#844`).
+    const started = ["username", "display_name", "password"].some((name) => (values[name] || "").trim());
+    const createState = pending ? t("submit.state.pending") : !started ? t("submit.memberCreate.idle") : invalid ? t("submit.state.broken") : t("submit.memberCreate.ready");
 
     const save = async () => {
+        role.takeAll();
+        reply.clear();
         setPending(true);
-        const payload = { display_name: values.display_name, role_level: parseInt(values.role_level, 10) };
+        const payload = { display_name: values.display_name, role_level: parseInt(roleLevel, 10) };
 
         if (!editing) {
             payload.username = values.username.trim();
@@ -105,11 +131,11 @@ export function MemberForm({ member: given, locked = null }) {
         setPending(false);
 
         if (!answer.ok) {
-            feedback.failed(refusalText(t, answer) || t("members.saveFailed"));
+            reply.failed(refusalText(t, answer) || t("members.saveFailed"));
 
             return;
         }
-        feedback.success(t(editing ? "members.updated" : "members.created", { name: values.display_name }));
+        toast(t(editing ? "members.updated" : "members.created", { name: values.display_name }), "success");
 
         // Créé : son lien, tout de suite — il ne se reverra pas.
         if (!editing && answer.item?.invitation?.code) {
@@ -126,11 +152,11 @@ export function MemberForm({ member: given, locked = null }) {
         const answer = await deleteUser(member.id);
 
         if (!answer.ok) {
-            feedback.failed(answer.detail || t("members.deleteFailed"));
+            toast(answer.detail || t("members.deleteFailed"), "danger");
 
             return;
         }
-        feedback.success(t("members.deleted", { name: memberName(member) }));
+        toast(t("members.deleted", { name: memberName(member) }), "success");
         back(MEMBERS);
     };
 
@@ -143,13 +169,39 @@ export function MemberForm({ member: given, locked = null }) {
         setSecuring(false);
 
         if (!answer.ok) {
-            feedback.failed(answer.detail || t("settings.actionFailed"));
+            toast(answer.detail || t("settings.actionFailed"), "danger");
 
             return;
         }
         setUpdated(answer.item);
-        feedback.success(t(done, { name: memberName(member) }));
+        toast(t(done, { name: memberName(member) }), "success");
     };
+
+    // LA SUSPENSION (`#852` ; le porteur, 2026-12-07 : « un switch pour activer/desactiver le compte. C'est comme le bloquer
+    // sans pour autant le supprimer » ; le 2026-12-08 : dans sa propre section, avec une confirmation, et « compte suspendu
+    // quand c'est l'admin qui le fait »). Suspendre demande la fenêtre de Skeleton : ses sessions et ses parties en cours
+    // s'arrêtent. Lever la suspension part tout de suite. L'un et l'autre répondent par un toast, comme un interrupteur
+    // (`#845`). L'interrupteur suit ce que le serveur rend : annulé, il ne bouge pas.
+    const confirm = useConfirm();
+    const suspend = async (on) => {
+        const answer = await updateUser(member.id, { suspended: on });
+
+        if (!answer.ok) {
+            toast(answer.detail || t("settings.saveFailed"), "danger");
+
+            return;
+        }
+        setUpdated(answer.item);
+        toast(t(on ? "members.suspendedToast" : "members.liftedToast", { name: memberName(member) }), "success");
+    };
+    const askSuspend = (on) => (on
+        ? confirm({ title: t("members.suspended"), message: t("members.suspendConfirm", { name: memberName(member) }), confirmLabel: t("members.suspendAction"),
+            onConfirm: () => suspend(true) })
+        : suspend(false));
+    // Ce que dit l'interrupteur sous lui : depuis quand il est suspendu ; désactivé par le membre lui-même (`#853`), que lui
+    // seul le réactive.
+    const suspendNote = member && [member.suspended_at && t("members.suspendedSince", { at: dateTime(member.suspended_at, i18n.language) }),
+        member.deactivated_at && t("members.deactivatedNote", { at: dateTime(member.deactivated_at, i18n.language) })].filter(Boolean).join(" ");
 
     // Un nouveau lien, ou la réinitialisation : le membre tel que le serveur le rend, et son lien à montrer.
     const link = async (call, done) => {
@@ -158,13 +210,13 @@ export function MemberForm({ member: given, locked = null }) {
         setLinking(false);
 
         if (!answer.ok || !answer.item?.invitation?.code) {
-            feedback.failed(answer.detail || t("settings.actionFailed"));
+            toast(answer.detail || t("settings.actionFailed"), "danger");
 
             return;
         }
         setUpdated(withoutCode(answer.item));
         setRevealed(answer.item.invitation);
-        feedback.success(t(done, { name: memberName(answer.item) }));
+        toast(t(done, { name: memberName(answer.item) }), "success");
     };
 
     // « Terminé » : la page du membre — celle d'un nouveau membre remplace « Nouveau membre » dans l'historique.
@@ -202,17 +254,19 @@ export function MemberForm({ member: given, locked = null }) {
                             props={{ "data-key": "mb-username", autoComplete: "off" }} />
                         <TextRow id="display_name" label={t("members.displayName")} help={t("members.displayNameHelp")} context={form} props={{ "data-key": "mb-display_name" }} />
                         <SwitchRow id="mb-admin" label={t("members.roleAdmin")} help={t("members.roleHelp")} checked={admin} disabled={Boolean(locked)}
-                            onChange={(on) => setValues((previous) => ({ ...previous, role_level: String(on ? ROLE_ADMIN : ROLE_USER) }))} />
-                        <SwitchRow id="mb-by-link" label={t("members.byLink")} help={t(editing || values.byLink ? "members.byLinkOnly" : "members.byLinkOff")}
+                            onChange={(on) => (editing ? role.set({ role_level: String(on ? ROLE_ADMIN : ROLE_USER) })
+                                : setValues((previous) => ({ ...previous, role_level: String(on ? ROLE_ADMIN : ROLE_USER) })))} />
+                        <SwitchRow id="mb-by-link" label={t("members.byLink")} help={t("members.byLinkHelp")}
+                            note={t(editing || values.byLink ? "members.byLinkOnly" : "members.byLinkOff")}
                             checked={editing || values.byLink} disabled={editing} onChange={(on) => setValues((previous) => ({ ...previous, byLink: on, password: "" }))} />
                         <TextRow id="password" kind={givesPassword ? "new-password" : "password"} label={t("members.password")} help={t("members.passwordHelp")} context={form}
                             props={{ autoComplete: "new-password", "data-key": "mb-password" }} />
-                        <SubmitRow>
-                            <FormButton id="mb-save" label={t(editing ? "settings.save" : "members.createSubmit")} isReplaced={Boolean(changed)} pending={pending}
-                                disabled={Boolean(locked) || Boolean(invalid)} />
-                        </SubmitRow>
                     </Rows>
                 </Section>
+                <ButtonSection state={locked || (editing ? saveState(t, { changed: Boolean(changed), broken: Boolean(invalid), pending }) : createState)} reply={reply.view}>
+                    <FormButton id="mb-save" label={t(editing ? "settings.save" : "members.createSubmit")} isReplaced={Boolean(changed)} pending={pending}
+                        disabled={Boolean(locked) || Boolean(invalid)} />
+                </ButtonSection>
             </Form>
             {/* INFOS (le porteur, 2026-11-20 : « une section info avant la section plus pour afficher les infos de la
                 connexion et du token ») : son inscription, sa dernière connexion ; son jeton — l'état, l'échéance, ses
@@ -233,7 +287,7 @@ export function MemberForm({ member: given, locked = null }) {
                 <SaveSection id="mb-mfa-section" title={t("mfa.memberTitle")} help={locked || t("mfa.memberHelp")} saved={{ required: Boolean(member.mfa_required) }}
                     disabled={Boolean(locked)} success={(values) => t(values.required ? "mfa.requiredToast" : "mfa.freedToast", { name: memberName(member) })}
                     onSave={async (values) => {
-                        // SON BOUTON (le porteur, 2026-11-26 : « les sections formulaire n'ont pas de FormButton »).
+                        // AU CHANGEMENT (`#845`) : un toast le dit.
                         const answer = await updateUser(member.id, { mfa_required: values.required });
 
                         if (answer.ok) {
@@ -250,6 +304,14 @@ export function MemberForm({ member: given, locked = null }) {
                         </>
                     )}
                 </SaveSection>
+            )}
+            {editing && (
+                <Section title={t("members.suspendTitle")} help={locked || t("members.suspendSectionHelp")} sense="modify">
+                    <Rows>
+                        <SwitchRow id="mb-suspended" label={t("members.suspended")} help={t("members.suspendedHelp")} note={suspendNote || null}
+                            checked={Boolean(member.suspended_at)} disabled={Boolean(locked)} onChange={askSuspend} />
+                    </Rows>
+                </Section>
             )}
             <Section title={t("more")} help={t("members.moreHelp")} sense="modify">
                 <Rows>

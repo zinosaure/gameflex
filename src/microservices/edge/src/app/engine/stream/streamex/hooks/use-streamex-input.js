@@ -10,10 +10,11 @@ import { markActivity } from "../../shared/activity-store.js";
 // locally which one was driving. Input is now gated where it belongs —
 // server-side, on who holds the pad — and a pad is taken by an explicit
 // POST, never inferred here.
-import { CONSOLE_GAMEPAD_ORDER } from "../controllers/index.js";
+import { CONSOLE_GAMEPAD_ORDER, CONSOLE_PADS, CONSOLE_PROFILE_NAMES } from "../controllers/index.js";
+import { RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/Controllers.jsx";
 import { useStreamexPhysicalInput } from "./use-streamex-physical-input.js";
 import { keysOfText } from "../keyboard-text.js";
-import { createPadTranslator, mappedProfile, KEYBOARD_MOUSE_CONSOLES, padMappingOf, withMouseMode } from "../pad-mapping.js";
+import { createPadTranslator, gameKeysOf, mappedProfile, KEYBOARD_MOUSE_CONSOLES, padMappingOf, withMouseMode } from "../pad-mapping.js";
 
 // Une touche tapée par l'entrée « Clavier » : tenue ce temps-là, puis lâchée
 // ce temps-là avant la suivante — plus qu'une image à 30 images/s.
@@ -52,13 +53,15 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	const { isWatching = false, drivesPad = !isWatching, onPadPress = null } = options;
 	const token = readToken();
 	// LE PROFIL DE LA CONSOLE (/profile.json), LE MAPPAGE DU JEU retenu par ce navigateur (pad-mapping.js, vide pour
-	// tout jeu qui n'en a pas), et le mode souris du menu de la partie : le profil que les manettes lisent en découle.
+	// tout jeu qui n'en a pas), et le mode souris du menu de la partie : le profil que les manettes lisent en découle. Un
+	// jeu PC ou Steam n'y garde que ses touches (gameKeysOf, #879).
 	const pad = session.pad || session.consoleId;
+	const pcGame = KEYBOARD_MOUSE_CONSOLES.has(session.consoleId);
 	const [profile, setProfile] = useState([]);
 	const [mapping, setMapping] = useState({});
 	const [mouseMode, setMouseMode] = useState(false);
 	const effectiveMapping = useMemo(() => (mouseMode ? withMouseMode(mapping, pad) : mapping), [mapping, mouseMode, pad]);
-	const profileButtons = useMemo(() => mappedProfile(profile, effectiveMapping), [profile, effectiveMapping]);
+	const profileButtons = useMemo(() => mappedProfile(pcGame ? gameKeysOf(profile) : profile, effectiveMapping), [pcGame, profile, effectiveMapping]);
 	// The page says when to connect (onConnect): once this tab's gateway
 	// viewer exists, or after its deadline (StreamingShell's gate).
 	const [connectRequested, setConnectRequested] = useState(false);
@@ -188,7 +191,13 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	useStreamexPhysicalInput({
 		enabled: drivesPad,
 		// La manette que le jeu lit, comme le dessin (controller-layout.js) : celle d'un port, sinon de la console.
-		order: CONSOLE_GAMEPAD_ORDER[session.pad || session.consoleId],
+		order: CONSOLE_GAMEPAD_ORDER[pad],
+		// SES TOUCHES (`#922`) : la correspondance réglée pour la manette virtuelle de ce dessin (la même que sur la console
+		// du téléphone : RETRO_CONTROLLER_PRESET_MAP), comme le panneau de la manette du menu de la partie. Un jeu PC ou Steam
+		// aussi (question 1 (a) de l'issue #106) : la manette vers la Xbox de sa partie, puis son préréglage, qui dit ce que
+		// fait chaque bouton dans le jeu (profileButtons).
+		controllerName: RETRO_CONTROLLER_PRESET_MAP[pad] || null,
+		profileNames: CONSOLE_PROFILE_NAMES[pad],
 		profileButtons,
 		sendInput,
 		onPadPress,
@@ -289,13 +298,17 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 				return { label: consolePadLabel, Component: null };
 			}
 
+			// `touchpad` : la manette dessinée a son pavé tactile — celle de la PS4 et de la PS5, sauf pour un jeu PC
+			// (PlayStation4.jsx) ; la page de jeu lui donne alors son interrupteur (PlayShell.jsx).
 			return {
 				label: consolePadLabel,
+				touchpad: !pcGame && ConsolePad === CONSOLE_PADS.ps4,
 				Component: (
 					<ConsolePad
 						profileButtons={profileButtons}
 						enabled={drivesPad}
 						sendInput={sendInput}
+						touchpad={!pcGame}
 					/>
 				),
 			};
@@ -376,8 +389,8 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 			// manette seulement, comme la souris.
 			keyboard: drivesPad ? { typeText } : null,
 			// LE MODE SOURIS d'un jeu PC ou Steam (le porteur, 2026-12-05 : « un mode souris où le stick droit bouge la
-			// souris » ; KEYBOARD_MOUSE_CONSOLES), allumé depuis le menu de la partie : le stick droit bouge la souris, la
-			// gâchette droite clique à gauche, la gauche à droite (withMouseMode).
+			// souris » ; KEYBOARD_MOUSE_CONSOLES), allumé depuis le menu de la partie : le stick droit bouge la souris, R3
+			// clique à gauche, L3 à droite (withMouseMode, #878).
 			mouseMode: drivesPad && KEYBOARD_MOUSE_CONSOLES.has(session.consoleId) ? { set: setMouseMode } : null,
 		},
 	};

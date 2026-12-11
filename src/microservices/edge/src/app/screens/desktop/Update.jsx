@@ -3,7 +3,7 @@
 // « Redémarrer GameFlex ».
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatSize } from "../../libs/format.js";
+import { dateTime, formatSize } from "../../libs/format.js";
 import { toast } from "../../shell/Shell.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
@@ -13,7 +13,7 @@ import { call, DesktopPage, useDesktopState } from "./Shared.jsx";
 
 export default function Update() {
     const { state } = useDesktopState();
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [check, setCheck] = useState(null);
     const [busy, setBusy] = useState(false);
     const [progress, setProgress] = useState(null);
@@ -27,7 +27,8 @@ export default function Update() {
         setBusy(false);
         setCheck(answer);
         setNote(!answer.ok || answer.error ? t("desktop.updateFailed", { detail: answer.error || answer.status })
-            : answer.newer ? t("desktop.updateAvailable", { version: answer.offer.version, size: formatSize(answer.offer.size) }) : t("desktop.updateLatest"));
+            : answer.newer ? t("desktop.updateAvailable", { version: answer.offer.version, date: dateTime(answer.offer.builtAt, i18n.language), size: formatSize(answer.offer.size) })
+                : t("desktop.updateLatest"));
     };
 
     const install = async () => {
@@ -91,7 +92,7 @@ export default function Update() {
                                 const answer = await call("/relaunch", "POST", {});
 
                                 if (!answer.ok) {
-                                    toast(t("settings.actionFailed"));
+                                    toast(t("settings.actionFailed"), "danger");
                                 }
                             }} />
                     ) : (

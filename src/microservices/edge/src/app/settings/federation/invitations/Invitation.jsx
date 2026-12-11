@@ -1,5 +1,4 @@
 // Route : /settings/federation/invitations/<id> — une invitation en attente.
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -11,11 +10,11 @@ import { revokeInvitation } from "../../../libs/api.js";
 import SettingsPage, { useSettingsNavigation } from "../../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../../profile/Federation.jsx";
 import { dateTime, invitationKind, loadInvitations, PENDING, useLevels, usePassed, Waiting } from "../../Federation.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 // UNE INVITATION EN ATTENTE : pour qui, ce qu'elle ouvre, jusqu'à quand ; la révoquer.
 export default function Invitation() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { invitationId } = useParams();
     const { back } = useSettingsNavigation();
     const invitation = usePassed("invitation", invitationId, () => loadInvitations());
@@ -38,7 +37,7 @@ export default function Invitation() {
             <DangerSection id={`fd-inv-revoke-${invitation.id}`} help={t("invitations.revokeHelp")} label={t("invitations.revokeTitle")} confirmLabel={t("fed.revoke")}
                 question={`${t("invitations.revokeConfirm")} ${invitation.label || ""}`} onConfirm={async () => {
                     const answer = await revokeInvitation(invitation.id);
-                    feedback.result(answer.ok, t("invitations.revoked", { name: invitation.label }), answer.detail || t("settings.actionFailed"));
+                    toast(answer.ok ? t("invitations.revoked", { name: invitation.label }) : answer.detail || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
                     if (answer.ok) {
                         back(PENDING);

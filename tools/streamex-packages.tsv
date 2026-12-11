@@ -15,13 +15,13 @@
 #
 # Seulement des versions VALIDÉES. Une nouvelle version : sa ligne remplace l'ancienne, puis `publish`.
 switch	streamex-switch	0237a9b88	citron_nightly-0237a9b88-linux-x86_64_v3.AppImage	-
-switch	streamex-switch-eden	d85bad8924	Eden-Linux-d85bad8924-amd64-clang-pgo.AppImage	-
-switch2	streamex-switch2	build-457	Lichii-build-457-x86_64-pgo.AppImage	-
-ps3	streamex-ps3	0.0.44-20684	rpcs3-v0.0.44-20684-67d37631_linux64.AppImage	-
+switch	streamex-switch-eden	34de325f73	Eden-Linux-34de325f73-amd64-clang-pgo.AppImage	-
+switch2	streamex-switch2	build-596	Lichii-build-596-x86_64-pgo.AppImage	-
+ps3	streamex-ps3	0.0.44-20699	rpcs3-v0.0.44-20699-10714e5f_linux64.AppImage	-
 ps4	streamex-ps4	0.20.0-gameflex-435f4f87	shadps4-linux-sdl-0.20.0.zip shadps4-gameflex-0.20.0	https://github.com/shadps4-emu/shadPS4@7c0b846d0579c7c13b4c2d76032227b68615d068 tools/shadps4/patches
 ps5	streamex-ps5	2026-11-22-gameflex-b4d64bb	KytyPS5-2026-11-22-dfe0f3b-Linux-x86_64.tar.gz kyty_emulator-gameflex-KytyPS5-2026-11-22-dfe0f3b-p193	https://github.com/KytyPS5/KytyPS5@a0b083c85293d55a48b4f8774285415c29d78c8b tools/kyty/patches
 wiiu	streamex-wiiu	2.6	Cemu-2.6-x86_64.AppImage	-
-xbox	streamex-xbox	0.8.139	xemu-0.8.139-x86_64.AppImage	-
-xbox360	streamex-xbox360	f9431eb	xenia_canary_linux-f9431eb.AppImage	-
-pc	streamex-pc	11.0-3	wine-proton-11.0-3-amd64-wow64.tar.xz dxvk-3.2.tar.gz vkd3d-proton-3.2.tar.zst	-
-pc	streamex-pc-proton	GE-Proton11-16	GE-Proton11-16-x86_64.tar.gz	-
+xbox	streamex-xbox	0.8.140	xemu-0.8.140-x86_64.AppImage	-
+xbox360	streamex-xbox360	47c5fe5	xenia_canary_linux-47c5fe5.AppImage	-
+pc	streamex-pc	11.0-3-dxvk-3.2.1	wine-proton-11.0-3-amd64-wow64.tar.xz dxvk-3.2.1.tar.gz vkd3d-proton-3.2.tar.zst	-
+pc	streamex-pc-proton	GE-Proton11-17	GE-Proton11-17-x86_64.tar.gz	-

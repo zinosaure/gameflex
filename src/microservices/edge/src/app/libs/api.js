@@ -10,12 +10,26 @@
 
 import i18n from "../i18n.js";
 import { capabilities } from "./capabilities.js";
+import {
+    addClientServer, checkAccess, CLIENT, clientAddress, clientConsoleBackgrounds, clientConsoles, clientGames, clientRegistry, clientRoutes, clientTokenFor,
+    deviceCredential,
+    readClientServers,
+    redeemAccess, redeemInvitation, removeClientServer, renameClientServer,
+} from "./client.js";
+import { askClientVPNPermission, readClientVPN, setClientVPN } from "./client-vpn.js";
 import { streamAuthToken, streamHostOrigin } from "./server-base.js";
+import { openSocket } from "./open-socket.js";
 
 const TOKEN_KEY = "gameflex-edge-token";
 const AUTH_LOST = "gameflex-edge:auth-lost";
 
+// Le client de la fédération (libs/client.js) n'a pas de compte ici : le jeton qu'une page connectée a laissé sur la même
+// origine n'est pas le sien.
 export const readToken = () => {
+    if (CLIENT) {
+        return null;
+    }
+
     try {
         return localStorage.getItem(TOKEN_KEY);
     } catch {
@@ -39,7 +53,17 @@ export function tokenUsername() {
     }
 }
 
+// LE COMPTE DE LA PAGE A CHANGÉ (une connexion, une déconnexion, un autre compte ; pas un jeton renouvelé du même) : ce
+// qu'on tenait au nom de l'ancien s'oublie (libs/federation.js, `#876`).
+const IDENTITY = "gameflex-edge:identity";
+export const onIdentityChanged = (listener) => {
+    window.addEventListener(IDENTITY, listener);
+
+    return () => window.removeEventListener(IDENTITY, listener);
+};
+
 export const writeToken = (token) => {
+    const before = tokenUsername();
     try {
         if (token) {
             localStorage.setItem(TOKEN_KEY, token);
@@ -48,6 +72,9 @@ export const writeToken = (token) => {
         }
     } catch {
         // Stockage refusé (navigation privée) : le jeton ne vit que le temps de la page.
+    }
+    if (tokenUsername() !== before) {
+        window.dispatchEvent(new Event(IDENTITY));
     }
 };
 
@@ -199,6 +226,17 @@ export const setRemoteTarget = (target) => {
 // La cible du moment, pour qui ouvre son propre canal (`kernelTarget`) : null en local.
 export const remoteTargetNow = () => remoteTarget;
 
+// LE JETON D'UNE ADRESSE QU'UNE PAGE LIT ELLE-MÊME (une image, une fiche ; libs/images.js, libs/metadata.js) : celui du
+// serveur administré d'ici quand elle le vise (chantier 73), celui de l'accès du serveur visé au client de la fédération
+// (libs/client.js), sinon le nôtre.
+export function tokenFor(path) {
+    if (remoteTarget && String(path).startsWith(remoteTarget.origin)) {
+        return remoteTarget.token;
+    }
+
+    return CLIENT ? clientTokenFor(path) : readToken();
+}
+
 // CHEZ QUI PART L'APPEL — une seule réponse pour toute la page (chantier 85). Deux portées :
 //   - LA PAGE (les Réglages, la bibliothèque, ce qui vit plus longtemps qu'une page) : la cible donnée par l'appelant
 //     (`{origin, token}`), sinon le serveur administré à distance (chantier 73), sinon le nôtre ;
@@ -228,7 +266,19 @@ export const kernel = (path, options = {}, given = null) => kernelAt(targetOf(gi
 // LA MÊME, POUR LA PARTIE : le serveur où l'on joue d'abord.
 export const gameKernel = (path, options = {}, given = null) => kernelAt(targetOf(given, { game: true }), path, options);
 
+// LE CLIENT DE LA FÉDÉRATION N'A PAS DE KERNEL (chantier 100, B3) : un appel à « notre » kernel que libs/client.js ne
+// remplace pas encore répond « pas encore sur cet appareil » (`not_served`), sans rien envoyer. Un seul filet, ici, pour
+// toutes les pages : un écran qui n'a pas sa source de client le dit, au lieu d'interroger la page elle-même.
+const NO_KERNEL = { success: false, errorMessage: "no such route: federation client" };
+
 async function kernelAt(host, path, options) {
+    if (!host && CLIENT) {
+        return kernelAnswer(404, NO_KERNEL);
+    }
+    // Le client de la fédération attend que son client VPN ait choisi la route de ses serveurs (libs/client.js).
+    if (CLIENT) {
+        await clientRoutes();
+    }
     const used = readToken();
     let response;
 
@@ -261,11 +311,19 @@ async function kernelAt(host, path, options) {
 //
 // UN 401 FERME LA SESSION, comme au kernel (chantier 55 : un compte réinitialisé ou supprimé revient à la connexion à son
 // premier appel) — sauf celui de la connexion elle-même, qui dit « mauvais mot de passe ». Le lien d'un compte répond
-// 410, jamais 401 : ouvert par quelqu'un de connecté, il ne le déconnecte pas.
-export async function credential(path, options = {}) {
+// 410, jamais 401 : ouvert par quelqu'un de connecté, il ne le déconnecte pas. `given` : le serveur que vise l'appelant
+// (`{origin, token}`, targetOf), sinon le serveur administré à distance, sinon le nôtre.
+export async function credential(path, options = {}, given = null) {
     const used = readToken();
-    const target = remoteTarget;
+    const target = targetOf(given);
     let response;
+
+    // Ni service des comptes au client de la fédération : le même filet que kernelAt — sauf les manettes, gardées sur
+    // l'appareil (deviceCredential, libs/client.js).
+    if (!target && CLIENT) {
+        return deviceCredential(path, options)
+            || { ok: false, status: 501, item: null, items: null, pagination: null, detail: explained(NOT_SERVED), codes: [], refusal: NOT_SERVED, retryAfter: 0 };
+    }
 
     try {
         response = await fetch(target ? `${target.origin}/api/v1${path}` : `/api/v1${path}`, {
@@ -323,6 +381,13 @@ export const login = (username, password) => credential(issued("/auth/login"), {
 // LE SECOND TEMPS DE LA CONNEXION (chantier 80) : le jeton d'étape que la connexion a rendu (`mfa: "code"` ou "enroll") et
 // un code de l'application d'authentification, ou un code de secours. Rend la session comme la connexion.
 export const loginMfa = (token, code) => credential("/auth/login/mfa", jsonBody("POST", { mfa_token: token, code }));
+// SE CONNECTER AVEC LE NOM ET LE CODE, SANS LE MOT DE PASSE (`#914`) : un compte qui a la double authentification ;
+// rend la session comme la connexion (ou la question de la réactivation). Un seul refus pour tout.
+export const loginCode = (username, code) => credential("/auth/login/code", jsonBody("POST", { username, code }));
+// LE DERNIER TEMPS DE LA CONNEXION D'UN COMPTE QUE SON MEMBRE A DÉSACTIVÉ (`#853`) : le jeton d'étape (`reactivate`) ;
+// rend la session comme la connexion. Désactiver mon compte : mon mot de passe redemandé ; toutes mes sessions tombent.
+export const loginReactivate = (token) => credential("/auth/login/reactivate", jsonBody("POST", { reactivate_token: token }));
+export const deactivateMe = (password) => credential("/auth/me/deactivate", jsonBody("POST", { password }));
 
 // MA DOUBLE AUTHENTIFICATION (chantier 80) : son état (`enabled`, `required`, `required_by` : "server" ou "member",
 // `recovery_left`), la commencer (le mot de passe, puis le secret et son adresse otpauth), l'activer (un premier code ;
@@ -341,7 +406,8 @@ export const fetchMe = () => credential("/auth/me");
 
 // LES NOMS AFFICHÉS DE COMPTES, par leur identifiant (`POST /users/resolve`, comme le pool des parties de la webapp) :
 // `item` est `{ identifiant: nom }`.
-export const resolveUsers = (usernames) => credential("/users/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usernames }) });
+// `host` : un serveur fédéré (`{origin, token}`), dont les comptes ne sont pas les nôtres (libs/display-names.js).
+export const resolveUsers = (usernames, host = null) => credential("/users/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ usernames }) }, host);
 
 // Mon compte : changer mon nom (`display_name`) — la même route que Profile.jsx de la webapp.
 export const updateMe = (patch) => credential("/auth/me", {
@@ -371,6 +437,7 @@ export const listMyConnections = () => credential("/auth/me/tokens");
 export const fetchMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`);
 export const createMyConnection = ({ label, duration }) => credential("/auth/me/tokens", jsonBody("POST", { label, duration }));
 export const extendMyConnection = (id, duration) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`, jsonBody("PATCH", { duration }));
+export const renameMyConnection = (id, label) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`, jsonBody("PATCH", { label }));
 export const regenerateMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}/regenerate`, { method: "POST" });
 export const revokeMyConnection = (id) => credential(`/auth/me/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
 // Mes connexions en attente : les invitations de compte pas encore échangées ; en révoquer une.
@@ -427,13 +494,19 @@ export const resetMember = (id) => credential(`/users/${id}/reset`, { method: "P
 // (`/server-registry`, le service des comptes, qui garde leurs jetons), ce que le kernel en sait
 // (`/servers`, son listing) ; les jetons émis ici (`/catalog-tokens`) ; les invitations (un lien ou
 // un QR que l'autre serveur échange contre un jeton, `/token-invitations`).
-export const listServerRegistry = () => credential("/server-registry");
-export const addServerRegistry = ({ link, serverToken, hostname, identity }) => credential("/server-registry", jsonBody("POST", { link, token: serverToken, hostname, identity }));
-export const removeServerRegistry = (id) => credential(`/server-registry/${id}`, { method: "DELETE" });
-export const checkFederationServer = (link, serverToken) => kernel("/servers/check", jsonBody("POST", { link, token: serverToken }));
-export const redeemServerInvitation = (invitation) => kernel("/servers/redeem", jsonBody("POST", { invitation: invitation.trim() }));
+export const listServerRegistry = () => (CLIENT ? clientRegistry() : credential("/server-registry"));
+// Au client de la fédération (libs/client.js), les mêmes gestes, faits chez le serveur visé et gardés dans ce navigateur.
+export const addServerRegistry = ({ link, serverToken, hostname, identity }) => (CLIENT ? addClientServer({ link, serverToken, hostname })
+    : credential("/server-registry", jsonBody("POST", { link, token: serverToken, hostname, identity })));
+// RENOMMER UN SERVEUR REJOINT (chantier 106) : il prend le nom qu'il se donne, qui se change ensuite.
+export const renameServerRegistry = (id, hostname) => (CLIENT ? renameClientServer(id, hostname)
+    : credential(`/server-registry/${id}`, jsonBody("PATCH", { hostname })));
+export const removeServerRegistry = (id) => (CLIENT ? removeClientServer(id) : credential(`/server-registry/${id}`, { method: "DELETE" }));
+export const checkFederationServer = (link, serverToken) => (CLIENT ? checkAccess(link, serverToken)
+    : kernel("/servers/check", jsonBody("POST", { link, token: serverToken })));
+export const redeemServerInvitation = (invitation) => (CLIENT ? redeemInvitation(invitation) : kernel("/servers/redeem", jsonBody("POST", { invitation: invitation.trim() })));
 // Rejoindre par un code d'appairage (chantier 60) : l'adresse tapée ou choisie, et les six chiffres.
-export const redeemServerCode = (link, code) => kernel("/servers/redeem", jsonBody("POST", { link: link.trim(), code: code.trim() }));
+export const redeemServerCode = (link, code) => (CLIENT ? redeemAccess(link, code) : kernel("/servers/redeem", jsonBody("POST", { link: link.trim(), code: code.trim() })));
 export const fetchServer = (id) => kernel(`/servers/${encodeURIComponent(id)}`);
 export const rescanServer = (id) => kernel(`/servers/${encodeURIComponent(id)}/rescan`, { method: "POST" });
 export const listCatalogTokens = () => credential("/catalog-tokens");
@@ -441,6 +514,7 @@ export const listCatalogTokens = () => credential("/catalog-tokens");
 // l'invitation et le code d'appairage jusqu'à l'accès qu'ils font naître.
 export const createCatalogToken = (label, scopes, remoteAdmin = false, relayAllowed = false) => credential("/catalog-tokens",
     jsonBody("POST", { label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
+export const renameCatalogToken = (id, label) => credential(`/catalog-tokens/${id}`, jsonBody("PATCH", { label }));
 export const updateCatalogTokenScopes = (id, scopes) => credential(`/catalog-tokens/${id}`, jsonBody("PATCH", { scopes }));
 // Les consoles d'un accès délivré (chantier 66) : ce que les comptes venus par lui peuvent lancer, comme ceux d'un membre.
 export const updateCatalogTokenConsoles = (id, consoles) => credential(`/catalog-tokens/${id}`, jsonBody("PATCH", { consoles }));
@@ -460,8 +534,9 @@ export const createInvitation = ({ kind, label = "", scopes = [], duration = "",
 export const listInvitations = () => credential("/token-invitations");
 // LE CODE D'APPAIRAGE (chantier 60) : créer un code (rendu cette fois-là seulement), qui ouvre son mode découverte, ou
 // l'annuler, qui le referme. Son état revient par le sujet `pairing` (screens/access/Pairing.jsx).
-export const createPairingCode = ({ kind, label = "", scopes = [], duration = "", remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations/pairing/codes",
-    jsonBody("POST", kind === "account" ? { kind, label, duration } : { kind, label, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
+// LE CODE N'A PAS DE NOM (chantier 106) : l'accès ou la connexion prend celui du serveur qui l'échange.
+export const createPairingCode = ({ kind, scopes = [], duration = "", remoteAdmin = false, relayAllowed = false }) => credential("/token-invitations/pairing/codes",
+    jsonBody("POST", kind === "account" ? { kind, duration } : { kind, scopes, remote_admin: remoteAdmin, relay_allowed: relayAllowed }));
 export const cancelPairingCode = (id) => credential(`/token-invitations/pairing/codes/${id}`, { method: "DELETE" });
 export const revokeInvitation = (id) => credential(`/token-invitations/${id}`, { method: "DELETE" });
 
@@ -517,10 +592,12 @@ export const fetchInstalls = (consoleId) => kernel(`/retrogaming/storage/install
 export const deleteInstall = (consoleId, name, disk = "") => kernel(`/retrogaming/storage/installs/${encodeURIComponent(consoleId)}?${new URLSearchParams({ name, ...(disk ? { disk } : {}) })}`,
     { method: "DELETE" });
 // Les jeux PC (chantier 99) : leurs sources, installées ou non ; les emplacements où installer, et leur place ; un jeu
-// sans installateur, marqué installé à un emplacement.
+// sans installateur, marqué installé à un emplacement ; une installation inachevée dite bonne (le raccourci de son
+// installateur dit ce qui lance le jeu).
 export const fetchPendingInstalls = () => kernel("/retrogaming/storage/installs/pc/pending");
 export const fetchInstallsPlaces = () => kernel("/retrogaming/storage/installs/pc/places");
 export const markPCPortable = (reference, source, disk) => kernel("/retrogaming/storage/installs/pc/portable", jsonBody("POST", { reference, source, disk }));
+export const confirmPCInstall = (name, disk) => kernel("/retrogaming/storage/installs/pc/confirm", jsonBody("POST", { name, disk }));
 
 // Les sauvegardes, par compte : la place qu'elles prennent, les emporter, les reprendre.
 // Les journaux de cette machine (storage/Logs.jsx) : la liste, les 100 dernières lignes d'un
@@ -560,8 +637,23 @@ export const fetchSteamAccount = () => kernel("/steam");
 // L'emplacement de Steam (chantier 99) : choisi à sa première configuration, changé ensuite sans rien déplacer.
 export const fetchSteamPlace = () => kernel("/steam/place");
 export const saveSteamPlace = (disk) => kernel("/steam/place", jsonBody("PUT", { disk }));
+// SE DÉCONNECTER DE STEAM (`#831`) : le jeton, la connexion automatique et les comptes connus effacés ; rend le compte
+// (vide). Refusé pendant une partie Steam (`steam_running`).
+export const signOutOfSteam = () => kernel("/steam/sign-out", jsonBody("POST", {}));
 export const fetchCastSettings = () => credential("/cast");
 export const saveCastSettings = (applicationId) => credential("/cast", jsonBody("PUT", { application_id: applicationId }));
+// LE VPN INTÉGRÉ (chantier 101, vpn.go du service des comptes), à un administrateur : l'état, l'interrupteur et l'adresse
+// publique (`{enabled?, endpoint?}`), les appareils — un appareil créé rend son fichier `.conf` une seule fois.
+export const fetchVPN = () => credential("/vpn");
+export const saveVPN = (change) => credential("/vpn", jsonBody("PUT", change));
+export const createVPNDevice = (label) => credential("/vpn/devices", jsonBody("POST", { label }));
+export const deleteVPNDevice = (id) => credential(`/vpn/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+// LE CLIENT VPN DE CET APPAREIL (chantier 101, V4) : son kernel, GameFlex OS et l'AppImage (settings/VpnClient.jsx). Au
+// client de la fédération, sa page le tient, avec la coquille de l'application GameFlex FE (libs/client-vpn.js, V5b).
+export const fetchDeviceVPN = () => (CLIENT ? readClientVPN() : kernel("/device/vpn"));
+export const saveDeviceVPN = (on) => (CLIENT ? setClientVPN(on) : kernel("/device/vpn", jsonBody("PUT", { on })));
+// Android : rouvrir sa fenêtre qui autorise le VPN (chantier 101, V5a) ; `noScreen` quand l'application n'est pas à l'écran.
+export const askDeviceVPNPermission = () => (CLIENT ? askClientVPNPermission() : kernel("/device/vpn/permission", jsonBody("POST", {})));
 
 // Revenir à l'accueil de l'application Android (Settings.jsx de la webapp, returnToAppHome).
 export async function returnToAppHome(capabilities) {
@@ -580,8 +672,13 @@ export async function returnToAppHome(capabilities) {
     }
 }
 
-// Le registre des consoles : sans jeton, comme dans ConsolesContext.jsx.
+// Le registre des consoles : sans jeton, comme dans ConsolesContext.jsx. Celui de chaque serveur rejoint, réunis, au
+// client de la fédération.
 export async function fetchConsoles() {
+    if (CLIENT) {
+        return clientConsoles();
+    }
+
     try {
         const response = await fetch("/api/v1/consoles");
         const body = await response.json();
@@ -595,7 +692,13 @@ export async function fetchConsoles() {
 
 // Les jeux d'une console, d'UNE source (Games.jsx) : la bibliothèque, un
 // disque interne (`disk`), ou un serveur fédéré (`server`).
+// Au client de la fédération : les jeux d'un serveur se lisent chez lui (S3), et il n'y a aucun jeu « ici ».
+const NOTHING_HERE = { ok: true, status: 200, data: [], errorMessage: "", errorCode: "" };
+
 export function listRoms(consoleId, { query = "", disk = null, server = null, resource = null } = {}) {
+    if (CLIENT) {
+        return server != null ? clientGames(consoleId, server, query) : Promise.resolve(NOTHING_HERE);
+    }
     const params = new URLSearchParams();
 
     if (query) {
@@ -619,7 +722,7 @@ export function listRoms(consoleId, { query = "", disk = null, server = null, re
     return kernel(`/retrogaming/${encodeURIComponent(consoleId)}/roms${search ? `?${search}` : ""}`);
 }
 
-export const listDisks = () => kernel("/retrogaming/disks");
+export const listDisks = () => (CLIENT ? Promise.resolve(NOTHING_HERE) : kernel("/retrogaming/disks"));
 export const rescanDisk = (name) => kernel(`/retrogaming/disks/${encodeURIComponent(name)}/rescan`, { method: "POST" });
 
 // LES RESSOURCES EXTERNES (`#808`, kernel : resources_api.go) — Samba, WebDAV, kDrive, FTP, SFTP ; administrateur. Leur
@@ -638,7 +741,8 @@ export const rescanResource = (id) => kernel(`/retrogaming/resources/${encodeURI
 // d'une console montre. Lu dans le listing de ce serveur et le catalogue gardé des disques,
 // sans parcours du disque. Une console sans jeu n'y figure pas : 0. `hide` : les disques que le compte a cachés, qui
 // ne comptent pas — un jeu qu'ils partagent avec un disque montré compte une fois (le kernel seul le sait).
-export const listConsoleCounts = (hide = []) => kernel(`/retrogaming/consoles${hide.length ? `?${new URLSearchParams(hide.map((name) => ["hide", name]))}` : ""}`);
+export const listConsoleCounts = (hide = []) => (CLIENT ? Promise.resolve(NOTHING_HERE)
+    : kernel(`/retrogaming/consoles${hide.length ? `?${new URLSearchParams(hide.map((name) => ["hide", name]))}` : ""}`));
 
 // CE QUE LA FICHE D'UN JEU DE LA WEBAPP LIT (GameDetailPanel.jsx) : les cœurs
 // de la console (installés ou non), les BIOS présents, et le ticket qui ouvre
@@ -667,7 +771,7 @@ export const metadataArchiveUrl = (ticket) => `/api/v1/retrogaming/downloads/met
 // `{slots: [{slot, name}], extra: [noms]}` : `name` vide, un emplacement libre ; `extra`, les images du dossier en trop,
 // que la bande ne montre pas et que rien n'efface.
 const backgroundsPath = (consoleId) => `/retrogaming/consoles/${encodeURIComponent(consoleId)}/backgrounds`;
-export const listConsoleBackgrounds = (consoleId) => kernel(backgroundsPath(consoleId));
+export const listConsoleBackgrounds = (consoleId) => (CLIENT ? clientConsoleBackgrounds(consoleId) : kernel(backgroundsPath(consoleId)));
 // Un administrateur : les images que les fournisseurs proposent pour un titre (`{query, kind, items, sources}`) ;
 // l'une d'elles, choisie (`{source, url}`), dans un emplacement de 1 à 8 — le serveur la récupère chez l'hôte d'images de
 // sa source, et seulement là ; les images par défaut redemandées (à la visite suivante, dans les emplacements libres).
@@ -839,7 +943,10 @@ const withGameSource = (path, source) => {
 // ses candidats, et le jeu désigné chez lui, dont la fiche se copie ici.
 const gameMeta = (consoleId, reference) => `/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/metadata`;
 // `game` — la source du jeu (romSource) ; `service` — le service des métadonnées (igdb, steamgriddb…).
-export const gameMetadataPath = (consoleId, reference, game, suffix = "") => withGameSource(`/api/v1${gameMeta(consoleId, reference)}${suffix}`, game);
+// Au client de la fédération, celle d'un jeu fédéré se lit chez son serveur (`/federation/metadata/{console}/{ref}`).
+export const gameMetadataPath = (consoleId, reference, game, suffix = "") => (CLIENT && game?.server != null
+    ? clientAddress(game.server, `/metadata/${encodeURIComponent(consoleId)}/${encodeURIComponent(reference)}${suffix}`)
+    : withGameSource(`/api/v1${gameMeta(consoleId, reference)}${suffix}`, game));
 const gameMetaCall = (consoleId, reference, game, suffix = "") => withGameSource(`${gameMeta(consoleId, reference)}${suffix}`, game);
 export const saveManualMetadata = (consoleId, reference, game,
     patch) => kernel(gameMetaCall(consoleId, reference, game, "/manual"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
@@ -871,8 +978,10 @@ export const listMetadataOrphans = (consoleId) => kernel(orphanCall(consoleId));
 export const deleteMetadataOrphan = (consoleId, gameId, disk) => kernel(orphanCall(consoleId, gameId, disk), { method: "DELETE" });
 export const metadataOrphanCoverPath = (consoleId, gameId, disk) => `/api/v1${orphanCall(consoleId, gameId, disk, "/cover")}`;
 // L'adresse d'une image d'un jeu (libs/images.js), avec sa source.
-export const gameImagePath = (consoleId, reference, kind, width,
-    game) => withGameSource(`/api/v1/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/images/${kind}?w=${width}`, game);
+// Au client de la fédération, celle d'un jeu fédéré se lit chez son serveur, comme sa fiche.
+export const gameImagePath = (consoleId, reference, kind, width, game) => (CLIENT && game?.server != null
+    ? clientAddress(game.server, `/metadata/${encodeURIComponent(consoleId)}/${encodeURIComponent(reference)}/images/${kind}?w=${width}`)
+    : withGameSource(`/api/v1/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/images/${kind}?w=${width}`, game));
 
 // LE STATUT D'UN JEU D'ICI (chantier 30 ; un administrateur ; les routes de la webapp, api/retrogaming.js) : `{view,
 // console, reports, emulators}` — sa vue (le statut de chaque émulateur de la console, celle de la liste des jeux), ses
@@ -903,12 +1012,47 @@ export const gamePatch = (consoleId, reference, game) => kernel(withGameSource(`
 // GameFlex ne règle pas son émulateur. `game` : la source du jeu (romSource).
 export const gamePreset = (consoleId, reference, core, game) => kernel(withGameSource(
     `/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/preset${core ? `?core=${encodeURIComponent(core)}` : ""}`, game));
+// LES CODES DE TRICHE D'UN JEU (chantier 102) : `{supported, downloaded, libretro, count, files}` — son émulateur applique
+// des codes, `libretro.txt` est là, ses codes et ceux de tous les fichiers de son dossier. Les télécharger, ou les
+// retélécharger, depuis libretro-database rend l'état d'après ; 404 `no_cheats` quand la base n'a pas de codes pour
+// cette version. `game` : la source du jeu (romSource) ; `host` : le serveur de la partie (playedHost). `serverId` :
+// télécharger depuis un de mes serveurs fédérés, toute sa liste du jeu, rangée dans `server-<id>.txt` (le porteur,
+// 2026-12-09) ; 404 `peer_no_cheats` quand il n'en a pas pour ce jeu.
+const cheatsPath = (consoleId, reference, core, game) => withGameSource(
+    `/retrogaming/${encodeURIComponent(consoleId)}/roms/${encodeURIComponent(reference)}/cheats${core ? `?core=${encodeURIComponent(core)}` : ""}`, game || {});
+export const gameCheats = (consoleId, reference, core = "", game = null, host = null) => kernel(cheatsPath(consoleId, reference, core, game), {}, host);
+export const downloadGameCheats = (consoleId, reference, core = "", game = null, host = null, serverId = null) => {
+    const path = cheatsPath(consoleId, reference, core, game);
+    const [route, query] = path.split("?");
+    const params = [query, serverId !== null ? `source=${encodeURIComponent(`server:${serverId}`)}` : ""].filter(Boolean).join("&");
+
+    return kernel(`${route}/download${params ? `?${params}` : ""}`, { method: "POST" }, host);
+};
+// SES CODES EUX-MÊMES, HORS D'UNE PARTIE (`#902`, la page d'un jeu des Réglages) : la liste pour ce compte (`[{code,
+// description, origin, mine, enabled}]`), un code ajouté à son fichier, éteint (409 `cheat_exists`, 400 `bad_cheat`), un
+// code retiré par son seul auteur (404 `not_your_cheat`). L'ajout et le retrait rendent la liste relue. L'activation se
+// fait dans la partie. `game` : la source du jeu (gameSourceOf).
+const cheatCodesPath = (consoleId, reference, game, query = {}) => {
+    const path = cheatsPath(consoleId, reference, "", game);
+    const [route, given] = path.split("?");
+    const params = new URLSearchParams(given || "");
+    Object.entries(query).forEach(([key, value]) => value && params.set(key, value));
+    const search = params.toString();
+
+    return `${route}/codes${search ? `?${search}` : ""}`;
+};
+export const gameCheatCodes = (consoleId, reference, game = null) => kernel(cheatCodesPath(consoleId, reference, game));
+export const addGameCheat = (consoleId, reference, game, { code, description }) => kernel(cheatCodesPath(consoleId, reference, game), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, description }),
+});
+export const removeGameCheat = (consoleId, reference, game, code) => kernel(cheatCodesPath(consoleId, reference, game, { code }), { method: "DELETE" });
 const emulatorPath = (consoleId, emulator) => `${STORAGE}/params/${encodeURIComponent(consoleId)}/${encodeURIComponent(emulator)}`;
 export const writeEmulatorParams = (consoleId, emulator, { enabled, values, preset = "", engines }) => kernel(emulatorPath(consoleId, emulator), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled, values, preset, ...(engines ? { engines } : {}) }),
 });
 export const deleteEmulatorPreset = (consoleId, emulator, presetId) => kernel(`${emulatorPath(consoleId, emulator)}/presets/${encodeURIComponent(presetId)}`, { method: "DELETE" });
-export const listServers = () => kernel("/servers");
+// Les serveurs rejoints, lus chacun chez lui, au client de la fédération (libs/client.js).
+export const listServers = () => (CLIENT ? readClientServers() : kernel("/servers"));
 
 // LE SIGNALEMENT D'UN LANCEMENT MANQUÉ (#191) : une ligne dans `logs/reports.log` du serveur où il a manqué. Le nom de
 // l'utilisateur ne part pas : le serveur le prend du jeton.
@@ -958,6 +1102,19 @@ export function reportPresence(message) {
     }
 }
 
+// LES AUTRES MESSAGES DU CANAL DE PRÉSENCE, par type : `{"type": "vpn"}` réveille la page du VPN (chantier 101). Rend de
+// quoi se désabonner.
+const presenceListeners = new Map();
+
+export function onPresenceMessage(type, listener) {
+    if (!presenceListeners.has(type)) {
+        presenceListeners.set(type, new Set());
+    }
+    presenceListeners.get(type).add(listener);
+
+    return () => presenceListeners.get(type).delete(listener);
+}
+
 export function subscribeInvites(onInvite) {
     let socket = null;
     let closed = false;
@@ -974,7 +1131,7 @@ export function subscribeInvites(onInvite) {
         }
         const base = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
         let opened = false;
-        socket = new WebSocket(`${base}/api/v1/presence/ws?token=${encodeURIComponent(token)}`);
+        socket = openSocket(`${base}/api/v1/presence/ws?token=${encodeURIComponent(token)}`);
         socket.onopen = () => {
             opened = true;
         };
@@ -986,6 +1143,7 @@ export function subscribeInvites(onInvite) {
                 if (message.type === "invite") {
                     onInvite({ ...message, id: `${Date.now()}-${Math.random()}` });
                 }
+                presenceListeners.get(message.type)?.forEach((listener) => listener(message));
             } catch {
                 // Une trame illisible ne casse rien.
             }

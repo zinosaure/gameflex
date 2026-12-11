@@ -37,13 +37,13 @@ LABEL gameflex.prune=keep
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Eden, sa nocturne officielle du 2026-11-17 (la première, du 2026-10-18, chantier 25, lisait
+# Eden, sa nocturne officielle du 2026-12-08 (la première, du 2026-10-18, chantier 25, lisait
 # déjà les modules ZBIC des jeux du firmware 22 : EA Sports FC 27, #433). L'étiquette
 # l'épingle ; https://nightly.eden-emu.dev/latest/release.json dit la dernière.
 # Le nom du fichier tel qu'il est rangé dans la bibliothèque, cores/switch/.
 # Même valeur que emulator_file switch-eden (consoles/emulators.sh) : ce build le
 # PREND là, et nulle part ailleurs (#145).
-ARG EDEN_FILE=Eden-Linux-d85bad8924-amd64-clang-pgo.AppImage
+ARG EDEN_FILE=Eden-Linux-34de325f73-amd64-clang-pgo.AppImage
 
 # MESA VIENT DE trixie-backports (26.1.2), comme pour la PS3.
 #
@@ -111,6 +111,7 @@ COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/
 COPY --from=skeleton /ffmpeg/*.tar.xz /usr/share/doc/gameflex/sources/
 RUN ldconfig
 COPY src/microservices/runtimes/streamex/consoles/switch-eden/entrypoint.sh /entrypoint.sh
+COPY src/microservices/runtimes/streamex/consoles/switch-eden/profiles.py /opt/eden-profiles.py
 COPY src/microservices/runtimes/streamex/consoles/switch-eden/qt-config.ini /opt/eden-config/qt-config.ini
 COPY src/microservices/runtimes/streamex/consoles/switch-eden/system.pa /opt/pulse/system.pa
 COPY src/microservices/runtimes/streamex/consoles/switch-eden/adapter.json /opt/adapter.json

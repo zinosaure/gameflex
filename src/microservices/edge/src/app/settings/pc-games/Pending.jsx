@@ -39,7 +39,7 @@ export default function Pending() {
                 return;
             }
             if (!result.ok) {
-                toast(result.errorMessage || t("settings.loadFailed"));
+                toast(result.errorMessage || t("settings.loadFailed"), "danger");
             }
             setAnswer(result);
         });

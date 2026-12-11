@@ -60,7 +60,7 @@ export default function CatalogGame() {
     return (
         <SettingsPage title={metadata?.title || game?.title || reference} parent={CATALOG} levels={{ [CATALOG]: t("settings.items.catalogGames.label") }}
             guides={game ? null : [["library", "browse-the-catalog-and-keep-favorites"], ["federation"]]}>
-            {game === undefined ? <Section title={t("details")} sense="info"><Loading /></Section>
+            {game === undefined ? <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info"><Loading /></Section>
                 : game === null || !console ? <NotFound /> : <GameSheet console={console} game={game} />}
         </SettingsPage>
     );

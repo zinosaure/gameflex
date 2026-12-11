@@ -53,8 +53,10 @@ export const awaiting = (member) => !member.password_set_at;
 // LA LIGNE D'UN MEMBRE (le porteur, 2026-11-20 : « @username • signup (in)completed • token (de)activated ») : son
 // identifiant, où en est son inscription, et si son jeton vaut.
 // « @identifiant • inscription en attente », sinon « @identifiant • jeton activé / désactivé » (un listing : « a • b »).
-export const memberSummary = (t, member) => [atUsername(member.username), awaiting(member) ? pill(t("members.passwordPending"), "warning")
-    : member.connections ? pill(counted(t, "connections", member.connections), "success") : pill(t("members.noConnectionShort"), "secondary")];
+// Suspendu par un administrateur (`#852`), ou désactivé par lui-même (`#853`) : c'est ce que dit sa ligne, avant le reste.
+export const memberSummary = (t, member) => [atUsername(member.username), member.suspended_at ? pill(t("members.stateSuspended"), "danger")
+    : member.deactivated_at ? pill(t("members.stateDeactivated"), "warning") : awaiting(member) ? pill(t("members.passwordPending"), "warning")
+        : member.connections ? pill(counted(t, "connections", member.connections), "success") : pill(t("members.noConnectionShort"), "secondary")];
 export const passwordState = (t, language, member) => {
     if (!member) {
         return t("members.passwordByLink");
@@ -172,11 +174,9 @@ export function MemberSubPage({ title, render, needs = () => true }) {
 // LES INTERRUPTEURS DES CONSOLES — tout le rétro, chaque console streamex, chaque console Remote Play —, écrits UNE fois
 // pour un membre et pour un accès délivré (chantier 66 ; le porteur, 2026-11-19 : « un interrupteur pour tous les rétros,
 // chaque console streamex et remoteplay PS4 et PS5 (comme dans Settings/membres/accès aux consoles) »).
-// UN BOUTON PAR SECTION (le porteur, 2026-11-25 : « Ça devrait aussi être un bouton par section au lieu de "onChange
-// save" […] Avec bouton ça permet de savoir si il y a un problème ou pas pendant la sauvegarde vu qu'il y aura des
-// feedbacks » ; remplace l'enregistrement au changement du 2026-11-16) : chaque section est une SaveSection, et
-// n'enregistre que ses consoles — les autres partent telles qu'elles sont enregistrées (`save(grants)` → {ok, detail}),
-// la réponse en fenêtre. `all` : tout allumé et grisé (un administrateur) ; `locked` : la raison d'une page
+// AU CHANGEMENT, AVEC UN TOAST (`#845`, qui remplace le bouton par section du 2026-11-25 — le retour, qu'il voulait,
+// reste : le toast dit l'enregistrement ou le refus) : chaque section est une SaveSection, et n'enregistre que ses
+// consoles — les autres partent telles qu'elles sont enregistrées (`save(grants)` → {ok, detail}). `all` : tout allumé et grisé (un administrateur) ; `locked` : la raison d'une page
 // grisée.
 export function ConsoleGrantsSections({ id, grants, all = false, locked = null, help, save }) {
     const { t } = useTranslation();
@@ -296,7 +296,7 @@ export default function Members() {
                 setPage(Math.ceil(total / PAGE_SIZE));
             }
         } else {
-            toast(answer.detail || t("settings.loadFailed"));
+            toast(answer.detail || t("settings.loadFailed"), "danger");
         }
     };
 
@@ -321,7 +321,7 @@ export default function Members() {
                     search={search} onSearch={(q) => update({ q: q || null, page: null })} placeholder={t("members.searchPlaceholder")} searchKey="mb-search"
                     filterCount={active} filters={[
                         {
-                            key: "roles", title: t("members.filterRoles"), rows: (
+                            key: "roles", title: t("members.filterRoles"), help: t("members.filterRolesHelp"), rows: (
                                 <>
                                     <SwitchRow id="mf-admins" label={t("members.filterAdmins")} help={t("members.filterAdminsHelp")} checked={filters.admins} onChange={toggle("admins")} />
                                     <SwitchRow id="mf-players" label={t("members.filterPlayers")} help={t("members.filterPlayersHelp")} checked={filters.players} onChange={toggle("players")} />
@@ -329,7 +329,7 @@ export default function Members() {
                             ),
                         },
                         {
-                            key: "account", title: t("members.accountTitle"), rows: (
+                            key: "account", title: t("members.accountTitle"), help: t("members.filterAccountHelp"), rows: (
                                 <>
                                     <SwitchRow id="mf-token" label={t("members.filterToken")} help={t("members.filterTokenHelp")} checked={filters.token} onChange={toggle("token")} />
                                     <SwitchRow id="mf-invited" label={t("members.filterInvited")} help={t("members.filterInvitedHelp")} checked={filters.invited} onChange={toggle("invited")} />

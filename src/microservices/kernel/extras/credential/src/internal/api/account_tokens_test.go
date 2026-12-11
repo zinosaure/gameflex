@@ -173,7 +173,7 @@ func TestAnAccountHasNoConnectionUntilItsOwnerCreatesOne(t *testing.T) {
 // UNE CONNEXION ÉCHUE NE VAUT PLUS ; la prolonger la rallume.
 func TestAnExpiredConnectionIsRefusedUntilExtended(t *testing.T) {
 	server, db := tokenServer(t)
-	created := newConnection(t, server, 2, "Gamebox", "1d")
+	created := newConnection(t, server, 2, "Gamebox", "24h")
 	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	if _, err := db.Exec(`UPDATE account_tokens SET expires_at = ? WHERE id = ?`, past, created.ID); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestRevokingAConnectionCutsOnlyItsSessions(t *testing.T) {
 // compte une connexion.
 func TestATokenSessionIsNeverAdminAndCountsAConnection(t *testing.T) {
 	server, db := tokenServer(t)
-	created := newConnection(t, server, 1, "Gamebox", "1d")
+	created := newConnection(t, server, 1, "Gamebox", "24h")
 
 	answer := sessionCall(server, created.Token)
 	if answer.Code != http.StatusOK {
@@ -485,7 +485,7 @@ func TestATokenSessionCannotManageTheAccount(t *testing.T) {
 	if got := call(server.withUser(server.handleListMyAccountTokens), http.MethodGet, "/api/v1/auth/me/tokens", "", session); got.Code != http.StatusForbidden {
 		t.Fatalf("les connexions relues par une session de connexion : %d %s", got.Code, got.Body.String())
 	}
-	if got := call(server.withUser(server.handleCreateMyAccountToken), http.MethodPost, "/api/v1/auth/me/tokens", `{"label":"x","duration":"1d"}`, session); got.Code != http.StatusForbidden {
+	if got := call(server.withUser(server.handleCreateMyAccountToken), http.MethodPost, "/api/v1/auth/me/tokens", `{"label":"x","duration":"24h"}`, session); got.Code != http.StatusForbidden {
 		t.Fatalf("une connexion créée par une session de connexion : %d %s", got.Code, got.Body.String())
 	}
 	if got := call(server.withUser(server.handleUpdateMe), http.MethodPatch, "/api/v1/auth/me", `{"display_name":"Pirate"}`, session); got.Code != http.StatusForbidden {
@@ -533,8 +533,10 @@ func TestAConnectionListsWhoUsesIt(t *testing.T) {
 	open := func(from, member, kind, address string) {
 		t.Helper()
 		recorder := httptest.NewRecorder()
+		// Le nom affiché de la personne (chantier 100, S5) : celui du membre, ou celui qu'on donne sur le client.
+		name := map[string]string{"marc": "Marc D.", "": "Léa"}[member]
 		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
-			`{"token":"`+created.Token+`","from":"`+from+`","member":"`+member+`","kind":"`+kind+`","address":"`+address+`","access":"`+testAccess+`"}`))
+			`{"token":"`+created.Token+`","from":"`+from+`","member":"`+member+`","member_name":"`+name+`","kind":"`+kind+`","address":"`+address+`","access":"`+testAccess+`"}`))
 		request.Header.Set("X-Internal-Secret", testInternalSecret)
 		server.handleFederationSession(recorder, request)
 		if recorder.Code != http.StatusOK {
@@ -545,19 +547,25 @@ func TestAConnectionListsWhoUsesIt(t *testing.T) {
 	open("Gamebox", "marc", "server", "192.168.1.20")
 	time.Sleep(5 * time.Millisecond)
 	open("  Téléphone de Marc  ", "marc", "inventé", "198.51.100.7")
+	time.Sleep(5 * time.Millisecond)
+	// Le client de la fédération (chantier 100) : une TV qui ne fait que rejoindre, sa sorte retenue.
+	open("TV du salon", "", "client", "192.168.1.30")
 
 	state, err := server.accountToken(2, created.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Connections) != 2 {
-		t.Fatalf("connexions : %+v, attendu 2 lignes", state.Connections)
+	if len(state.Connections) != 3 {
+		t.Fatalf("connexions : %+v, attendu 3 lignes", state.Connections)
 	}
-	latest, gamebox := state.Connections[0], state.Connections[1]
+	tv, latest, gamebox := state.Connections[0], state.Connections[1], state.Connections[2]
+	if tv.Name != "TV du salon" || tv.Kind != "client" || tv.Member != "" || tv.MemberName != "Léa" {
+		t.Fatalf("la TV : %+v", tv)
+	}
 	if latest.Name != "Téléphone de Marc" || latest.Address != "198.51.100.7" || latest.UseCount != 1 || latest.Kind != "" {
-		t.Fatalf("la plus récente : %+v", latest)
+		t.Fatalf("le téléphone, sorte inventée : %+v", latest)
 	}
-	if gamebox.Name != "Gamebox" || gamebox.Member != "marc" || gamebox.Kind != "server" || gamebox.UseCount != 2 ||
+	if gamebox.Name != "Gamebox" || gamebox.Member != "marc" || gamebox.MemberName != "Marc D." || gamebox.Kind != "server" || gamebox.UseCount != 2 ||
 		gamebox.FirstUsedAt == nil || gamebox.LastUsedAt == nil {
 		t.Fatalf("Gamebox : %+v", gamebox)
 	}
@@ -571,7 +579,7 @@ func TestAConnectionListsWhoUsesIt(t *testing.T) {
 	var mine struct {
 		Item accountTokenResponse `json:"item"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &mine); err != nil || len(mine.Item.Connections) != 2 {
+	if err := json.Unmarshal(recorder.Body.Bytes(), &mine); err != nil || len(mine.Item.Connections) != 3 {
 		t.Fatalf("ma connexion : %s (%v)", recorder.Body.String(), err)
 	}
 	for _, row := range mine.Item.Connections {
@@ -580,8 +588,92 @@ func TestAConnectionListsWhoUsesIt(t *testing.T) {
 		}
 	}
 
+	// QUI ET OÙ, DANS LA LISTE (chantier 100, S5) : la dernière ligne seule, sans le jeton ni les autres.
+	listed, err := server.accountToken(2, created.ID, false)
+	if err != nil || listed.Token != "" || listed.Connections != nil || listed.LastConnection == nil ||
+		listed.LastConnection.Name != "TV du salon" || listed.LastConnection.MemberName != "Léa" {
+		t.Fatalf("dans la liste : %+v (%v)", listed, err)
+	}
+
 	connectionCall(server, server.handleRegenerateMyAccountToken, 2, created.ID, "")
 	if state, err := server.accountToken(2, created.ID, true); err != nil || len(state.Connections) != 0 {
 		t.Fatalf("après régénération : %+v (%v), attendu aucune", state.Connections, err)
+	}
+}
+
+// JUSQU'À DÉCONNEXION (chantier 100) : une connexion sans échéance. Elle ouvre des sessions, qui durent ce que dure une
+// session et que la porte des comptes laisse passer ; elle compte parmi celles qui valent ; une connexion datée passe à
+// « jusqu'à déconnexion » et revient.
+func TestAConnectionUntilSignOutHasNoEnd(t *testing.T) {
+	server, db := tokenServer(t)
+	open := newConnection(t, server, 2, "TV du salon", untilSignOut)
+	if open.ExpiresAt != nil {
+		t.Fatalf("échéance : %v, attendu aucune", open.ExpiresAt)
+	}
+	session := sessionOf(t, server, open.Token)
+	if session == "" {
+		t.Fatal("aucune session pour une connexion sans échéance")
+	}
+	// LA PORTE LA LAISSE PASSER (/auth/me, et toute route derrière elle) : l'échéance vide de sa connexion n'est pas
+	// une connexion échue — la session était refusée, et le client de la fédération redemandait sans fin.
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+session)
+	if _, err := auth.LoadUser(db, server.config.JWTSecret, request); err != nil {
+		t.Fatalf("la session d'une connexion jusqu'à déconnexion : %v, attendu valable", err)
+	}
+	claims, err := auth.ParseToken("le-secret-des-jetons", session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(claims.ExpiresAt.Time); left < auth.TokenLifetime-time.Minute || left > auth.TokenLifetime {
+		t.Fatalf("la session dure %s, attendu %s", left, auth.TokenLifetime)
+	}
+	if live := server.liveAccountTokens(2); live != 1 {
+		t.Fatalf("connexions qui valent : %d, attendu 1", live)
+	}
+
+	dated := newConnection(t, server, 2, "Gamebox", "2h")
+	if dated.ExpiresAt == nil {
+		t.Fatal("une connexion de 2 h sans échéance")
+	}
+	answer := connectionCall(server, server.handleExtendMyAccountToken, 2, dated.ID, `{"duration":"signout"}`)
+	if answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), `"expires_at":null`) {
+		t.Fatalf("passer à jusqu'à déconnexion : %d %s", answer.Code, answer.Body.String())
+	}
+	answer = connectionCall(server, server.handleExtendMyAccountToken, 2, dated.ID, `{"duration":"72h"}`)
+	if answer.Code != http.StatusOK || strings.Contains(answer.Body.String(), `"expires_at":null`) {
+		t.Fatalf("revenir à 72 h : %d %s", answer.Code, answer.Body.String())
+	}
+	for _, gone := range []string{"1d", "2y"} {
+		if answer := connectionCall(server, server.handleExtendMyAccountToken, 2, dated.ID, `{"duration":"`+gone+`"}`); answer.Code != http.StatusBadRequest {
+			t.Fatalf("la durée partie %q : %d, attendu 400", gone, answer.Code)
+		}
+	}
+}
+
+// L'APPAREIL QUI SE DÉCONNECTE RÉVOQUE SA CONNEXION avec le jeton même : elle ne vaut plus, l'autre connexion du compte
+// vaut encore ; un jeton inconnu, ou un appel qui n'est pas du kernel, est refusé.
+func TestADeviceRevokesItsOwnConnection(t *testing.T) {
+	server, _ := tokenServer(t)
+	tv := newConnection(t, server, 2, "TV du salon", untilSignOut)
+	phone := newConnection(t, server, 2, "Téléphone", "1w")
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"token":"`+tv.Token+`"}`))
+	server.handleRevokeFederationSession(recorder, request)
+	if recorder.Code == http.StatusNoContent {
+		t.Fatal("révoquée sans le secret interne")
+	}
+	if answer := internalCall(server, server.handleRevokeFederationSession, tv.Token); answer.Code != http.StatusNoContent {
+		t.Fatalf("révoquer : %d %s", answer.Code, answer.Body.String())
+	}
+	if answer := sessionCall(server, tv.Token); answer.Code != http.StatusUnauthorized {
+		t.Fatalf("après révocation : %d, attendu 401", answer.Code)
+	}
+	if answer := sessionCall(server, phone.Token); answer.Code != http.StatusOK {
+		t.Fatalf("l'autre connexion : %d, attendu 200", answer.Code)
+	}
+	if answer := internalCall(server, server.handleRevokeFederationSession, tv.Token); answer.Code != http.StatusUnauthorized {
+		t.Fatalf("révoquer deux fois : %d, attendu 401", answer.Code)
 	}
 }

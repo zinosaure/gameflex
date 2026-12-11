@@ -36,15 +36,26 @@ func (server *Server) handleCapabilities(w http.ResponseWriter, r *http.Request)
 	declared["appHomeLink"] = inAppWebView || strings.Contains(r.UserAgent(), " GameFlexDesktop/")
 	// L'APPLICATION EST TOUJOURS EN PLEIN ÉCRAN (le porteur, 2026-10-29 : « ce
 	// switch ne sert à rien pour l'App […] C'est utile quand c'est dans un
-	// navigateur ») : son interrupteur ne se montre qu'à un navigateur.
-	declared["fullscreen"] = !inAppWebView
+	// navigateur ») : son interrupteur ne se montre qu'à un navigateur, et à la
+	// fenêtre du PC — pas à la console de GameFlex OS, toujours en plein écran
+	// elle aussi (`#861` ; le porteur, 2026-12-07 : « Sur GameFlex OS seulement,
+	// comme pour l'APK qui sont toujours en fullscreen »).
+	consoleWindow := strings.Contains(r.UserAgent(), " GameFlexConsole/")
+	declared["fullscreen"] = !inAppWebView && !consoleWindow
 	// LE CAST VERS LA TV, SUR TOUTES LES PLATEFORMES (le porteur, 2026-11-26 : « le cast to tv c'est toutes les
 	// plateformes qui utilise ») : la page le propose quand l'administration a l'identifiant du récepteur enregistré
 	// chez Google (`/api/v1/cast`). Il part du SDK Cast de Chrome. Les deux fenêtres de l'application, qui ne l'ont pas,
 	// suivent le lien réservé `gameflex://cast` (`castLink`, #124) : la WebView du téléphone caste par l'application
 	// (TvCast.java), la fenêtre du PC ouvre la page de cast dans le navigateur du système (window/main.js).
-	declared["castToTv"] = true
-	declared["castLink"] = inAppWebView || strings.Contains(r.UserAgent(), " GameFlexDesktop/")
+	//
+	// SAUF À LA CONSOLE DE GAMEFLEX OS (chantier 93 ; le porteur, 2026-12-07 : « c'est toute la partie
+	// settings/this server/games qui doit être retiré pour la version OS et fe », « Google cast à retirer aussi ») : sa
+	// fenêtre, en mode console, se nomme aussi « GameFlexConsole/ » (window/main.js). Ce serveur, qu'elle a rejoint, la
+	// lui déclare comme le kernel de sa machine (`consoleWindow`, mobilekernel.go) : ni Catalogue, qui télécharge par
+	// un navigateur qu'elle n'a pas, ni cast (#865, #868).
+	declared["consoleWindow"] = consoleWindow
+	declared["castToTv"] = !consoleWindow
+	declared["castLink"] = !consoleWindow && (inAppWebView || strings.Contains(r.UserAgent(), " GameFlexDesktop/"))
 	_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": declared})
 }
 

@@ -102,7 +102,7 @@ const flatten = (tree, prefix = "", found = []) => {
 };
 // Une phrase finit sur . ! ? ou … suivi d'une majuscule (ou de la fin) ; « 12 h. » au milieu d'une phrase n'en est pas une.
 const sentencesOf = (text) => (text.replace(/\{\{[^}]*\}\}/g, "X").match(/[.!?…](?=\s+[«“"(A-ZÀ-ÖØ-Þ]|\s*$)/g) || []).length || 1;
-// L'aide d'une tuile ou d'une ligne des Réglages tient sous son libellé : 60 caractères ; une aide de page ou de réglage, 160.
+// L'aide d'une ligne des Réglages tient sous son libellé : 60 caractères ; une aide de page ou de réglage, 160.
 const limitOf = (key) => (/^settings\.items\.[^.]+\.help$/.test(key) ? 60 : 160);
 const INTERNAL = /\b(streamex|listing|kernel|compose|webrtc|libretro|turnip|adreno)\b|c(œ|oe)urs? d'émulation|emulator core|canal de commandes|command channel|sections? de stockage|storage sections?/i;
 const WHO = /ici, on voit|here you see|c'est l'administrateur qui|administrateur de là-bas doit|administrator over there must/i;

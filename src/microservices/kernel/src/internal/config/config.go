@@ -32,10 +32,11 @@ const (
 // (mobileapp/kernel/library_tree.go), plus `cache/` (où vit aussi le premier
 // lancement d'un jeu, partagé par tous les comptes : `cache/installs/`,
 // chantier 22, #448), `installs/` (ce qu'une personne a installé : les jeux PC,
-// Steam, chantier 99) et `metadata/` (les images des jeux, chantier 49). Le
-// kernel les crée au démarrage : un montage dans une partie exige que sa
-// source existe.
-var StorageFolders = []string{"databases", "logs", "cache", "installs", "saves", "roms", "bios", "cores", "params", "patches", "metadata"}
+// Steam, chantier 99), `metadata/` (les images des jeux, chantier 49) et
+// `cheats/` (les codes de triche des jeux rétro, chantier 102 : un dossier par
+// jeu, que tous les comptes partagent). Le kernel les crée au démarrage : un
+// montage dans une partie exige que sa source existe.
+var StorageFolders = []string{"databases", "logs", "cache", "installs", "saves", "roms", "bios", "cores", "params", "patches", "metadata", "cheats"}
 
 // DiskFolders — ce qu'un disque interne apporte (chantier 24), et les jeux
 // PC qu'on y a installés (installs, chantier 99). Le reste

@@ -36,7 +36,7 @@ LABEL gameflex.prune=keep
 ENV DEBIAN_FRONTEND=noninteractive
 
 # xemu release (official AppImage).
-ARG XEMU_VERSION=0.8.139
+ARG XEMU_VERSION=0.8.140
 ARG XEMU_APPIMAGE=xemu-${XEMU_VERSION}-x86_64.AppImage
 # Épinglée par l'étiquette de la version, jamais par « latest » : le fichier
 # xemu-<version> quitte « latest » dès la version suivante, et la console ne

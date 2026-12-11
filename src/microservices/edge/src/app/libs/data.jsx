@@ -5,6 +5,8 @@ import {
 } from "./api.js";
 import { capabilities as hostCapabilities, refreshCapabilities, WEB_DEFAULTS } from "./capabilities.js";
 import { subscribeSessions } from "./kernel-channel.js";
+import { CLIENT, DEVICE_USER, onClientServersChanged } from "./client.js";
+import { onFederationSessionChanged } from "./federation.js";
 
 // CE QUE LE BACKEND FOURNIT, chargé une fois pour toute la page : le compte,
 // le registre des consoles, les disques internes, les serveurs fédérés, les
@@ -58,9 +60,11 @@ export const useData = () => useContext(DataContext);
 // télécharge, depuis le catalogue ; aucune bibliothèque ne le montre.
 export const fromResource = (rom) => rom?.peer != null && Boolean(rom.sources?.length);
 
+// LE CLIENT DE LA FÉDÉRATION (libs/client.js) est toujours « connecté » : l'appareil, sans compte ; les comptes vivent
+// chez chaque serveur.
 export function AuthProvider({ children }) {
-    const [user, setUser] = useState(null);
-    const [status, setStatus] = useState(readToken() ? "loading" : "out");
+    const [user, setUser] = useState(CLIENT ? DEVICE_USER : null);
+    const [status, setStatus] = useState(CLIENT ? "in" : readToken() ? "loading" : "out");
 
     useEffect(() => {
         if (status !== "loading") {
@@ -86,9 +90,12 @@ export function AuthProvider({ children }) {
         };
     }, [status]);
 
+    // PERDUE (« lost ») n'est pas « out » : la session de cette page est tombée — compte suspendu, supprimé,
+    // réinitialisé (`#852`). La page revient à la connexion, même sur l'adresse d'une partie, qui sans compte se
+    // regarde (index.js) : qui jouait ne devient pas spectateur de la partie qu'on vient de lui arrêter.
     useEffect(() => onAuthLost(() => {
         setUser(null);
-        setStatus("out");
+        setStatus("lost");
     }), []);
 
     // Une session ouverte (`{access_token, user}`) : par la connexion, ou par le lien d'un compte (chantier 55, Join.jsx).
@@ -453,6 +460,38 @@ export function DataProvider({ children, idle = false, remote = false }) {
         return answer.ok ? answer.data || [] : [];
     }), []);
 
+    // LES CONSOLES REMOTE PLAY DES SERVEURS FÉDÉRÉS SE RELISENT (le porteur, 2026-12-07, `#874` : « le remoteplay de la
+    // fédération ne s'affiche pas ») : elles n'étaient lues qu'au montage de la page, et la fenêtre de GameFlex OS ne se
+    // recharge jamais. Un serveur ajouté ou retiré, un compte fédéré relié, oublié ou refusé, et toutes les deux minutes
+    // (une console enregistrée chez un ami) : on les redemande.
+    useEffect(() => {
+        if (idle || remote || !channelReady) {
+            return undefined;
+        }
+        const reread = () => readDevices(capabilities).then(setDevices);
+        const timer = setInterval(reread, 120000);
+        const leave = onFederationSessionChanged(reread);
+
+        return () => {
+            clearInterval(timer);
+            leave();
+        };
+    }, [idle, remote, channelReady, capabilities]);
+    useEffect(() => {
+        if (!idle && !remote && channelReady && serversRead) {
+            readDevices(capabilities).then(setDevices);
+        }
+        // Les serveurs, pas leur relecture identique : un serveur de plus ou de moins.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [servers.map((server) => server.id).join(",")]);
+
+    // LE CLIENT DE LA FÉDÉRATION (chantier 100, B3) : un serveur rejoint ou retiré change ses serveurs ET ses consoles —
+    // le registre est celui de ses serveurs (libs/client.js).
+    useEffect(() => (idle || !CLIENT ? undefined : onClientServersChanged(() => {
+        refreshServers();
+        fetchConsoles().then(setConsoles);
+    })), [idle, refreshServers]);
+
     const setShowEmpty = useCallback((on) => {
         setShowEmptyState(on);
 
@@ -512,9 +551,14 @@ export function DataProvider({ children, idle = false, remote = false }) {
     }, []);
 
     const value = useMemo(() => ({
-        consoles, capabilities, disks, servers, serversRead, refreshServers, devices, refreshDevices, sessions, invites, answerInvite, loadHere, patchHere, forgetHere, countOf, libraryCountOf,
+        consoles, capabilities, disks, servers, serversRead, refreshServers, devices, refreshDevices, invites, answerInvite, loadHere, patchHere, forgetHere, countOf, libraryCountOf,
         refreshCounts, paramsConsoles, showEmpty, setShowEmpty, shownServers, hiddenServers, setServerShown, markConsoleDisabled,
         shownDisks, hiddenDisks, setDiskShown, shownHere,
+        // UNE PARTIE PRIVÉE (`#838`) — ce qu'un administrateur ouvre depuis les Réglages pour y travailler : Steam sans
+        // jeu, l'installation d'un jeu PC. Jamais « En direct », ni comptée sur son onglet : son propriétaire la retrouve
+        // dans « Ma partie en cours » ; un autre administrateur, à qui le kernel la donne pour l'aider, la regarde par le
+        // lien qu'on lui envoie (la page de jeu lit la liste entière, libs/session-pool.js).
+        sessions: sessions.filter((session) => !session.private),
         ownSessions: sessions.filter((session) => isOwnSession(session, user?.username)),
     }), [consoles, capabilities, disks, servers, serversRead, refreshServers, devices, refreshDevices, sessions, invites, answerInvite, loadHere, patchHere, forgetHere, countOf, libraryCountOf,
         refreshCounts, paramsConsoles, showEmpty, setShowEmpty, shownServers, hiddenServers, setServerShown, markConsoleDisabled,

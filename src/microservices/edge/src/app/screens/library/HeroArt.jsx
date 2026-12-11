@@ -33,6 +33,14 @@ export function useGameVisual(consoleId, reference, source, title, width, withFr
     return { visual, sharp, framed, logo, front: logo || (logo === null ? icon || (icon === null ? cover : null) : null) };
 }
 
+// LE VISUEL D'UN JEU À DEUX PAS de celui affiché (le porteur, 2026-12-07, les transitions) : les images de sa fiche,
+// chargées et décodées sans rien montrer, avec la même règle de repli — sa fiche arrive entière quand on y défile.
+export function GamePreload({ consoleId, reference, source, width }) {
+    useGameVisual(consoleId, reference, source, "", width);
+
+    return null;
+}
+
 // LE VISUEL EN TÊTE DE L'ENGRENAGE D'UN JEU : son fond sur toute la largeur (16:9), le logo ou l'icône au centre, par-dessus.
 // Il se voit toujours : un fond seul, un logo seul (sur le dégradé du jeu), ou les deux — jamais un bloc vide.
 export function GameBanner({ consoleId, reference, source, title }) {

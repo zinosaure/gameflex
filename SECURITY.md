@@ -25,9 +25,8 @@ GameFlex is made for a home network. Some things to know:
 - **The server controls Docker.** The `gameflex-kernel` service uses the Docker socket to start a
   container for each game, which gives it full control of Docker on that computer. Run GameFlex on a
   machine you trust, and never expose port 10201.
-- **Keep GameFlex off the Internet if you can.** To play away from home, the optional WireGuard VPN
-  needs a single port on your router (UDP 51820), and only the devices you add get in. Never forward
-  its settings page (TCP 51821).
+- **Keep GameFlex off the Internet if you can.** To play away from home, the built-in VPN needs a
+  single port on your router (UDP 10204 by default), and only the devices you add get in, to GameFlex alone.
 - **Without the VPN, only the web port is meant to be reached from outside**, through an HTTPS
   reverse proxy, plus the video ports (UDP 9201–9300). See
   [Play away from home](docs/remote-access.md).

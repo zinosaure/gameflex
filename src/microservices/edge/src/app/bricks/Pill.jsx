@@ -16,7 +16,8 @@ export const STATUS_PILL = { playable: "success", patched: "cyan", glitches: "pr
 
 // RIEN, EN ROUGE (le porteur, 2026-11-25 : « Les pastilles qui sont à valeur 0 tu peux les mettre en rouge. Comme par exemple
 // 0 jeux ») : une valeur de couleur par défaut dont le texte commence par le nombre zéro (« 0 jeu », « 0 », « 0 Go ») passe
-// au rouge — une règle posée ici, une fois. Une couleur donnée par l'appelant (un statut) reste la sienne.
+// au rouge — une règle posée ici, une fois. Une couleur donnée par l'appelant (un statut) reste la sienne. Un NUMÉRO
+// n'est pas un compte (#105 : le bouton 0 d'une manette, « CROSS 0 », passait au rouge) : `count={false}` le garde.
 const ZERO = /^0(?![\d.,])/;
 const isZero = (children) => (typeof children === "string" || typeof children === "number") && ZERO.test(String(children).trim());
 
@@ -27,9 +28,9 @@ export const DEFAULT_PILL = "default";
 export const isStateTone = (tone) => Boolean(tone) && tone !== DEFAULT_PILL;
 const placed = (tone, index) => (isStateTone(tone) ? tone : index === 0 ? "primary" : "secondary");
 
-export function Pill({ tone = DEFAULT_PILL, index = 0, children }) {
+export function Pill({ tone = DEFAULT_PILL, index = 0, count = true, children }) {
     const base = placed(tone, index);
-    const shown = (!isStateTone(tone) || tone === "info" || tone === "primary") && isZero(children) ? "danger" : base;
+    const shown = count && (!isStateTone(tone) || tone === "info" || tone === "primary") && isZero(children) ? "danger" : base;
 
     return <span className={`gf-pill ${TONES[shown] || TONES.primary}`}>{children}</span>;
 }

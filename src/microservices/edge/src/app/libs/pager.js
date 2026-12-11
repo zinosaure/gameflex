@@ -320,5 +320,9 @@ export function useVerticalPager({ count, onTarget, onSettle, dragEnabled = true
         visible.push(index);
     }
 
-    return { hostRef, slideRef, visible, target, goTo, step, jump, state };
+    // À DEUX PAS de la page visée, hors des pages montées : celles dont l'écran prépare les images sans les montrer
+    // (le porteur, 2026-12-07, les transitions ; ConsolePreload, GamePreload).
+    const ahead = [target - 2, target + 2].filter((index) => index >= 0 && index <= last && !visible.includes(index));
+
+    return { hostRef, slideRef, visible, ahead, target, goTo, step, jump, state };
 }

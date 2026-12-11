@@ -442,7 +442,9 @@ func serveJoinerSession(w http.ResponseWriter, r *http.Request) {
 	// previously vacated (RETRO_DEVICE_JOYPAD is already the state every
 	// port starts in, set once in handleStart); harmless to call again if
 	// this core doesn't care either way.
-	sess.setControllerType(port, engine.DeviceJoypad)
+	if joinerSlotIsPort() {
+		sess.setControllerType(port, engine.DeviceJoypad)
+	}
 	sess.registerBroadcastTarget(fmt.Sprintf("joiner-%d", port), username, sendToJoiner)
 	sess.broadcast(streamMessage{Type: "playerjoined", Username: username, Port: port})
 
@@ -474,8 +476,12 @@ readLoop:
 	// this is a no-op, and the existing input-zeroing above (guaranteed
 	// everywhere) is what actually stops a stuck input. For a core that DOES
 	// respond, the character just stops responding rather than continuing
-	// to render an idle-but-still-plugged-in controller.
-	sess.setControllerType(port, engine.DeviceNone)
+	// to render an idle-but-still-plugged-in controller. Only when the slot IS
+	// the controller (joinerSlotIsPort): under the seat queue it is not, and
+	// unplugging it unplugged someone else's pad (`#965`).
+	if joinerSlotIsPort() {
+		sess.setControllerType(port, engine.DeviceNone)
+	}
 	sess.unregisterBroadcastTarget(fmt.Sprintf("joiner-%d", port))
 	sess.broadcast(streamMessage{Type: "playerleft", Username: username, Port: port})
 	// Rien d'autre : la fin de la partie appartient à la file (P4).

@@ -90,6 +90,16 @@ func TestWhatTheKernelCannotDoIsAnswered(t *testing.T) {
 	}
 }
 
+// La page vérifie que le canal vit : un `ping` reçoit sa réponse, sur son id (#911).
+func TestAPingIsAnswered(t *testing.T) {
+	connection := serve(t, Router{})
+
+	send(t, connection, map[string]any{"type": "ping", "id": "ping:1"})
+	if got := next(t, connection, func(got frame) bool { return got.ID == "ping:1" }); got.Type != "reply" || got.Status != http.StatusOK {
+		t.Fatalf("ping : %+v", got)
+	}
+}
+
 // Une commande reçoit son message et répond sur son id — le type dit à qui
 // le message s'adresse.
 func TestACommandIsDispatchedByItsType(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"time"
@@ -64,6 +65,12 @@ type Options struct {
 	// les règles d'un serveur s'y appliquent (le porteur, 2026-11-24 : « tous la plupart des paramètres du serveur
 	// [doivent être] dans l'AppImage aussi par exemple pour le MFA ») — la double authentification imposée à tous.
 	Server bool
+	// VPNPort — le port UDP du VPN intégré (chantier 101), choisi à l'accueil de l'application (`#898`) ; par défaut
+	// celui de la page plus 4, comme sur un serveur. Zéro : 10204.
+	VPNPort int
+	// VPNAddresses — les adresses de cet appareil que le tunnel laisse joindre : celle du réseau local, relue à chaque
+	// connexion parce qu'elle change avec le réseau.
+	VPNAddresses func() []netip.Addr
 }
 
 // Service — le service d'identité embarqué.
@@ -107,6 +114,12 @@ func New(options Options) (*Service, error) {
 		VAPIDContactEmail: "admin@example.com",
 		CommitSHA:         "device",
 		Device:            !options.Server,
+		VPNPort:           options.VPNPort,
+		VPNPortAtHome:     true,
+		VPNAddresses:      options.VPNAddresses,
+	}
+	if cfg.VPNPort == 0 {
+		cfg.VPNPort = 10204
 	}
 
 	if options.TokenLifetime > 0 {
@@ -207,10 +220,10 @@ func (service *Service) TokenForOwner() (string, error) {
 // possible, comme sur un serveur — c'est un usage, pas une règle (précisé par
 // le porteur le 2026-10-09, après qu'une règle « root seul administrateur »
 // avait rétrogradé son propre compte).
-const ownerAccount = `SELECT id, username, role_level FROM users
-	WHERE role_level <= 1
-	ORDER BY CASE role_level WHEN 1 THEN 0 ELSE 1 END, id
-	LIMIT 1`
+//
+// La requête est celle du service (api.OwnerAccountQuery) : il refuse à ce
+// compte de se désactiver (`#853`).
+const ownerAccount = api.OwnerAccountQuery
 
 // FederationServer — un serveur enregistré, JETON COMPRIS.
 //
@@ -394,6 +407,15 @@ func (service *Service) ResetRootPassword() (string, error) {
 	return password, nil
 }
 
+// DisplayName — le nom affiché d'un compte, vide s'il n'existe pas (chantier 100, S5) : le téléphone le donne avec le
+// jeton qu'un membre présente chez un serveur fédéré, pour que le titulaire du compte voie qui s'en sert.
+func (service *Service) DisplayName(username string) string {
+	var name string
+	_ = service.DB.QueryRow(`SELECT display_name FROM users WHERE username = ?`, username).Scan(&name)
+
+	return name
+}
+
 // Owner — le compte du propriétaire (voir ownerAccount) : son nom, et son
 // niveau de rôle.
 //
@@ -465,7 +487,8 @@ type TokenAccount struct {
 	Username    string
 	DisplayName string
 	Consoles    []string
-	ExpiresAt   time.Time
+	// ExpiresAt — l'échéance de la connexion ; zéro pour « jusqu'à déconnexion » (chantier 100).
+	ExpiresAt time.Time
 }
 
 func tokenAccount(account api.TokenAccount) TokenAccount {
@@ -490,6 +513,12 @@ func (service *Service) OpenFederatedSession(token string, caller Caller) (strin
 	return session, tokenAccount(account), nil
 }
 
+// RevokeAccountToken — l'appareil qui se déconnecte révoque sa connexion avec le jeton même (chantier 100). Comme au
+// serveur (api.RevokeAccountToken) ; ErrTokenRefused si aucune connexion n'a ce jeton.
+func (service *Service) RevokeAccountToken(token string) error {
+	return service.api.RevokeAccountToken(token)
+}
+
 // Les refus d'une invitation (chantier 33) : inconnue, servie ou échue ; d'une
 // autre sorte, qui ne la consomme pas. ThrottledError : trop d'échecs depuis
 // cette adresse.
@@ -501,6 +530,7 @@ var (
 type (
 	ThrottledError = api.ThrottledError
 	Redeemed       = api.Redeemed
+	VPNTunnel      = api.VPNTunnel
 )
 
 // ErrPairingClosed — un code d'appairage présenté hors du mode de sa sorte
@@ -509,9 +539,11 @@ var ErrPairingClosed = api.ErrPairingClosed
 
 // RedeemInvitation — un autre serveur échange une invitation de ce téléphone
 // contre son jeton, une seule fois (invitations.go) ; `from` est son nom, que
-// la fenêtre d'un code d'appairage montre.
-func (service *Service) RedeemInvitation(code, kind, from, address string) (Redeemed, error) {
-	return service.api.RedeemInvitation(code, kind, from, address)
+// la fenêtre d'un code d'appairage montre, `caller` ce qu'il est (`server`,
+// `phone`, `client` : gardé avec l'accès, chantier 100), `vpnKey` la clé publique WireGuard de l'appareil, pour que
+// l'accès livre aussi son tunnel (chantier 101), ou rien.
+func (service *Service) RedeemInvitation(code, kind, from, address, caller, vpnKey string) (Redeemed, error) {
+	return service.api.RedeemInvitation(code, kind, from, address, caller, vpnKey)
 }
 
 // PairingFrame — les modes découverte et les codes vivants (chantier 60), comme
@@ -651,3 +683,39 @@ func (service *Service) SetGameStatusConsole(consoleID, status, by string, at ti
 func (service *Service) GameStatuses() (map[string]string, error) {
 	return api.GameStatuses(service.DB)
 }
+
+// ── Le client VPN de cet appareil (chantier 101, V4 ; api/vpn_client.go) ──
+//
+// GameFlex OS, l'AppImage et l'application rejoignent d'autres serveurs, et peuvent y passer par le tunnel que chacun
+// livre. Le kernel de l'appareil les demande et les monte ; ce service en garde l'état.
+
+// VPNClientTunnel — un tunnel reçu d'un serveur rejoint.
+type VPNClientTunnel = api.VPNClientTunnel
+
+// VPNClientOn — le client est-il allumé ? Éteint par défaut.
+func (service *Service) VPNClientOn() bool { return service.api.VPNClientOn() }
+
+// SetVPNClient — l'allumer ou l'éteindre ; allumé, il éteint le VPN intégré de cet appareil (un à la fois).
+func (service *Service) SetVPNClient(on bool) error { return service.api.SetVPNClient(on) }
+
+// VPNServerOn — le VPN intégré de cet appareil est-il en marche ?
+func (service *Service) VPNServerOn() bool { return service.api.VPNServerOn() }
+
+// VPNClientKey — la clé privée de cet appareil comme client, tirée au premier appel, et sa clé publique.
+func (service *Service) VPNClientKey() (private, public string, err error) {
+	return service.api.VPNClientKey()
+}
+
+// VPNClientTunnels — les tunnels reçus, par identifiant de serveur rejoint.
+func (service *Service) VPNClientTunnels() (map[int64]VPNClientTunnel, error) {
+	return service.api.VPNClientTunnels()
+}
+
+// SetVPNClientTunnel — garder le tunnel reçu d'un serveur rejoint ; nil l'oublie.
+func (service *Service) SetVPNClientTunnel(serverID int64, tunnel *VPNClientTunnel) error {
+	return service.api.SetVPNClientTunnel(serverID, tunnel)
+}
+
+// OnVPNClientChanged — `callback` après chaque changement qui touche le client : l'interrupteur, un serveur rejoint ou
+// retiré, le mode du VPN intégré.
+func (service *Service) OnVPNClientChanged(callback func()) { service.api.OnVPNClientChanged(callback) }

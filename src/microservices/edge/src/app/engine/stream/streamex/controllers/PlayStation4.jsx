@@ -29,6 +29,10 @@
 // présente avec un identifiant générique. L'imiter au niveau HID (uhid) est un
 // autre chantier.
 //
+// SUR UN JEU PC OU STEAM, PAS DE PAVÉ (#879 ; le porteur, 2026-12-07 : « Le
+// touchpad on retire car aucun jeu ne l'utilise ») : `touchpad` à faux, il
+// n'est pas dessiné. Le mode souris du menu de la partie mène le pointeur.
+//
 // Contrat identique à PlayStation3.jsx (profileButtons/enabled/sendInput) —
 // seuls le vocabulaire des boutons et le dessin changent.
 import React, { useRef } from "react";
@@ -36,7 +40,7 @@ import { resolveProfileButton, makeCanDrawButton, stickAxis } from "./profile-bu
 import { logThrottled } from "../../../../libs/log-store.js";
 import { DualSense } from "../../../controllers/Controllers.jsx";
 
-const BUTTON_TO_PROFILE_ID = {
+export const BUTTON_TO_PROFILE_ID = {
 	CROSS: "cross",
 	CIRCLE: "circle",
 	SQUARE: "square",
@@ -77,6 +81,7 @@ export default function PlayStation4Pad({
 	profileButtons,
 	enabled,
 	sendInput,
+	touchpad = true,
 }) {
 	// Keyboard and physical gamepad are NOT read here anymore.
 	//
@@ -152,11 +157,12 @@ export default function PlayStation4Pad({
 	// Ne pas dessiner un bouton qui n'a nulle part où aller — voir
 	// makeCanDrawButton. Les sticks et le pavé tactile sont exclus du test :
 	// ils ne passent pas par les boutons du profil.
-	const canDrawButton = makeCanDrawButton(
+	const canDrawProfileButton = makeCanDrawButton(
 		profileButtons,
 		BUTTON_TO_PROFILE_ID,
 		[...Object.keys(STICK_WHICH), "TOUCHPAD"],
 	);
+	const canDrawButton = (name) => (name === "TOUCHPAD" ? touchpad : canDrawProfileButton(name));
 
 	return (
 		<DualSense

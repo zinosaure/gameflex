@@ -144,13 +144,15 @@ CREATE INDEX IF NOT EXISTS idx_federation_tokens_hash ON federation_tokens(token
 -- Elle remplace le jeton unique du chantier 20, créé avec chaque compte (son déclencheur est parti, ses lignes aussi).
 -- Stocké tel quel, pas haché : son propriétaire le recopie depuis sa page, à tout moment.
 --
--- use_count compte les sessions ouvertes avec lui ; last_used_at, la dernière d'entre elles.
+-- use_count compte les sessions ouvertes avec lui ; last_used_at, la dernière d'entre elles. expires_at vide (NULL) :
+-- « jusqu'à déconnexion » (chantier 100) — elle vaut jusqu'à ce que l'appareil se déconnecte (il la révoque avec le
+-- jeton même) ou que son propriétaire la supprime.
 CREATE TABLE IF NOT EXISTS account_tokens (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     label        VARCHAR(100) NOT NULL,
     token        VARCHAR(64) NOT NULL UNIQUE,
-    expires_at   DATETIME NOT NULL,
+    expires_at   DATETIME,
     created_at   DATETIME,
     use_count    INTEGER NOT NULL DEFAULT 0,
     last_used_at DATETIME
@@ -376,7 +378,12 @@ func Open() (*sql.DB, error) {
 	}
 	// La durée d'une connexion vers un compte, choisie avec son invitation ou son code d'appairage (chantier 90) : la
 	// connexion naît à l'échange.
-	if err := ensureColumn(db, "invitations", "duration", "VARCHAR(4) NOT NULL DEFAULT ''"); err != nil {
+	if err := ensureColumn(db, "invitations", "duration", "VARCHAR(8) NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// LES DURÉES DU CHANTIER 100 : « jusqu'à déconnexion » laisse l'échéance vide, et « 1 jour » et « 2 ans » partent.
+	if err := allowOpenConnections(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -453,6 +460,13 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// QUI A ÉCHANGÉ L'ACCÈS (chantier 100, S2) : un serveur, un téléphone, ou un client de la fédération (une TV, un
+	// navigateur). Il le dit en échangeant son code (`X-GameFlex-Kind`) ; un jeton collé à la main, ou un accès d'avant,
+	// reste sans sorte.
+	if err := ensureColumn(db, "federation_tokens", "kind", "VARCHAR(8) NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`DROP TABLE IF EXISTS remote_administration`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("drop remote_administration: %w", err)
@@ -495,8 +509,9 @@ func Open() (*sql.DB, error) {
 	// LES CODES D'APPAIRAGE (chantier 60, api/pairing.go) : six chiffres, deux
 	// minutes, dans la table des invitations. Leurs modes ne vivent qu'en
 	// mémoire : un démarrage les a tous fermés, et les codes restants partent.
-	// QUI A COLLÉ LE JETON, ET SUR QUOI (#787) : le compte de l'appelant et son genre (serveur ou application).
-	for _, column := range []string{"member", "kind"} {
+	// QUI A COLLÉ LE JETON, ET SUR QUOI (#787) : le compte de l'appelant et son genre (serveur ou application) ; et le
+	// nom affiché de la personne (chantier 100, S5).
+	for _, column := range []string{"member", "kind", "member_name"} {
 		if err := ensureColumn(db, "account_token_connections", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			db.Close()
 			return nil, err
@@ -519,6 +534,12 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// LA CONNEXION PAR CODE SEUL (`#914`, api/code_login.go) : ses codes faux, gardés en base ; au 20e, elle se ferme
+	// pour ce compte jusqu'à la prochaine connexion avec le mot de passe.
+	if err := ensureColumn(db, "users", "code_only_failures", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_mfa (
 		user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 		secret     TEXT NOT NULL,
@@ -529,9 +550,74 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("create user_mfa: %w", err)
 	}
+	// UN COMPTE SUSPENDU OU DÉSACTIVÉ (`#852`, `#853` ; le porteur, 2026-12-08 : « compte suspendu quand c'est l'admin
+	// qui le fait et compte désactivé quand c'est le joueur lui-même ») : `suspended_at`, quand un administrateur l'a
+	// suspendu ; `deactivated_at`, quand le membre l'a désactivé lui-même ; NULL, non. Les deux peuvent valoir ensemble
+	// (api/account_state.go). Rien d'autre ne change : ses sauvegardes, ses connexions et ses accès restent, refusés tant
+	// qu'il l'est. Ils remplacent `disabled_by` et `disabled_at` (journal 1056), qui ne disaient pas qui l'avait fait.
+	for _, column := range []string{"suspended_at", "deactivated_at"} {
+		if err := ensureColumn(db, "users", column, "DATETIME"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	for _, column := range []string{"disabled_by", "disabled_at"} {
+		if err := dropColumn(db, "users", column); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("create settings: %w", err)
+	}
+	// LES APPAREILS DU VPN INTÉGRÉ (chantier 101, api/vpn.go) : la clé publique de chacun et son adresse dans le
+	// tunnel. La clé privée n'est jamais ici : l'appareil la garde. Ce qu'on en voit dans Réglages › Serveur › VPN.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS vpn_peers (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		label         TEXT NOT NULL,
+		public_key    TEXT NOT NULL UNIQUE,
+		address       TEXT NOT NULL UNIQUE,
+		created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')),
+		created_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+	)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create vpn_peers: %w", err)
+	}
+	// LE TUNNEL D'UN ACCÈS (chantier 101, V3) : un appareil qui a reçu son tunnel à l'échange d'un code ou d'une
+	// invitation est attaché à l'accès né là — un jeton de catalogue, ou une connexion à un compte. Retirer l'accès
+	// retire le tunnel ; un appareil ajouté à la main dans Réglages › VPN n'a ni l'un ni l'autre.
+	if err := ensureColumn(db, "vpn_peers", "federation_token_id", "INTEGER REFERENCES federation_tokens(id) ON DELETE CASCADE"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "vpn_peers", "account_token_id", "INTEGER REFERENCES account_tokens(id) ON DELETE CASCADE"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// LES TUNNELS QUE CET APPAREIL A REÇUS COMME CLIENT (chantier 101, V4 : GameFlex OS, l'AppImage, l'application) : un
+	// par serveur rejoint, retiré avec lui. Sa clé privée est dans keys/vpn-client.key, jamais ici. `allowed_ips` : les
+	// adresses du serveur qui passent par le tunnel, séparées par des virgules.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS vpn_client_tunnels (
+		server_id   INTEGER PRIMARY KEY REFERENCES federation_servers(id) ON DELETE CASCADE,
+		server_key  TEXT NOT NULL,
+		endpoint    TEXT NOT NULL,
+		address     TEXT NOT NULL,
+		allowed_ips TEXT NOT NULL,
+		keepalive   INTEGER NOT NULL DEFAULT 25
+	)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create vpn_client_tunnels: %w", err)
+	}
+	// L'ANCIEN INTERRUPTEUR DU VPN (chantier 101, V2) : remplacé par ses trois modes (`vpn_mode`), il ne reste rien de lui.
+	if _, err := db.Exec(`DELETE FROM settings WHERE key = 'vpn_enabled'`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("drop the old vpn switch: %w", err)
+	}
+	// « MON PROPRE VPN » (`own`) PARTI (`#898`) : le mode enregistré redevient `off`, le défaut — sa ligne s'efface.
+	if _, err := db.Exec(`DELETE FROM settings WHERE key = 'vpn_mode' AND value = 'own'`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("drop the own vpn mode: %w", err)
 	}
 	if _, err := db.Exec(`UPDATE users SET password_set_at = COALESCE(created_at, strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime'))
 		WHERE password_set_at IS NULL AND hashed_password != ''`); err != nil {
@@ -564,6 +650,69 @@ func dropSingleAccountTokens(db *sql.DB) error {
 	}
 
 	return nil
+}
+
+// allowOpenConnections — UNE CONNEXION PEUT VALOIR JUSQU'À DÉCONNEXION (chantier 100 ; le porteur, 2026-12-06 : « 2h,
+// 6h, 24h, 72h, 1 semaine, 1 mois, 3 mois, 6 mois, 1 an et jusqu'à déconnexion ») : son échéance reste vide. Une base
+// d'avant tenait `account_tokens.expires_at` pour obligatoire ; SQLite ne sait pas retirer un NOT NULL, la table se
+// refait donc à l'identique, ses lignes copiées — les connexions déjà faites gardent leur date, et qui s'en sert
+// (`account_token_connections`) reste attaché : les clés étrangères sont suspendues le temps de la copie, sinon
+// supprimer l'ancienne table emporterait ces lignes.
+//
+// Les durées parties : une invitation ou un code d'appairage pas encore échangé qui portait « 1d » ou « 2y » prend la
+// durée la plus proche (« 24h », « 1y »).
+func allowOpenConnections(db *sql.DB) error {
+	if _, err := db.Exec(`UPDATE invitations SET duration = CASE duration WHEN '1d' THEN '24h' WHEN '2y' THEN '1y' END
+		WHERE duration IN ('1d', '2y')`); err != nil {
+		return fmt.Errorf("rename the durations of pending invitations: %w", err)
+	}
+	var required int
+	if err := db.QueryRow(`SELECT "notnull" FROM pragma_table_info('account_tokens') WHERE name = 'expires_at'`).Scan(&required); err != nil {
+		return fmt.Errorf("inspect account_tokens.expires_at: %w", err)
+	}
+	if required == 0 {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		return fmt.Errorf("suspend foreign keys: %w", err)
+	}
+	defer db.Exec(`PRAGMA foreign_keys=ON`) //nolint:errcheck // rétabli quoi qu'il arrive ; Open le pose de toute façon
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("rebuild account_tokens: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // sans effet après Commit
+	for _, statement := range []string{
+		`CREATE TABLE account_tokens_open (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			label        VARCHAR(100) NOT NULL,
+			token        VARCHAR(64) NOT NULL UNIQUE,
+			expires_at   DATETIME,
+			created_at   DATETIME,
+			use_count    INTEGER NOT NULL DEFAULT 0,
+			last_used_at DATETIME
+		)`,
+		`INSERT INTO account_tokens_open (id, user_id, label, token, expires_at, created_at, use_count, last_used_at)
+			SELECT id, user_id, label, token, expires_at, created_at, use_count, last_used_at FROM account_tokens`,
+		`DROP TABLE account_tokens`,
+		`ALTER TABLE account_tokens_open RENAME TO account_tokens`,
+		`CREATE INDEX IF NOT EXISTS account_tokens_user ON account_tokens (user_id)`,
+	} {
+		if _, err := tx.Exec(statement); err != nil {
+			return fmt.Errorf("rebuild account_tokens: %w", err)
+		}
+	}
+	var broken int
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&broken); err != nil {
+		return fmt.Errorf("check account_tokens: %w", err)
+	}
+	if broken > 0 {
+		return fmt.Errorf("rebuild account_tokens: %d broken foreign keys", broken)
+	}
+
+	return tx.Commit()
 }
 
 // dropColumn — retire une colonne qui n'a plus d'usage, si elle est encore là.

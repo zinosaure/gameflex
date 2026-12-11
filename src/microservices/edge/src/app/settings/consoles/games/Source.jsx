@@ -60,7 +60,7 @@ export default function Source() {
     return (
         <SettingsPage title={name} parent={gamesPath(consoleId)} levels={levels} guides={[["consoles"], ["library", "browse-the-catalog-and-keep-favorites"]]}>
             {!source ? <NotFound /> : (
-                <Section title={t("gameAdmin.listTitle")} sense="modify">
+                <Section title={t("gameAdmin.listTitle")} help={t("gameAdmin.listHelp")} sense="modify">
                     {answer && !answer.games ? <Note className="mt-0">{refusalOf(answer.failure, t)}</Note> : (
                         <Listing items={games} loading={answer === null} search={search} onSearch={(q) => update({ q })} page={read("page")} onPage={(page) => update({ page })}
                             placeholder={t("gameAdmin.search")} found={t("gameAdmin.found", { count: games.length })} empty={t(minSize ? "gameAdmin.noneHeavier" : "gameAdmin.none", { size: minSize })}

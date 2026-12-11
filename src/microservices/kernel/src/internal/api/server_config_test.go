@@ -39,7 +39,8 @@ func TestTheServerConfigAppliesAndSurvivesARestart(t *testing.T) {
 	if live := LoadServerConfig(root); live.ServerName != "Salon" || len(live.ConsoleLimits) != 2 || live.Limits()["switch"] != 2 {
 		t.Fatalf("relu au démarrage : %+v", live)
 	}
-	if live := LoadServerConfig(t.TempDir()); len(live.Players) != 0 || live.Limits()["ps5"] != 1 {
+	// Sans fichier, les défauts : une partie à la fois par console récente, deux pour le PC et Steam (`#851`).
+	if live := LoadServerConfig(t.TempDir()); len(live.Players) != 0 || live.Limits()["ps5"] != 1 || live.Limits()["pc"] != 2 || live.Limits()["steam"] != 2 {
 		t.Fatalf("sans fichier, les défauts : %+v", live)
 	}
 }

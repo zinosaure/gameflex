@@ -69,9 +69,8 @@ export const fieldContext = (name, value, apply, disabled = false) => ({
 //
 // LA LIGNE AU-DESSUS (le porteur, 2026-11-14 : « Tu peux aussi rajouter un hr avec chaque bouton d'un formulaire
 // (seulement). ») vit ICI, et nulle part ailleurs : aucun formulaire ne l'oublie, et rien d'autre n'en a — ni un bouton
-// hors d'un formulaire, ni les lignes de « Plus » ou de « Danger ». Deux boutons du même formulaire, l'un sous l'autre,
-// n'en ont qu'une, au-dessus du premier (launcher.css, `.gf-form-button`). Il se pose DANS l'encadré du groupe qu'il
-// envoie (SubmitRow, bricks/), après son dernier contrôle.
+// hors d'un formulaire, ni les lignes de « Plus » ou de « Danger ». Il se pose dans sa propre section, après celles des
+// champs qu'il envoie, sous le texte de son état (ButtonSection, bricks/ ; `#844`).
 // `bare` : le bouton seul, sans sa ligne, pour FormButtons.
 export function FormButton({ id, label, isReplaced, pending = false, disabled = false, kind = "main", type = "submit", onClick = undefined, bare = false }) {
     const button = useButton();

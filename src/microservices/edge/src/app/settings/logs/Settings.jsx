@@ -25,8 +25,8 @@ const LEVELS = ["debug", "info", "warn", "error"];
 // de log »), dans leur section, avec les requêtes HTTP — toujours là, grisés quand le journal du kernel est éteint (le
 // porteur : « Au lieu de faire disparaitre le level to write, le mieux ce serait de mettre les switch en disabled et
 // enabled quand c'est activé »).
-// Les fichiers seulement : la sortie standard du kernel ne change pas. Grisé tant qu'il se lit ; chaque section part par son
-// bouton, la réponse en fenêtre. Un hôte qui ne le sert pas ne le montre pas (`logSettings`).
+// Les fichiers seulement : la sortie standard du kernel ne change pas. Grisé tant qu'il se lit ; chaque section part au
+// changement (`#845`), la réponse dans un toast. Un hôte qui ne le sert pas ne le montre pas (`logSettings`).
 // CE QUE L'HÔTE RÈGLE, ET RIEN D'AUTRE : une ligne pour chaque réglage que sa réponse porte — le téléphone a le journal
 // de son kernel, ses niveaux et ses requêtes HTTP (`{kernel, levels, http}`, mobileapp/kernel/logging.go, 2026-11-17),
 // pas les journaux des parties ni les signalements. Pendant la lecture, toutes, grisées.
@@ -43,8 +43,8 @@ function LogWriting() {
         };
     }, []);
 
-    // UN BOUTON PAR SECTION (le porteur, 2026-11-25 : « Faudra rajouter des boutons pour tous les formulaires qui n'en
-    // ont pas ») : chaque section envoie ses réglages, la réponse en fenêtre (SaveSection) ; le kernel rend tout.
+    // AU CHANGEMENT (`#845`) : chaque section envoie ses réglages, la réponse dans un toast (SaveSection) ; le kernel
+    // rend tout.
     const save = async (patch) => {
         const answer = await saveLogSettings(patch);
 

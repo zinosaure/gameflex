@@ -7,6 +7,451 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-11
+
+### Added
+
+- **GameFlex FE and the GameFlex OS images in every release**: `gameflex-fe.apk` (with `gameflex-fe.json`, where the
+  app looks for its updates), and the two GameFlex OS images, `gameflex-os-x86_64.img.xz` for a PC and
+  `gameflex-os-arm64.img.xz` for a Raspberry Pi 4 or 5, each with its checksum (`.sha256`) and the list of its packages
+  (`.manifest`). **Settings › Downloads** offers them, and each has its guide, [GameFlex FE](docs/fe.md) and
+  [GameFlex OS](docs/os.md), also listed in **Settings › GameFlex**. The images carry GameFlex's licenses and the third-party notices in
+  `/usr/share/doc/gameflex/`, and their recipe (`tools/os/`) is now in the public repository.
+- **Internet for a PC game, turned on by an administrator**: Wine and Proton games have an **Internet** switch, off
+  by default, in a game's settings before it is installed (**Settings › PC**) and in its **Preset**. Turned on,
+  the game reaches the internet (an online game, a launcher that signs in, a download), while your home network and
+  the server stay closed to it. Only an administrator turns it on; a member sees it greyed out. A game whose internet
+  cannot be set up does not start.
+- **Sign in with the two-step verification code instead of the password**: on the sign-in page, **Sign in with the
+  code** under the password field swaps it for the six-digit code of your authenticator app, for any account with
+  two-step verification. After three refused codes the page starts again from the username; after 20 wrong codes,
+  signing in with the code alone closes for that account until it signs in with its password and code. Recovery
+  codes still need the password.
+- **Set up GameFlex OS from the Android app**: the app's home has a **GameFlex OS › Configure GameFlex OS** page. Scan
+  the QR code the machine's TV shows (or type its address), then type the 4-digit code the TV shows next: the code is
+  on the TV only, so pairing needs someone in front of it. The machine's home then opens in the app, under a back
+  button to the app, with the same pages as on its own screen (network, Bluetooth controllers, server, storage,
+  update, turning the machine off). Before the machine's first administrator account, **GameFlex › Create the
+  administrator** creates it from the phone, then comes back to the machine's page; the phone does not open the
+  machine's GameFlex otherwise. The paired machines
+  stay listed; a machine's page reopens its settings or forgets it. On the machine, **System › Paired phones** lists
+  the phones and forgets one; a phone does not forget itself there (**Forget this machine**, in its app). Once a
+  phone is paired, the machine refuses another one until it restarts (or that phone forgets it), and says so. The phone
+  shows itself under the name it has in Android's settings (« Galaxy S25 »). A wrong code three times, or an
+  unanswered code after 5 minutes, ends the request; the next request then waits, longer after each failure. A machine
+  with no network is set up with an ordinary keyboard and mouse.
+- **GameFlex OS says what to do when nothing controls it, and goes to GameFlex when something does**: when the machine
+  has no controller, keyboard or mouse (at start, or a controller that turns off during a game), its TV shows the
+  GameFlex logo and asks for a
+  keyboard and a mouse or a paired controller, and shows, in a section, the QR code to pair the Android app and the
+  machine's address, over any page, its home and a game included. Once a phone is paired, the TV names it instead:
+  carry on from the phone; to pair another one, restart the machine. As soon as a controller, a keyboard or a mouse is there, at start too, the TV goes to GameFlex;
+  **Settings › App home** leads back to the machine's home. With no network, it asks for a keyboard and a mouse.
+- **Name a Bluetooth controller on GameFlex OS**: a paired controller's page has a **Name** line, to tell two
+  « Pro Controller » apart. The name stays on the machine; left empty, the controller takes back its own. For now it
+  shows in the machine's pages only: GameFlex's **Settings › Gamepads** still lists the controller's own name.
+- **Sign out of Steam**: **Settings › PC › Steam** has a **Sign out** section under the account. Once confirmed, the
+  server forgets the Steam account: its sign-in, the automatic sign-in and the accounts Steam remembers. The next
+  **Sign in** opens Steam's sign-in screen. It is refused while a Steam game is running: quit it first.
+- **A picture filter for retro games**: a retro console's **Stream settings** and the game menu's **Video** panel have
+  a **Picture filter** row: **Sharp pixels** (the default), **Smooth**, or **CRT screen**, with scanlines, a phosphor
+  mask and a slight curve, drawn by the screen that watches. It is kept in this browser, per console, and changes the
+  picture at once; a TV you cast to follows the choice of the phone that sends the game.
+- **Change a retro game's picture size while playing**: the game menu's **Video** panel now offers 540p, 720p, 1080p
+  and 1440p for a retro game on a server, as the picture's maximum size; the game keeps running and the picture settles
+  on the new size within a second, for everyone watching. A game played on the phone keeps the size chosen at launch.
+- **Swap A/B and X/Y on any controller**: **Settings › Gamepads** has a **Controller buttons** section above the
+  buttons, with the controller choice and **Swap A/B and X/Y**; the same switch is in the game menu, in a controller's
+  panel. The bottom and right buttons trade roles, as do the left and top ones, in the pages (confirm, go back), in
+  every game and in the button labels shown. It is kept in this browser, per controller, and replaces the automatic
+  swap that only the GameSir Pocket Taco had.
+- **Home, M1 and M2 on any controller**: the **Controller buttons** section (**Settings › Gamepads**, and a
+  controller's panel in the game menu) has a row for each, kept in this browser per controller. Home opens the menu
+  (the default) or goes back home while the game keeps running. M1 and M2 do a GameFlex action in a game (open the
+  menu, go back home, rewind, fast-forward, full screen, on-screen controller, compact view, my microphone, mouse mode,
+  quick save or quick load **#auto**, **#1**, **#2**, **#3**) or copy one of the controller's buttons; below, **Where
+  Home, M1 and M2 are** has a row for each, like the buttons, to set the button that plays the role. By default M1
+  copies L3 and M2 copies R3; they are greyed out on a controller with no extra button. Another button can open the
+  menu, such as Capture on a controller whose Home goes to the phone's home screen. A button number 0 is no longer
+  shown in red.
+- **HOME in the buttons**: the last row of a virtual controller's buttons (**Settings › Gamepads**, and a controller's
+  panel in the game menu) opens the game menu. Set it to a button the game does not use, such as L2 or R2 in a retro
+  game, or to a key: it no longer reaches the game, on every console.
+- **A guide for the Linux PC app**: [GameFlex on a Linux PC](docs/appimage.md) explains how to install and start the
+  AppImage, its home screen, your games and disks, playing, the PC as a server for your network, updates and running
+  without a window. **Settings › Downloads** and **Settings › GameFlex** link to it.
+- **Search the settings**: **Settings** now opens with a **Search** section. Type part of a page's name to get links
+  to the matching pages, only those you can open. Under the empty field, your recent searches (kept in this browser,
+  each with its own remove button, and **Clear all**) and suggested keywords (**Gamepads**, **Federation**, **Saves**,
+  only those that lead to a page you can open) fill the field with one tap.
+- **Set a controller's buttons from the game menu**: in a game, **Connected controllers** opens a panel for each
+  controller: give up its place, then, on a retro console, set its buttons with the same lines as **Settings ›
+  Gamepads**, or reset them. A button set there, in the game or in the settings, applies to the running game at once.
+- **A retro game's cheat codes in Settings**: in **Settings › Consoles**, a game's page has a **Cheats** line, greyed
+  out when the game's emulator does not apply cheats. Its page lists your own codes, a page to add one, the game's other
+  codes (the libretro database's and other accounts', with a search) and the libretro cheat database section. A code
+  added there is offered switched off in every account's games, and only its author can delete it; you still switch
+  codes on in the game. The Android app serves the same pages.
+- **PC game saves in My saves**: **Settings › Profile › My saves** now lists the saves of your PC (Windows) games,
+  one per game, named after the game of the library. They can be backed up, restored and sent to a federated server
+  like the other consoles' saves.
+- **Download a retro game's cheat codes**: a retro game's preset and the game menu's cheat codes panel have a
+  **libretro cheat database** section. It downloads the codes the libretro database knows for that exact version of
+  the game, found in the No-Intro or Redump list by its checksum (for a NES game, also without its header), its serial
+  or its file name (a PSP game's codes, by its serial); downloading again asks for confirmation and leaves the codes added by accounts alone. In a game,
+  the downloaded codes show up without restarting it, all switched off: each player chooses theirs. The panel lists
+  your own codes first, then the game's. The section is hidden for emulators that do not apply cheats. The Android app
+  does the same, and now keeps a game's codes, and the ones you switched on, from one game to the next. **Settings ›
+  Credits** says that libretro-database (CC BY-SA 4.0) provides these codes.
+- **Suspend an account, or deactivate your own**: in **Settings › Members**, a member's page has a **Suspension**
+  switch. Suspending asks for confirmation, stops the member's sessions and games at once, and refuses every sign-in
+  and connection until an administrator lifts it; nothing is deleted. Neither root nor your own account can be
+  suspended. Members can deactivate their own account from **Settings › Profile**, with their password; signing in
+  again offers to reactivate it. The last active administrator and the owner of a phone cannot deactivate theirs.
+- **Built-in VPN**: GameFlex can now host its own WireGuard server, to play away from home without another VPN. In
+  **Settings › VPN**, choose **Off** (the default) or **Built-in VPN**, give your public
+  address (not one proxied by Cloudflare or a similar service), and add a device: it gets a QR code and a `.conf` file
+  for the WireGuard app, shown once. A device that pairs with a code or an invitation gets its tunnel with its access;
+  revoking the access removes the tunnel, and a suspended or deactivated account's tunnel is refused. Each device's last connection
+  shows up live, and removing a device closes its tunnel. `docker-compose.yml` publishes its UDP port, 10204 by default.
+  Nothing listens there until the built-in VPN is on and has its public address.
+- **Reach your servers through their VPN, on GameFlex OS, the AppImage, the Android app and GameFlex FE**: **Settings › This device's VPN** has
+  **Go through the servers' VPN**, off by default. Each server you joined is tried directly first; only those that do
+  not answer go through their built-in VPN, and this is checked again each time the network changes. Each server shows
+  **Direct**, **Through the VPN**, **Unreachable**, **No built-in VPN** or **Refused**. A device runs either its own
+  built-in VPN or this one, not both. On GameFlex OS and the AppImage it needs NetworkManager, which GameFlex OS has.
+  On Android, turning it on asks for Android's VPN permission; Android keeps only one VPN at a time, so another VPN app
+  in use would be cut, and the page says so. **Allow the VPN** asks again if the permission was refused. In GameFlex
+  FE, the tunnel uses WireGuard's Android library, which makes the app about 13 MB bigger; while the VPN is on, opening
+  the app briefly shows Android's VPN icon, even at home, until each server has been tried directly. In a browser
+  (an iPhone, a Fire TV Stick on Vega, a PC), a page cannot open a VPN: the page says it is not available yet, and points
+  to the WireGuard app with the QR code or `.conf` file the server's administrator creates in Settings › VPN › Add a device.
+- **Who uses an access**: in the list of accesses your server delivered, each line now says whether a server or a
+  phone redeemed it.
+- **Who uses your account, and where**: the list of your connections now reads like "Gino at gameflex-dev • 2 hr.
+  ago", with the name of the person who signed in.
+- **Federated server status**: a green check after a federated server's name means it answers and your access there
+  works; a red cross means it does not answer, or it refused your access.
+- **Account line on a federated game**: between Origin and Status, the game's details show the account you play with
+  and until when, or **Sign-in required** with a link to sign in.
+- **Code conventions for contributors**: `CODE_CONVENTIONS.md` says how the code here is written and how to approach a
+  change. `CONTRIBUTING.md` points to it, with the two checks of the web interface (`tools/audit/`), each in a
+  throwaway container.
+- **New connection durations**: 2 hours, 6 hours, 24 hours, 72 hours, 1 week, 1, 3 or 6 months, 1 year, and **Until
+  sign-out**, which lasts until the device signs out or you revoke the connection.
+- **Touch shortcuts in a game**: on a touch screen, buttons of the game's floating bar, next to rewind, fast forward
+  and the microphone, turn full screen, the on-screen controller and the compact stats on and off.
+- **Battery level in the header** on a phone or a tablet, next to the time: "80% • 23:55". It follows the battery
+  without reloading, in the app and in Chrome over https.
+
+### Changed
+
+- **Server configuration, one page per setting**: **Settings › Server configuration** shows its **Details** first,
+  then one row per setting, each opening its own page and saying what is set: **Identity** (the server's name and the
+  GPU of its games), **Controllers per game** and **Games at the same time**. Both of the last two are sliders, one
+  per console, saved as soon as they move. **Controllers per game** now covers the retro consoles too, from 1 to the
+  console's controller ports (its ports by default), with a search field; the recent consoles go from 1 to 8.
+- **Server configuration on the phone, the PC and GameFlex OS**: the Android app, the PC app and GameFlex OS now have
+  **Settings › Server configuration**, with what applies there: the name under which they appear to their federated
+  servers (empty: the device name), and the controllers per game.
+- **GameFlex OS plays sound at full volume**, on a PC and on a Raspberry Pi: the HDMI or headphone output opens at
+  100 %, unmuted, at every start and every time it is plugged in, and no lower volume is kept from before. The TV sets
+  the volume. It used to open at 40 %.
+- **Federation starts with pairing mode**: the server that shares turns on **pairing mode**, after a confirmation, and
+  shows a 6-digit code for 5 minutes with its own address; the other server types the address and the code, and no
+  name: each side takes the name the other server gives itself, and **Display name** changes it afterwards, on the page
+  of a joined server, of an access or of a connection. In **Deliver a new access to this server**, only the
+  remote rights are asked before the button; in a new connection to your account, its duration. **QR code** and
+  **Token** move to **Other ways**, each on its own page, below pairing mode — the same in **Join a server**. Signing
+  in to a federated server shows its address, and says where its pairing mode is: Settings › Profile › Federation ›
+  **Allow a remote connection**. In **Settings › Profile › Federation**, the two links are now **Sign in to a
+  federated server** and **Allow a remote connection**.
+- **Federated servers from GameFlex OS's console**: the console of GameFlex OS, and therefore the paired Android app,
+  has a **Federated servers** page: join a server with its address and its pairing mode code, then sign in to it under
+  the machine owner's account, or remove it. The access token never leaves the machine.
+- **The list first**: the pages that add something show what is already there first, then how to add more: the
+  Android app's **GameFlex OS** (paired machines, then scan or type the address) and **Join a server** pages, and on
+  GameFlex OS and the PC app the **Join** and **Paired phones** pages.
+- **The name says the platform**: the top bar and the footer say **GameFlex OS** on GameFlex OS, **GameFlex MB** in
+  the Android app, **GameFlex DK** in the PC app (AppImage) and **GameFlex FE** in GameFlex FE; a server stays
+  **GameFlex**.
+- **Create the administrator: back at the top**: the page that creates the first administrator has its back button
+  at the top, next to its title, as in Settings, instead of **Leave** next to the button. In an app it goes back to
+  the app's home; in a browser it signs out.
+- **GameFlex OS pages have a breadcrumb**: under each page title, as in Settings, the pages above it up to the
+  machine's home (« GameFlex OS / Disks »), each a link; **Create the administrator** has it too, opened from GameFlex
+  OS or from an app.
+- **One top bar for every home screen**: the PC app (AppImage) and GameFlex OS now show GameFlex's top bar with its
+  name, instead of a title in the page, as the Android app does. The Android app's home screen loses its round
+  controller button at the top right: **Open GameFlex** is its first line.
+- **On-screen keyboard: numbers always on top, triggers as shortcuts**: the number row stays above the letters and the
+  symbols; **L2** switches to capitals, **R2** to the symbols (**#+=**) and back, and their keys show their button.
+- **GameFlex OS: no on-screen controller settings**: **Haptic feedback** and **Invisible sticks**, in **Settings ›
+  Gamepads** and in a game's menu, only serve the on-screen controller; GameFlex OS no longer shows them, unless
+  its screen is a touchscreen.
+- **The server switch leaves the home screens**: in the Android app, the PC app (AppImage) and GameFlex OS,
+  **Server › GameFlex server** opens its own page, in three sections: **Details** (the server's state, its address
+  while it runs, its port, its VPN port and its version), **Operations** (**Start**, **Stop** and **Restart**, each
+  after a confirmation) and **Report** (**Report a problem** opens a new issue on GitHub). On GameFlex OS, the server
+  runs while the machine is on: its page has no **Stop**.
+- **The machine's pages look like Settings**: on the PC app and GameFlex OS, their back buttons are blue like those of
+  **Settings** and of the Android app, the top bar leaves no empty space under it on a narrow screen, and the pages say
+  « this machine » rather than « this PC ». The QR code of **Configure from a phone** comes with the machine's
+  address as text, without a **Copy** button.
+- **Values in color, under their title, everywhere**: the pages of the PC app (AppImage) and of GameFlex OS, and the
+  Android app's own pages, show a value as **Settings** does: under the row's title, in color (blue, green when
+  something runs, red when it is stopped or at zero), several values on one line joined by « • ». The state of
+  **GameFlex server** is under its title, no longer at the right edge.
+- **Emulators updated**: RPCS3 0.0.44-20699, Xenia Canary `47c5fe5`, Eden nightly `34de325f73`, Lichii build-596,
+  xemu 0.8.140, DXVK 3.2.1 and GE-Proton11-17 on the server; RPCS3, xemu, Lichii and Eden on the phone at the same
+  version, and the PS3 package for x86_64 devices catches up from 0.0.43-20508.
+- **Sharper retro pictures, with less bandwidth**: the picture size chosen for a retro game on a server is now a
+  maximum. A game that renders smaller is sent at twice its own size (a NES or Super Nintendo at 512x448, a Game Boy
+  Color at 320x288), and the page enlarges it with sharp pixels, in the game's proportions. The stream uses 2.5 to 3.5
+  times less bandwidth, and the server drops far fewer frames when it is busy. The **Video** panel of the game menu
+  shows the maximum size chosen and, below it, the size being sent.
+- **A floating bar for the game's buttons**: in a game, the menu button and the touch shortcuts sit together, smaller,
+  in a floating bar across the whole width of the screen, at the bottom, easy to see over the picture. It slides up when you touch the screen or move the mouse, and slides
+  down after 3 seconds without a gesture; a press on a button of the on-screen controller does not bring it back. The
+  menu button no longer slides half out of the screen on its own.
+- **A form's button has its own section, and answers in it**: under the fields, a section without a title, with what
+  the button would do now ("Nothing has changed.", "Changes to save.", "A field needs to be filled in or fixed.", or
+  what is still missing), then the button. Once pressed, its answer takes the place of that line, instead of a window:
+  a large icon at the top left, then the text, all in green for a success, red for a failure, orange for a warning,
+  until you change a field; an answer with several things to say lists them (Detect the network: the latency, the
+  download speed, what it set). What has no button to answer under (a "Danger" action, a form that leaves its page
+  once saved) says it with a toast in its colour. A window stays only
+  where you are asked to confirm twice. Everywhere: the settings, the sign-in screens, the game menu and the PC app.
+  **Detect the network** keeps its last measure ("Measured at 21:46: 3 ms, …"), and the recovery codes say whether
+  they were copied.
+- **No more tiles anywhere: sections and their rows**: a game's settings panel has a **Settings** section with
+  **Preset** and **Stream settings**, and so does a Remote Play console's panel (**Stream settings**).
+- **The home screen of the Android app and of the PC app in sections, no more tiles**: **GameFlex** (open GameFlex,
+  join a server), **Server** (the server's page, invite people to join, its port),
+  **Controllers** (on a PC with Bluetooth), **Root account**, **Storage**, **System** (on a PC that offers the network
+  and turning the machine off) and **About**. While the server is stopped, the lines that need it are greyed out.
+- **The game menu in sections, no more tiles**: **Notifications**, **Session** (its status and how long it has been
+  running, **Restart the console** or **the PC**, and **Quit the game**), **Control** (the controller, and on a PC or Steam game the mouse mode
+  and typing some text), **Screen** (fullscreen, rotate right, rotate left: switches), **Game** (save states, cheats,
+  the disc, the game's details), **Time travel** (rewind and fast forward, two switches), **Stream settings** (video,
+  sound), **Input** (controller, connected controllers), **Players** and **Invitations**. The game's details are those
+  of its page: the console, where it comes from, its status, release, publisher, developer, genres, players and size.
+  Rewind and fast forward are in the menu on every screen, as well as on the screen of a touch device. **Quit the
+  game**, the same for everyone, opens its own panel: the owner chooses there to end the game or leave it running, to
+  pause a retro game and save its state, or on Remote Play to put the console to sleep; a guest leaves (giving back a
+  borrowed controller), a spectator stops watching. B or Esc closes the menu. **Video** no longer has an
+  orientation setting (the half-screen layout stays in **Settings › Application**), and the slide that opens the menu
+  is a quarter shorter.
+- **The game's on-screen shortcuts follow the screen, not the controller**: on a touch screen, rewind, fast forward,
+  full screen, the on-screen controller and the compact stats stay at the bottom of the game with a controller plugged
+  in, a phone's clip-on controller included. A TV, GameFlex FE or a PC without a touch screen still only has them in
+  the game menu.
+- **No more cursor dropped in a field when a page or panel opens**: signing in, two-factor authentication, the PIN, the
+  root account, an invitation and the panels with a field (adding a cheat code, typing a text, pairing with a friend's
+  server) no longer put the cursor in their first field, so a phone's keyboard does not pop up by itself. A field
+  still gets the cursor after a gesture, such as choosing a server found on the network before typing its code.
+- **Connected controllers, with none seen yet, says to press a button on the controller**: the browser only shows a
+  controller to the page after one of its buttons is pressed.
+- **Settings › VPN has two choices: Off or Built-in VPN.** *My own VPN* is gone: it only differed from *Off* by its
+  texts, and your own VPN still works with the built-in one off. Each choice says more clearly what it does.
+- **The VPN port is chosen before the server starts**, like the page's port: on the home screen of the Android app,
+  the PC app and GameFlex OS, **Server › VPN port** (saving it restarts the server); on a server, `launch.sh` asks for
+  it when it installs (`GAMEFLEX_VPN_PORT` in `.env`, then `./launch.sh` after a change). Without a choice it stays the
+  page's port plus 4. **Settings › VPN** shows it and says where to change it.
+- **Settings › Downloads** replaces **Settings › Android app**: one section per product, the Android app, GameFlex FE,
+  the PC app (AppImage, for a PC and a Raspberry Pi) and GameFlex OS (with each image's checksum). Each row says where
+  its file comes from: this test server's own build, the latest published version, or *Not published yet*, greyed
+  out. A row that downloads a file to your device now shows a download arrow on its right edge, everywhere in the
+  settings.
+- **Adding a cheat code has its own panel**: the game menu's cheat codes panel only lists codes now. "Add a code", in
+  its *More* section (before the game's codes, which can number in the hundreds), opens a panel of its own that closes
+  on the new code. A row brought into view by the controller now shows whole, its title included.
+- **Notifications are coloured by what they say**: something done is green, a refusal or a failure is red, a warning
+  is yellow, and information (a download waiting its turn, a cancellation) is blue; a plain notice stays white. The
+  notices over a game use the same colours.
+- **Retro cheat codes are shared by game**: a code you add in the game menu is offered to every account on the server,
+  switched off; only you can edit or remove it. What you switch on stays yours. Codes in a game's folder,
+  `cheats/<console>/<game>/` at the root of the server, all show up in its list, switched off until a player chooses
+  them.
+- **"Detect the network" shows what it measured**: in the stream settings it says the latency and download speed to
+  the game's server (the federated one for a federated game or console), what it set, and the bitrate an **Auto**
+  stream will use. The same button is in a game's **Video** menu, where it picks the stream your network allows.
+- **Back during a game asks first**: the browser's or phone's back button opens the same panel as the menu's **Quit
+  the game**, instead of leaving the game at once. **Cancel** keeps playing; after quitting, back
+  no longer returns to the game page or to the game's page twice. Watching a game still leaves without asking.
+- **"Not the right game?" on its own pages**: a game's **Not the right game?** page lists IGDB, SteamGridDB and your
+  federated servers, and each opens its own page with its search and its button. A page never shows two forms with a
+  button any more.
+- **"Play as …" everywhere**: the Play button of a game says which account plays, as GameFlex FE already did ("Play as
+  Claude", "Continue as Claude", "Resume as Claude"). That is your account for a game of this server, and your account
+  over there for a game of a friend's server.
+- **Pages renamed**: **Create a new access** is now **Deliver a new access to this server**, **Create a new
+  connection** is now **Deliver a new federated connection**, and **Join a server** is now **Join another GameFlex
+  server**.
+- **Signing out of a federated server revokes the connection there**: the token no longer works anywhere. If that
+  server does not answer, you are signed out anyway and the page says so.
+- **Home opens the game menu on every console**: the controller's Home button no longer reaches the game, and holding
+  L2 + R2 + Home is gone. In Remote Play, Home first offers **PS** (the console's PS button) or **Menu**. The PS3 has
+  no PS button any more.
+- **Mouse mode**: R3 is the left click and L3 the right click; L2 and R2 are the game's triggers again.
+- **A download says its step**: "Downloading • 570 MB of 4.3 GB", then "Unpacking", then "Adding to the library".
+  The server now reports unpacking an archive too.
+- **Wider windows** (600 px, at most 90 % of the screen) and **white notifications**, with more room inside, in a
+  game too: its plain notices ("State saved") are white instead of dark, while errors, warnings and successes keep
+  their colour.
+- **The on-screen keyboard shows the controller buttons**: Erase, Space and OK carry the button that does the same
+  (□, △ and Options on a PlayStation controller).
+- **Every section has a description** under its title, in Settings, the game menu and the filter panels.
+- **The controller focus is inverted**: the button, key, line or switch you are on turns light, with dark text,
+  everywhere in GameFlex, the home screen of the Android app included. It no longer blends into a blue button, and
+  nothing moves or changes size.
+- **A game's status has its own page**: in Settings, touch the **Status** line of a game's details to open **Status
+  and history**. **Fix the information** keeps the information only.
+- **Two-step verification**: new recovery codes and turning it off each have their own page, opened from **Manage**.
+- **On-screen controller sticks in landscape**: on every controller, the left stick now sits under and to the right
+  of the D-pad, above the round buttons, and the right stick mirrors it, clear of the menu button. A saved layout keeps
+  its own positions.
+- **Rewind and fast forward stop at any key**: away from a touch screen, they are switches of the game menu; while one is
+  on, any key or controller button brings the game back to normal, and the middle of the screen says so.
+- **PC and Steam: the same buttons on the three layouts**: the PlayStation layout no longer draws the PS button and
+  the touchpad, so Xbox, Nintendo Switch 2 and PlayStation all map the same 16 buttons. Home opens the game menu on
+  every controller.
+- **PC and Steam presets: the sticks as buttons**: **Left stick** and **Right stick** (Controller, Mouse, Keys) and
+  **Mouse speed** (Slow, Normal, Fast) are now a row of buttons instead of a list. The four keys of a stick set to Keys
+  stay lists.
+- **The right stick of a controller scrolls the page**, outside a game: the highlight follows what scrolls into view.
+  On the consoles and in a library, it changes console or game, like the D-pad.
+- **Settings save as soon as you change them**: a switch, a list or a slider saves on its own a moment after you
+  change it, and a short message says it is saved, or why it is not (the setting then goes back). Only typed fields
+  (a name, an address, a key) still have a **Save** button. The controller layout editor keeps its button.
+- **GameFlex OS has no Full screen switch any more**, in Settings › Application or in a game's menu: it is always full
+  screen. A browser and the PC app keep theirs.
+- **One corner radius everywhere, 10 px**: buttons, fields, sections, dialogs, notifications and badges share the
+  same rounded corners. A button with only an icon is a rounded square instead of a circle, in the pages and over a
+  game's picture.
+- **GameFlex OS: no buttons over a game's picture, except on a touch screen**: played with a controller, only the menu
+  button stays, and rewind and fast forward are switches of the game menu. On a touch screen, the round buttons come back
+  on screen, as on a phone.
+- **The mouse pointer hides when it stops moving**: after 3 seconds, on the page, and in the picture of a PC or Steam
+  game. It comes back as soon as it moves.
+- **Two PC and two Steam games at the same time by default**: a server that never set **Games at the same time** now
+  runs two PC (Windows) games and two Steam games at once, instead of one PC game and no limit for Steam. What you saved
+  on that page still applies.
+- **A PC game follows the stream's frame rate by default**: its **Frame rate limit**, under Wine and Proton, now starts
+  at **Follow the stream** (60 images per second for the default stream), as on the PlayStation 5, instead of no limit.
+  A game faster than the stream kept the graphics card busy for images nobody saw, and the picture moved by jumps:
+  capped, every image it draws reaches the stream. **No limit** is a new choice.
+
+### Removed
+
+- **The shortcuts and federation buttons of the header**: it now only has the tabs, the time (with the battery on a
+  phone) and the gear. The shortcuts panel is gone; **Join another GameFlex server** stays in **Settings ›
+  Federation**.
+- **The optional wg-easy VPN**: `./launch.sh wireguard`, the `gameflex-wireguard` service and its page on port 51821.
+  The built-in VPN replaces it, and [Play away from home](docs/remote-access.md) is rewritten for it. `./launch.sh
+  update` stops the old container; its keys stay in the Docker volume `gameflex_wireguard` until you remove it
+  (`docker volume rm gameflex_wireguard`). To keep wg-easy, run it yourself, with GameFlex's VPN left **Off**.
+- **The 1 day and 2 years durations**: a connection that already has one keeps its date.
+
+### Fixed
+
+- **Turning the screen back in a phone's browser**: after **Rotate right** or **Rotate left** in a game's menu, or a
+  landscape in **Settings › Application**, some phones stayed in landscape when the rotation was turned off, even
+  after leaving full screen. The screen now turns upright first, then follows the phone again.
+- **A third and a fourth player in PlayStation games**: they took a place in the game but the game never saw them —
+  the PlayStation's Multitap was off. It is now plugged into the second controller port, so a four-player game sees
+  every player, and a two-player game still sees player 2. When the third player left, the game also said player 2
+  had disconnected: leaving no longer touches another player's controller.
+- **GameFlex OS: a Bluetooth controller found without its name now shows**: with two controllers already connected,
+  a third one in pairing mode could be found without its name, and **Pair a controller** hid it, staying on "Looking
+  for controllers…". It now shows as « Controller » and its address, and pairs like the others. That line now shows only
+  while Bluetooth is really searching, and a search that stopped starts again on its own.
+- **GameFlex OS and the AppImage update to a newer build of the same version**: an update compared version numbers only,
+  so a rebuilt 0.23.0 was "the latest version", and a GameFlex OS machine kept the interface it was first installed
+  with. It now compares build dates, like the Android app, and the update offer gives that date. A new GameFlex OS
+  image replaces an older installed GameFlex, never a more recent one, and an AppImage is no longer built with an
+  interface older than its sources.
+- **GameFlex OS: the home counts the Bluetooth controllers as they connect**: its **Bluetooth controllers** line said
+  "None connected" with two controllers connected, until you left the home and came back. It counts only controllers
+  now, not headphones or keyboards.
+- **A friend's server offers only the PC games installed on its disks**: through federation, the installers of a
+  server's internal disks were offered as games, and the games installed on them were missing.
+- **Windows game installers** can start from a read-only PC library on a Windows drive.
+- **A streamex game's page finds its save**: the gear of a PC or Wii U game said "No save" when your account had one,
+  and **Play** did not offer to continue. The page now finds the save through the game the server matched it to. A Wii
+  U save is matched to its game by the game's product code, read in its .wud or .wux image, or in the meta.xml of an
+  unpacked game.
+- **Cheat codes now work on the PSP**: a cheat switched on in a PSP game had no effect. PSP games now apply them, on the
+  server and in the Android app.
+- **Reopening the cheat codes panel in a game**: after you switched a cheat, closing and reopening the game menu showed
+  the codes as they were when the game started, and the next switch could turn a code back on. The panel now shows the
+  codes as the game applies them.
+- **A viewer who vanishes no longer freezes everyone else's game**: when a viewer on your home network closed the
+  browser without leaving the game (a phone leaving the Wi-Fi, for example), everyone else got almost no picture until
+  GameFlex noticed, about 30 seconds later, and then a picture stuck on a few frames per second. Each viewer now gets
+  its pictures on their own, so the others keep playing at full speed. A viewer who falls behind starts again from a
+  fresh picture instead of a pile of late ones.
+- **Full screen and rotation in a game only last for that game**: the game menu's **Rotate right** and **Rotate left**
+  switches say it is for this game, and leaving the game brings back the orientation chosen in **Settings › Application**, and full screen as
+  it was before the game. In the Android app, a game's rotation is no longer kept for the next launch. The full screen
+  switch of **Settings › Application** is now kept: it comes back every time GameFlex opens (in a browser, at the first
+  touch).
+- **Resuming a game after leaving the browser**: on a phone, leaving Chrome for another app and coming back no longer
+  leaves **Resume** stuck on "Connecting to the stream". A connection attempt made while the phone had cut the network
+  could hold every other connection of the page; it now gives up after a few seconds, and right away when the page comes
+  back. The page reconnects by itself, checks that the server still answers, takes your seat back, and no longer treats
+  a network cut as the end of the game.
+- **A controller's stick moves the D-pad on retro consoles without sticks**: on the NES, the Super Nintendo, the Mega
+  Drive and the like, and on the PlayStation with its original controller, the left stick of a real controller, and the
+  one drawn on screen, now act as the D-pad, together with it. The DualShock and the consoles with sticks keep their
+  analog sticks. The PlayStation controller chosen in the game menu is set again each time you join the game, so the
+  game always has the one the menu shows. Its help now says that older games, such as *Final Fantasy VII*, do not
+  answer the DualShock.
+- **Retro games no longer freeze on a grey screen when they have cheat codes**: the emulator received every code the
+  game offers, switched off ones included, and some emulators (the NES one, for one) switched them all on.
+  *Super Mario Bros.*, with its 709 codes from the libretro cheat database, stayed on a grey screen. Only the codes you
+  switch on reach the emulator now, on the server and in the Android app.
+- **A switched-off switch stays readable under the controller's focus**: its "Off" label no longer disappears when its
+  row is highlighted.
+- **Retro games on a server keep up with their sound again**: a game that does not draw a new image on every frame
+  (many PlayStation and Nintendo 64 games, *Final Fantasy VII* at 25 images per second, its movies at 15) streamed
+  behind its sound, with fewer images shown than the game drew. Each image now leaves stamped with the moment the game
+  drew it, as on the Android app and the desktop app.
+- **Buttons that are on hide like the others**: in a game, a button that is on (the on-screen controller, the
+  microphone…) now slides away with the game's floating bar after a few seconds. Only rewind and fast forward keep the
+  bar up while they run, and a press on the on-screen controller now stops them too, as any key or controller button
+  does.
+- **A player whose account is cut during a game returns to sign-in**: when an administrator suspended, deleted or
+  reset an account mid-game, the game stopped but the player's page stayed on "Stream connected". It now goes back to
+  sign-in; a game link opened without an account can still be watched.
+- **Network measurement behind a compressing proxy**: the download used to measure your network could be compressed on
+  the way, and then reported a speed far above the real one, for "Detect the network" and for the **Auto** bitrate of
+  every launch. It no longer compresses.
+- **Switch games start again with Eden** when Citron was used before: Eden no longer stops on "Orphaned Profiles
+  Detected!". Before each game, the save folders Eden does not know join its profile; when a game was saved on both
+  sides, the most recent save stays.
+- **"Shut down" in Steam ends the game**: Steam closes cleanly, then the game ends. It used to wait forever for a
+  system service the game does not have.
+- **The PC app's home screen works with a controller**: B goes back, and the highlight is where you left it.
+- **A retro game left paused** ("Quit and pause") no longer stops after 15 seconds.
+- **The end screen of a game** puts its message and its Back button at the bottom, no longer over the GameFlex logo.
+- **A PC or GameFlex OS takes a federated server's emulator for its own processor**, no longer the phone's version.
+- **A federated game shows its players' display names**, asked to their own server.
+- **Retro cheat codes in several parts work**: the parts are joined with "+", which the cores understand; a line
+  break was ignored. A code is limited to 255 characters.
+- **Saved cheat codes show in the game menu** when a game starts. Adding a code no longer erases the saved ones.
+- **Two cheat codes with the same name** no longer overwrite each other: a game's codes are kept in one file.
+- **The game menu's cheat codes line is greyed out on Dreamcast, GameCube and Wii**: their emulators accepted codes and
+  ignored them.
+
+### Security
+
+- **What an admin opens from Settings is now private**: Steam opened from Settings › PC › Steam, and the installation
+  of a PC game or of its update. It no longer shows in **Live**, and only the account that opened it and this server's
+  admins can watch it (an admin can ask another for help). Members, visitors without an account and federated servers
+  can't, even with its link: the video itself is refused. Before, anyone could watch the Steam client: the sign-in QR
+  code, or a bank card being entered. A game played through Steam still shows as usual.
+
 ## [0.23.0] - 2026-12-06
 
 ### Changed

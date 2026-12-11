@@ -10,21 +10,21 @@ import { Loading } from "../../../bricks/Loading.jsx";
 import NavRow from "../../../bricks/NavRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
+import { ButtonSection, useFormReply } from "../../../bricks/ButtonSection.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { Form, formContext, FormButton } from "../../../ui/Forms.jsx";
 import { call, DesktopPage, signalIcon, useSystemEvents } from "../Shared.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 export default function Wifi() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const ssid = decodeURIComponent(useParams().ssid || "");
     const [live] = useSystemEvents({ network: true });
     const [values, setValues] = useState({ password: "" });
     const form = formContext(values, setValues);
     const [pending, setPending] = useState(false);
+    const reply = useFormReply(values);
     const network = live?.network;
     const item = network?.networks.find((candidate) => candidate.ssid === ssid);
 
@@ -40,7 +40,10 @@ export default function Wifi() {
         );
     }
 
+    // L'échec du mot de passe se dit sous son bouton (`#917`) ; celui d'un réseau ouvert, une ligne sans bouton, par un toast
+    // rouge (le porteur, 2026-12-09 : « Oui un toast avec l'état »).
     const connect = async (password) => {
+        reply.clear();
         setPending(true);
         const answer = await call("/system/network/connect", "POST", { ssid, password });
         setPending(false);
@@ -48,7 +51,7 @@ export default function Wifi() {
         if (answer.ok) {
             navigate("/desktop/network");
         } else {
-            feedback.failed(t("settings.actionFailed"));
+            asksPassword ? reply.failed(t("settings.actionFailed")) : toast(t("settings.actionFailed"), "danger");
         }
     };
     const asksPassword = item.secure && !item.known;
@@ -73,12 +76,12 @@ export default function Wifi() {
                     <Section title={t("desktop.wifiConnect")} help={t("desktop.wifiPasswordHelp")} sense="modify">
                         <Rows>
                             <TextRow id="password" label={t("desktop.wifiPassword")} kind="password" context={form} props={{ "data-key": "dc-wifi-password" }} />
-                            <SubmitRow>
-                                <FormButton id="dc-wifi-connect" label={t("desktop.wifiConnect")} isReplaced={Boolean(values.password)} pending={pending}
-                                    disabled={!values.password} />
-                            </SubmitRow>
                         </Rows>
                     </Section>
+                    <ButtonSection state={pending ? t("submit.state.pending") : values.password ? t("submit.wifiConnect.ready") : t("submit.wifiConnect.idle")} reply={reply.view}>
+                        <FormButton id="dc-wifi-connect" label={t("desktop.wifiConnect")} isReplaced={Boolean(values.password)} pending={pending}
+                            disabled={!values.password} />
+                    </ButtonSection>
                 </Form>
             ) : (
                 <Section title={t("desktop.wifiConnect")} help={t("desktop.wifiConnectHelp")} sense="play">
@@ -93,7 +96,7 @@ export default function Wifi() {
                     confirmLabel={t("desktop.forget")} onConfirm={async () => {
                         const answer = await call("/system/network/forget", "POST", { ssid });
 
-                        feedback.result(answer.ok, t("desktop.wifiForgotten"), t("settings.actionFailed"));
+                        toast(answer.ok ? t("desktop.wifiForgotten") : t("settings.actionFailed"), answer.ok ? "success" : "danger");
                         if (answer.ok) {
                             navigate("/desktop/network");
                         }

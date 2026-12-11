@@ -48,7 +48,7 @@ export default function Cache() {
     useEffect(() => {
         readCache().then((answer) => {
             if (!answer.ok) {
-                toast(answer.errorMessage || t("settings.loadFailed"));
+                toast(answer.errorMessage || t("settings.loadFailed"), "danger");
             }
             setEntries(answer.entries);
             setTotal(answer.total);
@@ -64,7 +64,7 @@ export default function Cache() {
 
     return (
         <SettingsPage title={t("settings.items.cache.label")}>
-            <Section title={t("settings.cacheEntries")} sense="info">
+            <Section title={t("settings.cacheEntries")} help={t("settings.cacheEntriesHelp")} sense="info">
                 <Listing items={filtered} loading={loading} search={search} onSearch={(q) => update({ q, page: null })} page={read("page")} onPage={(page) => update({ page: page > 1 ? page : null })}
                     placeholder={t("settings.searchCache")} found={t("settings.cacheFound", { count: filtered.length, size: formatSize(total) })} empty={t("settings.noCache")}
                     render={(entry) => {

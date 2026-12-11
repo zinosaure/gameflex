@@ -816,6 +816,20 @@ func SeatsOr(id string, fallback int) int {
 	return fallback
 }
 
+// RetroSeats — les places d'une partie RÉTRO : celles qu'un administrateur a
+// réglées (`set`, « Manettes par partie », `#968` ; le porteur, 2026-12-10 :
+// une glissière par console rétro, partout), de 1 aux prises de son cœur
+// (MaxPlayers) ; sans réglage (0), ou au-delà, les prises du cœur. Le serveur,
+// sa partie rétro et le kernel du téléphone et du PC la prennent ici.
+func RetroSeats(id string, set int) int {
+	ports := MaxPlayers(id)
+	if set < 1 || set > ports {
+		return ports
+	}
+
+	return set
+}
+
 // ── Les dossiers du stockage, par console ───────────────────────────────
 //
 // UN SEUL VOCABULAIRE : le dossier de BIOS d'une console porte le nom de la

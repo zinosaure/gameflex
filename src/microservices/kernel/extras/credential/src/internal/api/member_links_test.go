@@ -231,7 +231,7 @@ func TestTheFederationIgnoresMemberLinks(t *testing.T) {
 		t.Fatalf("révocation d'un lien de compte par la fédération : %d, attendu 404", recorder.Code)
 	}
 	for _, kind := range []string{InvitationFederation, InvitationAccount, InvitationJoin, InvitationReset} {
-		if _, err := server.RedeemInvitation(code, kind, "", "a"); !errors.Is(err, ErrInvitationKind) {
+		if _, err := server.RedeemInvitation(code, kind, "", "a", "", ""); !errors.Is(err, ErrInvitationKind) {
 			t.Fatalf("échange d'un lien de compte en %q : %v, attendu « d'une autre sorte »", kind, err)
 		}
 	}

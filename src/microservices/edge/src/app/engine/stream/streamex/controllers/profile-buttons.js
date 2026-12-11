@@ -1,3 +1,5 @@
+import { MENU_BUTTON } from "../../../libs/key-mapping.js";
+
 // Le pont entre le vocabulaire du DESSIN (`CROSS`, `DPAD_UP`) et les
 // identifiants du PROFIL de la console (`cross`, `dup`, servis par
 // /profile.json).
@@ -30,6 +32,58 @@ export function resolveProfileButton(profileButtons, mapping, name) {
 	}
 
 	return null;
+}
+
+// LES BOUTONS DU PROFIL QUE TIENT UNE MANETTE PHYSIQUE (`#922`) : ses touches tenues (les indices de l'API Gamepad, en
+// chaînes), lues par SA correspondance (réglée par manette virtuelle : Réglages › Manettes, ou le menu de la partie),
+// puis par la table du dessin de la console vers le profil (`names`). Les règles du rétro
+// (use-retrogaming-physical-gamepad.js) :
+//   - un accord (« 12+15 ») vaut quand toutes ses touches sont tenues, et ses touches ne valent plus seules ;
+//   - une touche sans ligne dans la correspondance, ou dont le nom n'est pas au profil, prend sa place dans l'ordre de
+//     la console (`fallback(touche)`) : une manette jamais réglée joue comme avant.
+// Une diagonale que le profil n'a pas (la PS3, la Xbox) part en ses deux directions. HOME ouvre le menu de la partie et
+// n'atteint jamais le jeu (engine/libs/key-mapping.js, MENU_BUTTON) — pas même le « home » d'un profil (la Switch) : sa
+// touche ne prend pas non plus sa place dans l'ordre de la console.
+const DIAGONALS = {
+	DPAD_UP_LEFT: ["DPAD_UP", "DPAD_LEFT"],
+	DPAD_UP_RIGHT: ["DPAD_UP", "DPAD_RIGHT"],
+	DPAD_DOWN_LEFT: ["DPAD_DOWN", "DPAD_LEFT"],
+	DPAD_DOWN_RIGHT: ["DPAD_DOWN", "DPAD_RIGHT"],
+};
+
+export function heldProfileIds(held, keyMapping, names, profileButtons, fallback) {
+	const idsOf = (name) => {
+		if (name === MENU_BUTTON) {
+			return [];
+		}
+		const found = resolveProfileButton(profileButtons, names, name);
+		if (found) {
+			return [found.id];
+		}
+
+		return (DIAGONALS[name] || []).map((part) => resolveProfileButton(profileButtons, names, part)?.id).filter(Boolean);
+	};
+	const ids = new Set();
+	const covered = new Set();
+
+	for (const [input, name] of Object.entries(keyMapping)) {
+		const codes = input.split("+");
+		if (codes.length < 2 || !codes.every((code) => held.has(code))) {
+			continue;
+		}
+		idsOf(name).forEach((id) => ids.add(id));
+		codes.forEach((code) => covered.add(code));
+	}
+	for (const code of held) {
+		if (covered.has(code) || keyMapping[code] === MENU_BUTTON) {
+			continue;
+		}
+		const mapped = keyMapping[code] ? idsOf(keyMapping[code]) : [];
+		const found = mapped.length ? mapped : [fallback(code)].filter(Boolean);
+		found.forEach((id) => ids.add(id));
+	}
+
+	return ids;
 }
 
 // makeCanDrawButton — le prédicat que ControllerLayout attend.

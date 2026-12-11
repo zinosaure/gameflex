@@ -105,6 +105,9 @@ type RomEntry struct {
 	// InstalledOnly — un jeu PC dont il ne reste que l'installation (listing.Item.InstalledOnly, chantier 99) : il se
 	// joue, ne se télécharge pas, et ne se supprime pas d'ici (il se désinstalle depuis Réglages › PC).
 	InstalledOnly bool `json:"installedOnly,omitempty"`
+	// InstalledWith — le cœur de l'installation d'un jeu PC, que son correctif désigne (docker.PCInstalledCores) : tout
+	// lancement le prend, et la fiche le montre verrouillé. Absent : pas de correctif.
+	InstalledWith string `json:"installedWith,omitempty"`
 	// Ports — les ports qui acceptent ce jeu (catalogEntry.Ports, chantier 91) : le préréglage ne propose
 	// qu'eux. Absent : aucun port ne le joue.
 	Ports []string `json:"ports,omitempty"`

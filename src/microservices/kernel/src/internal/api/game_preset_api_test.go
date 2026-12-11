@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"gameflex/kernel/internal/auth"
 	"gameflex/storage"
@@ -74,5 +75,93 @@ func TestTheGamePresetIsOfferedToEveryPlayer(t *testing.T) {
 	}
 	if got := statusCall(t, router, "", http.MethodGet, "/ps5/roms/"+storage.RomID("ps5", "Final Fantasy XVI")+"/preset", nil).Code; got != http.StatusUnauthorized {
 		t.Fatalf("sans jeton = %d, attendu 401", got)
+	}
+}
+
+// UN JEU PC INSTALLÉ SUR UN DISQUE, SA SOURCE SUR UN AUTRE (le porteur, 2026-12-09 : Wukong installé sur Nuxbox, son
+// installateur sur Gamebox) : la liste de Nuxbox le montre, et sa fiche, demandée à Nuxbox, est celle de sa source —
+// son préréglage celui de son correctif, Proton et le choix de son installation.
+func TestAPCGameInstalledOnADiskHasThePresetOfItsSource(t *testing.T) {
+	server, _ := listingServer(t)
+	server.config.JWTSecret = facadeTestSecret
+	sources := testDisk(t, "Gamebox", true, "pc/Black Myth Wukong/Setup.exe")
+	installed := testDisk(t, "Nuxbox", true)
+	withDisks(server, sources, installed)
+	wukong := storage.RomID("pc", "Black Myth Wukong")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(paramsRoot, "patches", "pc", wukong, "settings.json"),
+		`{"name":"Black Myth Wukong","system":"Proton","values":{"windowsVersion":"win11"}}`)
+	router := server.retroRouter()
+	player := statusToken(t, "ami", auth.RoleAdmin+1)
+
+	recorder := statusCall(t, router, player, http.MethodGet, "/pc/roms/"+wukong+"/preset?disk=Nuxbox&core=Proton%20(streamex)", nil)
+	var answer struct {
+		Data struct {
+			Game    string `json:"game"`
+			Patched bool   `json:"patched"`
+			Params  []struct {
+				ID    string `json:"id"`
+				Value any    `json:"value"`
+			} `json:"params"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || recorder.Code != http.StatusOK {
+		t.Fatalf("préréglage depuis Nuxbox = %d %s", recorder.Code, recorder.Body.String())
+	}
+	windows := ""
+	for _, field := range answer.Data.Params {
+		if field.ID == "windowsVersion" {
+			windows, _ = field.Value.(string)
+		}
+	}
+	if answer.Data.Game != wukong || !answer.Data.Patched || windows != "win11" {
+		t.Fatalf("le préréglage de son correctif : %+v", answer.Data)
+	}
+	if got := statusCall(t, router, player, http.MethodGet, "/pc/roms/"+storage.RomID("pc", "Absent")+"/preset?disk=Nuxbox", nil).Code; got != http.StatusNotFound {
+		t.Fatalf("un jeu qui n'est nulle part = %d, attendu 404", got)
+	}
+}
+
+// LE CORRECTIF D'UN JEU PC SE MONTRE DANS SA PAGE DES RÉGLAGES (le porteur, 2026-12-09 : « On va garder les info dans son
+// fichier correctif ») : sous sa référence, le nom que le lancement lui cherche — et non grisé faute d'identifiant de
+// disque, qu'un jeu PC n'a pas.
+func TestTheInstallationPatchOfAPCGameShowsInItsSettingsPage(t *testing.T) {
+	server, _ := listingServer(t)
+	server.config.JWTSecret = facadeTestSecret
+	server.streamexIndexAt = time.Now()
+	withDisks(server, testDisk(t, "Gamebox", true, "pc/Black Myth Wukong/Setup.exe"), testDisk(t, "Nuxbox", true))
+	wukong := storage.RomID("pc", "Black Myth Wukong")
+	patch := filepath.Join(paramsRoot, "patches", "pc", wukong, "settings.json")
+	if err := os.MkdirAll(filepath.Dir(patch), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(patch, []byte(`{"name":"Black Myth Wukong","system":"Proton","values":{"windowsVersion":"win11"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := statusCall(t, server.retroRouter(), statusToken(t, "admin", auth.RoleAdmin), http.MethodGet, "/pc/roms/"+wukong+"/patch?disk=Nuxbox", nil)
+	var answer struct {
+		Data struct {
+			GameID    string `json:"gameId"`
+			Folder    string `json:"folder"`
+			Installed *struct {
+				Files []string `json:"files"`
+			} `json:"installed"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || recorder.Code != http.StatusOK {
+		t.Fatalf("correctif depuis Nuxbox = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if answer.Data.GameID != wukong || answer.Data.Folder != "patches/pc/"+wukong+"/" || answer.Data.Installed == nil ||
+		len(answer.Data.Installed.Files) != 1 || answer.Data.Installed.Files[0] != "settings.json" {
+		t.Fatalf("le correctif de son installation : %+v", answer.Data)
 	}
 }

@@ -1,5 +1,6 @@
 import { gatewayViewerSignalUrl } from "../../api/gateway.js";
 import { optimizeSdpForLowLatency } from "./webrtc-low-latency-sdp.js";
+import { openSocket } from "../../../libs/open-socket.js";
 
 // NO_POSTER — l'affiche de TOUTE vidéo de flux : une image transparente d'un
 // pixel. Sans affiche, la WebView d'Android dessine la sienne tant qu'aucune
@@ -104,7 +105,7 @@ export async function answerGatewayOffer(pc, gateway, origin, onSocket = null) {
     // Ouvert APRÈS l'offre posée : le gateway rejoue tout de suite les
     // candidats qu'il a déjà, et un candidat ajouté avant la description
     // distante est refusé — donc perdu.
-    socket = new WebSocket(gatewayViewerSignalUrl(gateway.sessionId, gateway.viewerId, origin));
+    socket = openSocket(gatewayViewerSignalUrl(gateway.sessionId, gateway.viewerId, origin));
     onSocket?.(socket);
     socket.onopen = () => {
         for (const message of outbox.splice(0)) {

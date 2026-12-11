@@ -25,7 +25,7 @@ function moveTo(pads, key, number) {
 }
 
 // UNE MANETTE DE CET APPAREIL (chantier 84) : activée ou non, son numéro — l'ordre dans lequel les manettes prennent les
-// sièges d'une partie —, par le bouton de la section ; puis la correspondance de ses touches, sur la page Manettes.
+// sièges d'une partie —, enregistrés au changement (`#845`) ; puis la correspondance de ses touches, sur la page Manettes.
 export default function ConnectedPad() {
     const { t } = useTranslation();
     const { key } = useParams();

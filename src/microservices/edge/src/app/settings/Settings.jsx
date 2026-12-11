@@ -4,10 +4,13 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { can, DataProvider, useAuth, useData } from "../libs/data.jsx";
 import { returnToAppHome, setRemoteTarget } from "../libs/api.js";
 import { adminThere, REMOTE_PAGES, RemoteAdminContext } from "../libs/remote-admin.js";
+import { SHELL } from "../libs/client.js";
 import { COFFEE_URL, openExternal } from "../libs/links.js";
 import { toast } from "../shell/Shell.jsx";
 import SettingsPage, { useSettingsNavigation } from "./SettingsPage.jsx";
 import { SETTINGS_ROUTES, settingsPath } from "../globals/routes.js";
+import { IndexedRoute } from "../globals/settings-index.js";
+import { SearchSection } from "./Search.jsx";
 import { AccountName } from "../bricks/AccountName.jsx";
 import { AdminMark } from "../bricks/AdminMark.jsx";
 import { Avatar } from "../bricks/Avatar.jsx";
@@ -19,7 +22,7 @@ import { atUsername } from "../globals/accounts.js";
 import { CONSOLE_ICON } from "../globals/icons.js";
 
 // LES RÉGLAGES (le porteur, 2026-11-12 : « l'interface des settings »), en direction C (validée le 2026-11-13) :
-// Mon compte (la carte du compte, seule : elle ouvre Profil), les tuiles de ce que TOUT compte voit (Manettes,
+// Mon compte (la carte du compte, seule : elle ouvre Profil), la section de ce que TOUT compte voit (Manettes,
 // Application, Catalogue, Inviter), puis des groupes en lignes — Serveur et Personnes (un administrateur seulement,
 // l'insigne vert à côté de leur titre), À propos — et, en bas, « Session » : l'accueil de l'application et la
 // déconnexion. Chaque entrée
@@ -47,7 +50,8 @@ import { CONSOLE_ICON } from "../globals/icons.js";
 // `url` : une entrée qui n'ouvre pas de page des Réglages mais une adresse d'un autre site (`opens="link"`).
 // `disabled` : une ligne grisée, qui annonce une page pas encore faite.
 // Une entrée : sa clé, son icône (la couleur est celle du sens de sa section), si ce compte la voit, son adresse dehors.
-const item = (key, icon, show = true, url = null, disabled = false) => (show ? { key, icon, url, disabled } : null);
+// `help` : la clé d'une autre aide que la sienne.
+const item = (key, icon, show = true, url = null, disabled = false, help = null) => (show ? { key, icon, url, disabled, help } : null);
 
 export function useSettingsGroups() {
     const { capabilities } = useData();
@@ -66,16 +70,29 @@ export function useSettingsGroups() {
         // LES TUILES DEVIENNENT DES SECTIONS (le porteur, 2026-11-25 : « On remplacera les tuiles par des sections dans
         // settings » ; « remplace le texte "cet appareil" par "réglages" ») : « Réglages » — ce qui ne vaut que pour cet
         // appareil —, puis « Ce serveur » — ses jeux, y inviter quelqu'un.
+        // LE CLIENT DE LA FÉDÉRATION (chantier 100, B3.2) : ses serveurs sont ceux de CET appareil — « Fédération » en
+        // tête de ses réglages, sans administrateur ; « Ce serveur » n'a pas de sens, il n'en est pas un.
         {
             key: "device", sense: "modify", items: [
+                item("federation", "bi-arrow-left-right", has("federationClient"), null, false, "settings.items.federation.clientHelp"),
                 item("gamepads", "bi-controller"),
                 item("application", "bi-sliders"),
+                // LE CODE PIN DE L'APPAREIL (chantier 100, B3.7) : au client seul, qui n'a pas de compte à protéger d'un mot
+                // de passe — quatre chiffres demandés à l'ouverture (Pin.jsx, PinLock.jsx).
+                item("pin", "bi-lock", has("federationClient")),
+                // LE CLIENT VPN DE CET APPAREIL (chantier 101, V4, VpnClient.jsx) : GameFlex OS et l'AppImage joignent les
+                // serveurs rejoints par leur tunnel quand ils ne répondent pas en direct. Un administrateur le règle ; au
+                // client de la fédération, qui n'a pas de compte, l'appareil lui-même (l'application GameFlex FE, V5b).
+                item("vpnClient", "bi-shield-check", has("vpnClient") && (isAdmin || has("federationClient"))),
             ],
         },
         {
             key: "here", sense: "play", items: [
-                item("catalogGames", "bi-disc"),
-                item("invite", "bi-qr-code"),
+                // NI AU CLIENT DE LA FÉDÉRATION NI À GAMEFLEX OS (le porteur, 2026-12-07 : « c'est toute la partie
+                // settings/this server/games qui doit être retiré pour la version OS et fe ») : ses téléchargements passent
+                // par le navigateur, qu'ils n'ont pas — « Télécharger dans la bibliothèque » le remplace (#865).
+                item("catalogGames", "bi-disc", !has("federationClient") && !has("consoleWindow")),
+                item("invite", "bi-qr-code", !has("federationClient")),
             ],
         },
         // QUATRE GROUPES POUR L'ADMINISTRATEUR (le porteur, 2026-11-20 : « On remplace "serveur" et "personnes et partage"
@@ -97,7 +114,9 @@ export function useSettingsGroups() {
                 // dans le launch.sh ») : l'identifiant du récepteur (Cast.jsx). Sur toutes les plateformes (le porteur,
                 // 2026-11-26 : « le cast to tv c'est toutes les plateformes qui utilise ») : chaque hôte le garde
                 // (`/api/v1/cast`), même vu d'une page qui ne sait pas encore caster elle-même (`castToTv`, #124).
-                item("cast", "bi-cast"),
+                // Sauf sur GameFlex OS (le porteur, 2026-12-07 : « Google cast à retirer aussi sur la version FE et OS ») :
+                // rien n'y caste (#868).
+                item("cast", "bi-cast", !has("consoleWindow")),
             ],
         },
         {
@@ -118,6 +137,9 @@ export function useSettingsGroups() {
             key: "server", admin: true, sense: "modify", items: [
                 // CE QUI A QUITTÉ LE COMPOSE (chantier 81) : son nom, les manettes, les parties par console, le miroir, le GPU.
                 item("serverConfig", "bi-hdd-network", has("serverConfig")),
+                // LE VPN INTÉGRÉ (chantier 101) : le serveur WireGuard du service des comptes, sur toutes les sortes de
+                // serveurs (Vpn.jsx) — pas au client de la fédération, qui n'en est pas un.
+                item("vpn", "bi-shield-lock", !has("federationClient")),
                 item("logs", "bi-journal-text", true),
                 item("cache", "bi-archive", true),
                 item("rescan", "bi-arrow-repeat", true),
@@ -125,6 +147,9 @@ export function useSettingsGroups() {
         },
         {
             key: "about", sense: "optional", items: [
+                // LA MISE À JOUR DE GAMEFLEX FE (chantier 100, B4.5) : dans la coquille Android seulement, qui l'installe
+                // elle-même (Update.jsx) ; la page cliente d'un navigateur est toujours celle de son serveur.
+                item("update", "bi-cloud-arrow-down", SHELL !== null),
                 // LE PROJET SUR GITHUB (le porteur, 2026-11-14, chantier 53, P13 : « dans settings > about rajoute "GameFlex"
                 // avec un lien vers le GitHub : Readme, Licence, Fédération, etc... vers chaque doc et aussi le repos ») : le
                 // dépôt public et chacun de ses documents (about/Project.jsx, ProjectPage).
@@ -133,7 +158,7 @@ export function useSettingsGroups() {
                 // about "Licence" ») : sa page reste (LicencePage), son entrée revient en décommentant la ligne.
                 // item("licence", "bi-patch-check", isAdmin),
                 item("credits", "bi-c-circle", true),
-                item("download", "bi-android2", has("appDownload")),
+                item("download", "bi-download", has("appDownload")),
             ],
         },
         // BUY ME A COFFEE (le porteur, 2026-11-14, chantier 53, P13), DANS SA SECTION « SOUTIEN » (le porteur, 2026-11-25 :
@@ -228,13 +253,15 @@ function RemoteAdmin() {
 }
 
 // LA LISTE, en direction C (validée par le porteur le 2026-11-13) : « Mon compte » — la carte du compte, seule (elle
-// ouvre Profil, qui tient le mot de passe, le jeton et les sauvegardes) —, les tuiles de ce que tout compte voit, puis
+// ouvre Profil, qui tient le mot de passe, le jeton et les sauvegardes) —, la section de ce que tout compte voit, puis
 // les groupes en lignes, et « Session » en bas. CHAQUE GROUPE A SON TITRE (le porteur, 2026-11-13 : « chaque section
 // doit toujours avoir un titre si possible ») : la carte celui de « Mon compte », Se déconnecter « Session », comme
 // dans les modèles (01-reglages). La carte : le nom, le badge d'un administrateur, « @identifiant » dessous, rien
 // d'autre (le porteur, 2026-11-14 : « le sous-titre ne doit contenir que le username avec le @ devant. Pour les
 // administrateurs on rajoute le shield dans son nom. »).
-function SettingsList({ groups }) {
+// « RECHERCHER » EN TÊTE, TOUJOURS (`#895` ; le porteur, 2026-12-08 : « Oui toujours en premier ») : au-dessus de « Mon
+// compte », et au FE, qui n'a pas de compte (Search.jsx).
+function SettingsList({ groups, canOpen }) {
     const { t } = useTranslation();
     const { open } = useSettingsNavigation();
     const { user, isAdmin } = useAuth();
@@ -245,18 +272,19 @@ function SettingsList({ groups }) {
     // qui ne tenait qu'une ligne) : un geste, sans page à ouvrir ; l'application qui ne répond pas le dit.
     const goHome = async () => {
         if (!(await returnToAppHome(capabilities))) {
-            toast(t("settings.appHomeFailed"));
+            toast(t("settings.appHomeFailed"), "danger");
         }
     };
     const row = (entry) => (
         <NavRow key={entry.key} id={`s-${entry.key}`} icon={entry.icon} label={t(`settings.items.${entry.key}.label`)}
-            help={entry.key === "logout" ? null : t(`settings.items.${entry.key}.help`)} opens={entry.url ? "link" : entry.key === "appHome" ? "action" : "page"}
+            help={entry.key === "logout" ? null : t(entry.help || `settings.items.${entry.key}.help`)} opens={entry.url ? "link" : entry.key === "appHome" ? "action" : "page"}
             disabled={entry.disabled} onOpen={() => (entry.url ? openExternal(entry.url) : entry.key === "appHome" ? goHome() : open(settingsPath(entry.key), `s-${entry.key}`))} />
     );
 
     // Son en-tête est celui de toute page des Réglages (PageHeader) : son Retour les quitte.
     return (
         <SettingsPage title={t("settings.title")} parent={null} guides={[["install"], ["library", "1-add-a-console"]]}>
+            <SearchSection canOpen={canOpen} />
             {card && (
                 <Section title={t("settings.groups.account")} help={t("settings.groupsHelp.account")} sense="info">
                     <Rows>
@@ -291,13 +319,17 @@ export default function Settings() {
         ...(can(capabilities, "accounts") ? ["profile"] : []),
         ...(can(capabilities, "staging") && isAdmin ? ["templates"] : []),
     ]);
+    // Une page que ce compte peut ouvrir : son entrée dans la liste, et la capacité de l'hôte qu'elle demande. La même
+    // règle pour les routes et pour la recherche (Search.jsx), qui ne mène qu'à elles.
+    const canOpen = (route) => available.has(route.entry) && (!route.capability || can(capabilities, route.capability));
 
     return (
         <Routes>
-            <Route index element={<SettingsList groups={groups} />} />
+            <Route index element={<SettingsList groups={groups} canOpen={canOpen} />} />
             <Route path="remote/:serverId/*" element={<RemoteAdmin />} />
-            {SETTINGS_ROUTES.map(({ entry, path, page: Page, capability }) => (
-                <Route key={path} path={path} element={available.has(entry) && (!capability || can(capabilities, capability)) ? <Page /> : <Navigate to="/settings" replace />} />
+            {SETTINGS_ROUTES.map((route) => (
+                <Route key={route.path} path={route.path} element={canOpen(route)
+                    ? <IndexedRoute.Provider value={route}><route.page /></IndexedRoute.Provider> : <Navigate to="/settings" replace />} />
             ))}
             <Route path="*" element={<Navigate to="/settings" replace />} />
         </Routes>

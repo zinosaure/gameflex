@@ -430,6 +430,7 @@ type Param struct {
 	Translations map[string]ParamText `json:"translations,omitempty"`
 	PerGame      bool                 `json:"perGame,omitempty"`
 	Engine       string               `json:"engine,omitempty"`
+	Admin        bool                 `json:"admin,omitempty"`
 }
 
 // Preset — un préréglage tel que le formulaire le prend : ses valeurs déjà
@@ -574,6 +575,7 @@ func withShippedTexts(definition file, ref Ref) file {
 			mine.Translations = theirs.Translations
 			mine.PerGame = theirs.PerGame
 			mine.Engine = theirs.Engine
+			mine.Admin = theirs.Admin
 			if mine.Options != nil && theirs.Options != nil {
 				options := orderedMap[string]{}
 				for _, value := range mine.Options.keys {
@@ -632,7 +634,7 @@ func fieldOf(id string, p param) Param {
 	field := Param{
 		ID: id, Type: p.Type, Label: p.Label, Description: p.Description,
 		Config: normalConfig(p.Config), Value: p.Value, Translations: p.Translations, PerGame: p.PerGame,
-		Engine: p.Engine,
+		Engine: p.Engine, Admin: p.Admin,
 	}
 	if p.Options != nil {
 		for _, value := range p.Options.keys {

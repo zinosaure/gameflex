@@ -29,6 +29,140 @@ func steamLoginUsers(storageRoot string) string {
 	return filepath.Join(docker.SteamHome(storageRoot), ".steam", "debian-installation", "config", "loginusers.vdf")
 }
 
+// SE DÉCONNECTER DE STEAM (chantier 98, `#831` ; le porteur, 2026-12-10 : « Pour Steam tu peux le coder ») —
+// POST /api/v1/steam/sign-out. Steam garde la connexion à trois endroits de son dossier, et les trois s'effacent :
+//   - le jeton (`ConnectCache` de debian-installation/local.vdf), sans lequel Steam ne se reconnecte pas seul ;
+//   - la connexion automatique (`AutoLoginUser` de registry.vdf), le compte que Steam ouvre au démarrage ;
+//   - les comptes connus (config/loginusers.vdf), d'où la page tire le nom du compte.
+//
+// Refusé pendant une partie Steam : Steam réécrit ces fichiers en s'arrêtant, et le compte reviendrait.
+func (server *Server) handleSteamSignOut(w http.ResponseWriter, r *http.Request) {
+	for _, session := range server.manager.List() {
+		if session.Console == "steam" {
+			writeErrorCode(w, http.StatusConflict, "steam_running", "Steam is running: quit its game first")
+
+			return
+		}
+	}
+	if err := steamSignOut(server.steamRoot()); err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, "sign_out_failed", err.Error())
+
+		return
+	}
+	server.handleSteam(w, r)
+}
+
+// steamSignOut — les trois effacements, sous la racine `storageRoot` ; un fichier absent n'a rien à effacer.
+func steamSignOut(storageRoot string) error {
+	base := filepath.Join(docker.SteamHome(storageRoot), ".steam")
+	if err := rewriteSteamFile(filepath.Join(base, "debian-installation", "local.vdf"), func(text string) string {
+		return emptyKeyValuesBlock(text, "ConnectCache")
+	}); err != nil {
+		return err
+	}
+	if err := rewriteSteamFile(filepath.Join(base, "registry.vdf"), func(text string) string {
+		return blankKeyValuesValue(text, "AutoLoginUser")
+	}); err != nil {
+		return err
+	}
+	if err := os.Remove(steamLoginUsers(storageRoot)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}
+
+// rewriteSteamFile — le fichier relu, changé par `change`, réécrit en place (son propriétaire et ses droits gardés :
+// Steam l'écrit sous l'utilisateur de la partie).
+func rewriteSteamFile(path string, change func(string) string) error {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if next := change(string(raw)); next != string(raw) {
+		return os.WriteFile(path, []byte(next), 0o644)
+	}
+
+	return nil
+}
+
+// keyValuesNext — la position du prochain élément d'un fichier de Steam (KeyValues) à partir de `from` : une chaîne
+// entre guillemets (`end` juste après le guillemet fermant), ou une accolade ; -1 à la fin. Les commentaires « // »
+// sont sautés, comme catalog.KeyValuesTokens.
+func keyValuesNext(text string, from int) (start, end int) {
+	for index := from; index < len(text); index++ {
+		switch character := text[index]; {
+		case character == '{' || character == '}':
+			return index, index + 1
+		case character == '/' && index+1 < len(text) && text[index+1] == '/':
+			for index < len(text) && text[index] != '\n' {
+				index++
+			}
+		case character == '"':
+			for end = index + 1; end < len(text) && text[end] != '"'; end++ {
+				if text[end] == '\\' {
+					end++
+				}
+			}
+
+			return index, min(end+1, len(text))
+		}
+	}
+
+	return -1, -1
+}
+
+// keyValuesKey — la fin de la clé `key` (sans égard à la casse), et la position de ce qui la suit ; -1 sans elle.
+func keyValuesKey(text, key string) (keyStart, valueStart, valueEnd int) {
+	for start, end := keyValuesNext(text, 0); start >= 0; start, end = keyValuesNext(text, end) {
+		if text[start] != '"' || !strings.EqualFold(text[start+1:end-1], key) {
+			continue
+		}
+		valueStart, valueEnd = keyValuesNext(text, end)
+
+		return start, valueStart, valueEnd
+	}
+
+	return -1, -1, -1
+}
+
+// emptyKeyValuesBlock — le bloc de la clé `key` vidé (`"ConnectCache" { }`) ; le texte tel quel sans lui.
+func emptyKeyValuesBlock(text, key string) string {
+	keyStart, open, _ := keyValuesKey(text, key)
+	if keyStart < 0 || open < 0 || text[open] != '{' {
+		return text
+	}
+	depth := 0
+	for start, end := open, open+1; start >= 0; start, end = keyValuesNext(text, end) {
+		switch text[start] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+		if depth == 0 {
+			indent := text[strings.LastIndexByte(text[:keyStart], '\n')+1 : keyStart]
+
+			return text[:open] + "{\n" + indent + "}" + text[end:]
+		}
+	}
+
+	return text
+}
+
+// blankKeyValuesValue — la valeur de la clé `key` vidée (`"AutoLoginUser" ""`) ; le texte tel quel sans elle.
+func blankKeyValuesValue(text, key string) string {
+	keyStart, start, end := keyValuesKey(text, key)
+	if keyStart < 0 || start < 0 || text[start] != '"' {
+		return text
+	}
+
+	return text[:start] + `""` + text[end:]
+}
+
 // steamAccount — le nom public du compte le plus récent de loginusers.vdf (« MostRecent » à 1, sinon le premier) ; vide
 // sans fichier ou sans compte.
 //

@@ -202,6 +202,10 @@ func (server *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, pri
 			return
 		}
 	}
+	// Le nom affiché part au kernel avec les comptes (chantier 100, S5) : il le donne chez les serveurs fédérés.
+	if body.DisplayName != nil {
+		server.accountsChanged()
+	}
 	if !changingPassword {
 		respondItem(w, http.StatusOK, server.fetchUserResponse(principal.ID))
 		return
@@ -252,10 +256,13 @@ func (server *Server) handleResolveUsers(w http.ResponseWriter, r *http.Request,
 // handleListMembers — invite panel source: every member, most recent
 // connection first (offline users included — the frontend overlays live
 // presence badges on top). Not admin-gated: any member can invite another.
+// Un compte suspendu ou désactivé n'y paraît plus (`#852` ; le porteur,
+// 2026-12-08 : « il n'apparaît plus tant qu'il est désactivé »).
 func (server *Server) handleListMembers(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	rows, err := server.db.Query(
 		`SELECT id, username, display_name, last_login
 		 FROM users
+		 WHERE suspended_at IS NULL AND deactivated_at IS NULL
 		 ORDER BY last_login IS NULL, last_login DESC, username ASC`,
 	)
 	if err != nil {
@@ -556,8 +563,15 @@ func (server *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p
 		Consoles    *[]string `json:"consoles"`
 		// MfaRequired — imposer la double authentification à ce membre (chantier 80).
 		MfaRequired *bool `json:"mfa_required"`
+		// Suspended — le suspendre, ou lever sa suspension (`#852`, account_state.go) ; jamais son propre compte : celui-là
+		// se désactive depuis son profil (le porteur, 2026-12-08 : « en passant par profile et non par admin/members »).
+		Suspended *bool `json:"suspended"`
 	}
 	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Suspended != nil && id == principal.ID {
+		respondErrorCode(w, http.StatusForbidden, "own_account_suspend", "Cannot suspend your own account.")
 		return
 	}
 
@@ -591,6 +605,13 @@ func (server *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p
 	if err := server.applyUserUpdate(id, updates); err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
+	}
+	if body.Suspended != nil {
+		if err := server.setSuspended(id, *body.Suspended); err != nil {
+			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+			return
+		}
+		slog.Info("member account", "user_id", id, "suspended", *body.Suspended, "by", principal.Username)
 	}
 	server.accountsChanged()
 	respondItem(w, http.StatusOK, server.memberResponse(id))

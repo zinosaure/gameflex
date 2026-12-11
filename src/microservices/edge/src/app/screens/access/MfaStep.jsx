@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ButtonSection } from "../../bricks/ButtonSection.jsx";
 import { loginMfa } from "../../libs/api.js";
-import { focusElement } from "../../libs/input.js";
 import { Form, formContext, FormButton, FormButtons } from "../../ui/Forms.jsx";
 import { MfaEnrollment, RecoveryCodes } from "../../ui/Mfa.jsx";
 
@@ -9,8 +9,9 @@ import { MfaEnrollment, RecoveryCodes } from "../../ui/Mfa.jsx";
 // (Join.jsx), quand le service des comptes demande un code plutôt que d'ouvrir la session. `challenge` : sa réponse —
 // `mfa: "code"` (le code de l'application, ou un code de secours), ou `mfa: "enroll"` (la double authentification est
 // imposée et pas encore activée : le code QR, la clé, puis un premier code). Une activation finie montre les codes de
-// secours UNE fois, avant d'entrer. `onSession` : la session ouverte ; `onCancel` : revenir au mot de passe.
-export default function MfaStep({ challenge, onSession, onCancel }) {
+// secours UNE fois, avant d'entrer. `onSession` : la session ouverte ; `onCancel` : revenir au mot de passe ; `onNext` :
+// un temps de plus, la réactivation d'un compte que son membre a désactivé (`#853`, ReactivateStep.jsx).
+export default function MfaStep({ challenge, onSession, onNext, onCancel }) {
     const { t } = useTranslation();
     const [values, setValues] = useState({ code: "" });
     const form = formContext(values, setValues);
@@ -19,10 +20,6 @@ export default function MfaStep({ challenge, onSession, onCancel }) {
     const [opened, setOpened] = useState(null);
     const enroll = challenge.mfa === "enroll";
 
-    useEffect(() => {
-        focusElement(document.querySelector('[data-key="mfa-code"]'), true);
-    }, []);
-
     const submit = async (event) => {
         event.preventDefault();
         setPending(true);
@@ -30,6 +27,11 @@ export default function MfaStep({ challenge, onSession, onCancel }) {
         const result = await loginMfa(challenge.mfa_token, values.code.trim());
         setPending(false);
 
+        if (result.ok && result.item?.reactivate) {
+            onNext(result.item);
+
+            return;
+        }
         if (result.ok && result.item?.access_token) {
             if (result.item.recovery_codes?.length) {
                 setOpened(result.item);
@@ -68,11 +70,12 @@ export default function MfaStep({ challenge, onSession, onCancel }) {
             {enroll && <MfaEnrollment uri={challenge.uri} secret={challenge.secret} />}
             <Form.Text name="code" context={form} props={{ "data-nav": true, "data-key": "mfa-code", autoComplete: "one-time-code", inputMode: enroll ? "numeric" : "text",
                 placeholder: t(enroll ? "mfa.firstCode" : "mfa.code"), "aria-label": t(enroll ? "mfa.firstCode" : "mfa.code") }} />
-            {error && <p className="small text-danger mb-0" role="alert">{error}</p>}
-            <FormButtons split="25/75">
-                <FormButton bare id="mfa-back" type="button" kind="other" label={t("mfa.back")} isReplaced onClick={() => onCancel("")} />
-                <FormButton bare id="mfa-submit" label={t(enroll ? "mfa.enable" : "mfa.verify")} isReplaced={Boolean(values.code.trim())} pending={pending} disabled={!values.code.trim()} />
-            </FormButtons>
+            <ButtonSection state={pending ? t("submit.state.pending") : values.code.trim() ? t("submit.code.ready") : t("submit.code.idle")} reply={error ? { tone: "failed", text: error } : null}>
+                <FormButtons split="25/75">
+                    <FormButton bare id="mfa-back" type="button" kind="other" label={t("mfa.back")} isReplaced onClick={() => onCancel("")} />
+                    <FormButton bare id="mfa-submit" label={t(enroll ? "mfa.enable" : "mfa.verify")} isReplaced={Boolean(values.code.trim())} pending={pending} disabled={!values.code.trim()} />
+                </FormButtons>
+            </ButtonSection>
         </form>
     );
 }

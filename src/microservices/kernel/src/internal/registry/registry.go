@@ -53,6 +53,11 @@ type Session struct {
 	// name — see Owner below, populated at Register.
 	Initiator string    `json:"-"`
 	StartedAt time.Time `json:"startedAt"`
+	// Private — LA PARTIE QUE SEUL SON PROPRIÉTAIRE VOIT (`#838`, manager.Session.Private) : le client d'une boutique
+	// sans jeu (Steam, où l'on se connecte, entre sa carte, montre le QR de connexion), l'installation d'un jeu PC ou
+	// d'une mise à jour. Seuls son propriétaire et les administrateurs de ce serveur la voient et la regardent (un
+	// administrateur peut en aider un autre) ; jamais « En direct », que la page tient sur ce champ.
+	Private bool `json:"private,omitempty"`
 	// MaxPlayers is fixed at Register time (console capacity / 1 for
 	// remoteplay's single-controller model). PlayerCount is always
 	// len(Players) — kept as its own field so JSON consumers don't need to

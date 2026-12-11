@@ -27,7 +27,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
 
-ARG PROTON_FILE=GE-Proton11-16-x86_64.tar.gz
+ARG PROTON_FILE=GE-Proton11-17-x86_64.tar.gz
 ARG PROTON_TESTED="${PROTON_FILE}"
 ENV GAMEFLEX_EMULATOR_FILE=${PROTON_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/pc \
     GAMEFLEX_EMULATOR_PATTERN="GE-Proton*-x86_64.tar.gz" GAMEFLEX_EMULATOR_NAME="Proton" \

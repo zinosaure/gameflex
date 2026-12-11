@@ -1,5 +1,4 @@
 // Route : /settings/federation/servers/<id> — un serveur rejoint.
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -9,11 +8,15 @@ import NavRow from "../../../bricks/NavRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { fetchServer, removeServerRegistry } from "../../../libs/api.js";
+import { CLIENT } from "../../../libs/client.js";
 import { useData } from "../../../libs/data.jsx";
+import { useFederationSession } from "../../../libs/federation.js";
+import { ClientAccountSection, FederatedTokenForm } from "../../../screens/access/FederatedAccount.jsx";
 import { REMOTE_PAGES, remoteRoot, useAdminThere, useRemoteAdmin } from "../../../libs/remote-admin.js";
 import SettingsPage, { useSettingsNavigation } from "../../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../../profile/Federation.jsx";
-import { AccessGrantRows, JOINED, relayedThrough, loadServers, ServerInfoSections, useLevels, usePassed, Waiting } from "../../Federation.jsx";
+import { AccessGrantRows, JOINED, relayedThrough, loadServers, ServerInfoSections, useLevels, usePassed, Waiting, withSavedName } from "../../Federation.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 // UN SERVEUR FÉDÉRÉ, EN SECTIONS D'INFORMATIONS COMME L'ENGRENAGE D'UN JEU (le porteur, 2026-11-16, 2.8 : « Le listing des
 // informations du serveur fédéré en section comme les fiches des jeux ») : ce que la copie de son listing dit de lui —
@@ -23,15 +26,17 @@ import { AccessGrantRows, JOINED, relayedThrough, loadServers, ServerInfoSection
 // dans Réglages › Profil › Fédération (le porteur, 2026-11-16). Le retirer (« Danger »), puis le guide, en dernier.
 export default function Server() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { serverId } = useParams();
     const { refreshServers, servers } = useData();
     const { back, open } = useSettingsNavigation();
     const levels = useLevels();
-    const server = usePassed("server", serverId, () => loadServers(refreshServers, t, i18n.language));
+    const server = withSavedName("server", usePassed("server", serverId, () => loadServers(refreshServers, t, i18n.language)));
     const remote = useRemoteAdmin();
     const adminThereNow = useAdminThere(remote ? null : server);
     const adminHere = !remote && adminThereNow;
+    // AU CLIENT DE LA FÉDÉRATION, SES COMPTES (chantier 100, B3.4) : l'appareil n'a pas de Profil, c'est ici qu'on choisit
+    // celui qui joue, qu'on en connecte un autre et qu'on s'en déconnecte — la session du compte choisi.
+    const federation = useFederationSession(CLIENT ? serverId : null);
 
     // CE QUE SON ACCÈS NOUS OUVRE, RELU À L'OUVERTURE (chantier 83) : il le règle chez lui, et notre copie de son listing ne
     // le sait qu'à sa prochaine lecture. Une fois — jamais en boucle.
@@ -49,7 +54,14 @@ export default function Server() {
 
     return (
         <SettingsPage title={server.label} parent={JOINED} levels={levels}>
-            <ServerInfoSections link={server.link} facts={server.facts} />
+            <ServerInfoSections link={server.link} facts={server.facts} name={server.label}
+                onName={() => open(`${JOINED}/${encodeURIComponent(server.id)}/name`, "fd-server-name", { server })} />
+            {CLIENT && (
+                <>
+                    <ClientAccountSection server={{ id: server.id, link: server.link, name: server.label }} federation={federation} choosing />
+                    <FederatedTokenForm server={{ id: server.id, link: server.link, name: server.label }} refused={federation.code === "accountRefused"} />
+                </>
+            )}
             {server.facts && (
                 <Section title={t("fed.grantsTitle")} help={t("fed.grantsHelp")} sense="modify">
                     {/* LA FICHE COMMUNE (AccessGrantRows), du point de vue de celui qui reçoit l'accès. */}
@@ -75,7 +87,7 @@ export default function Server() {
             <DangerSection id={`fd-del-${server.id}`} help={t("fed.removeHelp")} label={t("fed.remove")} question={`${t("fed.removeConfirm")} ${server.label}`}
                 onConfirm={async () => {
                     const answer = await removeServerRegistry(server.id);
-                    feedback.result(answer.ok, t("fed.removed", { name: server.label }), answer.detail || t("settings.actionFailed"));
+                    toast(answer.ok ? t("fed.removed", { name: server.label }) : answer.detail || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
                     if (answer.ok) {
                         await refreshServers();

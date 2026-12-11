@@ -8,7 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"log/slog"
+	"net/netip"
 	"os"
+	"strconv"
 )
 
 // HandlerPort est fixé par la disposition du conteneur — la décision de base
@@ -44,6 +46,16 @@ type Config struct {
 	// Device — le service tourne dans l'application Android (embed), pas sur un serveur. La double authentification
 	// imposée à tout le serveur n'y existe pas (le porteur, 2026-11-24 : « ça doit être que sur le serveur »).
 	Device bool
+	// VPNPort — le port UDP du VPN intégré (chantier 101), celui qu'on ouvre sur la box : GAMEFLEX_VPN_PORT, 10204
+	// par défaut (le port de la page plus 4, libre depuis que le stockage ne publie plus le sien). Pas 51820 : un
+	// WireGuard déjà là, chez celui qui installe, l'a souvent pris.
+	VPNPort int
+	// VPNPortAtHome — le port se choisit à l'accueil de l'application (le téléphone, le PC, GameFlex OS : `#898`), pas dans
+	// le `.env` d'un serveur. La page VPN dit où le changer.
+	VPNPortAtHome bool
+	// VPNAddresses — les adresses de ce serveur, les seules que le tunnel joint. Sur un serveur, GAMEFLEX_PUBLIC_HOST
+	// (l'adresse du réseau local, celle que la passerelle WebRTC annonce) ; sur un appareil, ses adresses du moment.
+	VPNAddresses func() []netip.Addr
 }
 
 func envOr(name, fallback string) string {
@@ -86,6 +98,16 @@ func Load() Config {
 	// database (cmd/auth, database.StoredVAPIDKey) — never a per-process key,
 	// which broke every push subscription on the next restart.
 	config.VAPIDPrivateKey = os.Getenv("GAMEFLEX_VAPID_PRIVATE_KEY")
+
+	config.VPNPort = 10204
+	if port, err := strconv.Atoi(os.Getenv("GAMEFLEX_VPN_PORT")); err == nil && port > 0 && port < 65536 {
+		config.VPNPort = port
+	}
+	var addresses []netip.Addr
+	if host, err := netip.ParseAddr(os.Getenv("GAMEFLEX_PUBLIC_HOST")); err == nil {
+		addresses = append(addresses, host)
+	}
+	config.VPNAddresses = func() []netip.Addr { return addresses }
 
 	return config
 }

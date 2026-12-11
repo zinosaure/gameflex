@@ -1,5 +1,4 @@
 // Route : /settings/logout — se déconnecter : cet appareil, ou mes autres appareils, ou tous.
-import { useFeedback } from "../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { logoutAllDevices, logoutOtherDevices } from "../libs/api.js";
@@ -10,6 +9,7 @@ import { Rows } from "../bricks/Rows.jsx";
 import { Section } from "../bricks/Section.jsx";
 import { useConfirm } from "../bricks/use-confirm.jsx";
 import { GuideSection } from "../bricks/GuideSection.jsx";
+import { toast } from "../shell/Shell.jsx";
 
 // ─── La fin de la liste ─────────────────────────────────────────────────────
 // Un geste y est une LIGNE, l'aide de son entrée en sous-titre — un geste qui n'appartient à aucun groupe est une ligne,
@@ -31,7 +31,6 @@ import { GuideSection } from "../bricks/GuideSection.jsx";
 // déconnecter seul, de la couleur d'une ligne ordinaire ; « Mes appareils », les deux qui coupent les sessions, rouges.
 export default function Logout() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const page = usePageText("logout");
     const { logout } = useAuth();
     const confirm = useConfirm();
@@ -46,7 +45,7 @@ export default function Logout() {
             setPending("");
 
             if (!answer.ok) {
-                feedback.failed(answer.detail || t("settings.actionFailed"));
+                toast(answer.detail || t("settings.actionFailed"), "danger");
 
                 return;
             }
@@ -64,7 +63,7 @@ export default function Logout() {
             <Section title={t("settings.logoutDevices")} help={t("settings.logoutDevicesHelp")} sense="danger">
                 <Rows>
                     <NavRow id="sc-logout-others" icon="bi-phone" danger label={t("settings.logoutOthers")} help={t("settings.logoutOthersHelp")} opens="confirm"
-                        pending={pending === "logoutOthers"} disabled={Boolean(pending)} onOpen={cut("logoutOthers", logoutOtherDevices, () => feedback.success(t("settings.logoutOthersDone")))} />
+                        pending={pending === "logoutOthers"} disabled={Boolean(pending)} onOpen={cut("logoutOthers", logoutOtherDevices, () => toast(t("settings.logoutOthersDone"), "success"))} />
                     <NavRow id="sc-logout-all" icon="bi-power" danger label={t("settings.logoutAll")} help={t("settings.logoutAllHelp")} opens="confirm"
                         pending={pending === "logoutAll"} disabled={Boolean(pending)} onOpen={cut("logoutAll", logoutAllDevices, logout)} />
                 </Rows>

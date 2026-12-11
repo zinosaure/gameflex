@@ -40,6 +40,7 @@ import (
 	"unsafe"
 
 	"gameflex/libretro"
+	"gameflex/libretro/cheats"
 	"gameflex/libretro/gl_context"
 )
 
@@ -223,9 +224,9 @@ type Engine struct {
 	// l'appelant n'a pas encore pu préparer son encodeur — ffmpeg reçut une
 	// cadence de 0 et la GameCube n'eut jamais d'image (2026-10-11).
 	emitFrame bool
-	// frameCredit — le crédit d'images de la cadence du flux : chaque image du
-	// cœur en apporte OutputFPS/fps, une image part dès qu'il atteint 1.
-	frameCredit float64
+	// strideCount — où en est le pas de la cadence du flux : une image part quand
+	// il vaut 0, puis il compte jusqu'à outputStride (voir OutputFPS).
+	strideCount int
 	looping     bool // la boucle tourne : le son peut partir
 	// signalDriftSeen — l'écart de la pile de signaux du fil, pendant la partie,
 	// est dit une fois (voir reportSignalStack).
@@ -236,12 +237,24 @@ type Engine struct {
 	rejectSeen     bool
 	readFailed     bool
 	frames         int
-	unknownSeen    map[uint32]bool
-	defaults       map[string]string
-	resolutions    map[string]string // les valeurs choisies par chooseResolution
-	sramLast       []byte
-	audioBuf       []int16
-	audioBufMax    int
+	// LA RÉGULARITÉ DES IMAGES QUI PARTENT (le porteur, 2026-12-07 : « Pour les sauts j'ai impression que c'est notre
+	// moteur qui fait ça »). Leurs horodatages suivent leur sortie de l'encodeur (l'écart réel, consumeVideoOutput,
+	// depuis le 2026-12-08), et leur départ peut varier : un rattrapage rend jusqu'à catchUpMaxFrames images
+	// d'affilée, et le tampon du lecteur n'en absorbe que
+	// 50 ms (webrtc-latency-hints.js). Le relevé de cinq secondes dit le plus long écart entre deux images rendues, celles
+	// parties en retard (plus d'une image et demie après la précédente), en rafale (moins d'une demie), et les réveils
+	// qui ont rattrapé plusieurs images. Sur le fil du moteur seul.
+	lastEmit    time.Time
+	emitMax     time.Duration
+	emitLate    int
+	emitBurst   int
+	catchUps    int
+	unknownSeen map[uint32]bool
+	defaults    map[string]string
+	resolutions map[string]string // les valeurs choisies par chooseResolution
+	sramLast    []byte
+	audioBuf    []int16
+	audioBufMax int
 	// coreSampleRate — la fréquence du son du cœur, que `sound` ramène à
 	// celle du chargement ; audioFrames compte ce qui part, pour le relevé.
 	coreSampleRate float64
@@ -364,34 +377,47 @@ func (e *Engine) CoreName() string {
 // passer toutes ses images au lieu d'en jeter une sur six cents.
 const streamFPSSlack = 2
 
-// OutputFPS — la cadence des images que le moteur rend : celle du cœur, ou la
-// cadence du flux choisie (Config.StreamFPS) quand elle est franchement plus
-// basse. C'est elle que l'appelant donne à son encodeur. Elle suit la cadence
-// que le cœur annonce en cours de partie (timing.go) : la relire, pas la garder.
+// OutputFPS — la cadence des images que le moteur rend : celle du cœur, ou une
+// image sur outputStride quand la cadence du flux choisie (Config.StreamFPS) est
+// franchement plus basse. C'est elle que l'appelant donne à son encodeur. Elle
+// suit la cadence que le cœur annonce en cours de partie (timing.go) : la
+// relire, pas la garder.
 func (e *Engine) OutputFPS() float64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if want := e.config.StreamFPS; want > 0 && want < e.fps-streamFPSSlack {
-		return want
-	}
 
-	return e.fps
+	return e.fps / float64(outputStride(e.fps, e.config.StreamFPS))
 }
 
-// paceFrame — cette image part-elle ? `ratio` est la part des images du cœur
-// qui partent (OutputFPS/fps, 1 pour toutes). Un crédit plutôt qu'un modulo :
-// 50 images sur 60 en donne cinq sur six, régulièrement espacées.
-func paceFrame(credit *float64, ratio float64) bool {
-	if ratio >= 1 {
-		return true
-	}
-	*credit += ratio
-	if *credit < 1 {
-		return false
-	}
-	*credit--
+// strideSlack — la marge qui laisse « 30 » être la moitié d'une NES à 60,1.
+const strideSlack = 0.1
 
-	return true
+// outputStride — une image du cœur sur combien part, pour ne pas dépasser la
+// cadence choisie : 1 pour toutes, 2 pour 30 sur 59,94.
+//
+// UN PAS ENTIER, JAMAIS UNE PART (le porteur, 2026-12-07 : « des sauts
+// d'images », même en 540p à 30). Un crédit faisait partir 30 images sur les
+// 50 d'une PS2 PAL : des pas de deux, deux puis une image du jeu, chacune
+// montrée le même temps, soit 40, 40 puis 20 ms du jeu par 33 ms d'écran — une
+// saccade régulière qu'aucune mesure par cinq secondes ne voyait. Une PAL
+// demandée à 30 part donc à 25 : moins d'images, toutes au même pas.
+func outputStride(fps, want float64) int {
+	if want <= 0 || want >= fps-streamFPSSlack {
+		return 1
+	}
+
+	return max(1, int(math.Ceil(fps/want-strideSlack)))
+}
+
+// paceFrame — cette image part-elle ? La première, puis une sur `stride`.
+func paceFrame(count *int, stride int) bool {
+	emit := *count == 0
+	*count++
+	if *count >= stride {
+		*count = 0
+	}
+
+	return emit
 }
 
 // FPS — la cadence mesurée sur les cinq dernières secondes, 0 avant.
@@ -414,9 +440,11 @@ func (e *Engine) FrameSize() string {
 	return strconv.FormatUint(size>>32, 10) + "x" + strconv.FormatUint(size&0xffffffff, 10)
 }
 
-// CheatsSupported — le cœur sait-il appliquer des codes ?
+// CheatsSupported — le cœur sait-il appliquer des codes ? Le symbole
+// retro_cheat_set ne suffit pas : certains l'ont et ne font rien
+// (cheats.Inert, `#884`).
 func (e *Engine) CheatsSupported() bool {
-	return libretro.CheatSupported()
+	return libretro.CheatSupported() && !cheats.Inert(e.config.Core)
 }
 
 // Input applique un lot du canal de données de la page à la manette `port`.
@@ -508,16 +536,43 @@ func (e *Engine) LoadState(data []byte) error {
 	return err
 }
 
-// SetCheats remplace la liste des codes : remise à zéro, puis TOUTE la liste,
-// chacun à son index — y compris les inactifs, plutôt que de supposer que
-// chaque cœur traite un index absent comme un code éteint.
-func (e *Engine) SetCheats(cheats []Cheat) error {
+// SetCheats remplace la liste des codes : remise à zéro, puis les codes
+// ALLUMÉS seulement, numérotés à la suite — ce que fait RetroArch
+// (cheat_manager_apply_cheats), le seul contrat que les cœurs respectent. fceumm
+// ignore l'état qu'on lui passe et allume tout code reçu : la liste entière
+// d'un jeu, 709 codes de libretro-database pour Super Mario Bros., le figeait
+// sur un écran gris. Chaque code passe par cheats.Code : un code vide ou trop
+// long refuse toute la liste, avant que le cœur ne la voie.
+func (e *Engine) SetCheats(list []Cheat) error {
+	codes, err := enabledCodes(list)
+	if err != nil {
+		return err
+	}
+
 	return e.do(func() {
 		libretro.CheatReset()
-		for index, cheat := range cheats {
-			libretro.CheatSet(uint(index), cheat.Enabled, cheat.Code)
+		for index, code := range codes {
+			libretro.CheatSet(uint(index), true, code)
 		}
 	})
+}
+
+// enabledCodes — les codes allumés de la liste, dans son ordre, chacun passé par
+// cheats.Code. Un code invalide refuse la liste, même éteint : il est numéroté à
+// sa place dans la liste entière, celle que la page montre.
+func enabledCodes(list []Cheat) ([]string, error) {
+	codes := make([]string, 0, len(list))
+	for index, cheat := range list {
+		code, err := cheats.Code(cheat.Code)
+		if err != nil {
+			return nil, fmt.Errorf("code %d: %w", index+1, err)
+		}
+		if cheat.Enabled {
+			codes = append(codes, code)
+		}
+	}
+
+	return codes, nil
 }
 
 // SetControllerType change la manette d'un port en cours de partie.
@@ -725,11 +780,11 @@ func (e *Engine) boot() error {
 	e.info.Timing.FPS = e.fps
 	e.coreSampleRate = e.info.Timing.SampleRate
 	e.frameTime = time.Duration(float64(time.Second) / e.fps)
-	// La première image part tout de suite : le crédit commence là où il la
-	// laisse passer.
-	e.frameCredit = 1 - e.OutputFPS()/e.fps
+	// La première image part tout de suite.
+	e.strideCount = 0
 	if e.OutputFPS() < e.fps {
-		log.Printf("[engine] cadence du flux : %.0f images par seconde sur les %.2f du cœur", e.OutputFPS(), e.fps)
+		log.Printf("[engine] cadence du flux : %.2f images par seconde, une sur %d des %.2f du cœur (%.0f demandées)",
+			e.OutputFPS(), outputStride(e.fps, e.config.StreamFPS), e.fps, e.config.StreamFPS)
 	}
 	// Dix millisecondes de son stéréo par lot — la durée d'une trame Opus du
 	// serveur : attendre un lot plus gros, c'est autant de latence en plus.
@@ -856,9 +911,11 @@ func (e *Engine) loop() {
 			switch {
 			case paused:
 				resync()
+				e.lastEmit = time.Time{} // la pause n'est pas un écart
 			case rewinding:
 				e.stepRewind()
 				resync()
+				e.lastEmit = time.Time{}
 			default:
 				runs := owed
 				// Pendant un rattrapage, CHAQUE image est rendue — sauter
@@ -875,6 +932,9 @@ func (e *Engine) loop() {
 					}
 					next = next.Add(time.Duration(runs) * e.frameTime)
 				}
+				if runs > 1 {
+					e.catchUps++
+				}
 				for i := 0; i < runs; i++ {
 					e.emitFrame = emitAll || i == runs-1
 					if e.comboFrames > 0 {
@@ -884,9 +944,13 @@ func (e *Engine) loop() {
 					libretro.Run()
 				}
 				frameCount += runs
-				e.alive.Store(time.Now().UnixNano())
 				e.captureRewind()
 			}
+			// LA BOUCLE A TOURNÉ, LE CŒUR N'EST PAS PENDU (#837) : après ses images, et aussi en pause et en retour
+			// arrière, où il ne tourne pas — l'heure ne se posait qu'après `Run`, et une partie laissée en pause («
+			// Quitter en pause ») était déclarée pendue au bout de 15 s (watchAlive). Un cœur bloqué dans `Run` n'arrive
+			// jamais ici : c'est lui que le gardien attrape.
+			e.alive.Store(time.Now().UnixNano())
 			e.applyTiming()
 
 			if elapsed := time.Since(lastReport); elapsed >= 5*time.Second {
@@ -895,13 +959,16 @@ func (e *Engine) loop() {
 				// boucle suit la cadence du cœur. Il aurait dit 57 600 Hz pour 48 000
 				// dans les parties PAL de LRPS2 (timing.go).
 				soundPerSecond := float64(e.audioFrames) / elapsed.Seconds()
+				pacing := fmt.Sprintf("écart max %d ms, %d en retard, %d en rafale, %d rattrapage(s)",
+					e.emitMax.Milliseconds(), e.emitLate, e.emitBurst, e.catchUps)
 				if abandoned > 0 {
-					log.Printf("[engine] émulation : %d images, ~%.1f par seconde (%d abandonnée(s) — retard > %s), son %.0f Hz",
-						frameCount, fps, abandoned, catchUpLagCeiling, soundPerSecond)
+					log.Printf("[engine] émulation : %d images, ~%.1f par seconde (%d abandonnée(s) — retard > %s), son %.0f Hz ; %s",
+						frameCount, fps, abandoned, catchUpLagCeiling, soundPerSecond, pacing)
 					abandoned = 0
 				} else {
-					log.Printf("[engine] émulation : %d images, ~%.1f par seconde, %d rendues, son %.0f Hz", frameCount, fps, e.frames, soundPerSecond)
+					log.Printf("[engine] émulation : %d images, ~%.1f par seconde, %d rendues, son %.0f Hz ; %s", frameCount, fps, e.frames, soundPerSecond, pacing)
 				}
+				e.emitMax, e.emitLate, e.emitBurst, e.catchUps = 0, 0, 0, 0
 				e.mu.Lock()
 				e.latestFPS = fps
 				e.mu.Unlock()
@@ -1099,7 +1166,10 @@ func (e *Engine) video(data unsafe.Pointer, width, height, pitch uint32) {
 	// 60, et l'image qui ne part pas ne coûte pas sa conversion. Le cœur, lui,
 	// tourne toujours à sa cadence — le jeu ne ralentit pas, et la manette est
 	// lue à chaque image.
-	if !paceFrame(&e.frameCredit, e.OutputFPS()/e.fps) {
+	e.mu.Lock()
+	stride := outputStride(e.fps, e.config.StreamFPS)
+	e.mu.Unlock()
+	if !paceFrame(&e.strideCount, stride) {
 		return
 	}
 
@@ -1129,6 +1199,17 @@ func (e *Engine) video(data unsafe.Pointer, width, height, pitch uint32) {
 	}
 
 	e.frames++
+	now := time.Now()
+	if !e.lastEmit.IsZero() {
+		gap, step := now.Sub(e.lastEmit), time.Duration(float64(time.Second)/e.OutputFPS())
+		e.emitMax = max(e.emitMax, gap)
+		if gap > step*3/2 {
+			e.emitLate++
+		} else if gap < step/2 {
+			e.emitBurst++
+		}
+	}
+	e.lastEmit = now
 	if e.config.OnFrame != nil {
 		e.config.OnFrame(Frame{Pixels: pixels, Width: w, Height: h, Aspect: math.Float64frombits(e.aspect.Load())})
 	}

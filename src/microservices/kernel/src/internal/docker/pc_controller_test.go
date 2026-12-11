@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gameflex/emuparams"
+	"gameflex/storage/installs"
 	"github.com/docker/docker/api/types/container"
 )
 
@@ -22,8 +23,8 @@ func TestEachPCGameHasItsOwnFolders(t *testing.T) {
 		"":                              "jeu",
 		"..":                            "jeu",
 	} {
-		if got := pcGame(relPath); got != want {
-			t.Errorf("pcGame(%q) = %q, attendu %q", relPath, got, want)
+		if got := installs.PCGame(relPath); got != want {
+			t.Errorf("installs.PCGame(%q) = %q, attendu %q", relPath, got, want)
 		}
 	}
 	for relPath, want := range map[string]bool{"Un jeu libre.ISO": true, "Un jeu libre/Disque 1.iso": true, "Godot TPS Demo": false, "Portable.exe": false} {
@@ -42,18 +43,35 @@ func TestEachPCGameHasItsOwnFolders(t *testing.T) {
 	}
 }
 
-// Toute partie PC a SYS_ADMIN, pour le bac à sable de Wine ; seule une ISO a de quoi monter (loop, AppArmor levé).
+// Toute partie PC a SYS_ADMIN, pour le bac à sable de Wine ; seule une ISO a de quoi monter (loop, AppArmor levé), et
+// seule une partie à qui l'administrateur a ouvert internet a de quoi le faire (tun, AppArmor levé, #933).
 func TestAPCSessionHasItsSandboxRights(t *testing.T) {
 	folder := &container.HostConfig{}
-	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Godot TPS Demo"}, folder)
+	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Godot TPS Demo"}, folder, false)
 	if !slices.Equal(folder.CapAdd, []string{"SYS_ADMIN"}) || len(folder.Devices) != 0 || len(folder.SecurityOpt) != 0 {
 		t.Errorf("un jeu en dossier : %+v %+v %+v", folder.CapAdd, folder.Devices, folder.SecurityOpt)
 	}
 	iso := &container.HostConfig{}
-	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Un jeu libre.iso"}, iso)
+	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Un jeu libre.iso"}, iso, false)
 	if !slices.Equal(iso.CapAdd, []string{"SYS_ADMIN"}) || len(iso.Devices) != 1 || iso.Devices[0].PathOnHost != "/dev/loop-control" ||
 		!slices.Equal(iso.DeviceCgroupRules, []string{"b 7:* rmw"}) || !slices.Equal(iso.SecurityOpt, []string{"apparmor=unconfined"}) {
 		t.Errorf("une ISO : %+v", iso)
+	}
+	online := &container.HostConfig{}
+	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Godot TPS Demo"}, online, true)
+	if len(online.Devices) != 1 || online.Devices[0].PathOnHost != "/dev/net/tun" || len(online.DeviceCgroupRules) != 0 ||
+		!slices.Equal(online.SecurityOpt, []string{"apparmor=unconfined"}) {
+		t.Errorf("internet : %+v %+v", online.Devices, online.SecurityOpt)
+	}
+	both := &container.HostConfig{}
+	pcRights(SpawnSpec{Console: "pc", GameRelPath: "Un jeu libre.iso"}, both, true)
+	if len(both.Devices) != 2 || !slices.Equal(both.SecurityOpt, []string{"apparmor=unconfined"}) {
+		t.Errorf("une ISO avec internet : %+v %+v", both.Devices, both.SecurityOpt)
+	}
+	if pcInternet(emuparams.Settings{Entries: []emuparams.Entry{{Config: "Environment > GAMEFLEX_PC_INTERNET", Value: "false"}}}) ||
+		!pcInternet(emuparams.Settings{Entries: []emuparams.Entry{{Config: "Environment > GAMEFLEX_PC_INTERNET", Value: "true"}}}) ||
+		pcInternet(emuparams.Settings{}) {
+		t.Error("pcInternet suit l'interrupteur, éteint sans lui")
 	}
 }
 

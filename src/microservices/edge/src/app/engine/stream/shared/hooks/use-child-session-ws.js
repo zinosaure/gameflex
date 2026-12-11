@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useMemo } from "react";
 import { wsUrl } from "../../../../libs/server-base.js";
+import { kernelChannel, kernelTarget } from "../../../../libs/kernel-channel.js";
+import { onWake, openSocket } from "../../../../libs/open-socket.js";
 
 // useChildSessionWs — the socket a tab holds to the container that RUNS its
 // session (chantier-4), reached through the kernel proxy so the page stays on
@@ -24,7 +26,20 @@ import { wsUrl } from "../../../../libs/server-base.js";
 // has several recipients (the requester, the holder, every watcher) and a
 // second copy travelling down another channel is exactly the divergence this
 // chantier removes.
+//
+// IL SE ROUVRE (#911). Il ne le faisait jamais : une coupure de plus de 12 s
+// devenait une fin de partie (PlayShell), alors que la partie tournait. Il se
+// rouvre donc comme le canal du kernel, de 1 à 5 s, et tout de suite :
+//   - au retour de la page (libs/open-socket.js) ;
+//   - quand le canal du kernel se rouvre ;
+// et il se recycle quand le canal du kernel MEURT : les deux passent par le
+// même chemin (ce socket traverse le kernel), et un socket coupé en silence se
+// croit ouvert tant qu'il n'a rien écrit. Le canal du kernel, lui, sait le
+// vérifier (sa sonde). Fermé, le socket rend sa place au child (« socket mort
+// = dehors ») : la page la redemande (PlayShell, « LE SIÈGE PERDU »).
 export const CHILD_BEAT_INTERVAL_MS = 30_000;
+const REOPEN_FIRST_MS = 1000;
+const REOPEN_MAX_MS = 5000;
 
 function childBase(sessionId) {
     return `/api/v1/sessions/${encodeURIComponent(sessionId)}/child`;
@@ -36,8 +51,9 @@ export function useChildSessionWs({ sessionId, token, enabled, onState, onResult
     // The tab can learn its gateway viewer id BEFORE the socket opens — on
     // the phone everything is in-process, the viewer is usually ready first.
     // A lost announce silently disables input (the child gates every
-    // keystroke on the pairing), so remember it and flush on open.
-    const pendingViewerIdRef = useRef(null);
+    // keystroke on the pairing), so remember it and flush on open — on EVERY
+    // open: a reopened socket is a new one, paired with nothing (#911).
+    const viewerIdRef = useRef(null);
     // Callbacks live in a ref so an unstable inline identity from the caller
     // cannot reconnect the socket on every render.
     const callbacksRef = useRef({ onState, onResult, onAfk, onShaders, onConnect, onDisconnect });
@@ -51,76 +67,137 @@ export function useChildSessionWs({ sessionId, token, enabled, onState, onResult
             return undefined;
         }
 
-        const socket = new WebSocket(
-            wsUrl(`${childBase(sessionId)}/v4/ws?token=${encodeURIComponent(token)}`),
-        );
-        socketRef.current = socket;
+        let disposed = false;
+        let retryTimer = null;
+        let retryMs = REOPEN_FIRST_MS;
 
-        socket.onopen = () => {
-            const pending = pendingViewerIdRef.current;
+        const open = () => {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+            const socket = openSocket(
+                wsUrl(`${childBase(sessionId)}/v4/ws?token=${encodeURIComponent(token)}`),
+            );
+            socketRef.current = socket;
 
-            if (pending) {
-                pendingViewerIdRef.current = null;
-                socket.send(JSON.stringify({ type: "viewer", viewerId: pending }));
-            }
+            socket.onopen = () => {
+                retryMs = REOPEN_FIRST_MS;
+                const viewerId = viewerIdRef.current;
 
-            callbacksRef.current.onConnect?.();
+                if (viewerId) {
+                    socket.send(JSON.stringify({ type: "viewer", viewerId }));
+                }
+
+                callbacksRef.current.onConnect?.();
+            };
+
+            socket.onmessage = (event) => {
+                let message;
+
+                try {
+                    message = JSON.parse(event.data);
+                } catch {
+                    return;
+                }
+
+                if (message.type === "welcome") {
+                    // The tab learns its OWN socket id, which is what it puts in
+                    // its intents. It is never told anybody else's.
+                    socketIdRef.current = message.socketId;
+                    return;
+                }
+                if (message.type === "state") {
+                    callbacksRef.current.onState?.(message);
+                    return;
+                }
+                if (message.type === "result") {
+                    callbacksRef.current.onResult?.(message);
+                    return;
+                }
+                // « TOUJOURS LÀ ? » — adressé à CE joueur, et à lui seul.
+                //
+                // Le child l'envoie sur cette socket-ci parce que c'est cette
+                // manette-là qui n'a rien touché depuis vingt-neuf minutes. Les
+                // autres jouent peut-être très bien : prévenir la tablée entière
+                // est le meilleur moyen d'apprendre à ignorer le message.
+                //
+                // Rien à renvoyer : toucher n'importe quoi remet `hadInput` à
+                // vrai dans le prochain battement, et le child efface la question
+                // tout seul. Le compte à rebours n'est qu'un affichage — c'est le
+                // child qui exclut, à l'échéance, et lui seul.
+                if (message.type === "afk") {
+                    callbacksRef.current.onAfk?.(message);
+                }
+
+                // LA COMPILATION DES SHADERS (chantier 50) : l'émulateur compile (`compiling`, `count` déjà compilés dans
+                // la rafale) ou a fini ; la page dessine la roue (ShaderSpinner).
+                if (message.type === "shaders") {
+                    callbacksRef.current.onShaders?.(message);
+                }
+            };
+
+            socket.onclose = () => {
+                if (socketRef.current !== socket) {
+                    return;
+                }
+                socketIdRef.current = null;
+                socketRef.current = null;
+                callbacksRef.current.onDisconnect?.();
+                if (!disposed) {
+                    retryTimer = setTimeout(open, retryMs);
+                    retryMs = Math.min(retryMs * 2, REOPEN_MAX_MS);
+                }
+            };
         };
 
-        socket.onmessage = (event) => {
-            let message;
-
-            try {
-                message = JSON.parse(event.data);
-            } catch {
-                return;
-            }
-
-            if (message.type === "welcome") {
-                // The tab learns its OWN socket id, which is what it puts in
-                // its intents. It is never told anybody else's.
-                socketIdRef.current = message.socketId;
-                return;
-            }
-            if (message.type === "state") {
-                callbacksRef.current.onState?.(message);
-                return;
-            }
-            if (message.type === "result") {
-                callbacksRef.current.onResult?.(message);
-                return;
-            }
-            // « TOUJOURS LÀ ? » — adressé à CE joueur, et à lui seul.
-            //
-            // Le child l'envoie sur cette socket-ci parce que c'est cette
-            // manette-là qui n'a rien touché depuis vingt-neuf minutes. Les
-            // autres jouent peut-être très bien : prévenir la tablée entière
-            // est le meilleur moyen d'apprendre à ignorer le message.
-            //
-            // Rien à renvoyer : toucher n'importe quoi remet `hadInput` à
-            // vrai dans le prochain battement, et le child efface la question
-            // tout seul. Le compte à rebours n'est qu'un affichage — c'est le
-            // child qui exclut, à l'échéance, et lui seul.
-            if (message.type === "afk") {
-                callbacksRef.current.onAfk?.(message);
-            }
-
-            // LA COMPILATION DES SHADERS (chantier 50) : l'émulateur compile (`compiling`, `count` déjà compilés dans
-            // la rafale) ou a fini ; la page dessine la roue (ShaderSpinner).
-            if (message.type === "shaders") {
-                callbacksRef.current.onShaders?.(message);
+        // Un socket qui attend son prochain essai repart tout de suite ; une ouverture qui traînait vient d'être
+        // abandonnée (libs/open-socket.js) : son prochain essai part du délai le plus court.
+        const reopenNow = () => {
+            retryMs = REOPEN_FIRST_MS;
+            if (!disposed && !socketRef.current) {
+                open();
             }
         };
-
-        socket.onclose = () => {
+        // Le canal du kernel vient de mourir : celui-ci, sur le même chemin, aussi.
+        const recycle = () => {
+            const socket = socketRef.current;
+            if (disposed || !socket || socket.readyState !== WebSocket.OPEN) {
+                return;
+            }
+            socket.onopen = null;
+            socket.onmessage = null;
+            socket.onclose = null;
             socketIdRef.current = null;
             socketRef.current = null;
+            socket.close();
             callbacksRef.current.onDisconnect?.();
+            retryMs = REOPEN_FIRST_MS;
+            open();
         };
 
+        const channel = kernelChannel(kernelTarget(null, token));
+        channel.retain();
+        let channelOpen = channel.isOpen;
+        const stopChannel = channel.onState((isOpen) => {
+            if (isOpen && !channelOpen) {
+                reopenNow();
+            } else if (!isOpen && channelOpen) {
+                recycle();
+            }
+            channelOpen = isOpen;
+        });
+        const stopWake = onWake(reopenNow);
+
+        open();
+
         return () => {
+            disposed = true;
+            clearTimeout(retryTimer);
+            stopWake();
+            stopChannel();
+            channel.release();
+            const socket = socketRef.current;
             socketRef.current = null;
-            socket.close();
+            socket?.close();
         };
     }, [sessionId, token, enabled]);
 
@@ -140,7 +217,7 @@ export function useChildSessionWs({ sessionId, token, enabled, onState, onResult
             return;
         }
 
-        pendingViewerIdRef.current = viewerId;
+        viewerIdRef.current = viewerId;
         send({ type: "viewer", viewerId });
     }, [send]);
 

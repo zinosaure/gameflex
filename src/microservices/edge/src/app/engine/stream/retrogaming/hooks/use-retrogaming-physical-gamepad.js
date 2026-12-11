@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import { loadGamepadMapping, subscribeGamepadMapping } from "../../../libs/gamepad-mapping.js";
-import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, resolveVirtualButton, gamepadDeviceId, positionalButtonIndex } from "../../../libs/key-mapping.js";
+import { getCachedKeyMapping, loadKeyMapping, MENU_BUTTON, subscribeKeyMapping, resolveVirtualButton, gamepadDeviceId } from "../../../libs/key-mapping.js";
+import { padButtons } from "../../../libs/gamepad-preferences.js";
 import { devicePads } from "../../../libs/gamepad-presence.js";
-import { isGameInputSuspended, isMenuHome } from "../../../libs/game-input.js";
+import { isGameInputSuspended } from "../../../libs/game-input.js";
 import {
     RETRO_BUTTON_INDEX,
     RETRO_DIAGONAL_BUTTONS,
@@ -43,6 +44,41 @@ export const RETRO_PHYSICAL_BUTTON_INDEX = {
     a: 8, x: 9, l: 10, r: 11, l2: 12, r2: 13,
 };
 
+// LE STICK EN CROIX — un stick là où la manette montée n'en a pas : une NES, la PS1 avec sa manette d'origine
+// (`#910`). Le stick dessiné (use-retrogaming-input.js) et celui d'une vraie manette (ci-dessous) passent par là.
+//
+// LA ZONE MORTE SE MESURE SUR L'AMPLITUDE, PAS SUR CHAQUE AXE.
+//
+// Le stick borne sa course en cercle (Controllers.jsx : `mag > 1` divise
+// x et y), mais le seuil était appliqué aux deux axes séparément — un
+// test carré sur une entrée ronde. Une diagonale répartit la poussée :
+// à 45° il fallait 0,566 d'amplitude (0,4 ÷ cos 45°) pour franchir 0,4
+// sur les DEUX axes, contre 0,4 pour un haut ou un droite. Et dans la
+// bande intermédiaire, RIEN ne partait — le pouce poussé plus loin que
+// le seuil d'une direction franche, et la croix qui lisait le neutre.
+// C'était ça, « les diagonales ne prennent pas » (2026-09-17).
+//
+// L'amplitude décide donc SI la croix bouge, l'angle décide ensuite de
+// quelles directions : huit secteurs de 45°, ce qui met une diagonale à
+// la même poussée qu'une direction franche.
+const STICK_DPAD_DEADZONE = 0.4;
+export const STICK_DIRECTIONS = ["up", "down", "left", "right"];
+export function stickToDpad(x, y) {
+    if (Math.hypot(x, y) < STICK_DPAD_DEADZONE) {
+        return { up: false, down: false, left: false, right: false };
+    }
+    // Secteur de 45° : 0 = droite, puis dans le sens des aiguilles (y
+    // croît vers le bas, comme à l'écran). Un secteur pair est une
+    // direction franche, un impair les deux qui l'encadrent.
+    const octant = (Math.round((Math.atan2(y, x) * 4) / Math.PI) + 8) % 8;
+    return {
+        up: octant >= 5 && octant <= 7,
+        down: octant >= 1 && octant <= 3,
+        left: octant >= 3 && octant <= 5,
+        right: octant === 0 || octant === 1 || octant === 7,
+    };
+}
+
 // One virtual button name → the libretro bit(s) it drives — diagonals send
 // both direction bits (same trick as the on-screen pad). Shared by the
 // keyboard hook (Streaming.jsx) and the gamepad hook below, so
@@ -65,18 +101,21 @@ export function resolveVirtualBits(name) {
 // gamepad-mapping.js/keyboard-mapping.js default (oldMapping, oldNameToIndex),
 // so a user who's never opened profile/GamepadParameters.jsx's "Mapping
 // manette" tab keeps today's zero-config behavior exactly as it was.
-// fallbackInput — the input as the fallback table knows it: a button by its
-// POSITION (key-mapping.js's positionalButtonIndex), where a KeyMapping row
-// keeps the index the pad sends.
-export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameToIndex, fallbackInput = physicalInput) {
+// Un bouton de manette arrive par l'index que la page lit (padButtons, l'échange A/B et X/Y déjà appliqué, #104) : la
+// correspondance et la table de repli lisent le même.
+export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameToIndex) {
     const virtualName = resolveVirtualButton(keyMapping, physicalInput);
+    // HOME ouvre le menu, il n'atteint pas le jeu (engine/libs/key-mapping.js, MENU_BUTTON).
+    if (virtualName === MENU_BUTTON) {
+        return undefined;
+    }
     if (virtualName !== undefined) {
         const bitIndex = RETRO_BUTTON_INDEX[virtualName];
         if (bitIndex !== undefined) {
             return bitIndex;
         }
     }
-    const oldName = oldMapping[fallbackInput];
+    const oldName = oldMapping[physicalInput];
     return oldName !== undefined ? oldNameToIndex[oldName] : undefined;
 }
 
@@ -89,7 +128,10 @@ export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameTo
 // avec sa correspondance de touches (son identifiant), ses boutons tenus et ses sticks, et son numéro sur chaque appui
 // (`sendButton(bit, valeur, numéro)`). Chaque appui se signale (`onPadPress(numéro)`) : au premier d'une manette sans
 // siège, la page lui en demande un.
-export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, consoleId, token, onPadPress = null) {
+// `sticksRef.current` : où va le stick gauche, « analog » (sa déflexion) ou « dpad » (la croix, avec celle de la
+// manette) — la règle est celle du stick dessiné (use-retrogaming-input.js, `#910`), lue à chaque image : la DualShock
+// de la PS1 se choisit en pleine partie.
+export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, consoleId, token, onPadPress = null, sticksRef = null) {
     const mappingRef = useRef(loadGamepadMapping(consoleId));
     const onPadPressRef = useRef(onPadPress);
     onPadPressRef.current = onPadPress;
@@ -138,8 +180,8 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
                 // EVERY key of the chord is held and suppresses those keys'
                 // individual bindings — same semantics as the keyboard hook.
                 const held = new Set();
-                pad.buttons.forEach((button, index) => {
-                    if (button.pressed && !suspended && !isMenuHome(pad, index, "retrogaming")) {
+                padButtons(pad).forEach((button, index) => {
+                    if (button.pressed && !suspended) {
                         held.add(String(index));
                     }
                 });
@@ -164,12 +206,20 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
                     if (chordCovered.has(code)) {
                         continue;
                     }
-                    const bitIndex = resolveBitIndex(
-                        code, keyMapping, mappingRef.current, RETRO_PHYSICAL_BUTTON_INDEX,
-                        String(positionalButtonIndex(pad.id, Number(code))),
-                    );
+                    const bitIndex = resolveBitIndex(code, keyMapping, mappingRef.current, RETRO_PHYSICAL_BUTTON_INDEX);
                     if (bitIndex !== undefined) {
                         desired.add(bitIndex);
+                    }
+                }
+                // LE STICK GAUCHE EN CROIX, là où la manette montée n'a pas de stick (`#910`) : ses directions
+                // s'ajoutent à celles de la croix, et l'une ne relâche jamais ce que l'autre tient.
+                const toDpad = sticksRef?.current === "dpad";
+                if (toDpad && !suspended) {
+                    const dpad = stickToDpad(pad.axes[0] || 0, pad.axes[1] || 0);
+                    for (const direction of STICK_DIRECTIONS) {
+                        if (dpad[direction]) {
+                            desired.add(RETRO_BUTTON_INDEX[`DPAD_${direction.toUpperCase()}`]);
+                        }
                     }
                 }
                 for (const bit of desired) {
@@ -190,8 +240,9 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
                 // = RETRO_DEVICE_INDEX_ANALOG_LEFT, same as VirtualJoystick:
                 // a single physical analog input (PSP's nub, N64's stick, ...)
                 // maps to LEFT by libretro convention. Not remapped by
-                // KeyMapping — stays on this fixed axis convention.
-                const x = suspended ? 0 : pad.axes[0] || 0, y = suspended ? 0 : pad.axes[1] || 0;
+                // KeyMapping — stays on this fixed axis convention. En croix, il reste au neutre (un zéro part au
+                // passage, s'il était poussé).
+                const x = suspended || toDpad ? 0 : pad.axes[0] || 0, y = suspended || toDpad ? 0 : pad.axes[1] || 0;
                 if (Math.abs(x - state.stick[0]) > 0.02 || Math.abs(y - state.stick[1]) > 0.02) {
                     state.stick = [x, y];
                     sendAnalog(0, x, y, number);
@@ -212,5 +263,5 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
             cancelAnimationFrame(raf);
             unsubscribers.forEach((unsubscribe) => unsubscribe?.());
         };
-    }, [enabled, sendButton, sendAnalog, controllerName, token]);
+    }, [enabled, sendButton, sendAnalog, controllerName, token, sticksRef]);
 }

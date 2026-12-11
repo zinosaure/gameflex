@@ -46,11 +46,11 @@ export function InvitePage() {
                     </Section>
                 </>
             ) : (
-                <Section title={t("invite.linkTitle")} sense="modify">
+                <Section title={t("invite.linkTitle")} help={t("invite.linkHelp")} sense="modify">
                     <EmptyState icon="bi-wifi-off" text={t("invite.offline")} />
                 </Section>
             )}
-            <TextSection title={t("invite.goodToKnow")} icon="bi-info-circle" items={[
+            <TextSection title={t("invite.goodToKnow")} help={t("invite.goodToKnowHelp")} icon="bi-info-circle" items={[
                 { key: "inv-network", title: t("invite.networkTitle"), text: t("invite.network") },
                 { key: "inv-account", title: t("invite.accountTitle"), text: t("invite.account") },
             ]} />

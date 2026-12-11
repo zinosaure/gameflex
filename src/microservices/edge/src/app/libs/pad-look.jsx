@@ -41,9 +41,11 @@ function glyph(button) {
 const ACCENT = (share) => `color-mix(in srgb, var(--accent) ${share}%, transparent)`;
 // Le disque, son liseré et son ombre, définis une fois : les boutons ET le pavé tactile (#758 ; le porteur, 2026-11-17 :
 // « la couleur des bordures n'est pas comme les autres »).
-const DISC = "rgba(14, 16, 26, .42)";
-const EDGE = "rgba(255, 255, 255, .38)";
-const SHADOW = "0 2px 6px rgba(0, 0, 0, .35)";
+// Leurs valeurs sont celles du thème (launcher.css, `--pad-*`) : les ronds d'une partie (PlayShell.jsx, `#926`) les
+// reprennent.
+const DISC = "var(--pad-disc)";
+const EDGE = "var(--pad-edge)";
+const SHADOW = "var(--pad-shadow)";
 
 export const PAD_LOOK = {
     face: ({ pressed, selected, diagonal }) => (diagonal

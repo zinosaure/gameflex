@@ -10,11 +10,12 @@ import { useData } from "../../libs/data.jsx";
 import { fact } from "../../libs/format.js";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { FEDERATION_GUIDES } from "../profile/Federation.jsx";
-import { FEDERATION, JOINED, loadServers } from "../Federation.jsx";
+import { FEDERATION, JOINED, loadServers, serverMark } from "../Federation.jsx";
 
 // /settings/federation/servers : LES SERVEURS REJOINTS — ceux qui nous ont donné un accès —, une ligne chacun : son nom
 // et son adresse, rien d'autre (le porteur, 2026-11-16 : « Pas besoin des longs sous-titre. Juste l'adresse suffira. Dans
-// la fiche on aura toutes les info ») ; puis « Plus » : en rejoindre un ; puis le guide.
+// la fiche on aura toutes les info ») ; puis « Plus » : en rejoindre un ; puis le guide. Après son nom, la marque verte ou
+// rouge (serverMark) : il répond et notre accès vaut, ou non.
 export default function Joined() {
     const { t, i18n } = useTranslation();
     const { refreshServers } = useData();
@@ -41,6 +42,7 @@ export default function Joined() {
                     found={t("fed.serversFound", { count: filtered.length })} empty={t("fed.serversEmpty")}
                     render={(item) => (
                         <NavRow key={item.id} id={`fd-srv-${item.id}`} icon="bi-lightning-charge" label={item.label} help={fact(t("fed.urlLabel"), item.link)}
+                            {...serverMark(item.state)}
                             onOpen={() => open(`${JOINED}/${item.id}`, `fd-srv-${item.id}`, { server: item })} />
                     )} />
             </Section>

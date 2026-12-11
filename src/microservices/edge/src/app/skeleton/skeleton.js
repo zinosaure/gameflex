@@ -3,7 +3,9 @@
 // emploie : la COUCHE DES FENÊTRES — `context.modal.open(contenu, { variant: "confirm", title, confirmLabel,
 // onConfirm, onCancel })`, la fenêtre de confirmation que le porteur veut partout (« utilise skeleton.Feedback pour
 // les fenêtres de confirmation partout dans le launcher »). Son code est celui de Skeleton, tel quel : le balisage,
-// les classes, la pile, la fenêtre de Bootstrap (son JavaScript) et jQuery.
+// les classes, la pile, la fenêtre de Bootstrap (son JavaScript) et jQuery. Une variante de plus, `choice` : le choix est
+// dans le corps (des tuiles), le pied n'a qu'Annuler, au balisage du pied d'une fenêtre à un bouton (`#880` : la fenêtre
+// PS / Menu du Remote Play, « dans le dessous le bouton annuler »).
 //
 // CE QUI N'EST PAS COPIÉ, parce que le launcher a les siens : la coque de l'application (les routes, l'en-tête, le
 // pied, le menu), la navigation à la manette et au clavier (`libs/input.js`), le thème et la langue, les panneaux
@@ -126,6 +128,7 @@ export default function Skeleton({ children }) {
                 }
 
                 const isConfirm = variant === "confirm";
+                const isChoice = variant === "choice";
                 const id = `skeleton-modal-${++modalCounter}`;
                 const zIndex = nextOverlayZIndex();
                 const sizeClass = size ? `modal-${size}` : "";
@@ -147,6 +150,11 @@ export default function Skeleton({ children }) {
                         </button>
                         <button type="button" class="btn btn-link text-decoration-none flex-fill rounded-0 m-0 py-3 fw-semibold" data-role="confirm">
                             ${confirmLabel}
+                        </button>
+                    </div>` : isChoice ? `
+                    <div class="modal-footer p-0 gap-0">
+                        <button type="button" class="btn btn-link text-decoration-none flex-fill rounded-0 m-0 py-3 fw-semibold" data-role="cancel">
+                            ${cancelLabel}
                         </button>
                     </div>` : hasIcon ? `
                     <div class="modal-footer p-0 gap-0">
@@ -200,7 +208,7 @@ export default function Skeleton({ children }) {
                 };
                 item.hide = hide;
 
-                if (isConfirm) {
+                if (isConfirm || isChoice) {
                     $modal.find('[data-role="confirm"]').on("click", () => { onConfirm?.(); hide(); });
                     $modal.find('[data-role="cancel"]').on("click", () => { onCancel?.(); hide(); });
                 }

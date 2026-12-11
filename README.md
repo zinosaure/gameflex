@@ -67,8 +67,9 @@ people you choose.
 - **Low latency.** The picture travels by WebRTC, straight from your server to your screen; at home, it takes a few
   milliseconds. Up to 1440p and 120 frames per second, and the picture adapts when the network weakens.
 - **On the TV.** Send a game to a Chromecast, from Chrome, the Android app or the PC.
-- **Away from home, without opening your server to the Internet.** An optional WireGuard VPN lets your phone or
-  laptop join your home network from wherever it is ([Play away from home](docs/remote-access.md)).
+- **Away from home, without opening your server to the Internet.** GameFlex has its own VPN (WireGuard), off until
+  you turn it on: GameFlex OS and the GameFlex apps connect to it by themselves, any other device with the WireGuard
+  app ([Play away from home](docs/remote-access.md)).
 
 ### You stay in control
 
@@ -91,6 +92,9 @@ people you choose.
 
 - **An app, or a full server.** The [Android app](#the-android-app) (APK) or the Linux PC app (AppImage) run a whole
   GameFlex in one install; a server runs it with Docker Compose.
+- **A console under the TV.** [GameFlex OS](docs/os.md) starts a PC or a Raspberry Pi straight into GameFlex, from a
+  USB stick or an SD card, and is set up from the Android app. [GameFlex FE](docs/fe.md) plays your servers' games on an
+  Android TV, a TV stick, a phone or a computer, without being a server itself.
 - **No Internet needed with the phone.** The phone is the server: friends nearby open its address in their browser
   and play with you. On a train or a plane, it shares its own hotspot.
 - **Your games, wherever they are.** Add a disk of games in one click on the PC and the phone, and read the games of
@@ -204,8 +208,8 @@ the same skeleton.
   on each console's page (**Emulators**, then **Get it**).
 - **A server needs Docker,** with Compose, on an x86-64 computer; a recent graphics card is recommended
   for the recent consoles ([Install GameFlex](docs/install.md)). Without Docker, the Android app or the
-  Linux PC app (AppImage) run GameFlex on their own.
-- **It is made for your home network.** To play away from home, turn on its WireGuard VPN, or put
+  [Linux PC app (AppImage)](docs/appimage.md) run GameFlex on their own.
+- **It is made for your home network.** To play away from home, turn on its built-in VPN, or put
   GameFlex behind an HTTPS proxy ([Play away from home](docs/remote-access.md)). Without the VPN,
   some networks block the video: GameFlex does not include a relay (TURN) server.
 - **You create your administrator account the first time you open GameFlex,** from your home
@@ -238,7 +242,8 @@ should work, but has not been tried.
     Legend of Zelda: Ocarina of Time, with its saves. **Wii U:** New Super Mario Bros. U (as a disc
     image and extracted). **Xbox:** Dead or Alive 3. **Xbox 360:** Halo 3.
   - **Windows games (PC),** on the RX 6700 XT: Final Fantasy VII Remake Intergrade, Final Fantasy VII Rebirth
-    and Final Fantasy XVI, at more than 60 frames per second. **Steam:** AION 2, started from GameFlex.
+    and Final Fantasy XVI, at more than 60 frames per second; Tomb Raider (2013), installed from its GOG setup program
+    and played under Proton at 60 frames per second. **Steam:** AION 2, started from GameFlex.
 
   Not yet playable: the Marvel games. Every game is different: see the
   known limitations in [Consoles](docs/consoles.md).
@@ -246,7 +251,8 @@ should work, but has not been tried.
   not been tried: we have none.
 - **A friend's server (federation):** Final Fantasy VII Remake in 720p, played smoothly from a phone
   on mobile data.
-- **The WireGuard VPN:** a retro game played through it, from a client on the same computer. Not
+- **The built-in VPN:** a retro game played through it from the Android app and GameFlex FE, in an
+  Android emulator with the direct way cut off, and from a WireGuard client on the same computer. Not
   yet from a phone on mobile data.
 - **The Android app:** on a Samsung Galaxy S25 (Snapdragon 8 Elite, Adreno 830 graphics, 12 GB of
   RAM). The recent consoles on the phone need a Snapdragon (Adreno) graphics chip. Played on the
@@ -265,6 +271,11 @@ should work, but has not been tried.
   window opens the cast page in the browser.
 - **Android TV:** the Android app on a friend's TV box, the heavy consoles played through federation. Several
   controllers on one device: tried with simulated controllers in a browser, not yet with real ones on a TV.
+- **GameFlex OS:** on a PC with AMD graphics and on a Raspberry Pi 4, with Bluetooth controllers, set up from the
+  Android app. On the Raspberry Pi 4, games from a server through federation play in 720p; in 1080p at 60 frames per
+  second the picture can skip frames. Not tried yet on a Raspberry Pi 5.
+- **GameFlex FE:** in the Android emulator (a phone and an Android TV) and in Chrome on a PC, a NES game played in
+  720p at 60 frames per second. Not tried yet on a real TV or TV stick.
 - **Not tried yet:** playing with friends over the phone's own hotspot, without Internet.
 
 ## Quick start
@@ -291,19 +302,24 @@ check, troubleshoot and report an issue on your behalf, and what to ask you firs
 3. [Consoles](docs/consoles.md): every console, the game formats it accepts, and the files it needs.
 4. [GameFlex on Android](docs/android.md): the app, playing on the phone, and the phone as a server
    for your friends.
-5. [Controllers and playing together](docs/controllers.md): the on-screen controller, real
+5. [GameFlex on a Linux PC](docs/appimage.md): the AppImage, playing on the PC, and the PC as a
+   server for your friends.
+6. [GameFlex OS](docs/os.md): a PC or a Raspberry Pi that starts straight into GameFlex, from a USB
+   stick or an SD card.
+7. [GameFlex FE](docs/fe.md): your servers' games on a TV, a TV stick, a phone or a computer.
+8. [Controllers and playing together](docs/controllers.md): the on-screen controller, real
    controllers, the keyboard, and sharing a game.
-6. [Play away from home](docs/remote-access.md): the WireGuard VPN, or an HTTPS proxy and the
+9. [Play away from home](docs/remote-access.md): the built-in VPN, or an HTTPS proxy and the
    router, and keeping it safe.
-7. [Remote Play](docs/remote-play.md): your own PS4 or PS5.
-8. [Share with friends: federation](docs/federation.md): give a friend access to your server, add
+10. [Remote Play](docs/remote-play.md): your own PS4 or PS5.
+11. [Share with friends: federation](docs/federation.md): give a friend access to your server, add
    theirs, copy their games or play them on their server, step by step with screenshots; and
    your network shares (Samba, WebDAV, kDrive, FTP, SFTP) lent with your library.
-9. [Emulator settings](docs/emulator-settings.md): tune the recent consoles' emulators, keep and
+12. [Emulator settings](docs/emulator-settings.md): tune the recent consoles' emulators, keep and
    share presets.
-10. [Storage](docs/storage.md): more disks, network shares, saves, cache and logs.
-11. [Update GameFlex](docs/update.md): new versions, and going back.
-12. [Troubleshooting](docs/troubleshooting.md): find what goes wrong, and report it.
+13. [Storage](docs/storage.md): more disks, network shares, saves, cache and logs.
+14. [Update GameFlex](docs/update.md): new versions, and going back.
+15. [Troubleshooting](docs/troubleshooting.md): find what goes wrong, and report it.
 
 ## The Android app
 

@@ -45,6 +45,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { ButtonSection } from "../../bricks/ButtonSection.jsx";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { DownloadRow } from "../../bricks/DownloadRow.jsx";
 import { switchGroup } from "../../bricks/FilterGroups.jsx";
@@ -56,11 +57,9 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { PlaceholderRow } from "../../bricks/PlaceholderRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { hiddenOf, toggleHidden } from "../../globals/filters.js";
 import { backupStates, backupStreamexSaves, deleteSaveSlot, deleteStreamexSave, fetchStateFile, fetchStreamexSave, listRoms, listSaveNotes, listSaveSlots, listSaveSources, listStreamexSaves,
     listUserStates, restoreStates, restoreStreamexSaves, uploadStateFile, uploadStreamexSave } from "../../libs/api.js";
@@ -343,7 +342,6 @@ export function BackupNote({ id, holder }) {
 // porteur, 2026-11-23 : « certains jeux n'ont pas de titre, il faudra rajouter le lien vers la fiche du jeu »).
 export function SaveActions({ id, where, peers, selfName, slots = null, games = null, label, canDelete, notePath = null, note = null, game = null, onDone, onRemoved = null }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const { consoles } = useData();
     const gameConsole = game ? (consoles || []).find((entry) => entry.id === game.consoleId) : null;
@@ -365,9 +363,10 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
     // Les serveurs où l'envoyer, qui peuvent être nombreux : un listing qui se cherche et se feuillette.
     const targets = useListSearch(peers, (peer) => peer.name);
 
-    // `viaForm` : le geste de son FormButton (« Envoyer maintenant »), qui répond par la fenêtre de Skeleton (useFeedback).
-    const finish = (failed, message = null, done = "saves.syncDone", viaForm = false) => {
-        (viaForm ? (failed ? feedback.failed : feedback.success) : toast)(message || t(failed ? "saves.syncFailed" : done));
+    // LE TOAST DIT CE QU'IL ANNONCE (`#901`) : un échec en rouge, une réussite en vert — l'envoi aussi, dont le formulaire se
+    // referme (`#917` ; le porteur, 2026-12-09 : « Toast aussi avec état si réussit »).
+    const finish = (failed, message = null, done = "saves.syncDone") => {
+        toast(message || t(failed ? "saves.syncFailed" : done), failed ? "danger" : "success");
         onDone?.();
     };
 
@@ -428,7 +427,7 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
         }
         setOpened(null);
         setChosen([]);
-        finish(failed, reason, "saves.syncDone", true);
+        finish(failed, reason);
     }, "send");
 
     // TÉLÉCHARGER : dans notre copie de ce serveur, sous le nom que notre fédération lui donne.
@@ -457,7 +456,8 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
         }
         stopTransfer.current = null;
         setTransfer(null);
-        finish(aborter.signal.aborted ? 0 : failed, aborter.signal.aborted ? t("downloads.cancelled", { name: label }) : null);
+        // Annulé : ni réussite ni échec, un avis neutre.
+        aborter.signal.aborted ? toast(t("downloads.cancelled", { name: label })) : finish(failed);
     }, "download");
 
     const restore = () => run(async () => {
@@ -475,7 +475,7 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
             if (toReference) {
                 restorable.push({ consoleId: item.consoleId, reference: item.reference, toReference, slot: item.slot });
             } else {
-                toast(t("saves.notHere", { title: item.title }));
+                toast(t("saves.notHere", { title: item.title }), "warning");
             }
         }
 
@@ -539,18 +539,18 @@ export function SaveActions({ id, where, peers, selfName, slots = null, games = 
                 <Rows>{[...rows, gameRow].filter(Boolean)}</Rows>
             </Section>
             {opened === "send" && (
-                <Section title={t("saves.sendPick")} help={t("saves.sendHelp")} sense="modify">
-                    <Listing items={targets.found} search={targets.search} onSearch={targets.onSearch} placeholder={t("fed.searchServer")} searchKey={`${id}-to-search`}
-                        render={(peer) => (
-                            <SwitchRow key={peer.id} id={`${id}-to-${peer.id}`} label={peer.name} checked={chosen.includes(String(peer.id))}
-                                onChange={(on) => pick(String(peer.id), on)} />
-                        )} />
-                    <Rows className="mt-3">
-                        <SubmitRow>
-                            <FormButton id={`${id}-send-now`} type="button" label={t("saves.sendNow")} isReplaced={chosen.length > 0} pending={busy} onClick={send} />
-                        </SubmitRow>
-                    </Rows>
-                </Section>
+                <>
+                    <Section title={t("saves.sendPick")} help={t("saves.sendHelp")} sense="modify">
+                        <Listing items={targets.found} search={targets.search} onSearch={targets.onSearch} placeholder={t("fed.searchServer")} searchKey={`${id}-to-search`}
+                            render={(peer) => (
+                                <SwitchRow key={peer.id} id={`${id}-to-${peer.id}`} label={peer.name} checked={chosen.includes(String(peer.id))}
+                                    onChange={(on) => pick(String(peer.id), on)} />
+                            )} />
+                    </Section>
+                    <ButtonSection state={busy ? t("submit.state.pending") : chosen.length ? t("submit.saveSend.ready", { count: chosen.length }) : t("submit.saveSend.idle")}>
+                        <FormButton id={`${id}-send-now`} type="button" label={t("saves.sendNow")} isReplaced={chosen.length > 0} pending={busy} onClick={send} />
+                    </ButtonSection>
+                </>
             )}
             {canDelete && where.kind !== "peer" && (
                 <DangerSection id={`${id}-delete`} label={t("saves.delete")} help={t(where.kind === "copy" ? "saves.deleteCopyHelp" : "saves.deleteHelp")}
@@ -645,7 +645,8 @@ export function SaveList({ where, base }) {
             page={Number(read("page")) || 1} onPage={(page) => update({ page })} found={t("saves.found", { count: filtered.length })} empty={t("saves.empty")}
             filterCount={hiddenKinds.length}
             filters={[switchGroup({
-                key: "kinds", title: t("facts.type"), id: "sv-kind", hidden: hiddenKinds, onChange: (kind, on) => update({ nokind: toggleHidden(hiddenKinds, kind, on), page: 1 }),
+                key: "kinds", title: t("facts.type"), help: t("saves.filterKindsHelp"), id: "sv-kind",
+                hidden: hiddenKinds, onChange: (kind, on) => update({ nokind: toggleHidden(hiddenKinds, kind, on), page: 1 }),
                 choices: [{ value: "retro", label: t("tab.retrogaming") }, { value: "streamex", label: t("tab.streamex") }].filter((choice) => items.some((item) => item.kind === choice.value))
             })]}
             render={(item) => (
@@ -842,7 +843,7 @@ export function SaveConsoleGames({ consoleId, where, games }) {
             placeholder={t("saves.search")} searchKey="sx-search"
             found={t("saves.found", { count: shown.length })} empty={t("saves.empty")} page={read("gamesPage")} onPage={(page) => update({ gamesPage: page })}
             filterCount={hidden.length} filters={[switchGroup({
-                key: "sources", title: t("library.sourcesTitle"), id: "sx-src", choices: sources, hidden,
+                key: "sources", title: t("library.sourcesTitle"), help: t("filters.sourcesHelp"), id: "sx-src", choices: sources, hidden,
                 onChange: (value, on) => update({ nosource: toggleHidden(hidden, value, on), gamesPage: null })
             })]}
             render={(game) => (

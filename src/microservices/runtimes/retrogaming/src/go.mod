@@ -13,7 +13,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 )
 
-require gameflex/auth v0.0.0 // indirect
+require gameflex/auth v0.0.0
 
 // Shared console registry (see src/microservices/shared/consoles) — absolute path because
 // the image build AND the hot-reload container both mount it at /shared.

@@ -32,7 +32,7 @@ export default function Installed() {
                 return;
             }
             if (!result.ok) {
-                toast(result.errorMessage || t("settings.loadFailed"));
+                toast(result.errorMessage || t("settings.loadFailed"), "danger");
             }
             setAnswer(result.ok ? installedGames(result.data?.entries) : []);
         });

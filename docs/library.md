@@ -166,11 +166,11 @@ settings of its patch), **Graphical glitches** (it plays, with faults in the pic
 - **for a whole console:** **Settings › Consoles**, the console, **Console status**. Every game of
   that console takes it, games added later included, except the ones with a status of their own;
 - **for one game:** **Settings › Consoles**, the console, **Games**, its source, the game, then
-  **Fix the information**: choose its status for each emulator and, if you like, add a **Note**
-  such as *crashes in chapter 2*. Its **History** keeps every report with the emulator's version at
-  that time; touch a report to delete it, and the status follows the ones left. From the game's
-  page in the library, **More › Edit the game's page** opens this page directly, and **See its page
-  in the library** takes you back.
+  the **Status** line of its **Details**, which opens **Status and history**: choose its status for
+  each emulator and, if you like, add a **Note** such as *crashes in chapter 2*. Its **History**
+  keeps every report with the emulator's version at that time; touch a report to delete it, and the
+  status follows the ones left. From the game's page in the library, **More › Edit the game's page**
+  opens the game in Settings directly, and **See its page in the library** takes you back.
 
 Players see the status on the game's page, with the note of its latest report under it, and in the
 catalog's filters. Friends who federate with

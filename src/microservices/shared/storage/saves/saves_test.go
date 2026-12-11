@@ -147,7 +147,7 @@ func fakeConsoles(t *testing.T, tree string) {
 	write(t, filepath.Join(streamex, "ps5", "savedata", "PPSA01911", "ff7remake", "save.dat"), "ff7", monday)
 
 	wiiu := filepath.Join(streamex, "wiiu", "mlc01", "usr", "save", "00050000", "10101e00")
-	write(t, filepath.Join(wiiu, "meta", "meta.xml"), `<menu><shortname_en type="string" length="512">Mario Kart 8</shortname_en></menu>`, monday)
+	write(t, filepath.Join(wiiu, "meta", "meta.xml"), `<menu><product_code type="string" length="32">WUP-P-AMKP</product_code><shortname_en type="string" length="512">Mario Kart 8</shortname_en></menu>`, monday)
 	write(t, filepath.Join(wiiu, "user", "80000001", "rp.dat"), "mk8", monday)
 
 	write(t, filepath.Join(streamex, "xbox", "xemu", "xbox_hdd.qcow2"), "disk", monday)
@@ -182,7 +182,8 @@ func TestGamesListsEachGameOnce(t *testing.T) {
 	if kh3 := find(games, "ps4", "CUSA07010"); kh3 == nil || kh3.Title != "Kingdom Hearts III" || kh3.SizeBytes == 0 {
 		t.Fatalf("KH3 : %+v", kh3)
 	}
-	if mk8 := find(games, "wiiu", "10101e00"); mk8 == nil || mk8.Title != "Mario Kart 8" {
+	// La Wii U dit aussi le code produit de son jeu, qui la relie à lui (metadata.NameSaves).
+	if mk8 := find(games, "wiiu", "10101e00"); mk8 == nil || mk8.Title != "Mario Kart 8" || mk8.Key != "WUP-P-AMKP" {
 		t.Fatalf("MK8 : %+v", mk8)
 	}
 	if disk := find(games, "xbox", XboxDisk); disk == nil || disk.SizeBytes != int64(len("disk")+len("eeprom")) {
@@ -498,5 +499,59 @@ func TestAnEmptySaveFolderIsNoSave(t *testing.T) {
 	games := Games(tree)
 	if len(games) != 1 || games[0].ID != "0100D1B006744000" || games[0].UpdatedAt.IsZero() || !Has(tree, "switch", "0100D1B006744000") {
 		t.Fatalf("avec un fichier : %+v", games)
+	}
+}
+
+// LE PC (`#900`) : le profil Windows de chaque jeu se liste, s'archive et se reçoit comme un jeu ; le reste du dossier
+// du PC (les caches de shaders) n'en est pas, ni ce qui sortirait du profil.
+func TestPCProfilesAreGames(t *testing.T) {
+	principal := t.TempDir()
+	pc := filepath.Join(principal, "streamex", "pc")
+	write(t, filepath.Join(pc, "profiles", "Final Fantasy XVI", "Documents", "My Games", "FINAL FANTASY XVI", "slot1.sav"), "ff16", tuesday)
+	write(t, filepath.Join(pc, "profiles", "Godot TPS Demo", "AppData", "Roaming", "Godot", "settings.cfg"), "godot", monday)
+	write(t, filepath.Join(pc, "shaders", "Final Fantasy XVI", "dxvk.cache"), "cache", monday)
+	if err := os.MkdirAll(filepath.Join(pc, "profiles", "Jamais joué"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := []string{}
+	for _, game := range Games(principal) {
+		if game.Console == "pc" {
+			listed = append(listed, game.ID)
+		}
+	}
+	if strings.Join(listed, "|") != "Final Fantasy XVI|Godot TPS Demo" {
+		t.Fatalf("jeux PC : %v", listed)
+	}
+	if game := find(Games(principal), "pc", "Final Fantasy XVI"); game == nil || !game.UpdatedAt.Equal(tuesday) || game.SizeBytes != 4 {
+		t.Fatalf("FF XVI : %+v", game)
+	}
+
+	var archive bytes.Buffer
+	if err := WriteArchive(&archive, principal, "pc", "Final Fantasy XVI"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ff16.zip")
+	os.WriteFile(path, archive.Bytes(), 0o644)
+	copy := filepath.Join(t.TempDir(), "sources", "prod")
+	if err := Receive(path, copy, "pc", "Final Fantasy XVI", nil); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(copy, "streamex", "pc", "profiles", "Final Fantasy XVI", "Documents", "My Games", "FINAL FANTASY XVI", "slot1.sav")) != "ff16" {
+		t.Fatal("la sauvegarde de FF XVI n'est pas arrivée")
+	}
+	missing(t, filepath.Join(copy, "streamex", "pc", "shaders"))
+
+	for _, name := range []string{"shaders/Final Fantasy XVI/dxvk.cache", "profiles/Godot TPS Demo/x", "profiles/.cache/x", "profiles/Final Fantasy XVI/../../x"} {
+		var buffer bytes.Buffer
+		foreign := zip.NewWriter(&buffer)
+		writer, _ := foreign.Create(name)
+		writer.Write([]byte("x"))
+		foreign.Close()
+		path := filepath.Join(t.TempDir(), "a.zip")
+		os.WriteFile(path, buffer.Bytes(), 0o644)
+		if err := Receive(path, t.TempDir(), "pc", "Final Fantasy XVI", nil); !errors.Is(err, ErrForeignEntry) {
+			t.Errorf("%q : %v", name, err)
+		}
 	}
 }

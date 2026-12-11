@@ -1,12 +1,11 @@
 // Route : /settings/pc-games/steam/setup — la première configuration de Steam.
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ButtonSection, useFormReply } from "../../../bricks/ButtonSection.jsx";
 import { EmptyState } from "../../../bricks/EmptyState.jsx";
 import { Loading } from "../../../bricks/Loading.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { fetchSteamPlace, saveSteamPlace } from "../../../libs/api.js";
 import { Form, FormButton } from "../../../ui/Forms.jsx";
 import { PlaceChoice, PlaceSpace } from "../../consoles/InstallsPlaces.jsx";
@@ -21,11 +20,11 @@ import { useSteamOpener } from "../Steam.jsx";
 // ensuite, sans rien déplacer.
 export default function Setup() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const opener = useSteamOpener(PC_STEAM);
     const [place, setPlace] = useState(undefined);
     const [disk, setDisk] = useState(null);
     const [busy, setBusy] = useState(false);
+    const reply = useFormReply(chosen);
 
     useEffect(() => {
         let cancelled = false;
@@ -44,12 +43,13 @@ export default function Setup() {
         if (!place || !opener.steam || busy) {
             return;
         }
+        reply.clear();
         setBusy(true);
         const answer = await saveSteamPlace(chosen);
         setBusy(false);
 
         if (!answer.ok) {
-            feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+            reply.failed(answer.errorMessage || t("settings.actionFailed"));
 
             return;
         }
@@ -64,12 +64,14 @@ export default function Setup() {
                         <Rows>
                             <PlaceChoice id="steam-setup-disk" places={places} value={chosen} onChange={setDisk} help={t("steam.setupDiskHelp")} />
                             <PlaceSpace places={places} value={chosen} />
-                            <SubmitRow>
-                                <FormButton id="steam-setup-go" label={t("steam.setupGo")} isReplaced pending={busy} disabled={!opener.steam} />
-                            </SubmitRow>
                         </Rows>
                     )}
                 </Section>
+                {place && (
+                    <ButtonSection state={busy ? t("submit.state.pending") : opener.steam ? t("submit.steamSetup.ready") : t("submit.steamSetup.unavailable")} reply={reply.view}>
+                        <FormButton id="steam-setup-go" label={t("steam.setupGo")} isReplaced pending={busy} disabled={!opener.steam} />
+                    </ButtonSection>
+                )}
             </Form>
             {opener.screen}
         </SettingsPage>

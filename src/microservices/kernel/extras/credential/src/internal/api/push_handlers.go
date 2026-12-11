@@ -100,6 +100,9 @@ func (server *Server) handleInvite(w http.ResponseWriter, r *http.Request, princ
 	}
 
 	deliveredLive := server.presence.SendToUser(recipientID, payload)
+	// UNE INVITATION SE SUIT DANS LE JOURNAL (`#919`) : qui, à qui, pour quelle partie, et si elle est arrivée en direct
+	// (sinon seulement en Web Push, dont l'échec s'écrit à part : « push delivery failed »).
+	slog.Info("game invite", "from", principal.Username, "to", body.ToUsername, "session", body.SessionID, "console", body.ConsoleID, "deliveredLive", deliveredLive)
 
 	// Web Push fallback for closed tabs — sent from a goroutine so a slow
 	// push service never blocks the invite response.

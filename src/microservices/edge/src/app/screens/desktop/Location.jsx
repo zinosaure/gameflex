@@ -8,5 +8,5 @@ export default function Location() {
     const { save } = useDesktopState();
 
     return <SettingForm field="library" title={t("desktop.location")} help={t("desktop.locationHelp")} guides={[["library"], ["storage"]]}
-        apply={(value) => save({ library: value })} />;
+        apply={(value, refused) => save({ library: value }, refused)} />;
 }

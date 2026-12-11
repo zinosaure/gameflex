@@ -12,7 +12,8 @@ import { ICON_BUTTON, useButton } from "../libs/ui.js";
 // ne tient pas (le long titre d'un jeu, au-dessus de sa page « Corriger les informations »), son nom PASSE À LA LIGNE
 // (`gf-crumbs-wrap`, launcher.css) : un niveau n'est jamais coupé. `trail` : [{ label, to }], le plus haut d'abord. À la
 // manette, B remonte d'un niveau comme toujours ; la croix atteint les niveaux du fil comme n'importe quel lien (BAS
-// depuis Retour).
+// depuis Retour). `onOpen` : un niveau qui n'est pas une adresse de cette page — l'accueil de GameFlex OS au-dessus de
+// la création de l'administrateur, sur une autre origine (RootSetup.jsx) — s'ouvre par lui au lieu de `to`.
 export function Crumbs({ trail }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -66,7 +67,11 @@ export function Crumbs({ trail }) {
                         <li key={crumb.to} className="breadcrumb-item">
                             <a href={crumb.to} data-nav data-key={`crumb-${index}`} onClick={(event) => {
                                 event.preventDefault();
-                                navigate(crumb.to);
+                                if (crumb.onOpen) {
+                                    crumb.onOpen();
+                                } else {
+                                    navigate(crumb.to);
+                                }
                             }}>{crumb.label}</a>
                         </li>
                     )))}

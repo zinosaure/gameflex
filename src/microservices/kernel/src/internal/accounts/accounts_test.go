@@ -207,6 +207,28 @@ func TestAnOlderSessionGenerationIsRefused(t *testing.T) {
 	}
 }
 
+// UN COMPTE SUSPENDU OU DÉSACTIVÉ (`#852`, `#853`) : aucun de ses jetons ne passe, ni sa génération courante, ni une
+// session ouverte par une de ses connexions ; rendu, ils repassent.
+func TestABlockedAccountRefusesEveryToken(t *testing.T) {
+	store := New()
+	store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"session_generation":3,"blocked":true,
+		"tokens":[{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
+	if _, ok := store.Admit("marc", "2", "", 0, 3, 2); ok {
+		t.Fatal("un compte bloqué est entré par sa session")
+	}
+	if _, ok := store.Admit("marc", "2", "bbbb2222", 0, 3, 2); ok {
+		t.Fatal("un compte bloqué est entré par une de ses connexions")
+	}
+	store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"session_generation":3,
+		"tokens":[{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
+	if _, ok := store.Admit("marc", "2", "", 0, 3, 2); !ok {
+		t.Fatal("un compte rendu est refusé")
+	}
+	if _, ok := store.Admit("marc", "2", "bbbb2222", 0, 3, 2); !ok {
+		t.Fatal("la connexion d'un compte rendu est refusée")
+	}
+}
+
 // CE QUE DIT UNE GÉNÉRATION QUI AVANCE : `Revoked` porte la nouvelle ;
 // `GamesEnded` seulement quand la génération des parties avance avec (une
 // réinitialisation, « Déconnecter tous les appareils ») — changer son mot de
@@ -291,5 +313,27 @@ func TestARevokedConnectionCutsOnlyItsOwnSessions(t *testing.T) {
 	}
 	if _, ok := store.Admit("marc", "2", "cccc3333", 0, 0, 2); !ok {
 		t.Fatal("une session de l'autre connexion est refusée")
+	}
+}
+
+// UNE CONNEXION « JUSQU'À DÉCONNEXION » (chantier 100) arrive sans échéance : ses sessions passent, tant qu'elle est dans
+// la liste. La passer à « jusqu'à déconnexion » ne coupe rien ; lui redonner une échéance la raccourcit.
+func TestAConnectionUntilSignOutLetsItsSessionsIn(t *testing.T) {
+	store := New()
+	store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"tokens":[
+		{"generation":"bbbb2222"},{"generation":"cccc3333","expires_at":"2099-01-01T00:00:00Z"}]}]}`))
+	if !store.FederatedValid("marc", "bbbb2222") {
+		t.Fatal("la session d'une connexion jusqu'à déconnexion est refusée")
+	}
+	if _, ok := store.Admit("marc", "2", "bbbb2222", 0, 0, 2); !ok {
+		t.Fatal("la session d'une connexion jusqu'à déconnexion n'entre pas")
+	}
+	if change := store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"tokens":[
+		{"generation":"bbbb2222"},{"generation":"cccc3333"}]}]}`)); len(change.TokenRetired) != 0 {
+		t.Fatalf("passer à jusqu'à déconnexion a coupé : %+v", change)
+	}
+	if change := store.Replace(list(t, `{"accounts":[{"id":2,"username":"marc","role_level":2,"consoles":["*"],"tokens":[
+		{"generation":"bbbb2222","expires_at":"2099-01-01T00:00:00Z"},{"generation":"cccc3333"}]}]}`)); len(change.TokenRetired) != 1 {
+		t.Fatalf("redonner une échéance n'a rien raccourci : %+v", change)
 	}
 }

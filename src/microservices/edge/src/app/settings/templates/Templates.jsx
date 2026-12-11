@@ -48,10 +48,10 @@ function PagesListing({ pages, withTemplates = false }) {
         <Listing items={shown} search={read("pq")} onSearch={(pq) => update({ pq, pagesPage: null })} placeholder="Rechercher une page…" searchKey="tpl-pages-search"
             found={`${shown.length} pages`} empty="Aucune page." page={read("pagesPage")} onPage={(page) => update({ pagesPage: page })}
             filterCount={hiddenStatuses.length + hiddenTemplates.length} filters={[
-                switchGroup({ key: "statuses", title: "Statut", id: "tpl-status", hidden: hiddenStatuses,
+                switchGroup({ key: "statuses", title: "Statut", help: "Où en est chaque page.", id: "tpl-status", hidden: hiddenStatuses,
                     onChange: (value, on) => update({ nostatus: toggleHidden(hiddenStatuses, value, on), pagesPage: null }),
                     choices: STATUSES.filter((status) => pages.some((page) => page.status === status)).map((status) => ({ value: status, label: status })) }),
-                withTemplates && switchGroup({ key: "templates", title: "Gabarit", id: "tpl-template", hidden: hiddenTemplates,
+                withTemplates && switchGroup({ key: "templates", title: "Gabarit", help: "Le gabarit que suit chaque page.", id: "tpl-template", hidden: hiddenTemplates,
                     onChange: (value, on) => update({ notemplate: toggleHidden(hiddenTemplates, value, on), pagesPage: null }),
                     choices: TEMPLATES.map((entry) => ({ value: entry.code, label: `${entry.code} — ${entry.name}` })) }),
             ]}
@@ -80,7 +80,7 @@ function TemplatesPage() {
                     ))}
                 </Rows>
             </Section>
-            <Section title={t("templates.componentsTitle")}>
+            <Section title={t("templates.componentsTitle")} help={t("templates.componentsHelp")}>
                 <Listing items={components} search={read("q")} onSearch={(q) => update({ q, componentsPage: null })} placeholder="Rechercher un composant…" searchKey="tpl-components-search"
                     found={`${components.length} composants`} empty="Aucun composant." page={read("componentsPage")} onPage={(page) => update({ componentsPage: page })}
                     render={(entry) => (
@@ -91,7 +91,7 @@ function TemplatesPage() {
             <Section title={t("templates.pagesTitle")} help={t("templates.pagesHelp")}>
                 <PagesListing pages={PAGES} withTemplates />
             </Section>
-            <Section title={t("more")}>
+            <Section title={t("more")} help={t("templates.moreHelp")}>
                 <Rows>
                     <NavRow id="tpl-gallery" icon="bi-grid-3x3-gap" tone="teal" label={t("templates.galleryTitle")} help={t("templates.galleryHelp")}
                         onOpen={() => open(`${BASE}/gallery`, "tpl-gallery")} />
@@ -114,7 +114,7 @@ function GalleryPage() {
         <SettingsPage title={t("templates.galleryTitle")} parent={BASE} levels={levels}>
             {COMPONENTS.filter((entry) => entry.example).map((entry) => (
                 // Le code en pastille à côté du nom (Section `badge`) : il se distingue des titres des exemples eux-mêmes.
-                <Section key={entry.code} title={entry.name} badge={<span className="badge rounded-pill text-bg-primary">{entry.code}</span>}>
+                <Section key={entry.code} title={entry.name} help={entry.role} badge={<span className="badge rounded-pill text-bg-primary">{entry.code}</span>}>
                     {entry.example()}
                     <Rows className="mt-3">
                         <NavRow id={`tpl-gallery-${entry.code}`} icon="bi-file-earmark-text" tone="slate" label={t("templates.openSheet", { code: entry.code })}
@@ -143,7 +143,7 @@ function TemplateItemPage() {
 
     return (
         <SettingsPage title={`${entry.code} — ${entry.name}`} parent={BASE} levels={levels}>
-            <Section title={t("details")}>
+            <Section title={t("details")} help={t("templates.detailsHelp")}>
                 <Rows>
                     <InfoRow icon="bi-upc" label="Code" value={entry.code} />
                     <InfoRow icon="bi-tag" label="Nom" value={entry.name} />
@@ -160,7 +160,7 @@ function TemplateItemPage() {
                     </Rows>
                 </Section>
             ) : (
-                <Section title={t("templates.argsTitle")}>
+                <Section title={t("templates.argsTitle")} help={t("templates.argsHelp")}>
                     <Rows>
                         {entry.args.map(([name, type, fallback, role]) => (
                             <InfoRow key={name} icon="bi-braces" label={name} value={[fact("Type", type), fact("Défaut", fallback)]} help={role} noKey={false} />
@@ -174,11 +174,11 @@ function TemplateItemPage() {
                 </Section>
             )}
             {isTemplate ? (
-                <Section title={t("templates.appliedTitle")}>
+                <Section title={t("templates.appliedTitle")} help={t("templates.appliedHelp")}>
                     <PagesListing pages={PAGES.filter((page) => page.template === entry.code)} />
                 </Section>
             ) : usedBy.length > 0 && (
-                <Section title={t("templates.usedByTitle")}>
+                <Section title={t("templates.usedByTitle")} help={t("templates.usedByHelp")}>
                     <Rows>
                         {usedBy.map((template) => (
                             <NavRow key={template.code} id={`tpl-used-${template.code}`} icon="bi-layout-text-window" tone="indigo" label={`${template.code} — ${template.name}`}

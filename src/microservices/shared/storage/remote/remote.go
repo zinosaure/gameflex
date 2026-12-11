@@ -79,10 +79,28 @@ type Server struct {
 type Caller struct {
 	Name   string
 	Member string
-	Kind   string
+	// MemberName — le nom affiché de ce compte (chantier 100, S5), dans `X-GameFlex-Member-Name` : le titulaire voit
+	// « Gino chez gameflex-dev », plus seulement un identifiant.
+	MemberName string
+	Kind       string
 	// Access — notre jeton de catalogue chez lui (chantier 66) : par quel accès nous venons. Il ne lance que les consoles
 	// que cet accès ouvre, et n'ouvre aucune session sans lui.
 	Access string
+}
+
+// MemberNameHeader — l'en-tête du nom affiché de la personne qui présente un jeton (chantier 100, S5). Un nom n'est pas
+// toujours en ASCII, et un navigateur refuse un en-tête qui ne l'est pas : il passe encodé comme un chemin
+// (`url.PathEscape`, `encodeURIComponent` dans une page) ; `MemberName` le lit.
+const MemberNameHeader = "X-GameFlex-Member-Name"
+
+// MemberName — le nom affiché lu dans `X-GameFlex-Member-Name` ; vide s'il ne se décode pas.
+func MemberName(header string) string {
+	name, err := url.PathUnescape(header)
+	if err != nil {
+		return ""
+	}
+
+	return name
 }
 
 // Identity est ce qu'un serveur dit de lui-même.
@@ -175,7 +193,7 @@ func (server *Server) send(ctx context.Context, method, path string, client *htt
 	request.Header.Set("Authorization", "Bearer "+server.token)
 	for header, value := range map[string]string{
 		"X-GameFlex-From": server.caller.Name, "X-GameFlex-Member": server.caller.Member, "X-GameFlex-Kind": server.caller.Kind,
-		"X-GameFlex-Access": server.caller.Access,
+		"X-GameFlex-Access": server.caller.Access, MemberNameHeader: url.PathEscape(server.caller.MemberName),
 	} {
 		if value != "" {
 			request.Header.Set(header, value)
@@ -254,6 +272,9 @@ type Session struct {
 	DisplayName string    `json:"displayName"`
 	Consoles    []string  `json:"consoles"`
 	ExpiresAt   time.Time `json:"expiresAt"`
+	// ConnectionExpiresAt — l'échéance de la CONNEXION même, pas de la session (chantier 100, S6) : nulle pour
+	// « jusqu'à déconnexion ».
+	ConnectionExpiresAt *time.Time `json:"connectionExpiresAt"`
 }
 
 // OpenSession — échanger le jeton de ce client contre une session chez lui :
@@ -281,6 +302,24 @@ func (server *Server) OpenSession(caller Caller) (Session, error) {
 	}
 
 	return envelope.Data, nil
+}
+
+// RevokeConnection — SE DÉCONNECTER RÉVOQUE LA CONNEXION CHEZ LUI (chantier 100 ; le porteur, 2026-12-07 : « Par
+// sécurité je dirais que oui, c'est mieux de révoquer la connexion ») : le jeton de ce client, celui d'un compte de
+// chez lui, cesse de valoir là-bas, et les sessions qu'il avait ouvertes avec. ErrDenied s'il ne le connaît plus
+// (déjà révoqué, échu, régénéré) : il ne vaut plus, ce qui est le but.
+func (server *Server) RevokeConnection() error {
+	response, err := server.send(context.Background(), http.MethodPost, "/api/v1/federation/session/revoke", server.lister)
+	var answered *answeredError
+	if errors.As(err, &answered) && answered.code == http.StatusNoContent {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+
+	return nil
 }
 
 // SessionNow — cette session vaut-elle encore chez lui, et que lance son compte

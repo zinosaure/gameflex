@@ -20,7 +20,22 @@ package metadata
 // Chaque kernel donne ses jeux (le serveur : son catalogue, puis ses disques ; le téléphone : sa bibliothèque, puis les
 // siens) : la règle, elle, est ici, une fois.
 
-import "gameflex/storage/saves"
+import (
+	"strings"
+
+	"gameflex/storage/installs"
+	"gameflex/storage/saves"
+)
+
+// SaveKey — l'identifiant sous lequel une console range la sauvegarde de ce jeu : son `<gameid>` (GameKey) ; pour le PC,
+// le nom de ses dossiers (installs.PCGame, `#900`), celui du profil Windows que la partie monte.
+func SaveKey(consoleID string, game LibraryGame) string {
+	if consoleID == "pc" {
+		return installs.PCGame(strings.TrimPrefix(game.RelPath, consoleID+"/"))
+	}
+
+	return GameKey(game.Path, game.Reference)
+}
 
 // LibraryGame — un jeu d'une console, tel qu'un kernel le connaît : le chemin que GameKey lit (le dossier qui est ce
 // jeu quand il en a un, sinon son fichier), son chemin depuis le dossier des jeux (« ps5/Astro Bot », celui que garde
@@ -35,7 +50,8 @@ type LibraryGame struct {
 }
 
 // NameSaves — chaque sauvegarde du rangement `tree` avec le titre, la référence, le disque et le chemin du jeu de
-// `library` qui porte son identifiant ; le premier l'emporte (la bibliothèque, puis les disques, dans l'ordre que le
+// `library` qui porte son identifiant, ou celui que la sauvegarde dit de son jeu (saves.Game.Key, la Wii U : son code
+// produit) ; le premier l'emporte (la bibliothèque, puis les disques, dans l'ordre que le
 // kernel les donne). Sans jeu, ce que `titles.json` en a gardé ; sans rien, elle garde son titre. `library` n'est
 // demandée qu'une fois par console qui a une sauvegarde — jamais pour la Xbox, dont la sauvegarde est le disque de
 // toute la console. La liste ne tombe pas pour un nom qu'elle n'a pas pu garder.
@@ -56,7 +72,7 @@ func NameSaves(tree string, games []saves.Game, library func(consoleID string) [
 			for _, entry := range library(game.Console) {
 				// La référence en repli, comme chaque appel de GameKey : le gameid gardé pour ce fichier est celui
 				// que ses métadonnées lisent aussi.
-				key := GameKey(entry.Path, entry.Reference)
+				key := SaveKey(game.Console, entry)
 
 				if _, taken := found[key]; !taken && entry.Title != "" {
 					found[key] = entry
@@ -65,11 +81,18 @@ func NameSaves(tree string, games []saves.Game, library func(consoleID string) [
 			byConsole[game.Console] = found
 		}
 
-		if entry, here := found[game.ID]; here {
+		entry, here := found[game.ID]
+		if !here && game.Key != "" {
+			entry, here = found[game.Key]
+		}
+		if here {
 			games[index].Title, games[index].Reference, games[index].Disk, games[index].Path = entry.Title, entry.Reference, entry.Disk, entry.RelPath
 			named = append(named, saves.Named{Console: game.Console, Save: game.ID,
 				Game: saves.KnownGame{Title: entry.Title, ID: entry.Reference, Path: entry.RelPath}})
 		} else if kept, ok := known(game.Console, game.ID); ok {
+			games[index].Title, games[index].Path = kept.Title, kept.Path
+		} else if kept, ok := known(game.Console, game.Key); ok && game.Key != "" {
+			// Le lancement le retient sous SaveKey (rememberLaunched) : le code produit d'un jeu Wii U.
 			games[index].Title, games[index].Path = kept.Title, kept.Path
 		}
 	}

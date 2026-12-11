@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { gameMetadataPath, gameQuery, readToken } from "./api.js";
+import { gameMetadataPath, gameQuery, tokenFor } from "./api.js";
 
 // LES INFORMATIONS D'UN JEU — `GET /api/v1/retrogaming/{console}/roms/{ref}/metadata`
 // (chantier 49) : `releaseDate`, `publishers`, `developers`, `genres`, et
@@ -22,7 +22,7 @@ const pump = () => {
     while (running < PARALLEL && queue.length) {
         const entry = queue.shift();
         running += 1;
-        const token = readToken();
+        const token = tokenFor(entry.path);
         fetch(entry.path, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
             .then(async (response) => {
                 if (!response.ok) {

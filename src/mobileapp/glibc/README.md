@@ -83,7 +83,8 @@ dossier `downloads/`) ou posés dans `jniLibs/` (git-ignoré) :
   re-télécharge, et **réassembler les invités** (leur fermeture a été calculée contre l'ancien).
 - **`downloads/<invité>-<arch>.zip`** — l'émulateur de bureau d'une console, tel que son projet
   le publie et **à la version du serveur** (`consoles/emulators.sh`), par
-  `tools/assemble-appimage.sh <console> [arch]` : l'AppImage extraite **sans rien exécuter**
+  `tools/assemble-appimage.sh <console> [arch] [bibliothèque]` (en x86_64, le fichier du serveur pris dans
+  `cores/<console>/` de la bibliothèque) : l'AppImage extraite **sans rien exécuter**
   (squashfs ou DwarFS selon le contenu), ramenée à `usr/bin/<binaire>` + `usr/lib` quelle que soit
   sa mise en page (linuxdeploy, sharun, archive à plat), ses `checkrt/` fusionnés dans `usr/lib`,
   **la plateforme retirée** (libc et pile graphique : c'est le runtime qui les porte), et complétée
@@ -95,7 +96,7 @@ dossier `downloads/`) ou posés dans `jniLibs/` (git-ignoré) :
 
   | console | invité | binaire | x86_64 | aarch64 |
   |---|---|---|---|---|
-  | xbox | `xemu` | `xemu` | ✔ 0.8.139 | ✔ 0.8.139 |
+  | xbox | `xemu` | `xemu` | ✔ 0.8.140 | ✔ 0.8.140 |
   | ps3 | `rpcs3` | `rpcs3` | ✔ 0.0.43-20508 (celui du serveur) | ✔ même build |
   | wiiu | `cemu` | `Cemu` | ✔ 2.6 | ✔ fced55a — l'AppImage arm64 de sa CI : aucune release arm64, et la 2.6 n'a pas de recompilateur AArch64 ; artefact authentifié (`GITHUB_TOKEN`), qui expire le 2027-01-04 |
   | switch | `eden` | `eden` | ✔ 0.2.1 — la nocturne du serveur réclame `GLIBC_2.44` | ✔ nocturne de7e6e01d4 (celle du serveur) |

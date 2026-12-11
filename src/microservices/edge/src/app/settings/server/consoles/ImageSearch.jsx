@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { useImage } from "../../../libs/images.js";
@@ -12,6 +11,7 @@ import { Thumb } from "../../../bricks/Thumb.jsx";
 import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { useDebounced } from "../../../libs/ui.js";
 import { fact } from "../../../libs/format.js";
+import { toast } from "../../../shell/Shell.jsx";
 
 // CHOISIR UNE IMAGE (chantier 53, P9 ; le porteur, 2026-11-14, remarque d : « au lieu de mettre upload file pour
 // l'image, le mieux ce serait de mettre une search bar qui va taper sur les API metadata pour récupérer plus d'images et
@@ -54,11 +54,10 @@ export const imageKey = (image) => `${image.source}:${image.server || ""}:${imag
 export const imageOrigin = (image, t) => (image.source === "server" ? image.serverName || t("images.services.server")
     : [t(`images.services.${image.source}`), image.serverName].filter(Boolean).join(", "));
 
-// `success(image)` — le texte de la réussite : la fenêtre de réponse le dit, une fois pour toutes les pages qui choisissent
+// `success(image)` — le texte de la réussite : un toast vert le dit (`#917`), une fois pour toutes les pages qui choisissent
 // une image (un fond de console, une image de jeu, un fond Remote Play).
 export function ImageSearch({ initial = "", search, confirmOf, onChoose, success, fit = "contain" }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const confirm = useConfirm();
     const [params] = useSearchParams();
     const [, update] = useQueryState({});
@@ -100,7 +99,7 @@ export function ImageSearch({ initial = "", search, confirmOf, onChoose, success
             const result = await onChoose(image);
             setBusy(null);
 
-            feedback.result(result.ok, success(image), refusalOf(result, t));
+            toast(result.ok ? success(image) : refusalOf(result, t), result.ok ? "success" : "danger");
         },
     });
 

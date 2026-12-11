@@ -83,17 +83,19 @@ function suggestPreset(latencyMs, throughputKbps) {
 }
 
 /**
- * Probes latency + download throughput to OUR backend (not the PS5 — the
+ * Probes latency + download throughput to the server that serves the game —
+ * ours, or the federated one (`host`, `{origin}`, #843) — not the PS5: the
  * backend<->PS5 leg is local/LAN and never the real bottleneck, see
- * troubleshooting.md #30) and suggests a resolution/fps preset. Caller
- * decides what to do with the suggestion (e.g. pre-fill a form field) —
- * this never applies or saves anything itself.
+ * troubleshooting.md #30. Suggests a resolution/fps preset. Caller decides
+ * what to do with the suggestion (e.g. pre-fill a form field) — this never
+ * applies or saves anything itself. Inside a game page, `apiUrl` already
+ * targets the game's server (setStreamBase): no `host` needed there.
  */
-export async function probeNetworkAndSuggestPreset() {
-    const [latencyMs, throughputKbps] = await Promise.all([
-        measureLatencyMs(),
-        measureThroughputKbps(),
-    ]);
+export async function probeNetworkAndSuggestPreset(host = null) {
+    // L'une après l'autre : pendant le téléchargement, les allers-retours attendent derrière lui, et la latence montrée
+    // serait celle d'un lien saturé.
+    const latencyMs = await measureLatencyMs(host);
+    const throughputKbps = await measureThroughputKbps(host);
     return {
         latencyMs,
         throughputKbps,

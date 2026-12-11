@@ -33,6 +33,8 @@ const federationTestInternal = "secret-interne"
 type identityAccount struct {
 	Username, DisplayName string
 	Consoles              []string
+	// ConnectionExpiresAt — l'échéance de la connexion (chantier 100, S6) ; vide : jusqu'à déconnexion.
+	ConnectionExpiresAt string
 }
 
 // fakeIdentityService — le service d'identité, réduit à ce que le kernel lui
@@ -49,7 +51,7 @@ type fakeIdentityService struct {
 	down     bool
 	sessions int
 	// caller — qui la dernière session a présenté au service (#781) : le nom déclaré et l'adresse vue.
-	caller [4]string
+	caller [5]string
 }
 
 func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]identityAccount) *fakeIdentityService {
@@ -74,11 +76,12 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 			return
 		}
 		var body struct {
-			Token   string `json:"token"`
-			From    string `json:"from"`
-			Member  string `json:"member"`
-			Kind    string `json:"kind"`
-			Address string `json:"address"`
+			Token      string `json:"token"`
+			From       string `json:"from"`
+			Member     string `json:"member"`
+			MemberName string `json:"member_name"`
+			Kind       string `json:"kind"`
+			Address    string `json:"address"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch r.URL.Path {
@@ -98,14 +101,26 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 				return
 			}
 			identity.sessions++
-			identity.caller = [4]string{body.From, body.Member, body.Kind, body.Address}
+			identity.caller = [5]string{body.From, body.Member, body.MemberName, body.Kind, body.Address}
 			signed := testToken(t, auth.Claims{
 				Username: account.Username, RoleLevel: accounts.RoleUser, Fed: body.Token[:8],
 				RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour))},
 			})
-			_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"access_token": signed, "user": map[string]any{
+			var until any
+			if account.ConnectionExpiresAt != "" {
+				until = account.ConnectionExpiresAt
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"access_token": signed, "connection_expires_at": until, "user": map[string]any{
 				"username": account.Username, "display_name": account.DisplayName, "consoles": account.Consoles,
 			}}})
+		case "/internal/federation/session/revoke":
+			if _, found := identity.accounts[body.Token]; !found {
+				w.WriteHeader(http.StatusUnauthorized)
+
+				return
+			}
+			delete(identity.accounts, body.Token)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -193,7 +208,7 @@ func federationSurface(t *testing.T) (*httptest.Server, *fakeIdentityService) {
 	identity := newFakeIdentity(t,
 		map[string]string{catalogOnly: "catalog", catalogPlus: "catalog,devices"},
 		map[string]identityAccount{
-			marcAccount: {Username: "marc", DisplayName: "Marc", Consoles: []string{"ps3"}},
+			marcAccount: {Username: "marc", DisplayName: "Marc", Consoles: []string{"ps3"}, ConnectionExpiresAt: "2027-01-01T00:00:00Z"},
 			leaAccount:  {Username: "lea", DisplayName: "Léa", Consoles: []string{}},
 		})
 	remoteplay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -315,6 +330,8 @@ type fakeLender struct {
 	// consoles — ce que le compte de Marc lance chez lui, À L'INSTANT : ce que
 	// `/api/v1/auth/me` en dit.
 	consoles []string
+	// revoked — les révocations reçues pour le jeton de Marc (chantier 100) : se déconnecter révoque chez lui.
+	revoked int
 }
 
 func newFakeLender(t *testing.T) *fakeLender {
@@ -354,6 +371,17 @@ func newFakeLender(t *testing.T) *fakeLender {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
 			"token": lender.alive, "username": "marc", "consoles": []string{"ps3"}, "expiresAt": time.Now().Add(7 * 24 * time.Hour),
 		}})
+	})
+	mux.HandleFunc("POST /api/v1/federation/session/revoke", func(w http.ResponseWriter, r *http.Request) {
+		lender.mu.Lock()
+		defer lender.mu.Unlock()
+		if lender.refusing || r.Header.Get("Authorization") != "Bearer "+friendsToken {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+		lender.revoked++
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
 		lender.mu.Lock()
@@ -447,8 +475,9 @@ func TestUnMembreColleSonJetonEtJoueChezLAmiSousSonCompte(t *testing.T) {
 		t.Fatalf("son jeton désactivé chez l'ami = %d %v, attendu 403 accountRefused", status, body)
 	}
 
-	if status, _ := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusNoContent {
-		t.Fatalf("oublier son jeton = %d", status)
+	// Il ne connaît plus le jeton (désactivé) : la connexion ne vaut plus là-bas, c'est révoqué.
+	if status, body := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusOK || body["data"].(map[string]any)["revoked"] != true {
+		t.Fatalf("oublier son jeton = %d %v, attendu 200 révoqué", status, body)
 	}
 	if status, body := ask(http.MethodGet, "/servers/3/session", marc, ""); status != http.StatusNotFound || body["errorCode"] != "noFederatedAccount" {
 		t.Fatalf("après l'oubli = %d %v", status, body)
@@ -517,6 +546,8 @@ func TestUneSessionDitQuiLaDemande(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+marcAccount)
 	request.Header.Set("X-GameFlex-From", "Gamebox")
 	request.Header.Set("X-GameFlex-Member", "gino")
+	// Son nom affiché (chantier 100, S5), encodé : un en-tête n'est pas toujours en ASCII.
+	request.Header.Set("X-GameFlex-Member-Name", "Gino%20D%C3%A9")
 	request.Header.Set("X-GameFlex-Kind", "server")
 	request.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
 	response, err := http.DefaultClient.Do(request)
@@ -527,7 +558,83 @@ func TestUneSessionDitQuiLaDemande(t *testing.T) {
 	identity.mu.Lock()
 	caller := identity.caller
 	identity.mu.Unlock()
-	if response.StatusCode != http.StatusOK || caller != [4]string{"Gamebox", "gino", "server", "203.0.113.7"} {
+	if response.StatusCode != http.StatusOK || caller != [5]string{"Gamebox", "gino", "Gino Dé", "server", "203.0.113.7"} {
 		t.Fatalf("session = %d, appelant transmis %q, attendu gino sur Gamebox, un serveur, depuis 203.0.113.7", response.StatusCode, caller)
+	}
+}
+
+// L'ÉCHÉANCE DE LA CONNEXION, ET SA RÉVOCATION PAR LE JETON MÊME (chantier 100, S4 et S6) : la session dit quand la
+// connexion finit (rien pour « jusqu'à déconnexion ») ; l'appareil qui se déconnecte la révoque, et elle n'ouvre plus
+// rien. Un jeton inconnu ou absent est refusé.
+func TestUneConnexionDitSonEcheanceEtSeRevoque(t *testing.T) {
+	surface, _ := federationSurface(t)
+	call := func(path, token string) (int, map[string]any) {
+		request, _ := http.NewRequest(http.MethodPost, surface.URL+path, nil)
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		_ = json.NewDecoder(response.Body).Decode(&body)
+
+		return response.StatusCode, body.Data
+	}
+
+	if status, body := call("/api/v1/federation/session", marcAccount); status != http.StatusOK || body["connectionExpiresAt"] != "2027-01-01T00:00:00Z" {
+		t.Fatalf("la connexion de Marc = %d %v, attendu son échéance", status, body)
+	}
+	if status, body := call("/api/v1/federation/session", leaAccount); status != http.StatusOK || body["connectionExpiresAt"] != nil {
+		t.Fatalf("la connexion de Léa = %d %v, attendu aucune échéance", status, body)
+	}
+	if status, _ := call("/api/v1/federation/session/revoke", ""); status != http.StatusUnauthorized {
+		t.Fatalf("révoquer sans jeton = %d, attendu 401", status)
+	}
+	if status, _ := call("/api/v1/federation/session/revoke", marcAccount); status != http.StatusNoContent {
+		t.Fatalf("révoquer = %d, attendu 204", status)
+	}
+	if status, _ := call("/api/v1/federation/session", marcAccount); status != http.StatusUnauthorized {
+		t.Fatalf("après révocation = %d, attendu 401", status)
+	}
+	if status, _ := call("/api/v1/federation/session/revoke", marcAccount); status != http.StatusUnauthorized {
+		t.Fatalf("révoquer deux fois = %d, attendu 401", status)
+	}
+}
+
+// SE DÉCONNECTER RÉVOQUE LA CONNEXION CHEZ L'AMI (chantier 100 ; le porteur, 2026-12-07 : « Par sécurité je dirais que
+// oui, c'est mieux de révoquer la connexion »), puis oublie le jeton ici. Éteint, l'ami ne révoque rien : on est
+// déconnecté quand même, et la réponse le dit.
+func TestSeDeconnecterRevoqueLaConnexionChezLAmi(t *testing.T) {
+	lender := newFakeLender(t)
+	identity, ask := borrowing(t, lender)
+	marc := facadeTestToken(t, "marc")
+	identity.mu.Lock()
+	identity.members["marc|3"] = friendsToken
+	identity.mu.Unlock()
+
+	if status, body := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusOK || body["data"].(map[string]any)["revoked"] != true {
+		t.Fatalf("se déconnecter = %d %v, attendu 200 révoqué", status, body)
+	}
+	lender.mu.Lock()
+	revoked := lender.revoked
+	lender.mu.Unlock()
+	if revoked != 1 || identity.member("marc|3") != "" {
+		t.Fatalf("%d révocation(s) chez l'ami, jeton gardé %q : attendu 1 et oublié", revoked, identity.member("marc|3"))
+	}
+
+	identity.mu.Lock()
+	identity.members["marc|3"] = friendsToken
+	identity.mu.Unlock()
+	lender.Close()
+	if status, body := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusOK || body["data"].(map[string]any)["revoked"] != false {
+		t.Fatalf("l'ami éteint = %d %v, attendu 200 non révoqué", status, body)
+	}
+	if identity.member("marc|3") != "" {
+		t.Fatal("l'ami éteint : le jeton reste gardé ici")
 	}
 }

@@ -8,7 +8,7 @@ import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { fact } from "../../libs/format.js";
 import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
-import { FEDERATION_GUIDES } from "../profile/Federation.jsx";
+import { callerKindName, FEDERATION_GUIDES } from "../profile/Federation.jsx";
 import { FEDERATION, lastUseOf, loadTokens } from "../Federation.jsx";
 
 // /settings/federation/access : LES ACCÈS DÉLIVRÉS — les jetons émis ici —, puis « Plus » : en créer un (par code
@@ -37,7 +37,10 @@ export default function Accesses() {
                 <Listing items={filtered} loading={loading} search={search} onSearch={setSearch} placeholder={t("fed.search")} searchKey="fd-tok-search"
                     found={t("fed.found", { count: filtered.length })} empty={t("fed.empty")}
                     render={(item) => (
-                        <NavRow key={item.id} id={`fd-tok-${item.id}`} icon="bi-key" label={item.label} help={fact(t("fed.lastUseLabel"), lastUseOf(item, t, i18n.language))}
+                        // Le sous-titre dit qui l'a échangé (chantier 100, S2) — un serveur, un téléphone, GameFlex FE —, puis sa
+                        // dernière utilisation : un listing ne montre pas d'icône.
+                        <NavRow key={item.id} id={`fd-tok-${item.id}`} icon="bi-key" label={item.label}
+                            help={[callerKindName(t, item.kind), fact(t("fed.lastUseLabel"), lastUseOf(item, t, i18n.language))]}
                             onOpen={() => open(`${FEDERATION}/tokens/${item.id}`, `fd-tok-${item.id}`, { token: item })} />
                     )} />
             </Section>

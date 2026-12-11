@@ -11,13 +11,12 @@ import { InfoRow } from "../../../../bricks/InfoRow.jsx";
 import { Loading } from "../../../../bricks/Loading.jsx";
 import { Rows } from "../../../../bricks/Rows.jsx";
 import { Section } from "../../../../bricks/Section.jsx";
-import { useFeedback } from "../../../../bricks/use-feedback.jsx";
 import { usePassed } from "../../../Federation.jsx";
 import { loadMyPending, PENDING_CONNECTIONS, TOKEN_GUIDES, useLevels } from "../../Federation.jsx";
+import { toast } from "../../../../shell/Shell.jsx";
 
 export default function Invitation() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { invitationId } = useParams();
     const { back } = useSettingsNavigation();
     const levels = useLevels();
@@ -43,7 +42,7 @@ export default function Invitation() {
             <DangerSection id={`mf-inv-revoke-${invitation.id}`} help={t("invitations.revokeHelp")} label={t("invitations.revokeTitle")} confirmLabel={t("fed.revoke")}
                 question={`${t("invitations.revokeConfirm")} ${invitation.label}`} onConfirm={async () => {
                     const answer = await revokeMyPendingConnection(invitation.id);
-                    feedback.result(answer.ok, t("invitations.revoked", { name: invitation.label }), answer.detail || t("settings.actionFailed"));
+                    toast(answer.ok ? t("invitations.revoked", { name: invitation.label }) : answer.detail || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
                     if (answer.ok) {
                         back(PENDING_CONNECTIONS);

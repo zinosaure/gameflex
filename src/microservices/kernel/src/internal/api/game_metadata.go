@@ -175,6 +175,14 @@ func (server *Server) metadataGame(w http.ResponseWriter, r *http.Request) (cons
 		}
 		gamePath, _, err = retro_files.ResolveCatalogRom(disk.RomsDir(), consoleID, reference)
 		roots = server.gameMetadataRoots(&disk)
+		// UN JEU PC INSTALLÉ SUR CE DISQUE, SA SOURCE AILLEURS (chantier 99) : la liste d'un disque montre les jeux PC
+		// qui y sont installés (diskRoms) ; leur fiche, leurs images et leur préréglage sont ceux de leur source.
+		if errors.Is(err, os.ErrNotExist) && consoles.HasInstalls(consoleID) && !consoles.IsStore(consoleID) {
+			var source *docker.InternalDisk
+			if gamePath, _, source, err = server.findRom(r.Context(), consoleID, reference); err == nil {
+				roots = server.gameMetadataRoots(source)
+			}
+		}
 	} else {
 		var disk *docker.InternalDisk
 		gamePath, _, disk, err = server.findRom(r.Context(), consoleID, reference)

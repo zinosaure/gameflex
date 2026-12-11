@@ -11,8 +11,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/emuparams"
 	"gameflex/kernel/internal/docker"
 	"gameflex/storage"
+	"gameflex/storage/installs"
 	"gameflex/storage/listing"
 )
 
@@ -193,5 +195,78 @@ func TestConsoleCountsDoNotDoubleWhatTheListingStillShows(t *testing.T) {
 	counts := server.mergedConsoleCounts(context.Background(), map[string]int{"nes": 2}, nil)
 	if counts["nes"] != 2 {
 		t.Fatalf("nes compte %d, attendu 2 (les deux jeux, une seule fois)", counts["nes"])
+	}
+}
+
+// LES JEUX PC D'UN DISQUE SONT CEUX QUI Y SONT INSTALLÉS, dans son compte comme dans sa liste (chantier 99) : ses
+// installateurs n'y comptent pas. Le porteur, 2026-12-09 : FC 27 et Wukong installés sur Nuxbox, leurs installateurs
+// sur Gamebox — Gamebox comptait 5 jeux PC et n'en listait aucun, Nuxbox 0 pour 2 listés, et la page, qui ne demande
+// que les disques qui en comptent, ne les montrait pas.
+func TestADiskCountsItsInstalledPCGamesNotItsInstallers(t *testing.T) {
+	sources := testDisk(t, "Gamebox", true, "pc/FC 27/setup.exe", "nes/Mario.nes")
+	installed := testDisk(t, "Nuxbox", true)
+	writeSized(t, installs.InstalledDir(installed.Dir, "pc", "FC 27", docker.PCInstalledFile), 0)
+	if err := os.WriteFile(installs.InstalledDir(installed.Dir, "pc", "FC 27", docker.PCSourceFile), []byte("FC 27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{}
+
+	if view := server.diskView(sources); view.Consoles["pc"] != 0 || view.Consoles["nes"] != 1 {
+		t.Fatalf("le disque des installateurs : %v, attendu nes 1 et aucun jeu PC", view.Consoles)
+	}
+	view := server.diskView(installed)
+	roms, err := diskRoms(installed, "pc", "")
+	if err != nil || view.Consoles["pc"] != 1 || len(roms) != 1 || roms[0].Title != "FC 27" {
+		t.Fatalf("le disque de l'installation : compte %v, liste %+v (%v), attendu FC 27 une fois", view.Consoles, roms, err)
+	}
+
+	// UN AMI VOIT LES MÊMES (`#940`, le porteur, 2026-12-10 : « j'ai pas encore installé les jeux PC hitman et Lara
+	// Croft mais pourtant la fédération me les proposé ») : le jeu installé, pas l'installateur.
+	withDisks(server, sources, installed)
+	served := listing.New(listing.SelfSource, "ici")
+	served.SetSection(listing.Roms, map[string][]listing.Item{}, served.Header.UpdatedAt)
+	server.withInternalDisks(context.Background(), &served)
+	if pc := served.Roms["pc"]; len(pc) != 1 || pc[0].Name != "FC 27" || !pc[0].InstalledOnly {
+		t.Fatalf("les jeux PC servis à un ami : %+v, attendu FC 27 installé, sans son installateur", pc)
+	}
+	if counts := served.Header.Sections[listing.Roms].Consoles; counts["pc"] != 1 || counts["nes"] != 1 {
+		t.Fatalf("compteurs servis : %v, attendu pc 1, nes 1", counts)
+	}
+}
+
+// UN JEU PC INSTALLÉ MONTRE L'ÉMULATEUR DE SON INSTALLATION (le porteur, 2026-12-09, « Verrouillé ») : son correctif
+// le désigne, et la liste le dit à la fiche (installedWith). Sans correctif, rien.
+func TestAnInstalledPCGameShowsTheEmulatorOfItsInstallation(t *testing.T) {
+	previous := paramsRoot
+	paramsRoot = t.TempDir()
+	t.Cleanup(func() { paramsRoot = previous })
+	installed := testDisk(t, "Nuxbox", true)
+	for _, game := range []string{"FC 27", "Black Myth Wukong"} {
+		writeSized(t, installs.InstalledDir(installed.Dir, "pc", game, docker.PCInstalledFile), 0)
+		if err := os.WriteFile(installs.InstalledDir(installed.Dir, "pc", game, docker.PCSourceFile), []byte(game+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wukong := storage.RomID("pc", "Black Myth Wukong")
+	proton, ok := docker.EmulatorParamsRef("pc", "Proton (streamex)")
+	if !ok {
+		t.Fatal("Proton n'a pas de paramètres")
+	}
+	if err := (emuparams.Store{Root: paramsRoot}).InstallPatch(proton, "", wukong, "Black Myth Wukong", "", emuparams.Choices{}); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{}
+	withDisks(server, installed)
+
+	roms, err := diskRoms(installed, "pc", "")
+	if err != nil || len(roms) != 2 {
+		t.Fatalf("la liste : %+v %v", roms, err)
+	}
+	server.withInstalledCores(context.Background(), "pc", roms)
+	for _, rom := range roms {
+		want := map[string]string{"Black Myth Wukong": "Proton (streamex)", "FC 27": ""}[rom.Title]
+		if rom.InstalledWith != want {
+			t.Fatalf("%s : installé avec %q, attendu %q", rom.Title, rom.InstalledWith, want)
+		}
 	}
 }

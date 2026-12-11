@@ -80,11 +80,16 @@
         // to spectate (Play.jsx, `watchOnly`). Same origin → webpack
         // proxy and WebSocket paths resolve without the receiver needing to
         // authenticate at all.
-        function attachToSession(sessionId) {
+        // Les filtres de l'image d'un jeu rétro que la page connaît (#929, GameSettings.jsx).
+        const FILTERS = ["sharp", "smooth", "crt"];
+
+        function attachToSession(sessionId, filter) {
             setStatus("Connexion à la session…");
             // La page d'une partie du launcher, publique pour la regarder (`#747`) :
             // /streaming est partie avec la page de jeu de la webapp (2026-11-13).
-            frameEl.src = "/play/" + encodeURIComponent(sessionId);
+            // `filter` : celui de l'écran qui envoie, que la page reprend sans le garder.
+            const query = FILTERS.includes(filter) ? "?filter=" + filter : "";
+            frameEl.src = "/play/" + encodeURIComponent(sessionId) + query;
         }
 
         function start() {
@@ -95,7 +100,7 @@
             // until that first message arrives (no session to show yet).
             context.addCustomMessageListener(CUSTOM_NAMESPACE, (event) => {
                 const sessionId = event.data && event.data.sessionId;
-                if (sessionId) attachToSession(sessionId);
+                if (sessionId) attachToSession(sessionId, event.data.filter);
             });
 
             // This receiver never reports media status through the standard

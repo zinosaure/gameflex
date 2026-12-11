@@ -37,7 +37,7 @@ LABEL gameflex.prune=keep
 ENV DEBIAN_FRONTEND=noninteractive
 
 # RPCS3 version/variant (official AppImage, rpcs3-binaries-linux).
-ARG RPCS3_APPIMAGE=rpcs3-v0.0.44-20684-67d37631_linux64.AppImage
+ARG RPCS3_APPIMAGE=rpcs3-v0.0.44-20699-10714e5f_linux64.AppImage
 
 # MESA VIENT DE trixie-backports (26.1.2), PAS DE trixie (25.0.7).
 #

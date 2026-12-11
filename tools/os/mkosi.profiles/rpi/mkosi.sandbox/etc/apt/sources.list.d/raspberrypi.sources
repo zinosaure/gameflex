@@ -1,0 +1,9 @@
+# Le dépôt de Raspberry Pi (le noyau, le micrologiciel, les firmwares Wi-Fi et Bluetooth du Pi), sur la même Debian 13 :
+# ce que fait Raspberry Pi OS. Sa clé : CF8A 1AF5 02A2 AA2D 763B AE7E 82B1 2992 7FA3 303E (Raspberry Pi Archive Signing
+# Key), dans keyrings/ : celle du paquet raspberrypi-archive-keyring (2025.1+rpt1), re-signée sans SHA-1 — la clé
+# publiée sur le site porte encore une signature SHA-1, que l'apt de Debian 13 refuse depuis le 2026-02-01.
+Types: deb
+URIs: http://archive.raspberrypi.com/debian/
+Suites: trixie
+Components: main
+Signed-By: /etc/apt/keyrings/raspberrypi.asc

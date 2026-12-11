@@ -106,12 +106,32 @@ export const downloadOutcome = (answer, name, t) => (answer.ok ? t("consoles.dow
     : answer.cancelled ? t("downloads.cancelled", { name }) : answer.pending ? t("downloads.pending", { name })
         : answer.errorMessage || t("consoles.downloadFailed", { name }));
 
+// Son ton (`toast`, `#901`) : fait, en vert ; annulé ou en attente, une information ; sinon un échec.
+export const downloadTone = (answer) => (answer.ok ? "success" : answer.cancelled || answer.pending ? "info" : "danger");
+
 // L'avis d'un jeu qui attend son tour (onQueued de runDownload).
 export const queuedNotice = (name, position, t) => t("downloads.queued", { name, position });
 
-// Où en est un téléchargement, en un mot (la ligne d'un jeu dans une liste) : son rang dans la file, ou son pourcentage.
+// LES ÉTAPES D'UN TÉLÉCHARGEMENT, telles que le kernel les dit (`phase`) : « Téléchargement », puis « Décompression » pour
+// un jeu reçu en archive, « Fiche du jeu », « Ajout à la bibliothèque »…
+const PHASE_TEXTS = { download: "downloads.phaseDownload", unpack: "downloads.phaseUnpack", sheet: "downloads.phaseSheet", library: "downloads.phaseLibrary", copy: "downloads.phaseCopy",
+    remove: "downloads.phaseRemove" };
+export const phaseText = (entry) => PHASE_TEXTS[entry.phase] || PHASE_TEXTS.download;
+// La fiche et la bibliothèque n'ont pas de tailles : elles gardent les octets de l'étape d'avant (`ReportPhase(…, -1, 0)`),
+// et « 4,3 Go sur 4,3 Go » n'y dirait rien.
+export const phaseHasSize = (entry) => entry.phase !== "sheet" && entry.phase !== "library";
+
+// L'ÉTAPE EST UNE VALEUR, PAS UNE CLÉ (`#867` ; le porteur, 2026-12-07 : « il manque les infos sur les étapes ») : les
+// sous-titres ne montrent que les valeurs (`SUBTITLES.noKey`), et l'étape posée en clé d'un `fact` tombait — il ne restait
+// que « 570 Mo sur 4,3 Go ». L'étape et sa mesure sont deux `fact` (« Étape », « Progression » : des phrases auraient
+// chacune leur ligne), que le séparateur joint : « Téléchargement • 570 Mo sur 4,3 Go » (DownloadRow), « Décompression •
+// 28 % » (ici), « Ajout à la bibliothèque ».
+//
+// Où en est un téléchargement, en un mot (la ligne d'un jeu dans une liste) : son rang dans la file, ou son étape et son
+// pourcentage.
 export const downloadState = (entry, t) => (!entry ? null : entry.state === "queued" ? fact(t("facts.queue"), t("facts.position", { position: entry.position }))
-    : entry.total ? fact(t("downloads.phaseDownload"), t("downloads.percent", { percent: Math.min(100, Math.round((entry.received / entry.total) * 100)) })) : t("downloads.running"));
+    : [fact(t("facts.step"), t(phaseText(entry))), phaseHasSize(entry) && entry.total
+        ? fact(t("facts.progress"), t("downloads.percent", { percent: Math.min(100, Math.round((entry.received / entry.total) * 100)) })) : null]);
 
 const subscribe = (listener) => {
     listeners.add(listener);

@@ -7,6 +7,7 @@ import { federatedId, federatedServers } from "./federated-host.js";
 import { onDeviceGameStarted } from "../engine/libs/device-stream.js";
 import { federationSession, onFederationSessionChanged, peerOrigin } from "./federation.js";
 import { kernelChannel, kernelReachable, useKernelChannel, useKernelTopic } from "./kernel-channel.js";
+import { CLIENT, followClientSessions } from "./client.js";
 
 // LA LISTE DES SESSIONS, pour toute l'application (montée une fois dans
 // l'AppShell d'index.js, pas par page) — toutes les sessions, quelle que soit
@@ -154,21 +155,13 @@ export function useFederatedSessions() {
                 // Avec un compte chez lui, son canal ; sans (pas de jeton collé,
                 // il le refuse, ou il ne répond pas), le nôtre, qui le relaie.
                 const watchOnly = !result.ok;
-
-                if (watchOnly && !kernelReachable(homeToken)) {
-                    continue;
-                }
-                const channel = watchOnly
-                    ? kernelChannel({ origin: "", token: homeToken })
-                    : kernelChannel({ origin: peerOrigin(server, result.session), token: result.session.token });
-                channel.retain();
-                const unsubscribe = channel.subscribe(watchOnly ? `servers/${server.id}/sessions` : "sessions", null, (list) => {
-                    // PRÉFIXÉ, comme partout : deux serveurs frappent les
-                    // mêmes identifiants, et c'est ce préfixe qui dit à la
-                    // page de streaming chez qui aller. `source` : le nom du
-                    // serveur, que la carte affiche ; `peer` : où notre kernel
-                    // va chercher l'image du jeu (romSource, la fiche d'un jeu
-                    // fédéré).
+                // PRÉFIXÉ, comme partout : deux serveurs frappent les
+                // mêmes identifiants, et c'est ce préfixe qui dit à la
+                // page de streaming chez qui aller. `source` : le nom du
+                // serveur, que la carte affiche ; `peer` : où notre kernel
+                // va chercher l'image du jeu (romSource, la fiche d'un jeu
+                // fédéré).
+                const onList = (list) => {
                     const found = (Array.isArray(list) ? list : []).map((session) => ({
                         ...session,
                         id: federatedId(server.id, session.id),
@@ -180,7 +173,22 @@ export function useFederatedSessions() {
                         ...(watchOnly ? { watchOnly: true } : {}),
                     }));
                     setFederatedSessions((previous) => ({ ...previous, [server.id]: found }));
-                });
+                };
+
+                // LE CLIENT DE LA FÉDÉRATION n'a pas de kernel qui relaie (B3.6) : sans compte, le socket du serveur
+                // même, avec le jeton de l'accès qu'il a délivré à l'appareil (followClientSessions).
+                if (watchOnly && CLIENT) {
+                    subscriptions.push(followClientSessions(server.id, onList));
+                    continue;
+                }
+                if (watchOnly && !kernelReachable(homeToken)) {
+                    continue;
+                }
+                const channel = watchOnly
+                    ? kernelChannel({ origin: "", token: homeToken })
+                    : kernelChannel({ origin: peerOrigin(server, result.session), token: result.session.token });
+                channel.retain();
+                const unsubscribe = channel.subscribe(watchOnly ? `servers/${server.id}/sessions` : "sessions", null, onList);
                 subscriptions.push(() => {
                     unsubscribe();
                     channel.release();

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { ButtonSection } from "../../bricks/ButtonSection.jsx";
 import { checkJoin, joinWithLink } from "../../libs/api.js";
 import { useAuth } from "../../libs/data.jsx";
 import { focusElement, useScreenInput } from "../../libs/input.js";
@@ -9,6 +10,7 @@ import { lastTabPath } from "../../libs/tabs.js";
 import { useButton } from "../../libs/ui.js";
 import { Form, formContext, FormButton, NewPassword, Ruleset } from "../../ui/Forms.jsx";
 import MfaStep from "./MfaStep.jsx";
+import ReactivateStep from "./ReactivateStep.jsx";
 
 // LA PAGE DU LIEN D'UN COMPTE (chantier 55, `#694`) — /join/<code>, publique : le porteur, 2026-11-14 : « les nouveaux
 // membres vont rejoindre avec un lien d'invitation où ils vont devoir mettre un mot de passe strong pour la première
@@ -61,10 +63,11 @@ export default function Join({ code }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [code]);
 
-    // À la manette : la lumière sur le premier champ, comme à la connexion ; ou sur la ligne vers la connexion.
+    // À la manette : la lumière sur la ligne vers la connexion quand le lien est refusé. Jamais dans le champ du mot de
+    // passe (`#905` : pas de curseur posé à l'ouverture d'une page).
     useEffect(() => {
-        if (link) {
-            focusElement(document.querySelector(link.refused ? '[data-key="join-login"]' : '[data-key="join-password"]'), true);
+        if (link?.refused) {
+            focusElement(document.querySelector('[data-key="join-login"]'), true);
         }
     }, [link]);
 
@@ -89,7 +92,8 @@ export default function Join({ code }) {
         }
         // LA DOUBLE AUTHENTIFICATION IMPOSÉE (chantier 80) : le mot de passe est choisi, le lien est consommé ; il reste à
         // l'activer avant d'entrer (MfaStep.jsx). L'abandonner mène à la connexion, avec ce mot de passe.
-        if (answer.ok && answer.item?.mfa) {
+        // Un compte que son membre a désactivé (`#853`) : la question « Réactiver mon compte ? » (ReactivateStep.jsx).
+        if (answer.ok && (answer.item?.mfa || answer.item?.reactivate)) {
             setChallenge(answer.item);
 
             return;
@@ -104,12 +108,16 @@ export default function Join({ code }) {
     };
 
     if (challenge) {
+        const enter = (item) => {
+            adopt(item);
+            navigate(lastTabPath(), { replace: true });
+        };
+        const leave = () => navigate("/", { replace: true });
+
         return (
             <main className="login">
-                <MfaStep challenge={challenge} onSession={(item) => {
-                    adopt(item);
-                    navigate(lastTabPath(), { replace: true });
-                }} onCancel={() => navigate("/", { replace: true })} />
+                {challenge.reactivate ? <ReactivateStep challenge={challenge} onSession={enter} onCancel={leave} />
+                    : <MfaStep challenge={challenge} onSession={enter} onNext={setChallenge} onCancel={leave} />}
             </main>
         );
     }
@@ -147,9 +155,10 @@ export default function Join({ code }) {
                             props={{ "data-nav": true, "data-key": "join-password", autoComplete: "new-password", placeholder: t("join.password"), "aria-label": t("join.password") }} />
                         <Form.Password name="confirm" context={form}
                             props={{ "data-nav": true, "data-key": "join-confirm", autoComplete: "new-password", placeholder: t("join.confirm"), "aria-label": t("join.confirm") }} />
-                        {refusal && <p className="small text-danger mb-0" role="alert">{refusal}</p>}
-                        <FormButton id="join-submit" label={t(reset ? "join.resetSubmit" : "join.submit")} isReplaced={Boolean(values.password || values.confirm)} pending={pending}
-                            disabled={!ready} />
+                        <ButtonSection state={pending ? t("submit.state.pending") : ready ? t("submit.join.ready") : t("submit.join.idle")} reply={refusal ? { tone: "failed", text: refusal } : null}>
+                            <FormButton id="join-submit" label={t(reset ? "join.resetSubmit" : "join.submit")} isReplaced={Boolean(values.password || values.confirm)} pending={pending}
+                                disabled={!ready} />
+                        </ButtonSection>
                     </>
                 )}
             </form>

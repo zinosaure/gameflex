@@ -11,9 +11,10 @@ import { applyControllerRumbleToGamepads } from "../service/rumble.service";
 import { optimizeVideoForLowLatency } from "../../shared/webrtc-low-latency-sdp";
 import { createKeyboardHandler } from "../libs/keyboard-mapping";
 import {
-	GamepadButton,
 	PS5_BUTTON_MAP,
+	REMOTE_DIAGONALS,
 } from "../service/gamepad.service";
+import { getCachedKeyMapping, loadKeyMapping, MENU_BUTTON, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
 import { logThrottled, debugTrace } from "../../../../libs/log-store";
 import {
 	AXIS_DEADZONE,
@@ -734,6 +735,49 @@ export function useStreamingConnection({
 		stickIntervalRef.current = window.setInterval(sendLatest, SEND_INTERVAL_MS);
 	}, [getNormalizedState, isGamepadEnabled]);
 
+	// SES TOUCHES (`#922` ; le porteur, 2026-12-09 : « le remapping doit être disponible pour toutes les plateformes ») :
+	// chaque manette est lue par sa correspondance pour la DualSense (Réglages › Manettes, ou le menu de la partie),
+	// suivie en direct ; une touche sans ligne garde la table fixe (PS5_BUTTON_MAP). Les noms de la manette virtuelle
+	// (CROSS, SHARE, DPAD_UP) sont ceux qu'envoie la manette à l'écran, que la console comprend tels quels ; une
+	// diagonale part en ses deux directions. Les accords ne servent qu'aux diagonales de la croix : chacune de leurs
+	// touches y mène déjà seule.
+	const padMappingsRef = useRef(new Map());
+	useEffect(() => {
+		const mappings = padMappingsRef.current;
+
+		return () => {
+			for (const entry of mappings.values()) {
+				entry.unsubscribe();
+			}
+			mappings.clear();
+		};
+	}, []);
+	const padButtonNames = useCallback((gamepadIndex, buttonIndex) => {
+		const pad = navigator.getGamepads?.()?.[gamepadIndex];
+		const deviceId = gamepadDeviceId(pad || { index: gamepadIndex });
+		const mappings = padMappingsRef.current;
+		if (!mappings.has(deviceId)) {
+			const entry = { mapping: getCachedKeyMapping(deviceId, "dualsense"), unsubscribe: () => {} };
+			mappings.set(deviceId, entry);
+			loadKeyMapping(deviceId, "dualsense").then((mapping) => {
+				entry.mapping = mapping;
+			});
+			entry.unsubscribe = subscribeKeyMapping(deviceId, "dualsense", (mapping) => {
+				entry.mapping = mapping;
+			});
+		}
+		const name = mappings.get(deviceId).mapping[String(buttonIndex)];
+		// HOME ouvre le menu de la partie, il ne part pas à la console (engine/libs/key-mapping.js, MENU_BUTTON).
+		if (name === MENU_BUTTON) {
+			return [];
+		}
+		if (!name) {
+			return PS5_BUTTON_MAP[buttonIndex] ? [PS5_BUTTON_MAP[buttonIndex]] : [];
+		}
+
+		return REMOTE_DIAGONALS[name] || [name];
+	}, []);
+
 	const handleGamepadInput = useCallback(
 		async (event) => {
 			// Only check basic connection state; do not strictly require controllerService.isConnected()
@@ -758,36 +802,38 @@ export function useStreamingConnection({
 					const buttonIndex = event.buttonIndex;
 					const buttonState = event.buttonState;
 					const isPressed = buttonState.pressed;
-					const psButtonName = PS5_BUTTON_MAP[buttonIndex];
+					const psButtonNames = padButtonNames(event.gamepadIndex, buttonIndex);
 
-					if (buttonIndex === GamepadButton.LeftTrigger) {
-						setTriggerPressure("l2", buttonState.value ?? 0);
-					} else if (buttonIndex === GamepadButton.RightTrigger) {
-						setTriggerPressure("r2", buttonState.value ?? 0);
+					// La pression d'une gâchette suit la touche qui la tient (`#922`) : L2 ou R2, où qu'elle soit réglée.
+					const trigger = psButtonNames.length === 1 && /^[lr]2$/i.test(psButtonNames[0]) ? psButtonNames[0].toLowerCase() : null;
+					if (trigger) {
+						setTriggerPressure(trigger, buttonState.value ?? 0);
 					}
 
-					if (psButtonName) {
+					if (psButtonNames.length) {
 						const action = isPressed ? "press" : "release";
 						// Do not await sendButton to avoid blocking other key processing
 						// sendButton internally handles connection state checks and reconnection
-						controllerService
-							.sendButton(psButtonName, action)
-							.catch((error) => {
-								// Only log non-connection-related errors
-								if (
-									error?.message &&
-									!error.message.includes("connection") &&
-									!error.message.includes("closed")
-								) {
-									logThrottled(
-										"error",
-										"send-button-face",
-										5000,
-										"❌ Failed to send gamepad button:",
-										error,
-									);
-								}
-							});
+						for (const psButtonName of psButtonNames) {
+							controllerService
+								.sendButton(psButtonName, action)
+								.catch((error) => {
+									// Only log non-connection-related errors
+									if (
+										error?.message &&
+										!error.message.includes("connection") &&
+										!error.message.includes("closed")
+									) {
+										logThrottled(
+											"error",
+											"send-button-face",
+											5000,
+											"❌ Failed to send gamepad button:",
+											error,
+										);
+									}
+								});
+						}
 					} else if (buttonIndex >= 12 && buttonIndex <= 15) {
 						const dpadMap = {
 							12: "up",
@@ -889,7 +935,7 @@ export function useStreamingConnection({
 				);
 			}
 		},
-		[getNormalizedState, isGamepadEnabled, setTriggerPressure],
+		[getNormalizedState, isGamepadEnabled, setTriggerPressure, padButtonNames],
 	);
 
 	// explicit — true for a real "quit" (handleExit's confirm modal in

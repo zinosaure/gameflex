@@ -144,7 +144,15 @@ func (server *Server) diskView(disk docker.InternalDisk) internalDiskView {
 	view := internalDiskView{Name: disk.Name, Present: disk.Present, Consoles: map[string]int{}}
 	if disk.Present {
 		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
-			view.Consoles[summary.ID] = summary.Count
+			if !consoles.HasInstalls(summary.ID) {
+				view.Consoles[summary.ID] = summary.Count
+			}
+		}
+		// SES JEUX PC SONT CEUX QUI Y SONT INSTALLÉS, comme sa liste (diskRoms) et le compte des consoles
+		// (mergedConsoleCounts) : compter ses installateurs faisait demander à la page le disque qui n'en a installé
+		// aucun, et taire celui où ils le sont (le porteur, 2026-12-09 : « Nuxbox affiche un seul jeu »).
+		if installed := len(pcRomEntries(diskRoots(disk))); installed > 0 {
+			view.Consoles["pc"] = installed
 		}
 		if at := retro_files.CatalogScannedAt(disk.RomsDir()); !at.IsZero() {
 			view.ScannedAt = &at
@@ -217,6 +225,7 @@ func (server *Server) serveDiskRoms(w http.ResponseWriter, r *http.Request, name
 		roms[index].Status = statusView(consoleID, statuses, roms[index].Reference)
 	}
 	annotateRoms(consoleID, roms)
+	server.withInstalledCores(r.Context(), consoleID, roms)
 
 	writeJSON(w, http.StatusOK, roms)
 }
@@ -304,22 +313,30 @@ func (server *Server) withInternalDisks(ctx context.Context, served *listing.Lis
 	grown := map[string]bool{}
 	for _, disk := range disks {
 		root := disk.RomsDir()
+		// LES JEUX PC D'UN DISQUE (`#940`) : ceux qui y sont installés (diskRoms, chantier 99), jamais ses installateurs
+		// de roms/pc — comme la bibliothèque de ce serveur (romItems) et les compteurs (mergedConsoleCounts).
+		consoleIDs := []string{"pc"}
 		for _, summary := range retro_files.CountCatalog(root) {
-			roms, err := retro_files.ListCatalog(root, summary.ID, "")
+			if !consoles.HasInstalls(summary.ID) {
+				consoleIDs = append(consoleIDs, summary.ID)
+			}
+		}
+		for _, consoleID := range consoleIDs {
+			roms, err := diskRoms(disk, consoleID, "")
 			if err != nil {
 				continue
 			}
-			reports := server.consoleStatus(summary.ID).Games
+			reports := server.consoleStatus(consoleID).Games
 			for _, rom := range roms {
-				key := summary.ID + "/" + rom.Reference
+				key := consoleID + "/" + rom.Reference
 				if seen[key] {
 					continue
 				}
 				seen[key] = true
-				grown[summary.ID] = true
-				served.Roms[summary.ID] = append(served.Roms[summary.ID], listing.Item{
+				grown[consoleID] = true
+				served.Roms[consoleID] = append(served.Roms[consoleID], listing.Item{
 					ID: rom.Reference, Name: rom.Title, Files: rom.Files, Dir: rom.Folder, Size: rom.SizeBytes,
-					Reports: gamestatus.Public(reports[rom.Reference]),
+					Reports: gamestatus.Public(reports[rom.Reference]), Engine: rom.Engine, InstalledOnly: rom.InstalledOnly,
 				})
 			}
 		}

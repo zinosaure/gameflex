@@ -77,6 +77,12 @@ func TestHandler(t *testing.T) {
 		{path: "/streamex/ps5/games/CUSA12345.pkg", status: 200, body: "<html>page</html>"},
 		{path: "/settings/logs/kernel/kernel.log", status: 200, body: "<html>page</html>"},
 		{path: "/settings/consoles/nes", status: 200, body: "<html>page</html>"},
+		// LA PAGE CLIENTE (chantier 100, B3.8) : la même page, qui choisit le mode client par son adresse — chez
+		// chaque serveur et chez le téléphone, rien à servir à part.
+		{path: "/fe", status: 200, body: "<html>page</html>", cache: "no-cache"},
+		{path: "/fe/", status: 200, body: "<html>page</html>"},
+		{path: "/fe/retrogaming/nes/games/Zelda%20(USA).zip", status: 200, body: "<html>page</html>"},
+		{path: "/fe/play/srv1:abc", status: 200, body: "<html>page</html>"},
 		// Un chemin qui remonte hors de la page est refusé avant toute lecture.
 		{path: "/../../etc/passwd", status: 400},
 	}

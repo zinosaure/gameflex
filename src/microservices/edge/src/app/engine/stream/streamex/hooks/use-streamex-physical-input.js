@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
-import { positionalButtonIndex } from "../../../libs/key-mapping.js";
-import { isGameInputSuspended, onGameInputSuspension, isMenuHome } from "../../../libs/game-input.js";
+import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
+import { padButtons } from "../../../libs/gamepad-preferences.js";
+import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/game-input.js";
 import { devicePads, withPad } from "../../../libs/gamepad-presence.js";
+import { heldProfileIds } from "../controllers/profile-buttons.js";
 
 // Reading a physical controller must NOT depend on drawing one.
 //
@@ -26,7 +28,12 @@ const GAMEPAD_POLL_MS = 50;
 // CHAQUE MANETTE À PART (chantier 84) : les manettes activées de l'appareil, chacune avec son état et son numéro, porté
 // par ses appuis (`withPad`) ; chaque appui se signale (`onPadPress(numéro)`) — au premier d'une manette sans siège,
 // la page lui en demande un. Le clavier est la manette 1.
-export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendInput, onPadPress = null }) {
+// SES TOUCHES (`#922` ; le porteur, 2026-12-09 : « Le but du remap en jeu c'est pour qu'on puisse changer de manette en
+// cours de jeux et remapper les boutons sans besoin d'éteindre la session […] le remapping doit être disponible pour
+// toutes les plateformes ») : chaque manette est lue par sa correspondance pour la manette virtuelle de la partie
+// (`controllerName`), suivie en direct comme au rétro ; `profileNames` mène ses noms au profil. Sans correspondance, ou
+// sans manette virtuelle (un jeu PC ou Steam, question 1 de l'issue #106), l'ordre de la console (`order`).
+export function useStreamexPhysicalInput({ enabled, order, controllerName = null, profileNames = null, profileButtons, sendInput, onPadPress = null }) {
     const onPadPressRef = useRef(onPadPress);
     onPadPressRef.current = onPadPress;
     const pressedRef = useRef(new Set());
@@ -90,8 +97,24 @@ export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendI
             return undefined;
         }
 
-        // L'état de chaque manette, par son numéro : ce qu'elle tient, où sont ses sticks.
+        // L'état de chaque manette, par son numéro : les boutons du profil qu'elle tient, où sont ses sticks.
         const padState = new Map();
+        // Par appareil (son identifiant) : sa correspondance de touches, suivie en direct (éditée dans le menu, ou dans un
+        // autre onglet).
+        const keyMappings = new Map();
+        const unsubscribers = [];
+        const keyMappingOf = (deviceId) => {
+            if (!controllerName) {
+                return {};
+            }
+            if (!keyMappings.has(deviceId)) {
+                keyMappings.set(deviceId, getCachedKeyMapping(deviceId, controllerName));
+                loadKeyMapping(deviceId, controllerName).then((mapping) => { keyMappings.set(deviceId, mapping); });
+                unsubscribers.push(subscribeKeyMapping(deviceId, controllerName, (mapping) => { keyMappings.set(deviceId, mapping); }));
+            }
+
+            return keyMappings.get(deviceId) || {};
+        };
         const stickLast = new Map();
         const sendStick = (number, which, axisX, axisY) => {
             const x = Math.round((axisX || 0) * 1000);
@@ -112,29 +135,37 @@ export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendI
                 if (!number) {
                     continue;
                 }
-                gamepad.buttons.forEach((button, index) => {
-                    // Par position : une manette à étiquettes Nintendo envoie
-                    // son A (à droite) comme le bouton du bas (key-mapping.js).
-                    const id = order[positionalButtonIndex(gamepad.id, index)];
-                    if (!id) {
-                        return;
+                // Les touches tenues — le bouton d'un rôle (Home, M1, M2 : #105) se lit lâché, padButtons le dit.
+                const held = new Set();
+                padButtons(gamepad).forEach((button, index) => {
+                    if (!suspended && (button.pressed || (typeof button.value === "number" && button.value > 0.5))) {
+                        held.add(String(index));
                     }
-                    // Le Home du raccourci du menu (L2 tenu) n'est pas au jeu.
-                    const down = !suspended && !isMenuHome(gamepad, index, "streamex")
-                        && (button.pressed || (typeof button.value === "number" && button.value > 0.5));
-                    if (down === !!padState.get(`${number}:${id}`)) {
-                        return;
-                    }
-                    padState.set(`${number}:${id}`, down);
-                    // Chaque appui se dit : la page sait si cette manette a déjà un siège ou l'attend.
-                    if (down) {
-                        onPadPressRef.current?.(number);
-                    }
+                });
+                // À défaut de correspondance, l'ordre de la console, à l'index que la page lit (l'échange A/B déjà
+                // appliqué, #104).
+                const ids = heldProfileIds(held, keyMappingOf(gamepadDeviceId(gamepad)), profileNames || {}, profileButtons,
+                    (code) => order[Number(code)]);
+                const before = padState.get(number) || new Set();
+                const send = (id, down) => {
                     const buttonProfile = profileButtons.find((entry) => entry.id === id);
                     if (buttonProfile) {
                         sendInput(withPad(number, down ? `kd,${buttonProfile.key}` : `ku,${buttonProfile.key}`));
                     }
-                });
+                };
+                for (const id of ids) {
+                    if (!before.has(id)) {
+                        // Chaque appui se dit : la page sait si cette manette a déjà un siège ou l'attend.
+                        onPadPressRef.current?.(number);
+                        send(id, true);
+                    }
+                }
+                for (const id of before) {
+                    if (!ids.has(id)) {
+                        send(id, false);
+                    }
+                }
+                padState.set(number, ids);
                 if (gamepad.axes && gamepad.axes.length >= 2) {
                     sendStick(number, "l", suspended ? 0 : gamepad.axes[0], suspended ? 0 : gamepad.axes[1]);
                     if (gamepad.axes.length >= 4) {
@@ -146,6 +177,7 @@ export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendI
 
         return () => {
             clearInterval(timer);
+            unsubscribers.forEach((unsubscribe) => unsubscribe?.());
             // Center the sticks of every pad read, so the emulator does not
             // keep a deflection held after the pads stop being read.
             const numbers = new Set([1, ...[...stickLast.keys()].map((key) => Number(key.split(":")[0]))]);
@@ -154,5 +186,5 @@ export function useStreamexPhysicalInput({ enabled, order, profileButtons, sendI
                 sendInput(withPad(number, "st,r,0,0"));
             }
         };
-    }, [enabled, order, profileButtons, sendInput]);
+    }, [enabled, order, controllerName, profileNames, profileButtons, sendInput]);
 }

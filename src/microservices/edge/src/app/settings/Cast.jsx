@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { useFeedback } from "../bricks/use-feedback.jsx";
 import { useTranslation } from "react-i18next";
 
 import { CopyField } from "../bricks/CopyField.jsx";
@@ -33,7 +32,7 @@ export function useCastApplication() {
                 return;
             }
             if (!answer.ok) {
-                toast(t("settings.actionFailed"));
+                toast(t("settings.actionFailed"), "danger");
             }
             setApplicationId(answer.ok ? answer.item?.application_id || "" : "");
         });
@@ -50,7 +49,6 @@ export function useCastApplication() {
 // Route : /settings/cast — Google Cast.
 export default function Cast() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { open } = useSettingsNavigation();
     const applicationId = useCastApplication();
     const [removed, setRemoved] = useState(false);
@@ -76,9 +74,9 @@ export default function Cast() {
 
                             if (answer.ok) {
                                 setRemoved(true);
-                                feedback.success(t("settings.cast.removed"));
+                                toast(t("settings.cast.removed"), "success");
                             } else {
-                                feedback.failed(t("settings.actionFailed"));
+                                toast(t("settings.actionFailed"), "danger");
                             }
                         }} />
                 </>

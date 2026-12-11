@@ -906,7 +906,7 @@ func importIntoLibrary(
 	if isZip && policy == zipExpand {
 		defer os.Remove(partial)
 
-		return expandZipInto(partial, target)
+		return expandZipInto(ctx, partial, target)
 	}
 
 	if err := os.Rename(partial, target); err != nil {
@@ -939,7 +939,7 @@ func importIntoLibrary(
 // sans la garde ci-dessous (même raisonnement que `saveUserDir`, qui refuse
 // tout ce qui n'est pas un nom simple). On compare le chemin nettoyé à la
 // racine voulue : ce qui en sort est ignoré, pas deviné.
-func expandZipInto(archivePath, targetDir string) (int64, error) {
+func expandZipInto(ctx context.Context, archivePath, targetDir string) (int64, error) {
 	archive, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return 0, fmt.Errorf("archive illisible : %w", err)
@@ -965,6 +965,15 @@ func expandZipInto(archivePath, targetDir string) (int64, error) {
 		return 0, err
 	}
 
+	// LA DÉCOMPRESSION SE DIT (`#867`), comme sur le PC et le téléphone : sans elle, la ligne du téléchargement restait à
+	// 100 % de « Téléchargement » le temps de déplier l'archive. Déplié sur annoncé, au fil de l'écriture.
+	facade.ReportPhase(ctx, "unpack", 0, int64(announced))
+	var unpacked int64
+	report := func(count int64) {
+		unpacked += count
+		facade.ReportPhase(ctx, "unpack", unpacked, int64(announced))
+	}
+
 	var total int64
 	for _, entry := range archive.File {
 		if entry.FileInfo().IsDir() || retro_files.IsHidden(filepath.Base(entry.Name)) {
@@ -986,7 +995,7 @@ func expandZipInto(archivePath, targetDir string) (int64, error) {
 		// second exemplaire de cette écriture atomique.
 		// Pas de vérificateur : ce sont des fichiers de jeu ou de BIOS, pas des
 		// bibliothèques à charger.
-		written, err := extractCore(entry, destination, nil)
+		written, err := extractCore(entry, destination, nil, report)
 		if err != nil {
 			return total, err
 		}
@@ -1018,6 +1027,9 @@ type knownServer struct {
 	// RelayedBy — un serveur qu'un ami nous relaie (chantier 83) : le nom de cet ami ; la page le marque d'une icône de
 	// relais.
 	RelayedBy string `json:"relayedBy,omitempty"`
+	// State — sa dernière réponse, retenue par les copies (chantier 100, idée 1) : `online`, `offline`, `refused`, vide
+	// tant qu'on ne lui a rien demandé. Dans la liste, sans rien lui demander : la marque verte ou rouge de sa ligne.
+	State string `json:"state,omitempty"`
 	// Online — il a répondu à l'instant : seulement quand on vient de le lui
 	// demander (handleKnownServer), jamais dans la liste, qui ne demande rien
 	// à personne.
@@ -1091,6 +1103,9 @@ func (server *Server) listingOf(entry registeredServer) *peerListing {
 // et le lancement échouait chez lui). Un refus du jeton est une réponse : il
 // répond, et ne nous ouvre plus rien.
 func (server *Server) handleKnownServer(w http.ResponseWriter, r *http.Request) {
+	// LA FICHE D'UN SERVEUR RELIT LE REGISTRE (chantier 106) : la page y écrit directement (son nom, changé), et la
+	// mémoire de dix secondes le montrerait encore sous l'ancien. Une relecture par ouverture de sa fiche.
+	server.serverRegistry.forget()
 	entry, ok := server.registeredByID(w, r)
 	if !ok {
 		return
@@ -1134,6 +1149,7 @@ func (server *Server) handleKnownServers(w http.ResponseWriter, r *http.Request)
 	for _, entry := range registered {
 		servers = append(servers, knownServer{
 			ID: entry.ID, Link: entry.Link, Hostname: entry.Hostname, Listing: server.listingOf(entry), RelayedBy: entry.RelayedBy,
+			State: server.copies().State(peerOf(entry)),
 		})
 	}
 

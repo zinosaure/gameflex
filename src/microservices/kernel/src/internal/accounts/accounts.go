@@ -37,10 +37,12 @@ const (
 
 // Account — un compte, tel que le service d'identité le décrit.
 type Account struct {
-	ID        int64    `json:"id"`
-	Username  string   `json:"username"`
-	RoleLevel int      `json:"role_level"`
-	Consoles  []string `json:"consoles"`
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	// DisplayName — son nom affiché (chantier 100, S5) : donné avec son jeton chez un serveur fédéré.
+	DisplayName string   `json:"display_name"`
+	RoleLevel   int      `json:"role_level"`
+	Consoles    []string `json:"consoles"`
 	// Tokens — ses connexions (chantier 90, une par serveur ou appareil qui joue ici sous ce compte).
 	Tokens []TokenState `json:"tokens"`
 	// SessionGeneration — la génération de ses sessions (chantier 55) : un jeton
@@ -50,19 +52,22 @@ type Account struct {
 	// réinitialisation, « Déconnecter tous les appareils »), ses parties en
 	// cours finissent.
 	GamesGeneration int `json:"games_generation"`
+	// Blocked — le compte est suspendu ou désactivé (`#852`, `#853`) : aucun de ses jetons ne passe, quelle que soit sa
+	// génération.
+	Blocked bool `json:"blocked"`
 }
 
 // TokenState — une connexion vers le compte : la génération de son jeton (régénéré, elle change ; révoquée, elle part
-// de la liste) et son échéance.
+// de la liste) et son échéance — zéro pour une connexion « jusqu'à déconnexion » (chantier 100), qui arrive sans.
 type TokenState struct {
 	Generation string    `json:"generation"`
 	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-// tokenValid — une connexion de cette génération vaut-elle encore, maintenant ?
+// tokenValid — une connexion de cette génération vaut-elle encore, maintenant ? Sans échéance, tant qu'elle est là.
 func tokenValid(tokens []TokenState, generation string, now time.Time) bool {
 	for _, token := range tokens {
-		if generation != "" && token.Generation == generation && now.Before(token.ExpiresAt) {
+		if generation != "" && token.Generation == generation && (token.ExpiresAt.IsZero() || now.Before(token.ExpiresAt)) {
 			return true
 		}
 	}
@@ -70,7 +75,8 @@ func tokenValid(tokens []TokenState, generation string, now time.Time) bool {
 	return false
 }
 
-// tokensRetired — une connexion de `before` est-elle partie, régénérée ou raccourcie dans `after` ?
+// tokensRetired — une connexion de `before` est-elle partie, régénérée ou raccourcie dans `after` ? Passer à « jusqu'à
+// déconnexion » ne raccourcit rien ; en revenir à une échéance, si.
 func tokensRetired(before, after []TokenState) bool {
 	kept := make(map[string]time.Time, len(after))
 	for _, token := range after {
@@ -78,7 +84,7 @@ func tokensRetired(before, after []TokenState) bool {
 	}
 	for _, token := range before {
 		until, present := kept[token.Generation]
-		if !present || until.Before(token.ExpiresAt) {
+		if !present || (!until.IsZero() && (token.ExpiresAt.IsZero() || until.Before(token.ExpiresAt))) {
 			return true
 		}
 	}
@@ -244,6 +250,9 @@ func (store *Store) Admit(username, subject, fed string, access int64, generatio
 	if subject != "" && subject != strconv.FormatInt(account.ID, 10) {
 		return 0, false
 	}
+	if account.Blocked {
+		return 0, false
+	}
 	if generation < account.SessionGeneration {
 		return 0, false
 	}
@@ -273,6 +282,18 @@ func (store *Store) FederatedValid(username, fed string) bool {
 	account, known := store.byName[username]
 
 	return known && tokenValid(account.Tokens, fed, store.now())
+}
+
+// DisplayName — le nom affiché de ce compte, vide tant qu'aucune liste n'est arrivée ou pour un compte qu'elle ne nomme
+// pas (chantier 100, S5).
+func (store *Store) DisplayName(username string) string {
+	if store == nil {
+		return ""
+	}
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	return store.byName[username].DisplayName
 }
 
 // Grants — les consoles que ce compte peut lancer. `known` est faux avant

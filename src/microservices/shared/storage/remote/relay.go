@@ -214,8 +214,8 @@ func (server *Server) Forward(ctx context.Context, method, pathAndQuery string) 
 }
 
 // relayablePaths — les routes du catalogue qu'un relais repasse (sous `/api/v1/federation`) : le listing, les
-// fichiers, les paramètres, les correctifs, les fiches et leurs images.
-var relayablePaths = []string{"/listing", "/roms/", "/bios/", "/cores/", "/bundles/", "/params/", "/patches/", "/metadata/"}
+// fichiers, les paramètres, les correctifs, les fiches et leurs images, les codes de triche d'un jeu.
+var relayablePaths = []string{"/listing", "/roms/", "/bios/", "/cores/", "/bundles/", "/params/", "/patches/", "/metadata/", "/cheats/"}
 
 // Relayable — ce chemin (sous `/api/v1/federation`) se relaie-t-il ? Voir et télécharger seulement (le porteur,
 // réponse 2) : jamais une partie, une console Remote Play (réponse 3), l'identité, ni la recherche par les comptes des

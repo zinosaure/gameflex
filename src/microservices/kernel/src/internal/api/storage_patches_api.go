@@ -21,7 +21,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"gameflex/storage"
+	"gameflex/kernel/internal/manager"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
 )
@@ -232,12 +232,15 @@ type gamePatchView struct {
 	Sources   []gamePatchSource `json:"sources"`
 }
 
+// handleGamePatch — GET …/{consoleId}/roms/{ref}/patch : le correctif d'un jeu, sous le nom que le lancement lui
+// cherche (manager.GamePatchID) — l'identifiant de son disque, ou pour un jeu PC sa référence : celui que son
+// installation a écrit.
 func (server *Server) handleGamePatch(w http.ResponseWriter, r *http.Request) {
-	consoleID, _, gamePath, _, ok := server.metadataGame(w, r)
+	consoleID, reference, gamePath, _, ok := server.metadataGame(w, r)
 	if !ok {
 		return
 	}
-	view := gamePatchView{GameID: storage.GameTitleID(gamePath), Sources: []gamePatchSource{}}
+	view := gamePatchView{GameID: manager.GamePatchID(consoleID, gamePath, reference), Sources: []gamePatchSource{}}
 	if view.GameID == "" || !remote.PatchName(view.GameID) {
 		view.GameID = ""
 		writeJSON(w, http.StatusOK, view)

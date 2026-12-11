@@ -89,13 +89,20 @@ export function useBarToggle() {
     return (on, kind = "round") => `btn btn-${on ? "" : "outline-"}${set[kind]}`;
 }
 
-// Un bouton rond qui ne porte qu'une icône (retour, recherche, réglages, page suivante) : sa forme ; sa couleur vient
-// de `button("round")` (`${ICON_BUTTON} ${button("round")}`).
-export const ICON_BUTTON = "btn-icon rounded-circle";
+// UN BOUTON QUI NE PORTE QU'UNE ICÔNE (retour, recherche, réglages, page suivante, l'arrêt d'une partie dans
+// En direct) : un carré à l'arrondi des boutons rectangulaires, celui des sections (`#882` ; le porteur, 2026-12-07 : « tu peux
+// mettre tous les boutons rond (avec icones) en radius comme les bouton rectangle », puis, pour ceux posés sur l'image
+// d'une partie : « Oui, tous » ; le 2026-12-08, pour tous les boutons : « le même px que les sections »). Plus aucun
+// rond. Sa couleur vient de `button(sorte)` (`${ICON_BUTTON} ${button("round")}`).
+export const ICON_BUTTON = "btn-icon";
 
-// UN BOUTON CARRÉ QUI NE PORTE QU'UNE ICÔNE, à l'arrondi des boutons (6 px) : l'arrêt d'une partie dans En direct (le
-// porteur, 2026-11-14 : « Le bouton power off doit être carré et non round »). Sa couleur vient de `button(sorte)`.
-export const SQUARE_ICON_BUTTON = "btn-icon";
+// LA COULEUR D'UN TOAST DIT CE QU'IL ANNONCE (`#901` ; le porteur, 2026-12-08 : « les toasts, doivent avoir des couleurs
+// de fond (blanc, success, warning, danger, info, etc...) dépendant de l'info ») : une réussite en vert, un refus ou une
+// panne en rouge, un avertissement en jaune, une information en bleu. Sans ton, le toast reste blanc (`#848`). Une seule
+// table, pour le toast du launcher (Shell.jsx) et les avis de la page de jeu (Notices.jsx, qui disent `error`). Les
+// `text-bg-*` de Bootstrap fixent le fond et le texte ensemble : jamais blanc sur blanc.
+const TOAST_TONES = { success: "text-bg-success", warning: "text-bg-warning", danger: "text-bg-danger", error: "text-bg-danger", info: "text-bg-info" };
+export const toastTone = (tone) => TOAST_TONES[tone] || "bg-white text-dark";
 
 // Plus de bouton qui porte une icône ET un libellé : soit un texte, soit une icône (le porteur, 2026-11-13 ; la
 // règle des boutons, bricks/). WITH_ICON est parti avec le dernier.

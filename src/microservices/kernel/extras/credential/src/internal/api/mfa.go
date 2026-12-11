@@ -58,6 +58,12 @@ type mfaChallenge struct {
 	secret   string
 	expires  time.Time
 	attempts int
+	// reactivate — le dernier temps de la connexion d'un compte que son membre a désactivé (`#853`,
+	// account_state.go) : `how`, comment il s'est connecté ; `recovery`, les codes de secours d'une activation faite à
+	// cette connexion, montrés une fois, après la réactivation.
+	reactivate bool
+	how        string
+	recovery   []string
 }
 
 type mfaChallenges struct {
@@ -251,6 +257,9 @@ func (server *Server) checkCode(userID int64, record *mfaRecord, secret, code st
 
 // finishSignIn — le mot de passe (ou le lien) est bon : la session, ou le second temps (voir l'en-tête).
 func (server *Server) finishSignIn(w http.ResponseWriter, r *http.Request, userID int64, username, how string) {
+	if server.refuseSuspended(w, r, userID, username, how) {
+		return
+	}
 	record, err := server.loadMfa(userID)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -297,6 +306,26 @@ func (server *Server) finishSignIn(w http.ResponseWriter, r *http.Request, userI
 // grantSession — la session ouverte : le jeton, la dernière connexion, la limite remise à zéro. `recovery` : les codes
 // de secours d'une activation faite à la connexion, montrés une fois.
 func (server *Server) grantSession(w http.ResponseWriter, r *http.Request, userID int64, username, how string, recovery []string) {
+	// Suspendu entre le mot de passe et le code : refusé aussi.
+	if server.refuseSuspended(w, r, userID, username, how) {
+		return
+	}
+	// DÉSACTIVÉ PAR SON MEMBRE (`#853`) : pas de session, la question « Réactiver mon compte ? » (account_state.go).
+	if state, err := server.accountStateOf(userID); err != nil || state.deactivated {
+		token := ""
+		if err == nil {
+			token, err = server.mfa.open(&mfaChallenge{userID: userID, username: username, reactivate: true, how: how, recovery: recovery})
+		}
+		if err != nil {
+			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+
+			return
+		}
+		slog.Info("sign-in waits for its reactivation", "username", username, "how", how, "from", claimedClientAddress(r))
+		respondItem(w, http.StatusOK, map[string]any{"reactivate": true, "reactivate_token": token})
+
+		return
+	}
 	token, err := server.SessionToken(userID)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -328,7 +357,7 @@ func (server *Server) handleLoginMfa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := server.mfa.find(body.MfaToken)
-	if challenge == nil {
+	if challenge == nil || challenge.reactivate {
 		respondErrorCode(w, http.StatusUnauthorized, "mfa_expired", "This sign-in has expired. Enter your password again.")
 
 		return
@@ -361,6 +390,7 @@ func (server *Server) handleLoginMfa(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		server.mfa.close(body.MfaToken)
+		server.reopenCodeOnly(challenge.userID)
 		slog.Info("mfa enabled at sign-in", "username", challenge.username)
 		server.grantSession(w, r, challenge.userID, challenge.username, "password+mfa enrolment", codes)
 
@@ -381,6 +411,8 @@ func (server *Server) handleLoginMfa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server.mfa.close(body.MfaToken)
+	// LA CONNEXION HABITUELLE rouvre la connexion par code seul (`#914`, code_login.go).
+	server.reopenCodeOnly(challenge.userID)
 	server.grantSession(w, r, challenge.userID, challenge.username, "password+mfa", nil)
 }
 

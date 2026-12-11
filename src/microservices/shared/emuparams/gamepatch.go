@@ -12,8 +12,11 @@ package emuparams
 //
 // L'identifiant (CUSA…, PPSA…, 0100D1B006744000 pour la Switch), chaque lanceur le
 // lit au jeu (storage.GameTitleID) : un nom de dossier change d'un joueur à l'autre.
+// Un jeu PC n'en a pas : c'est sa référence dans la bibliothèque (storage.RomID), et
+// son correctif s'écrit à son installation (InstallPatch).
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,8 +30,9 @@ import (
 const gamePatchFile = "settings.json"
 
 // gamePattern — la forme d'un identifiant : il devient un nom de dossier. Celui
-// d'un jeu PlayStation, ou les 16 chiffres hexadécimaux d'un titre Switch.
-var gamePattern = regexp.MustCompile(`^(?:[A-Z]{4}[0-9]{5}|[0-9A-F]{16})$`)
+// d'un jeu PlayStation, les 16 chiffres hexadécimaux d'un titre Switch, ou la
+// référence d'un jeu PC.
+var gamePattern = regexp.MustCompile(`^(?:[A-Z]{4}[0-9]{5}|[0-9A-F]{16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 func validGame(game string) bool { return gamePattern.MatchString(game) }
 
@@ -65,4 +69,80 @@ func (s Store) gamePatchOf(definition file, consoleID, game string) (*gamePatch,
 	}
 
 	return nil, nil
+}
+
+// LE CORRECTIF D'UN JEU PC SE FAIT À SON INSTALLATION (le porteur, 2026-12-09 : « chaque jeux PC installés sur Wine ou
+// Proton, doit garder l'emulateur par defaut dont on a installé le jeu. […] si on a installé avec Proton alors le jeu
+// doit se lancer avec proton et les parametre de prereglage comme avec les parametre de l'installation. On va garder
+// les info dans sont fichier correctif ») : son émulateur (`system`), et son préréglage tel que l'installation l'a lancé,
+// champ par champ. Une installation suivante le réécrit ; un lancement ne le touche pas, ses choix ne valent que pour lui.
+
+// InstallPatch — écrit dans la bibliothèque le correctif du jeu `game` pour l'émulateur `ref` : `name` (le nom du jeu),
+// `description`, et chaque champ de son préréglage, les choix de l'installation (`choices`) par-dessus. Un correctif
+// précédent n'y entre pas : l'installation part du fichier de l'émulateur et de son moteur.
+func (s Store) InstallPatch(ref Ref, engine, game, name, description string, choices Choices) error {
+	if !validGame(game) {
+		return fmt.Errorf("game patch %q: not a game identifier", game)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	definition, _, err := s.definitionLocked(ref)
+	if err != nil {
+		return err
+	}
+	values, _, _ := s.gameValuesLocked(ref, definition, engine, "")
+	chosen, err := chosenValues(definition, values, engine, nil, choices)
+	if err != nil {
+		return err
+	}
+	patch := gamePatch{Name: name, System: definition.System, Description: description, Values: map[string]any{}}
+	for _, id := range definition.Params.keys {
+		if !offered(id, definition.Params.values[id], engine, nil) {
+			continue
+		}
+		if value, ok := chosen[id]; ok {
+			patch.Values[id] = value
+		} else if values[id] != nil {
+			patch.Values[id] = values[id]
+		}
+	}
+	var content bytes.Buffer
+	encoder := json.NewEncoder(&content)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "    ")
+	if err := encoder.Encode(patch); err != nil {
+		return err
+	}
+
+	return s.writeFile(filepath.Join(s.Root, "patches", ref.ConsoleID, game, gamePatchFile), content.Bytes())
+}
+
+// PatchedEmulator — l'émulateur, parmi `refs` (ceux d'une console), que désigne le correctif du jeu `game` par son
+// `system` : celui de l'installation d'un jeu PC (InstallPatch). Le premier correctif trouvé, comme gamePatchOf : celui
+// de la bibliothèque, sinon celui d'un disque. false : aucun correctif, illisible, ou d'aucun de ces émulateurs.
+func (s Store) PatchedEmulator(game string, refs []Ref) (Ref, bool) {
+	if !validGame(game) || len(refs) == 0 {
+		return Ref{}, false
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, dir := range append([]string{filepath.Join(s.Root, "patches")}, s.PatchDirs...) {
+		content, err := os.ReadFile(filepath.Join(dir, refs[0].ConsoleID, game, gamePatchFile))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		var patch gamePatch
+		if err != nil || json.Unmarshal(content, &patch) != nil {
+			return Ref{}, false
+		}
+		for _, ref := range refs {
+			if definition, _, err := s.definitionLocked(ref); err == nil && strings.EqualFold(definition.System, patch.System) {
+				return ref, true
+			}
+		}
+
+		return Ref{}, false
+	}
+
+	return Ref{}, false
 }

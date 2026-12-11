@@ -17,6 +17,8 @@ export default function Cast() {
     const button = useButton();
     const { sessionId } = useParams();
     const application = new URLSearchParams(window.location.search).get("application") || "";
+    // Le filtre de l'image d'un jeu rétro sur la fenêtre qui envoie (#929), que la TV reprend.
+    const filter = new URLSearchParams(window.location.search).get("filter") || null;
     const sender = castSender(false);
     const [casting, setCasting] = useState(sender.casting());
     const [failed, setFailed] = useState("");
@@ -30,7 +32,7 @@ export default function Cast() {
     const choose = async () => {
         setFailed("");
         try {
-            await sender.start(application, sessionId);
+            await sender.start(application, sessionId, filter);
             setCasting(true);
         } catch (error) {
             setFailed(error.cancelled ? "" : t(castErrorKey(error)));

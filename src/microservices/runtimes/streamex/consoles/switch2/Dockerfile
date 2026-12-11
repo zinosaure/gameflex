@@ -140,14 +140,14 @@ RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pul
 # données sous `lichii/` (~/.config/lichii, ~/.local/share/lichii,
 # ~/.cache/lichii) et NON plus sous `eden/` : un ~/.local/share/eden lui fait
 # ouvrir son assistant d'import, une fenêtre que personne ne peut fermer
-# (l'entrypoint refuse de démarrer dans ce cas). Sa version publiée build-457
-# (de70d31, 2026-12-01), en AppImage avec son profil PGO.
+# (l'entrypoint refuse de démarrer dans ce cas). Sa version publiée build-596
+# (bacd3ee, 2026-12-08), en AppImage avec son profil PGO.
 # L'éditeur publie un nom SANS version (lichii-linux-x86_64-pgo.AppImage) :
 # celui rangé dans cores/switch2/ la porte, comme pour Xenia.
 # Même valeur que emulator_file switch2 (consoles/emulators.sh) : ce build le
 # PREND là, et nulle part ailleurs (#145). Déclarée après les apt : une montée
 # de Lichii ne refait que la suite.
-ARG LICHII_FILE=Lichii-build-457-x86_64-pgo.AppImage
+ARG LICHII_FILE=Lichii-build-596-x86_64-pgo.AppImage
 
 # ── Lichii : l'AppImage officielle, DÉBALLÉE AU LANCEMENT ──
 # L'image ne la porte pas : on ne redistribue pas un émulateur (#145), et

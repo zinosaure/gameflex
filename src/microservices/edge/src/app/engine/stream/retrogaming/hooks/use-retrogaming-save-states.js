@@ -35,9 +35,12 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 	// "started" message's CheatsSupported field) — false until the
 	// owner's offer arrives; always false for a joiner/spectator.
 	const [cheatsSupported, setCheatsSupported] = useState(false);
-	// The owner's persisted cheat list, as the offer/started message
-	// carried it — CheatsPanel seeds its own local list from this once.
-	const [initialCheats, setInitialCheats] = useState([]);
+	// LA LISTE DES CODES TELLE QUE LA PARTIE L'APPLIQUE : celle du message
+	// "started", puis celle de chaque réponse "cheats". Le panneau des codes
+	// en part à chaque ouverture : quand elle restait celle du démarrage, le
+	// rouvrir montrait de faux états, et le clic suivant renvoyait une liste
+	// périmée — un code éteint se rallumait (chantier 102, lot 5).
+	const [appliedCheats, setAppliedCheats] = useState([]);
 	// LE REMBOBINAGE NE VA PAS À TOUTES LES CONSOLES, et ce n'est pas au
 	// menu de le deviner — c'est la partie qui le dit, sur ce même message.
 	//
@@ -54,6 +57,10 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 	// et téléphone), un invité de bureau du téléphone (RPCS3, xemu…) non — le
 	// menu lui proposait un interrupteur sans effet (le porteur, 2026-10-28).
 	const [fastForwardSupported, setFastForwardSupported] = useState(false);
+	// LA TAILLE DU FLUX SE CHANGE EN PLEINE PARTIE (`#93`), DÉCLARÉ de même : le
+	// serveur relance son encodeur à la nouvelle taille ; le téléphone ne le
+	// sait pas encore, et le menu garde le choix grisé.
+	const [resizeSupported, setResizeSupported] = useState(false);
 
 	// Called by the parent hook's ws.onmessage from the "started" case, which
 	// carries the capability fields.
@@ -61,7 +68,8 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 		setCheatsSupported(!!msg.cheatsSupported);
 		setRewindSupported(!!msg.rewindSupported);
 		setFastForwardSupported(!!msg.fastForwardSupported);
-		setInitialCheats(msg.cheats || []);
+		setResizeSupported(!!msg.resizeSupported);
+		setAppliedCheats(msg.cheats || []);
 	}, []);
 
 	// La réponse sur le rembobinage arrive UNE SECONDE APRÈS le démarrage,
@@ -84,6 +92,7 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 				pendingStateCallbackRef.current = null;
 				return true;
 			case "cheats":
+				setAppliedCheats(msg.cheats || []);
 				pendingCheatsCallbackRef.current?.(null, msg.cheats || []);
 				pendingCheatsCallbackRef.current = null;
 				return true;
@@ -127,8 +136,9 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 	// onResult(error, info, answer) — error is the backend's message string
 	// (or null on success), info is the ack string (e.g. "saved"/"loaded"),
 	// answer the whole error message (its `code`, when it has one).
-	// slot — 0-9; slot 0 is reserved for the automatic on-exit save and
-	// rejected server-side for an explicit saveState call.
+	// slot — 0-9; slot 0 is the save-on-quit slot, and the server accepts an
+	// explicit write to it too (a controller button's "quick save #auto", #105;
+	// stream_session.go handleSaveState).
 	const saveState = useCallback(
 		(slot, onResult) => {
 			pendingStateCallbackRef.current = onResult;
@@ -228,6 +238,14 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 		[sendSignaling],
 	);
 
+	// La taille du flux, un libellé de l'échelle du lancement (« 540p ») : sans
+	// accusé, la passerelle redit le flux à sa nouvelle taille et le panneau la
+	// montre.
+	const resizeStream = useCallback(
+		(resolution) => sendSignaling({ type: "resolution", resolution }),
+		[sendSignaling],
+	);
+
 	const queryDisks = useCallback(() => askDisks({ type: "disks" }), [askDisks]);
 
 	// Le serveur relit TOUJOURS l'état réel après coup et le renvoie : un
@@ -242,7 +260,8 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 		cheatsSupported,
 		rewindSupported,
 		fastForwardSupported,
-		initialCheats,
+		resizeSupported,
+		appliedCheats,
 		applyStartedCapabilities,
 		applyRewindSupport,
 		handleMessage,
@@ -256,5 +275,6 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 		changeDisk,
 		setPaused,
 		resetConsole,
+		resizeStream,
 	};
 }

@@ -138,7 +138,7 @@ func PCInstallSource(prefix string) string {
 // PCInstallationOf — l'installation du jeu de source `relPath` (son RelPath au catalogue) à `place`, achevée ou non ;
 // fausse quand rien n'y a été lancé.
 func PCInstallationOf(place PCPlace, relPath string) (PCInstallation, bool) {
-	return readPCInstallation(place, pcGame(relPath))
+	return readPCInstallation(place, installs.PCGame(relPath))
 }
 
 // FindPCInstallation — l'installation achevée du jeu de source `relPath` au premier emplacement qui l'a.
@@ -188,7 +188,7 @@ func MarkPCPortable(place PCPlace, relPath string) (PCInstallation, error) {
 	if source == "" {
 		return PCInstallation{}, fmt.Errorf("no source in %q", relPath)
 	}
-	installation := PCInstallation{Place: place, Name: pcGame(relPath), Source: source, Installed: true, Portable: true}
+	installation := PCInstallation{Place: place, Name: installs.PCGame(relPath), Source: source, Installed: true, Portable: true}
 	prefix := installation.Dir()
 	if err := os.MkdirAll(prefix, 0o755); err != nil {
 		return PCInstallation{}, err

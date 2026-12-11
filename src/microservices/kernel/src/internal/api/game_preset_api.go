@@ -6,7 +6,6 @@ import (
 	"gameflex/emuparams"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/manager"
-	"gameflex/storage"
 )
 
 // LE PRÉRÉGLAGE D'UN JEU (chantier 95, P4) — ce que sa fiche montre avant « Jouer » : les champs que ce jeu peut changer
@@ -37,5 +36,5 @@ func (server *Server) handleGamePreset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	store := emuparams.Store{Root: paramsRoot, PatchDirs: patchDirs}
-	writeJSON(w, http.StatusOK, store.GameForm(ref, manager.GameEngine(consoleID, gamePath, reference), storage.GameTitleID(gamePath)))
+	writeJSON(w, http.StatusOK, store.GameForm(ref, manager.GameEngine(consoleID, gamePath, reference), manager.GamePatchID(consoleID, gamePath, reference)))
 }

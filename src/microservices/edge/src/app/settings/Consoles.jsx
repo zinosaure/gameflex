@@ -261,16 +261,16 @@ export function ConsoleList({ countOf, onOpen }) {
         && (showEmpty || countOf(entry.id) === null || countOf(entry.id) > 0) && !hiddenStates.includes(stateOf(entry)));
 
     return (
-        <Section title={t("consoles.listTitle")} sense="modify">
+        <Section title={t("consoles.listTitle")} help={t("consoles.listHelp")} sense="modify">
             <Listing items={shown} overall={emulated.length} loading={!consoles} search={search} onSearch={(q) => update({ q })} page={read("page")} onPage={(page) => update({ page })}
                 placeholder={t("consoles.search")} found={t("consoles.found", { count: shown.length })} empty={t("consoles.none")}
                 filterCount={(showEmpty ? 0 : 1) + hiddenStates.length} filters={[
                     {
-                        key: "games", title: t("consoles.games"), rows: (
+                        key: "games", title: t("consoles.games"), help: t("consoles.filterGamesHelp"), rows: (
                             <SwitchRow id="cs-filter-empty" label={t("settings.showEmpty")} checked={showEmpty} onChange={(on) => update({ noempty: on ? null : "1", page: null })} />
                         ),
                     },
-                    switchGroup({ key: "states", title: t("games.status"), id: "cs-filter", hidden: hiddenStates,
+                    switchGroup({ key: "states", title: t("games.status"), help: t("consoles.filterStatesHelp"), id: "cs-filter", hidden: hiddenStates,
                         onChange: (state, on) => update({ nostate: toggleHidden(hiddenStates, state, on), page: null }),
                         choices: [{ value: "enabled", label: t("consoles.filterEnabled") }, { value: "disabled", label: t("consoles.filterDisabled") }] }),
                 ]}

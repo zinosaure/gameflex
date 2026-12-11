@@ -1,0 +1,6 @@
+# Les données de GameFlex OS (etc/repart.d/20-home.conf), créées au premier démarrage : montées sur /home. La session
+# les attend (RequiresMountsFor) : sans elles, rien ne s'écrit à leur place sur le système. Dix minutes d'attente : au
+# tout premier démarrage, systemd-repart efface puis formate toute la partition, ce qui dépasse la minute sur une
+# grande carte SD (un Raspberry Pi, chantier 93 P5 ; 58 s pour 1,5 Gio dans le Pi émulé, et la minute d'avant
+# envoyait le système en mode de secours).
+PARTLABEL=gameflex  /home  ext4  defaults,x-systemd.device-timeout=600s  0  2

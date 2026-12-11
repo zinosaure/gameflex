@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { playSound, wakeAudio } from "./sounds.js";
-import { padFamily, setInputKind } from "./glyphs.js";
+import { padKind, setInputKind } from "./glyphs.js";
+import { padButtons } from "../engine/libs/gamepad-preferences.js";
 
 // UNE SEULE NAVIGATION, pour le clavier, la croix d'une manette (Gamepad API)
 // et la télécommande d'un téléviseur — le doigt et la souris passent par les
@@ -34,9 +35,9 @@ import { padFamily, setInputKind } from "./glyphs.js";
 //   réglages ; sans boucler)
 //   réglages (bascule)    Select (8)              M, Menu
 //   En direct (l'accueil) Start (9)               S
-//   le menu d'une partie  rétro : Home (16) ;      Échap
-//   (la page de jeu)      sinon L2 + R2 + Home
-//                         tenus 2 s (game-input.js)
+//   le menu d'une partie  Home (16), ou le        Échap
+//   (la page de jeu)      bouton qu'on lui donne
+//                         (gamepad-preferences.js)
 //
 // Ce que font A, B, X et Y selon l'écran :
 //   - les consoles : A ouvre la bibliothèque, où que soit la lumière (leurs réglages
@@ -49,9 +50,7 @@ import { padFamily, setInputKind } from "./glyphs.js";
 //
 // L1 et R1 (4, 5) ne font rien. Une croix tenue se répète (380 ms, puis toutes
 // les 110 ms). Chaque geste a son son (libs/sounds.js) : un déplacement, valider
-// (A), annuler (B). Les raccourcis se lisent
-// selon la dernière entrée — la famille de la manette ou le clavier (libs/glyphs.js) :
-// le bouton manette de l'en-tête les liste (Shortcuts.jsx). L1, R1, L3 et R3 sont libres.
+// (A), annuler (B). L1, R1, L3 et R3 sont libres.
 
 const stack = [];
 const root = () => document.documentElement;
@@ -108,7 +107,9 @@ const reveal = (element, instant) => {
     if (!scroller) {
         return;
     }
-    const box = element.getBoundingClientRect(), frame = scroller.getBoundingClientRect();
+    // Toute la ligne, pas seulement ce qui tient la lumière : l'interrupteur d'une SwitchRow ou le champ d'une TextRow
+    // sont sous leur titre, que la ligne amenée par le haut laissait sous l'en-tête du panneau (`#892`).
+    const box = (element.closest(".gf-row") || element).getBoundingClientRect(), frame = scroller.getBoundingClientRect();
     const margin = Math.min(box.height * 0.6, frame.height * 0.2);
     const behavior = instant ? "auto" : "smooth";
     // Le haut de l'élément reste toujours visible : sur un écran bas, une
@@ -227,10 +228,11 @@ const leaveHeader = () => {
 // permettre de naviguer sur le header. On garde le R2 et L2 mais on rajoute aussi la navigation par touches
 // directionnelles ») : gauche et droite passent d'un élément au suivant (l'accueil, les onglets, les raccourcis, les
 // réglages), sans boucler ; un onglet reçoit la lumière, A l'ouvre. Bas rend la lumière à l'écran ; on y entre par HAUT
-// depuis le haut de l'écran (`enterHeader`), ou par L2 / R2.
+// depuis le haut de l'écran (`enterHeader`), ou par L2 / R2. Les consoles et la bibliothèque, qui gardent HAUT et BAS
+// pour changer de page, y entrent par HAUT depuis leur première page (`#858`).
 const headerItems = () => Array.from(document.querySelectorAll(".topbar [data-nav]")).filter((element) => element.offsetParent !== null && !element.disabled);
 
-const enterHeader = () => {
+export const enterHeader = () => {
     const items = headerItems();
     const target = items.find((element) => element.classList.contains("active") || element.getAttribute("aria-pressed") === "true") || items[0];
 
@@ -271,8 +273,8 @@ export function move(direction) {
         return;
     }
 
-    // Au bout de ses options, la croix sort du sélecteur : vers le bouton qui lui est accolé (bricks/, IconAddon),
-    // ou la page suivante d'une liste — sinon ils resteraient hors d'atteinte.
+    // Au bout de ses options, la croix sort du sélecteur : vers la page suivante d'une liste — sinon elle resterait hors
+    // d'atteinte. (Le bouton d'un champ, FieldButton, est dessous : la croix vers le bas y mène.)
     if (current?.tagName === "SELECT" && (direction === "left" || direction === "right") && current.closest("[data-nav-layer]")
         && cycleSelect(current, direction === "right" ? 1 : -1)) {
         return;
@@ -462,9 +464,29 @@ const step = (direction) => {
     move(direction);
 };
 
+// LE CURSEUR DE LA SOURIS SE CACHE QUAND IL NE SERT PAS (le porteur, 2026-12-07, `#864`) : trois secondes sans bouger,
+// ou dès qu'une touche ou la manette navigue ; il revient au premier mouvement. `cursor-idle` sur la racine
+// (launcher.css). Sur toutes les plateformes : un navigateur, la fenêtre du PC et de GameFlex OS.
+const CURSOR_IDLE_MS = 3000;
+let cursorTimer = 0;
+const hideCursor = () => {
+    clearTimeout(cursorTimer);
+    root().classList.add("cursor-idle");
+};
+
+function onPointerMove(event) {
+    if (event.pointerType !== "mouse") {
+        return;
+    }
+    root().classList.remove("cursor-idle");
+    clearTimeout(cursorTimer);
+    cursorTimer = setTimeout(hideCursor, CURSOR_IDLE_MS);
+}
+
 // Une touche ou la manette : les aides des boutons reviennent, et le focus se montre partout.
 const keyInput = () => {
     root().classList.remove("touch", "pointing");
+    hideCursor();
 };
 
 
@@ -560,16 +582,121 @@ export const suspendNavigation = (on) => {
     navigationSuspended = on;
 };
 
+// LE STICK DROIT FAIT DÉFILER (le porteur, 2026-12-07 : « que le stick droit des manettes permettre les défilement de la
+// page. Pour toute plateformes », `#866`) : le conteneur qui défile (`data-scroller`) de l'élément en lumière, sinon
+// celui de l'écran ou du panneau du dessus — comme BAS au bout des commandes. Haut et bas (l'axe 3 de la disposition
+// standard), gauche et droite (l'axe 2) quand ce conteneur déborde en largeur. La vitesse suit l'inclinaison, au-delà
+// d'une zone morte qui ignore un stick au repos un peu décentré. Rien pendant une partie (`navigationSuspended`).
+// Puis, aux questions (le porteur : « Oui, sur le front, ça change de consoles et de jeux », « Lumiere aussi », « le
+// stick gauche reste sans rien à faire ») :
+//   - LA LUMIÈRE SUIT : une commande en lumière qui sort de la vue la cède à la première commande visible dans le sens
+//     du défilement (la dernière en remontant) ; sans lumière dans ce qui défile, elle y apparaît ;
+//   - SANS RIEN QUI DÉFILE (les consoles, la bibliothèque, une page courte), le stick fait HAUT et BAS, comme la croix
+//     et avec sa répétition : il change de console ou de jeu.
+const STICK_DEADZONE = 0.3;
+const STICK_SPEED = 1.4;
+const STICK_STEP = 0.5;
+let stickAt = 0;
+let stickStep = null;
+
+// La commande en lumière est-elle encore en vue dans ce conteneur ? Sinon, la première visible dans le sens du défilement.
+const followStick = (scroller, sign) => {
+    const frame = scroller.getBoundingClientRect();
+    const seen = (element) => {
+        const box = element.getBoundingClientRect();
+
+        return box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1;
+    };
+    const current = document.activeElement;
+    const inside = current && current !== document.body && scroller.contains(current);
+
+    if ((inside && seen(current)) || (current && current !== document.body && !inside && current.closest("[data-nav]"))) {
+        return;
+    }
+    const visible = navigable().filter((element) => scroller.contains(element) && seen(element));
+    const next = sign > 0 ? visible[0] : visible[visible.length - 1];
+
+    if (next) {
+        next.focus({ preventScroll: true });
+    }
+};
+
+const stickScroll = (pads, now) => {
+    const elapsed = stickAt ? Math.min(now - stickAt, 50) : 16;
+    stickAt = now;
+    let x = 0;
+    let y = 0;
+    let used = null;
+
+    for (const pad of pads) {
+        const [, , padX = 0, padY = 0] = pad.axes || [];
+
+        if (Math.abs(padX) > Math.abs(x)) {
+            x = padX;
+            used = pad;
+        }
+        if (Math.abs(padY) > Math.abs(y)) {
+            y = padY;
+            used = pad;
+        }
+    }
+    const tilt = (value) => (Math.abs(value) < STICK_DEADZONE ? 0 : Math.sign(value) * ((Math.abs(value) - STICK_DEADZONE) / (1 - STICK_DEADZONE)) ** 2);
+    const [dx, dy] = [tilt(x), tilt(y)];
+
+    if (!dx && !dy) {
+        stickStep = null;
+
+        return false;
+    }
+    keyInput();
+    setInputKind(padKind(used));
+    const scroller = document.activeElement?.closest?.("[data-scroller]") || scopeScroller();
+
+    if (!scroller) {
+        // HAUT et BAS de la croix, répétés comme elle (380 ms, puis toutes les 110 ms).
+        const direction = Math.abs(y) < STICK_STEP ? null : y > 0 ? "down" : "up";
+
+        if (!direction) {
+            stickStep = null;
+        } else if (stickStep?.direction !== direction) {
+            stickStep = { direction, next: now + 380 };
+            setNavigatingPad(used.index);
+            step(direction);
+        } else if (now >= stickStep.next) {
+            stickStep.next = now + 110;
+            step(direction);
+        }
+
+        return true;
+    }
+    stickStep = null;
+    const pixels = STICK_SPEED * elapsed;
+    scroller.scrollBy({ left: scroller.scrollWidth > scroller.clientWidth + 1 ? dx * pixels : 0, top: dy * pixels, behavior: "instant" });
+
+    if (dy) {
+        followStick(scroller, Math.sign(dy));
+    }
+
+    return true;
+};
+
 const padTick = () => {
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
     const now = performance.now();
+
+    if (padsSuspended || navigationSuspended || !stickScroll(pads, now)) {
+        stickAt = 0;
+    }
     const actions = { 12: () => step("up"), 13: () => step("down"), 14: () => step("left"), 15: () => step("right"), 0: activate, 1: back, 2: xButton, 3: yButton, 6: () => switchTab(-1),
         7: () => switchTab(1), 8: selectButton, 9: startButton };
 
     for (const pad of pads) {
+        // Lus comme partout (padButtons) : une manette dont on échange A/B et X/Y (#104) valide et revient échangée.
+        const buttons = padButtons(pad);
+
         for (const index of Object.keys(actions)) {
             const id = pad.index + ":" + index;
-            const down = pad.buttons[index] && pad.buttons[index].pressed;
+            const down = buttons[index] && buttons[index].pressed;
             const held = padState.get(id);
 
             if (!down) {
@@ -582,7 +709,7 @@ const padTick = () => {
                 continue;
             }
             keyInput();
-            setInputKind(padFamily(pad.id));
+            setInputKind(padKind(pad));
 
             if (!held) {
                 padState.set(id, now + 380);
@@ -600,7 +727,7 @@ const padTick = () => {
 // Une manette branchée fait paraître le bouton des raccourcis (Shell.jsx), à sa famille ;
 // la dernière débranchée le retire, si rien d'autre n'a servi depuis.
 const onPadConnected = (event) => {
-    setInputKind(padFamily(event.gamepad?.id));
+    setInputKind(padKind(event.gamepad));
     startPads();
 };
 
@@ -672,8 +799,14 @@ function onFocusOut(event) {
 }
 
 export function installInput() {
+    // UN ÉCRAN TACTILE COMMENCE AU DOIGT (`#859`) : la lumière, inversée, ne s'allume pas avant le premier geste sur
+    // l'élément que la page a choisi (son bouton Retour) ; la croix, une manette ou une touche la ramènent.
+    if (window.matchMedia?.("(pointer: coarse)").matches) {
+        root().classList.add("pointing");
+    }
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
     document.addEventListener("click", onPointerClick, true);
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);

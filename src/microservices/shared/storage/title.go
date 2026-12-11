@@ -16,13 +16,13 @@ import (
 var titleIDPattern = regexp.MustCompile(`^[A-Z]{4}[0-9]{5}$`)
 
 // GameTitleID — L'IDENTIFIANT D'UN JEU (CUSA07010, PPSA35999, BLES00783,
-// 0100D1B006744000), lu à ses fichiers : ses réglages s'y rattachent, le nom de
+// 0100D1B006744000, WUP-P-ALZP), lu à ses fichiers : ses réglages s'y rattachent, le nom de
 // son dossier changeant d'un joueur à l'autre. `path` : le dossier du jeu, son
 // `.pkg`, ou le fichier qui le lance dans son dossier. "" quand il ne se lit pas —
 // un `.zar` est compressé, et un jeu sans `sce_sys/` n'en dit rien : il garde les
 // réglages communs. Un jeu PS3 rangé en `.iso` le dit par le PARAM.SFO de l'image
 // (`PS3_GAME/`) ; un jeu Switch, par son paquet `.nsp` ou `.xci`, ou ceux de son
-// dossier (switch_title.go).
+// dossier (switch_title.go) ; un jeu Wii U, par son code produit (wiiu_title.go).
 func GameTitleID(path string) string {
 	title := ""
 	if info, err := os.Stat(path); err != nil {
@@ -31,13 +31,16 @@ func GameTitleID(path string) string {
 		if title = titleOfFolder(path); title == "" {
 			title = switchFolderTitle(path)
 		}
+		if title == "" {
+			title = wiiuFolderTitle(path)
+		}
 	} else if strings.EqualFold(filepath.Ext(path), ".pkg") {
 		title = titleOfPackage(path)
 	} else if switchPackages[strings.ToLower(filepath.Ext(path))] != nil {
 		if read, ok := switchFileTitle(path); ok {
 			title = read.String()
 		}
-	} else {
+	} else if title = wiiuFileTitle(path); title == "" {
 		title = titleOfFolder(filepath.Dir(path))
 	}
 	if title == "" {
@@ -47,7 +50,7 @@ func GameTitleID(path string) string {
 			}
 		}
 	}
-	if !titleIDPattern.MatchString(title) && !switchTitlePattern.MatchString(title) {
+	if !titleIDPattern.MatchString(title) && !switchTitlePattern.MatchString(title) && !wiiuProductPattern.MatchString(title) {
 		return ""
 	}
 

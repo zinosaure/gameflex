@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ButtonSection, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { DangerRow } from "../../bricks/DangerRow.jsx";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { EmptyState } from "../../bricks/EmptyState.jsx";
@@ -12,15 +13,13 @@ import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
-import { deleteInstall, deleteRom, fetchInstallsPlaces, gamePreset, markPCPortable } from "../../libs/api.js";
+import { confirmPCInstall, deleteInstall, deleteRom, fetchInstallsPlaces, gamePreset, markPCPortable } from "../../libs/api.js";
 import { InSettings } from "../../globals/backoffice.js";
 import { useAuth, useData } from "../../libs/data.jsx";
 import { followDownload } from "../../libs/downloads.js";
-import { formatSize } from "../../libs/format.js";
+import { formatSize, gameIdOf } from "../../libs/format.js";
 import { useGameMetadata } from "../../libs/metadata.js";
 import { playPath, useLaunch } from "../../libs/play.js";
 import PlayLaunch from "../../screens/play/Launch.jsx";
@@ -31,6 +30,7 @@ import { Form, FormButton } from "../../ui/Forms.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../SettingsPage.jsx";
 import { PC_GAMES, PC_PENDING } from "../PcGames.jsx";
 import { readPending } from "./Pending.jsx";
+import { toast } from "../../shell/Shell.jsx";
 
 // LA PRÉ-INSTALLATION D'UN JEU PC (chantier 99), pour tout jeu de « Jeux à installer », installé ou non. Le porteur, 2026-12-06 : « Quand on clique dessus ça ouvre le préinstall avec la
 // possibilité de choisir aussi l'emplacement, les paramètres et les infos. Ensuite quand on fait continuer ça ouvre le
@@ -60,7 +60,6 @@ import { readPending } from "./Pending.jsx";
 //     installer »).
 export default function PendingGame() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const confirm = useConfirm();
     const navigate = useNavigate();
     const location = useLocation();
@@ -81,6 +80,7 @@ export default function PendingGame() {
     const [presetForm, setPresetForm] = useState(undefined);
     const [presetValues, setPresetValues] = useState({});
     const [busy, setBusy] = useState(false);
+    const reply = useFormReply([disk, portable, core, presetValues]);
     const metadata = useGameMetadata("pc", entry?.reference, { title: entry?.title, ...(source ? { disk: source } : {}) });
     const language = (i18n.language || "en").split("-")[0];
 
@@ -153,16 +153,17 @@ export default function PendingGame() {
             return;
         }
         if (withoutInstaller) {
+            reply.clear();
             setBusy(true);
             const answer = await markPCPortable(entry.reference, source);
             setBusy(false);
 
             if (!answer.ok) {
-                feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+                reply.failed(answer.errorMessage || t("settings.actionFailed"));
 
                 return;
             }
-            feedback.success(t("pcGames.marked", { name: entry.title, place: placeName(t, source) }));
+            toast(t("pcGames.marked", { name: entry.title, place: placeName(t, source) }), "success");
             refreshCounts();
             back(PC_PENDING);
 
@@ -194,12 +195,31 @@ export default function PendingGame() {
     const askUpdate = (update, on) => confirm({ title: t("pcGames.updateTitle"), message: t("pcGames.updateConfirm", { update, name: entry.title, place: placeName(t, on) }),
         confirmLabel: t("pcGames.updateGo"), onConfirm: () => install({ on, update }) });
     const unfinished = entry?.unfinished || [];
+
+    // Une installation inachevée, dite bonne (elle rejoint les jeux installés de son emplacement) ou pas (supprimée).
+    const settleUnfinished = async (other, good) => {
+        const place = placeName(t, other.disk);
+        const answer = good ? await confirmPCInstall(other.name, other.disk) : await deleteInstall("pc", other.name, other.disk);
+
+        if (!answer.ok) {
+            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
+
+            return;
+        }
+        toast(good ? t("pcGames.unfinishedConfirmed", { name: entry.title, place }) : t("pcGames.unfinishedRemoved", { place }), "success");
+        refreshCounts();
+        readPending().then((next) => setEntry(next.entries.find((found) => found.reference === reference && (found.disk || "") === source) || null));
+    };
     const updatable = entry?.updatable || [];
     const updates = entry?.updates || [];
 
     const ready = Boolean(entry) && places !== undefined;
     // Le bouton s'éteint quand il n'y a rien à faire : sans installateur, déjà installé où est sa source.
     const blocked = !pc || !ready || (withoutInstaller && taken.includes(source));
+    // Ce que fera le bouton, ou pourquoi il est éteint (`#844`).
+    const installState = busy ? t("submit.state.pending") : !pc ? t("submit.pcInstall.unavailable") : !ready ? t("settings.loading")
+        : withoutInstaller ? (taken.includes(source) ? t("submit.pcInstall.done") : t("submit.pcInstall.readyPortable"))
+            : reinstall ? t("submit.pcInstall.readyReinstall") : t("submit.pcInstall.ready");
 
     return (
         <SettingsPage title={entry?.title || t("pcGames.pending")} parent={PC_PENDING} levels={{ [PC_GAMES]: t("settings.items.pcGames.label"), [PC_PENDING]: t("pcGames.pending") }}
@@ -207,15 +227,16 @@ export default function PendingGame() {
             {entry === undefined || (entry && places === undefined) ? <Section><Loading /></Section> : entry === null ? <NotFound /> : (
                 <>
                     <GameImages consoleId="pc" reference={entry.reference} game={{ title: entry.title, ...(source ? { disk: source } : {}) }} />
-                    <Section title={t("details")} sense="info">
+                    <Section title={t("details")} help={t("pcGames.detailsHelp")} sense="info">
                         {/* Lue comme la fiche d'un jeu (GameFacts) : ses valeurs en texte, l'état en couleur. */}
                         <InSettings.Provider value={false}>
                             <Rows>
-                                <InfoRow icon="bi-box-arrow-in-down" label={t("pcGames.installedOn")} pill={taken.length ? "success" : "danger"}
-                                    value={taken.length ? taken.map((place) => placeName(t, place)).join(", ") : t("consoles.missing")} />
+                                {/* Installé nulle part, mais commencé quelque part : « Inachevée » (le porteur, 2026-12-09). */}
+                                <InfoRow icon="bi-box-arrow-in-down" label={t("pcGames.installedOn")} pill={taken.length ? "success" : unfinished.length ? "warning" : "danger"}
+                                    value={taken.length ? taken.map((place) => placeName(t, place)).join(", ") : unfinished.length ? t("pcGames.unfinishedStatus") : t("consoles.missing")} />
                                 {unfinished.length > 0 && <InfoRow icon="bi-exclamation-triangle" label={t("pcGames.unfinishedOn")} pill="warning"
                                     value={unfinished.map((other) => placeName(t, other.disk)).join(", ")} />}
-                                <InfoRow icon="bi-upc" label={t("gameAdmin.fields.gameId")} value={metadata?.gameId || "-"} />
+                                <InfoRow icon="bi-upc" label={t("gameAdmin.fields.gameId")} value={gameIdOf(metadata?.gameId) || "-"} />
                                 <InfoRow icon="bi-arrow-left-right" label={t("game.origin")} value={source || t("consoles.sourceHere")} />
                                 <InfoRow icon="bi-hdd" label={t("game.size")} value={entry.sizeBytes ? formatSize(entry.sizeBytes) : "-"} />
                             </Rows>
@@ -250,11 +271,11 @@ export default function PendingGame() {
                                         <PlaceSpace places={places} value={withoutInstaller ? source : chosenDisk} />
                                     </>
                                 )}
-                                <SubmitRow>
-                                    <FormButton id="pp-install" label={t(withoutInstaller ? "pcGames.save" : "pcGames.startInstall")} isReplaced pending={busy} disabled={blocked} />
-                                </SubmitRow>
                             </Rows>
                         </Section>
+                        <ButtonSection state={installState} reply={reply.view}>
+                            <FormButton id="pp-install" label={t(withoutInstaller ? "pcGames.save" : "pcGames.startInstall")} isReplaced pending={busy} disabled={blocked} />
+                        </ButtonSection>
                     </Form>
                     {updatable.length > 0 && (
                         <Section title={t("pcGames.updatesSection")} help={t("pcGames.updatesSectionHelp")} sense="play">
@@ -267,36 +288,42 @@ export default function PendingGame() {
                             </Rows>
                         </Section>
                     )}
+                    <Section title={t("pcGames.unfinishedSection")} help={t("pcGames.unfinishedSectionHelp")} sense="modify" disabled={unfinished.length === 0}>
+                        <Rows>
+                            {(unfinished.length ? unfinished : [null]).map((other) => {
+                                const place = other ? placeName(t, other.disk) : null;
+                                const key = other ? other.disk || "server" : "none";
+
+                                return (
+                                    <React.Fragment key={key}>
+                                        <NavRow id={`pp-unfinished-done-${key}`} icon="bi-check-circle" label={t("pcGames.unfinishedDone")} help={t("pcGames.unfinishedDoneHelp")}
+                                            value={place} disabled={!other} opens="confirm" onOpen={() => confirm({ title: t("pcGames.unfinishedDone"),
+                                                message: t("pcGames.unfinishedDoneConfirm", { name: entry.title, place }), confirmLabel: t("pcGames.unfinishedDoneGo"),
+                                                onConfirm: () => settleUnfinished(other, true) })} />
+                                        <NavRow id={`pp-unfinished-remove-${key}`} icon="bi-trash" label={t("pcGames.unfinishedRemove")} help={t("pcGames.unfinishedRemoveHelp")}
+                                            value={place} danger={Boolean(other)} disabled={!other} opens="confirm" onOpen={() => confirm({ title: t("pcGames.unfinishedRemove"),
+                                                message: t("pcGames.unfinishedRemoveConfirm", { name: entry.title, place }), confirmLabel: t("pcGames.unfinishedRemoveGo"),
+                                                onConfirm: () => settleUnfinished(other, false) })} />
+                                    </React.Fragment>
+                                );
+                            })}
+                        </Rows>
+                    </Section>
                     <DangerSection>
-                        {unfinished.map((other) => (
-                            <DangerRow key={`unfinished-${other.disk}`} id={`pp-unfinished-${other.disk}`} label={t("pcGames.removeUnfinished", { place: placeName(t, other.disk) })}
-                                help={t("pcGames.removeUnfinishedHelp")} question={t("pcGames.removeUnfinishedConfirm", { name: entry.title, place: placeName(t, other.disk) })}
-                                onConfirm={async () => {
-                                    const answer = await deleteInstall("pc", other.name, other.disk);
-
-                                    if (!answer.ok) {
-                                        feedback.failed(answer.errorMessage || t("settings.actionFailed"));
-
-                                        return;
-                                    }
-                                    feedback.success(t("pcGames.unfinishedRemoved", { place: placeName(t, other.disk) }));
-                                    readPending().then((next) => setEntry(next.entries.find((found) => found.reference === reference && (found.disk || "") === source) || null));
-                                }} />
-                        ))}
                         <DangerRow id="pp-remove" label={t(source ? "gameAdmin.removeFromDisk" : "gameAdmin.remove")}
                             help={source ? t("pcGames.removeDiskHelp", { name: source }) : t("pcGames.removeHelp")}
                             question={t("gameAdmin.removeConfirm", { name: entry.title })} onConfirm={async () => {
                                 const answer = await deleteRom("pc", entry.reference, source || null);
 
                                 if (!answer.ok || !answer.data?.downloadId) {
-                                    feedback.failed(answer.errorMessage || t("consoles.removeFailed"));
+                                    toast(answer.errorMessage || t("consoles.removeFailed"), "danger");
 
                                     return;
                                 }
-                                feedback.success(t("consoles.removing", { name: entry.title }));
+                                toast(t("consoles.removing", { name: entry.title }), "success");
                                 back(PC_PENDING);
                                 followDownload(answer.data.downloadId).then((done) => {
-                                    feedback.result(done.ok, t("consoles.removed", { name: entry.title }), done.errorMessage || t("consoles.removeFailed"));
+                                    toast(done.ok ? t("consoles.removed", { name: entry.title }) : done.errorMessage || t("consoles.removeFailed"), done.ok ? "success" : "danger");
                                     refreshCounts();
                                 });
                             }} />

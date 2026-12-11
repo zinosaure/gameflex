@@ -77,3 +77,64 @@ func TestNameSavesUsesTheGameOfTheLibrary(t *testing.T) {
 		t.Fatalf("titles.json : %+v", game)
 	}
 }
+
+// LE PC (`#900`) : sa sauvegarde est le profil nommé par le dossier du jeu sous roms/pc (installs.PCGame), celui que la
+// partie monte — un jeu posé seul (un .exe, une .iso) sans son extension. Le titre vient de la bibliothèque.
+func TestPCSavesAreNamedByTheGameFolder(t *testing.T) {
+	library := t.TempDir()
+	gamesOf := func(consoleID string) []LibraryGame {
+		if consoleID != "pc" {
+			return nil
+		}
+
+		return []LibraryGame{
+			{Path: filepath.Join(library, "pc", "FFXVI"), RelPath: "pc/FFXVI", Reference: "ref-ff16", Title: "Final Fantasy XVI"},
+			{Path: filepath.Join(library, "pc", "Portable.exe"), RelPath: "pc/Portable.exe", Reference: "ref-portable", Title: "Un jeu portable", Disk: "Nuxbox"},
+		}
+	}
+	named := NameSaves(t.TempDir(), []saves.Game{{Console: "pc", ID: "FFXVI"}, {Console: "pc", ID: "Portable"}, {Console: "pc", ID: "Parti"}}, gamesOf)
+	want := []saves.Game{
+		{Console: "pc", ID: "FFXVI", Title: "Final Fantasy XVI", Reference: "ref-ff16", Path: "pc/FFXVI"},
+		{Console: "pc", ID: "Portable", Title: "Un jeu portable", Reference: "ref-portable", Disk: "Nuxbox", Path: "pc/Portable.exe"},
+		{Console: "pc", ID: "Parti"},
+	}
+	for index, game := range named {
+		if game != want[index] {
+			t.Errorf("%s : %+v, attendu %+v", game.ID, game, want[index])
+		}
+	}
+	if key := SaveKey("pc", LibraryGame{RelPath: "pc/Un jeu libre/Disque 1.iso"}); key != "Un jeu libre" {
+		t.Fatalf("SaveKey = %q", key)
+	}
+}
+
+// UNE SAUVEGARDE WII U SE RANGE SOUS LA MOITIÉ BASSE DE SON TITRE (`10101e00`), chiffré dans le jeu : elle retrouve son
+// jeu par le code produit que son meta.xml et le jeu disent tous deux (le porteur, 2026-12-09 : « on ne retrouve pas
+// toujours les sauvegardes dans le gameinfo »). Le titre que le lancement a retenu (sous SaveKey) la nomme aussi quand
+// le jeu est parti.
+func TestWiiUSavesFindTheirGameByProductCode(t *testing.T) {
+	library := t.TempDir()
+	mario := filepath.Join(library, "wiiu", "Mario")
+	writeTestFile(t, filepath.Join(mario, "Mario.wud"), "WUP-P-ARPP-00-101EUR-2")
+	gamesOf := func(consoleID string) []LibraryGame {
+		return []LibraryGame{{Path: mario, RelPath: "wiiu/Mario", Reference: "ref-mario", Title: "New Super Mario Bros. U"}}
+	}
+	tree := t.TempDir()
+	if err := saves.Remember(tree, saves.Named{Console: "wiiu", Save: "WUP-P-ALZP",
+		Game: saves.KnownGame{Title: "Breath of the Wild", ID: "ref-zelda", Path: "wiiu/Zelda"}}); err != nil {
+		t.Fatal(err)
+	}
+	named := NameSaves(tree, []saves.Game{
+		{Console: "wiiu", ID: "10101e00", Title: "New SUPER MARIO BROS. U", Key: "WUP-P-ARPP"},
+		{Console: "wiiu", ID: "101c9500", Title: "Breath of the Wild", Key: "WUP-P-ALZP"},
+	}, gamesOf)
+	want := []saves.Game{
+		{Console: "wiiu", ID: "10101e00", Title: "New Super Mario Bros. U", Reference: "ref-mario", Path: "wiiu/Mario", Key: "WUP-P-ARPP"},
+		{Console: "wiiu", ID: "101c9500", Title: "Breath of the Wild", Path: "wiiu/Zelda", Key: "WUP-P-ALZP"},
+	}
+	for index, game := range named {
+		if game != want[index] {
+			t.Errorf("%s : %+v, attendu %+v", game.ID, game, want[index])
+		}
+	}
+}

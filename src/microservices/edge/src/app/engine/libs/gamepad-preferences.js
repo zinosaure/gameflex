@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { gamepadDeviceId } from "./key-mapping.js";
+
 // Device-level gamepad UX preferences (localStorage, NOT per-user): haptic
 // feedback on virtual button presses and rumble/vibration output. Kept out
 // of the server because both describe the physical device in your hands —
@@ -52,6 +54,48 @@ const INVISIBLE_STICKS_KEY = "gameflex_invisible_sticks";
 // jamais de siège. De cet appareil, comme le reste de ce module.
 const PAD_ORDER_KEY = "gameflex_pad_order";
 const PADS_OFF_KEY = "gameflex_pads_off";
+// L'ÉCHANGE A/B ET X/Y (#104 ; le porteur, 2026-12-09 : « on rajoute l'interrupteur mais pour toutes les manettes. On
+// choisit nous même si on veut faire l'échange ») : les manettes (leur identifiant, celui de leur correspondance de
+// touches) dont le bouton du bas et celui de droite changent de rôle, comme celui de gauche et celui du haut. Il vaut
+// partout, parce qu'il s'applique où la page LIT la manette (`padButtons`) : dans les pages (valider, revenir), en jeu sur
+// toutes les consoles, dans l'écoute d'une touche à lier et dans les étiquettes affichées (libs/glyphs.js). Il remplace
+// l'échange par le nom de la manette (la GameSir Pocket Taco, default-mapping.js jusqu'au 2026-12-09), qui ne valait
+// qu'en jeu et sans correspondance enregistrée.
+const PADS_SWAPPED_KEY = "gameflex_pads_swapped";
+// HOME, M1 ET M2 (#105 ; le porteur, 2026-12-09 : « les boutons Home, M1 et M2 ne font pas que du mapping, c'est des
+// boutons à action aussi ») : pour chaque manette (son identifiant), le bouton qui joue chacun de ces rôles et ce qu'il
+// fait — une action de GameFlex dans une partie, ou la recopie d'un bouton de la manette (« Par défaut c'est du recopie
+// de L3 et R3 »). Seules les manettes réglées y figurent ; les autres ont PAD_ROLE_DEFAULTS.
+const PAD_ROLES_KEY = "gameflex_pad_roles";
+
+// LES BOUTONS STANDARD (0 à 15 : les quatre faces, les gâchettes, Select, Start, le clic des sticks, la croix) servent aux
+// touches et aux pages ; un rôle ne prend qu'un bouton au-delà — Home (16), ou un bouton en plus (M1, M2, Capture…) :
+// donné à A, il ôterait A aux pages, et la manette ne pourrait plus revenir le défaire.
+export const STANDARD_BUTTONS = 16;
+export const PAD_ROLES = ["home", "m1", "m2"];
+// HOME OUVRE LE MENU D'UNE PARTIE, SUR TOUTES LES PLATEFORMES, par défaut (le porteur, 2026-12-07, `#880` : « on va garder
+// le bouton Home pour ouverture de menu sur toutes les consoles y compris Remote Play ») — le bouton « guide » de la
+// disposition standard de l'API Gamepad (16). Il n'atteint donc jamais le jeu : le bouton PS d'une console Remote Play
+// passe par la fenêtre PS / Menu que le menu ouvre (PlayShell.jsx) ; celui d'une PS4 ou d'une PS5 de streamex, par la
+// manette à l'écran. Un autre bouton peut prendre ce rôle (#105, la Pro Controller dont Android garde le Home), et Home
+// une autre action : il devient alors un bouton ordinaire pour cette manette. M1 et M2 n'ont pas de bouton tant qu'on
+// ne l'a pas écouté : leur numéro dépend de la manette.
+export const PAD_ROLE_DEFAULTS = { home: { button: 16, action: "menu" }, m1: { button: null, action: "button:10" }, m2: { button: null, action: "button:11" } };
+// LES ACTIONS DE GAMEFLEX qu'un rôle peut faire dans une partie (le porteur, 2026-12-09 : celles de la partie, « plus
+// sauvegarder l'état et charger l'état », « sauvegarde rapide #auto, sauvegarde rapide #1, sauvegarde rapide #2,... On va
+// réserver les 3 premiers seulement. Et pareil pour chargement rapide ») — PlayShell.jsx les fait. L'emplacement 0 est
+// celui de la sauvegarde à la sortie (« #auto »). L'autre sorte de valeur, « button:<rang> », recopie un bouton standard.
+// « goHome » revient à l'accueil en laissant la partie tourner (`#946`, issue #130), comme « Quitter et laisser la partie
+// tourner » du menu.
+export const PAD_ACTIONS = ["menu", "goHome", "rewind", "fastForward", "fullscreen", "pad", "compact", "mic", "mouse",
+    "save:0", "save:1", "save:2", "save:3", "load:0", "load:1", "load:2", "load:3"];
+// HOME N'A QUE DEUX ACTIONS (`#946`, issue #130 ; le porteur, 2026-12-10 : « les options pour le home doit être limité à
+// ouvrir le menu ou retour accueil (quitte le jeu et laisse tourner la session) », partout, « par défaut reste
+// l'ouverture du menu ») ; M1 et M2 gardent toute la liste (« garde la liste en incluant aussi l'ouverture du menu et
+// aller sur l'accueil »). Un Home réglé sur autre chose revient au menu (`cleanRoles`).
+export const HOME_ACTIONS = ["menu", "goHome"];
+export const roleActions = (role) => (role === "home" ? HOME_ACTIONS : PAD_ACTIONS);
+const copiedButton = (action) => (/^button:\d+$/.test(action || "") ? Number(action.slice(7)) : null);
 
 let preferences = {
     hapticFeedback: readStoredBool(HAPTIC_KEY, true),
@@ -60,6 +104,8 @@ let preferences = {
     invisibleSticks: readStoredBool(INVISIBLE_STICKS_KEY, false),
     padOrder: readStoredList(PAD_ORDER_KEY),
     padsOff: readStoredList(PADS_OFF_KEY),
+    padsSwapped: readStoredList(PADS_SWAPPED_KEY),
+    padRoles: readStoredRoles(),
 };
 const listeners = new Set();
 
@@ -111,6 +157,30 @@ function readStoredList(key) {
     } catch {
         return [];
     }
+}
+
+// readStoredRoles — les rôles réglés, par manette ; ce qui ne se lit pas (un rôle inconnu, un bouton standard, une
+// action disparue) reprend le défaut.
+function readStoredRoles() {
+    try {
+        const stored = JSON.parse(window.localStorage.getItem(PAD_ROLES_KEY) || "{}");
+
+        return Object.fromEntries(Object.entries(stored && typeof stored === "object" ? stored : {}).map(([deviceId, roles]) => [deviceId, cleanRoles(roles)]));
+    } catch {
+        return {};
+    }
+}
+
+function cleanRoles(roles) {
+    return Object.fromEntries(PAD_ROLES.map((role) => {
+        const { button, action } = roles?.[role] || {};
+        const copy = role === "home" ? null : copiedButton(action);
+
+        return [role, {
+            button: Number.isInteger(button) && button >= STANDARD_BUTTONS ? button : PAD_ROLE_DEFAULTS[role].button,
+            action: roleActions(role).includes(action) || (copy !== null && copy < STANDARD_BUTTONS) ? action : PAD_ROLE_DEFAULTS[role].action,
+        }];
+    }));
 }
 
 function storeList(key, list) {
@@ -172,6 +242,69 @@ export function setPadEnabled(key, enabled) {
 export function setPadOrder(keys) {
     storeList(PAD_ORDER_KEY, keys);
     update({ ...preferences, padOrder: [...keys] });
+}
+
+// L'ÉCHANGE A/B ET X/Y D'UNE MANETTE (#104), par son identifiant (gamepadDeviceId).
+export function setPadSwapped(deviceId, swapped) {
+    const padsSwapped = swapped ? [...new Set([...preferences.padsSwapped, deviceId])] : preferences.padsSwapped.filter((one) => one !== deviceId);
+    storeList(PADS_SWAPPED_KEY, padsSwapped);
+    update({ ...preferences, padsSwapped });
+}
+
+export const isPadSwapped = (pad) => Boolean(pad) && preferences.padsSwapped.includes(gamepadDeviceId(pad));
+
+// HOME, M1 ET M2 D'UNE MANETTE (#105), par son identifiant : chaque rôle, `{ button, action }`.
+export const padRolesOf = (deviceId) => preferences.padRoles[deviceId] || PAD_ROLE_DEFAULTS;
+
+export function setPadRoles(deviceId, roles) {
+    const padRoles = { ...preferences.padRoles, [deviceId]: cleanRoles(roles) };
+    try {
+        window.localStorage.setItem(PAD_ROLES_KEY, JSON.stringify(padRoles));
+    } catch {
+        /* storage unavailable — the in-memory value still works */
+    }
+    update({ ...preferences, padRoles });
+}
+
+// LES BOUTONS D'UNE MANETTE TELS QUE LA PAGE LES LIT — tout lecteur passe par ici, jamais par `pad.buttons` : l'échange
+// A/B et X/Y y est appliqué (le bas et la droite, la gauche et le haut, 0↔1 et 2↔3 dans la disposition standard), puis
+// les rôles (#105) : le bouton d'un rôle se lit lâché — son action est celle de GameFlex (`padActionsPressed`), jamais
+// celle du jeu ni d'une page — et, s'il recopie un bouton standard, ce bouton se lit enfoncé avec lui. Ainsi Home
+// n'atteint pas le jeu sur les trois plateformes, et M1 est un second L3 partout, dans l'écoute d'une touche comprise.
+const FACE_SWAP = [1, 0, 3, 2];
+const RELEASED = Object.freeze({ pressed: false, touched: false, value: 0 });
+export function padButtons(pad) {
+    const raw = Array.from(pad?.buttons || []);
+    const buttons = isPadSwapped(pad) ? raw.map((button, index) => raw[FACE_SWAP[index] ?? index]) : raw;
+    const roles = Object.values(padRolesOf(gamepadDeviceId(pad))).filter(({ button }) => button !== null && button < buttons.length);
+
+    if (!pad || !roles.length) {
+        return buttons;
+    }
+    const read = [...buttons];
+    roles.forEach(({ button }) => {
+        read[button] = RELEASED;
+    });
+    roles.forEach(({ button, action }) => {
+        const copy = copiedButton(action);
+        const held = buttons[button];
+
+        if (copy !== null && read[copy] && (held?.pressed || held?.value > 0)) {
+            read[copy] = { pressed: read[copy].pressed || held.pressed, touched: read[copy].touched || held.touched, value: Math.max(read[copy].value || 0, held.value || 0) };
+        }
+    });
+
+    return read;
+}
+
+// LES ACTIONS DE GAMEFLEX QUE CETTE MANETTE TIENT (#105) : celles des rôles dont le bouton est enfoncé — PlayShell.jsx les
+// fait, à l'appui (libs/play.js, usePadActions).
+export function padActionsPressed(pad) {
+    const raw = pad?.buttons || [];
+
+    return Object.values(padRolesOf(gamepadDeviceId(pad)))
+        .filter(({ button, action }) => button !== null && copiedButton(action) === null && raw[button]?.pressed)
+        .map(({ action }) => action);
 }
 
 export const getPadPreferences = () => ({ padOrder: preferences.padOrder, padsOff: preferences.padsOff });

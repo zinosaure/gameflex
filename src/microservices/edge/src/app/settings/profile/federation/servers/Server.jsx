@@ -20,13 +20,12 @@ import { InfoRow } from "../../../../bricks/InfoRow.jsx";
 import { Loading } from "../../../../bricks/Loading.jsx";
 import { Rows } from "../../../../bricks/Rows.jsx";
 import { Section } from "../../../../bricks/Section.jsx";
-import { useFeedback } from "../../../../bricks/use-feedback.jsx";
 import { ServerInfoSections } from "../../../Federation.jsx";
 import { FEDERATION_GUIDES, named, SERVERS, useLevels } from "../../Federation.jsx";
+import { toast } from "../../../../shell/Shell.jsx";
 
 export default function Server() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { serverId } = useParams();
     const { servers, refreshServers } = useData();
     const levels = useLevels();
@@ -63,13 +62,13 @@ export default function Server() {
                 </Section>
                 <DangerSection id="mf-sign-out" icon="bi-box-arrow-right" label={t("myFed.signOut")} help={t("myFed.signOutHelp", { server: server.name })}
                     question={t("myFed.signOutConfirm", { server: server.name })} onConfirm={async () => {
-                        const forgotten = await forgetFederationAccount(server.id);
-                        feedback.result(forgotten, t("myFed.signedOut", { server: server.name }), t("settings.actionFailed"));
+                        const { ok, revoked } = await forgetFederationAccount(server.id);
+                        toast(ok ? t(revoked ? "myFed.signedOut" : "myFed.signedOutNotRevoked", { server: server.name }) : t("settings.actionFailed"), ok ? "success" : "danger");
                     }} />
             </>
         );
     } else if (loading || !code) {
-        content = <Section title={t("myFed.accountTitle")} sense="info"><Loading /></Section>;
+        content = <Section title={t("myFed.accountTitle")} help={t("myFed.accountHelp")} sense="info"><Loading /></Section>;
     } else if (code === "noFederatedAccount" || code === "accountRefused") {
         content = <FederatedTokenForm server={server} refused={code === "accountRefused"} />;
     } else {

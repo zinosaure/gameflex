@@ -179,3 +179,30 @@ func TestEngineParamsOnlyForTheirEngine(t *testing.T) {
 		t.Fatal("la hauteur de rendu choisie pour un jeu qui n'est pas Unreal")
 	}
 }
+
+// L'INTERNET D'UN JEU PC (#933) : éteint par défaut, au préréglage de chaque jeu, et réservé à l'administrateur — un
+// membre renvoie la valeur du jeu sans être refusé, mais ne l'allume pas.
+func TestTheInternetOfAPCGameIsTheAdministratorsChoice(t *testing.T) {
+	store := Store{Root: t.TempDir()}
+	for _, ref := range []Ref{{ConsoleID: "pc", Emulator: "wine"}, {ConsoleID: "pc", Emulator: "proton"}} {
+		field, ok := fieldNamed(store.GameForm(ref, "", ""), "internet")
+		if !ok || field.Type != "switch" || field.Value != false || !field.Admin || !field.PerGame {
+			t.Fatalf("%s : l'interrupteur au préréglage : %+v", ref.Emulator, field)
+		}
+		// Sans fichier, rien n'est posé : run-pc.sh le tient pour éteint.
+		if got := valueAt(store.SettingsFor(ref, "", ""), "Environment > GAMEFLEX_PC_INTERNET"); got == "true" {
+			t.Fatalf("%s : éteint par défaut : %q", ref.Emulator, got)
+		}
+		var refused *RefusedError
+		if _, err := store.SettingsWith(ref, "", "", Choices{Values: map[string]any{"internet": true}}); !errors.As(err, &refused) {
+			t.Fatalf("%s : un membre l'allume : %v", ref.Emulator, err)
+		}
+		if _, err := store.SettingsWith(ref, "", "", Choices{Values: map[string]any{"internet": false, "windowsVersion": "win7"}}); err != nil {
+			t.Fatalf("%s : un membre renvoie la valeur du jeu : %v", ref.Emulator, err)
+		}
+		settings, err := store.SettingsWith(ref, "", "", Choices{Values: map[string]any{"internet": true}, ByAdmin: true})
+		if err != nil || valueAt(settings, "Environment > GAMEFLEX_PC_INTERNET") != "true" {
+			t.Fatalf("%s : l'administrateur l'allume : %v %+v", ref.Emulator, err, settings)
+		}
+	}
+}

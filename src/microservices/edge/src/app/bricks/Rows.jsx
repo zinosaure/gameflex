@@ -7,7 +7,7 @@ import React from "react";
 // séparation horizontale entre les form groups. Il faut faire comme les autres. » et « Dans manettes aussi il y a des
 // traits dans le formulaire. ») :
 //   - UN FORMULAIRE — tout groupe qui tient un contrôle (un interrupteur, un sélecteur, un champ, une glissière, un choix
-//     segmenté ou des cases : un `input`, un `select`, un `textarea`) ou le bouton d'un formulaire (SubmitRow), qu'il
+//     segmenté ou des cases : un `input`, un `select`, un `textarea`) ou le bouton d'un formulaire (ButtonSection), qu'il
 //     s'enregistre par un bouton ou qu'il s'applique sur place : ni trait entre ses lignes, un mb-3 de l'une à l'autre ;
 //     ses interrupteurs sans icône (« évite de mettre l'icône à gauche quand c'est un Switch dans un formulaire ») ;
 //   - UN GROUPE DE LIENS — fait seulement de liens (NavRow) et de renseignements (InfoRow), ou de leurs lignes fantômes et

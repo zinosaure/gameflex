@@ -1,9 +1,11 @@
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fact } from "../../libs/format.js";
 import { AccountName } from "../../bricks/AccountName.jsx";
 import { AddressRow } from "../../bricks/AddressRow.jsx";
 import { Avatar } from "../../bricks/Avatar.jsx";
 import { BlockRow } from "../../bricks/BlockRow.jsx";
+import { ButtonSection, saveState } from "../../bricks/ButtonSection.jsx";
 import { Chip } from "../../bricks/Chip.jsx";
 import { ChoiceRow } from "../../bricks/ChoiceRow.jsx";
 import { CopyField } from "../../bricks/CopyField.jsx";
@@ -15,21 +17,20 @@ import { FileRow } from "../../bricks/FileRow.jsx";
 import { FilterGroups, switchGroup } from "../../bricks/FilterGroups.jsx";
 import { GameFacts } from "../../bricks/GameFacts.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
-import { IconAddon } from "../../bricks/IconAddon.jsx";
+import { FieldButton } from "../../bricks/FieldButton.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import { Listing } from "../../bricks/Listing.jsx";
 import { Loading } from "../../bricks/Loading.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Note } from "../../bricks/Note.jsx";
 import { PlaceholderRow } from "../../bricks/PlaceholderRow.jsx";
-import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { RadioRow } from "../../bricks/RadioRow.jsx";
 import { RangeRow } from "../../bricks/RangeRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
+import { SearchChips } from "../../bricks/SearchChips.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
 import { SplitRow } from "../../bricks/SplitRow.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
 import { TextSection } from "../../bricks/TextSection.jsx";
@@ -84,17 +85,20 @@ function RadioExample() {
 }
 
 function FormExample() {
+    const { t } = useTranslation();
     const [name, setName] = useState("");
 
     return (
-        <Section help="Le dossier doit contenir un dossier « roms », rangé par console.">
-            <form onSubmit={(event) => event.preventDefault()}>
+        <form onSubmit={(event) => event.preventDefault()}>
+            <Section help="Le dossier doit contenir un dossier « roms », rangé par console.">
                 <Rows>
                     <TextRow id="tpl-name" label="Nom" help="Le nom affiché pour cette connexion." value={name} onChange={setName} />
-                    <SubmitRow><FormButton id="tpl-save" label="Enregistrer" isReplaced={name.trim() !== ""} /></SubmitRow>
                 </Rows>
-            </form>
-        </Section>
+            </Section>
+            <ButtonSection state={saveState(t, { changed: name.trim() !== "" })}>
+                <FormButton id="tpl-save" label="Enregistrer" isReplaced={name.trim() !== ""} />
+            </ButtonSection>
+        </form>
     );
 }
 
@@ -110,7 +114,7 @@ function AddonExample() {
     return (
         <Rows>
             <TextRow id="tpl-addon" label="Adresse IP" help="L'adresse de la console sur votre réseau, ou laissez la recherche la trouver." value={value} onChange={setValue}
-                props={{ placeholder: "192.168.x.x" }} addon={<IconAddon id="tpl-addon-search" icon="bi-search" label="Rechercher" kind="main" onClick={noop} />} />
+                props={{ placeholder: "192.168.x.x" }} addon={<FieldButton id="tpl-addon-search" label="Rechercher" kind="main" onClick={noop} />} />
         </Rows>
     );
 }
@@ -146,7 +150,7 @@ function ListingExample() {
 
     return (
         <Listing items={shown} search={search} onSearch={setSearch} placeholder="Rechercher une console…" searchKey="tpl-search" found={`${shown.length} consoles`} empty="Aucune console."
-            filterCount={hidden.length} filters={[switchGroup({ key: "kinds", title: "Type", id: "tpl-kind", hidden,
+            filterCount={hidden.length} filters={[switchGroup({ key: "kinds", title: "Type", help: "Le genre de chaque console.", id: "tpl-kind", hidden,
                 onChange: (value, on) => setHidden(on ? hidden.filter((entry) => entry !== value) : [...hidden, value]),
                 choices: [{ value: "Retrogaming", label: "Retrogaming" }, { value: "Streamex", label: "Streamex" }] })]}
             render={(item) => (
@@ -243,7 +247,7 @@ export const COMPONENTS = [
         role: "Une liste déroulante (un réglage parmi plusieurs).",
         args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Le réglage."], ["help", "texte", "null", "Ce qu'il fait."], ["value", "texte", "—", "La valeur choisie."],
             ["options", "[{ value, label }]", "—", "Les choix."], ["onChange", "fonction(value)", "—", "Le choix."], ["disabled", "booléen", "false", "Grisé."],
-            ["addon", "élément", "null", "Un bouton accolé (IconAddon)."]],
+            ["addon", "élément", "null", "Le bouton du champ, dessous (FieldButton)."]],
         example: () => <SelectExample />,
     },
     {
@@ -270,10 +274,17 @@ export const COMPONENTS = [
         example: () => <RadioExample />,
     },
     {
-        code: "C12", name: "SubmitRow + FormButton", file: "bricks/, ui/Forms.jsx",
-        role: "La dernière ligne d'un formulaire et son bouton : « ••• » et rouge tant que rien n'a changé, puis primary.",
-        args: [["id", "texte", "—", "La clé du bouton."], ["label", "texte", "—", "« Enregistrer », « Ajouter »…"], ["isReplaced", "booléen", "—", "Quelque chose a changé : le bouton s'allume."],
-            ["pending", "booléen", "false", "L'envoi est en cours."], ["disabled", "booléen", "false", "Un champ refuse sa valeur."], ["type", "submit | button", "submit", "Le geste du formulaire."]],
+        code: "C12", name: "ButtonSection + FormButton", file: "bricks/ButtonSection.jsx, ui/Forms.jsx",
+        role: "Le bouton d'un formulaire dans sa propre section, après celles des champs (`#844`), sans titre ni description, un mt-3 avant elle (`#917`) : "
+            + "son état (le « i » gris, puis saveState ou celui du geste), ou la réponse du bouton (une icône pleine puis le texte, dans la couleur de la réponse), le trait, puis le bouton : "
+            + "« ••• » et rouge tant que rien n'a changé, puis primary.",
+        args: [["state", "texte", "—", "L'état : saveState(t, { changed, broken, pending }), ou celui du geste."],
+            ["reply", "{ tone, text, lines } | null", "null", "La réponse du bouton, à la place de l'état : useFormReply(valeurs).view (tone « success », « failed », "
+                + "« warning » ou « info » ; lines, des puces sous le texte)."],
+            ["children", "FormButton | FormButtons", "—", "Le bouton, ou deux côte à côte."],
+            ["id (FormButton)", "texte", "—", "La clé du bouton."], ["label (FormButton)", "texte", "—", "« Enregistrer », « Ajouter »…"],
+            ["isReplaced (FormButton)", "booléen", "—", "Quelque chose a changé : le bouton s'allume."], ["pending (FormButton)", "booléen", "false", "L'envoi est en cours."],
+            ["disabled (FormButton)", "booléen", "false", "Un champ refuse sa valeur."], ["type (FormButton)", "submit | button", "submit", "Le geste du formulaire."]],
         example: () => <FormExample />,
     },
     {
@@ -303,7 +314,7 @@ export const COMPONENTS = [
                 ["filters", "[groupe]", "null", "Les groupes de filtres (C16) ; aucun, pas de bouton."], ["filterCount", "nombre", "0", "Combien de filtres sont posés (la pastille)."],
             ["head", "élément", "null", "Une ligne en tête (rare : préférer « Plus »)."], ["page", "nombre", "null", "La page (dans l'adresse)."], ["onPage", "fonction", "null", "Changer de page."],
                 ["pageSize", "nombre", "10", "Lignes par page."], ["loading", "booléen", "false", "Les fantômes."], ["placeholderRow", "fonction", "null", "La forme d'un fantôme (C21)."],
-                ["searchKey", "texte", "sc-search", "La clé de la recherche."]],
+                ["searchKey", "texte", "sc-search", "La clé de la recherche."], ["under", "élément", "null", "Sous le champ, dans la boîte de la recherche (les pastilles, C34)."]],
         example: () => <ListingExample />,
     },
     {
@@ -315,17 +326,19 @@ export const COMPONENTS = [
             ["statusGroup({ t, id, hidden, onChange })", "groupe", "—", "Les statuts d'un jeu."],
                 ["sizeGroup({ t, id, minSize, onMinSize, heaviest, onHeaviest })", "groupe", "—", "La taille minimum et « les plus lourds d'abord »."],
             ["hiddenOf(texte) / toggleHidden(liste, valeur, on)", "aide", "—", "La liste écartée, dans l'adresse (?nostatus=a,b)."]],
-        example: () => <FilterGroups groups={[switchGroup({ key: "kinds", title: "Type", id: "tpl-fg", hidden: [], onChange: noop,
+        example: () => <FilterGroups groups={[switchGroup({ key: "kinds", title: "Type", help: "Le genre de chaque console.", id: "tpl-fg", hidden: [], onChange: noop,
             choices: [{ value: "r", label: "Retrogaming" }, { value: "s", label: "Streamex" }] })]} />,
     },
     {
         code: "C17", name: "GameFacts", file: "bricks/GameFacts.jsx",
         role: "Les informations d'un jeu (ou d'une sauvegarde) : les mêmes lignes, le même ordre, les mêmes icônes dans toute fiche.",
-        args: [["facts", "{ console, origin, here, status, statusNote, series, players, gameId, engine, date, sizeBytes }", "{}", "Ce que la page sait."],
+        args: [["facts", "{ console, origin, here, status, statusNote, onStatus, series, players, gameId, engine, date, sizeBytes }", "{}",
+            "Ce que la page sait (onStatus : la ligne Statut ouvre sa page)."],
             ["metadata", "fiche | undefined", "null", "La fiche du jeu (undefined : elle se lit)."],
             ["refusal", "texte", "null", "Pourquoi la fiche ne se lit pas."], ["sources", "[{ label, href }]", "[]", "D'où vient la fiche."],
                 ["children", "lignes", "null", "Des lignes en tête (pourquoi le jeu ne partirait pas)."]],
-        example: () => <Section title="Détails"><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", status: "playable", gameId: "PPSA10594", sizeBytes: 230 * 1024 * 1024 }}
+        example: () => <Section title="Détails" help="Ce que GameFlex sait de ce jeu."
+            ><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", status: "playable", gameId: "PPSA10594", sizeBytes: 230 * 1024 * 1024 }}
             metadata={{ releaseDate: "2024", publishers: ["Bandai Namco"], genres: ["Combat"] }} /></Section>,
     },
     {
@@ -354,7 +367,7 @@ export const COMPONENTS = [
         code: "C21", name: "Note / Loading", file: "bricks/",
         role: "Une phrase atténuée DANS une section (une raison, un renvoi) ; Loading : « Chargement… ». Jamais un geste en cours : il va sur sa ligne (pending).",
         args: [["children", "texte", "—", "La phrase (Note)."], ["className", "classes", "mt-3", "L'écart (Note)."]],
-        example: () => <Section title="Informations"><Loading /><Note>La fiche vient de libretro-database.</Note></Section>,
+        example: () => <Section title="Informations" help="La fiche du jeu, à corriger."><Loading /><Note>La fiche vient de libretro-database.</Note></Section>,
     },
     {
         code: "C22", name: "GuideSection", file: "bricks/GuideSection.jsx",
@@ -363,17 +376,11 @@ export const COMPONENTS = [
         example: () => <GuideSection guides={[["storage", "games-on-a-network-share"]]} />,
     },
     {
-        code: "C23", name: "QuickTiles", file: "bricks/QuickTiles.jsx",
-        role: "Des tuiles en grille, deux par rangée (l'accueil des Réglages, l'engrenage d'un jeu).",
-        args: [["items", "[{ id, icon, tone, label, value, on, primary, wide, disabled, onClick }]", "—", "Les tuiles ; value suit les règles des sous-titres."]],
-        example: () => <QuickTiles items={[{ id: "tpl-t1", icon: "bi-sliders", tone: "indigo", label: "Préréglage", value: fact("Émulateur", "fceumm"), onClick: noop },
-            { id: "tpl-t2", icon: "bi-broadcast", tone: "sky", label: "Flux", value: [fact("Résolution", "540p"), fact("FPS", "30 fps")], onClick: noop }]} />,
-    },
-    {
         code: "C24", name: "TextSection (Bon à savoir)", file: "bricks/",
         role: "Des renseignements titrés sans geste, en bas d'une page d'ajout.",
         args: [["title", "texte", "—", "« Bon à savoir »."], ["icon", "bi-…", "—", "L'icône du titre."], ["items", "[{ key, title, text, href }]", "—", "Les textes (un lien si href)."]],
-        example: () => <TextSection title="Bon à savoir" icon="bi-info-circle" items={[{ key: "a", title: "Vos sauvegardes", text: "Elles restent sur ce serveur." }]} />,
+        example: () => <TextSection title="Bon à savoir" help="Ce qu'il faut savoir avant d'agir."
+            icon="bi-info-circle" items={[{ key: "a", title: "Vos sauvegardes", text: "Elles restent sur ce serveur." }]} />,
     },
     {
         code: "C25", name: "ChoiceRow", file: "bricks/ChoiceRow.jsx",
@@ -385,9 +392,9 @@ export const COMPONENTS = [
         example: () => <ChoiceExample />,
     },
     {
-        code: "C26", name: "IconAddon", file: "bricks/IconAddon.jsx",
-        role: "Le bouton à icône accolé à un champ (rechercher, effacer, copier), passé en `addon` de TextRow ou SelectRow. Une icône, jamais un texte.",
-        args: [["id", "texte", "—", "La clé."], ["icon", "bi-…", "—", "L'icône."], ["label", "texte", "—", "Ce qu'il fait (lu à voix haute, en infobulle)."],
+        code: "C26", name: "FieldButton", file: "bricks/FieldButton.jsx",
+        role: "Le bouton d'un champ (chercher, copier, détecter), passé en `addon` de TextRow ou SelectRow : sous le champ, sur toute sa largeur, son texte, jamais une icône.",
+        args: [["id", "texte", "—", "La clé."], ["label", "texte", "—", "Ce qu'il fait, écrit dessus."],
             ["kind", "main | other | danger…", "other", "La sorte du bouton (libs/ui.js)."],
             ["disabled", "booléen", "false", "Grisé."], ["onClick", "fonction", "—", "Le geste."]],
         example: () => <AddonExample />,
@@ -442,6 +449,20 @@ export const COMPONENTS = [
         args: [["children", "élément", "—", "Le contenu."]],
         example: () => <Rows><BlockRow><span className="small">Un contenu libre : à n&apos;utiliser que quand aucune autre ligne ne convient.</span></BlockRow></Rows>,
     },
+    {
+        code: "C34", name: "SearchChips", file: "bricks/SearchChips.jsx",
+        role: "Les pastilles sous un champ de recherche vide (`under` de Listing) : un toucher ou A en remplit le champ ; avec `onRemove`, chacune "
+            + "sa croix. La recherche des Réglages (`#895`) : les recherches récentes, puis les suggestions.",
+        args: [["id", "texte", "—", "La clé de chaque pastille (`<id>-<n>`, sa croix `<id>-x-<n>`)."], ["title", "texte", "—", "« Recherches récentes », « Suggestions »."],
+            ["action", "élément", "null", "Au bord droit du titre (« Tout effacer »)."], ["chips", "[texte]", "—", "Les pastilles."], ["onPick", "fonction(texte)", "—", "Remplir le champ."],
+            ["onRemove", "fonction(texte)", "null", "Sans elle, pas de croix."], ["removeLabel", "fonction(texte)", "null", "Le nom de la croix, pour un lecteur d'écran."]],
+        example: () => (
+            <Rows><BlockRow>
+                <SearchChips id="tpl-recent" title="Recherches récentes" chips={["manette", "vpn"]} onPick={noop} onRemove={noop} removeLabel={(text) => `Retirer « ${text} »`} />
+                <SearchChips id="tpl-suggest" title="Suggestions" chips={["Manettes", "Fédération", "Sauvegardes"]} onPick={noop} />
+            </BlockRow></Rows>
+        ),
+    },
 ];
 
 // LES GABARITS DE PAGE. `structure` : l'ordre strict des sections, chacune avec ses composants.
@@ -452,9 +473,11 @@ export const TEMPLATES = [
         structure: [["Groupes titrés", "C02 Section + C03 Rows + C04 NavRow (opens page)"], ["Plus", "C04 NavRow : ajouter, créer, un geste"], ["Guide", "C22 GuideSection"]],
         example: () => (
             <>
-                <Section title="Sauvegardes en service"><Rows><NavRow id="tpl-t01-a" icon="bi-pc-display" tone="indigo" label="Ce serveur" value={fact("Nombre de jeux", "15 JEUX")}
+                <Section title="Sauvegardes en service" help="Où vos sauvegardes sont gardées."
+                    ><Rows><NavRow id="tpl-t01-a" icon="bi-pc-display" tone="indigo" label="Ce serveur" value={fact("Nombre de jeux", "15 JEUX")}
                     help="Les sauvegardes de vos parties." onOpen={noop} /></Rows></Section>
-                <Section title="Plus"><Rows><NavRow id="tpl-t01-b" icon="bi-plus-lg" tone="indigo" label="Ajouter une ressource externe" help="Un partage réseau ou un service en ligne."
+                <Section title="Plus" help="Ajouter un autre endroit."
+                    ><Rows><NavRow id="tpl-t01-b" icon="bi-plus-lg" tone="indigo" label="Ajouter une ressource externe" help="Un partage réseau ou un service en ligne."
                     onOpen={noop} /></Rows></Section>
             </>
         ),
@@ -464,7 +487,7 @@ export const TEMPLATES = [
         role: "Une liste d'éléments, chacun vers sa fiche : un Listing (recherche, nombre, filtres, pages), puis « Plus », puis « Guide ».",
         structure: [["La liste", "C02 Section (titre de la liste) + C15 Listing (recherche, found, C16 filtres) + C04 NavRow (2 sous-titres au plus)"],
             ["Plus", "C04 NavRow : « Toute la console », « Ajouter »…"], ["Guide", "C22 GuideSection"]],
-        example: () => <Section title="Consoles"><ListingExample /></Section>,
+        example: () => <Section title="Consoles" help="Les consoles de ce serveur."><ListingExample /></Section>,
     },
     {
         code: "T03", name: "Fiche",
@@ -473,8 +496,9 @@ export const TEMPLATES = [
             ["Danger", "C14 DangerSection"], ["Guide", "C22 GuideSection"]],
         example: () => (
             <>
-                <Section title="Détails"><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", gameId: "PPSA10594", date: "7 nov. 2026, 22:57", sizeBytes: 230 * 1024 * 1024 }} /></Section>
-                <Section title="Plus">
+                <Section title="Détails" help="Ce que GameFlex sait de ce jeu."
+                    ><GameFacts facts={{ console: "PlayStation 5", origin: "Gamebox", gameId: "PPSA10594", date: "7 nov. 2026, 22:57", sizeBytes: 230 * 1024 * 1024 }} /></Section>
+                <Section title="Plus" help="Ce que vous pouvez faire de ce jeu.">
                     <Rows>
                         <NavRow id="tpl-t03-b" icon="bi-archive" tone="indigo" label="Backup" help="Une copie mise de côté, dans vos backups." opens="confirm" onOpen={noop} />
                         <NavRow id="tpl-t03-c" icon="bi-collection-play" tone="green" label="Voir sa fiche dans la bibliothèque" help="La fiche du jeu, là où on le lance."
@@ -487,22 +511,26 @@ export const TEMPLATES = [
     },
     {
         code: "T04", name: "Formulaire",
-        role: "Saisir puis enregistrer : une section (son aide dit comment remplir), ses champs, la ligne du bouton ; enregistré, un toast et le retour à la page d'avant ; puis « Guide ».",
-        structure: [["Le formulaire", "C02 Section (help) + C03 Rows + C10 TextRow (C26 IconAddon) / C27 AddressRow / C08 SelectRow / C25 ChoiceRow / C11 RadioRow / C29 FileRow + C12 SubmitRow"],
+        role: "Saisir puis enregistrer : une section (son aide dit comment remplir), ses champs, puis la section du bouton ; refusé, la réponse sous le bouton ; "
+            + "enregistré, un toast vert et le retour à la page d'avant ; puis « Guide ».",
+        structure: [["Le formulaire", "C02 Section (help) + C03 Rows + C10 TextRow (C26 FieldButton) / C27 AddressRow / C08 SelectRow / C25 ChoiceRow / C11 RadioRow / C29 FileRow"],
+            ["Le bouton", "C12 ButtonSection + FormButton"],
             ["Guide", "C22 GuideSection"]],
         example: () => <FormExample />,
     },
     {
         code: "T05", name: "Réglages immédiats",
-        role: "Des réglages qui s'appliquent aussitôt, sans bouton : des groupes d'interrupteurs, de listes, de glissières ; puis « Guide ».",
-        structure: [["Groupes titrés", "C02 Section + C03 Rows + C07 SwitchRow / C08 SelectRow / C09 RangeRow"], ["Guide", "C22 GuideSection"]],
-        example: () => <><Section title="Affichage"><SwitchExample /></Section><Section title="Flux"><SelectExample /></Section></>,
+        role: "Des réglages qui s'enregistrent au changement, sans bouton (#845) : des groupes d'interrupteurs, de listes, de glissières ; "
+            + "chaque changement part après un court délai, et un toast dit qu'il est enregistré, ou pourquoi il ne l'est pas. Un champ texte dans le groupe : "
+            + "lui seul attend le bouton (C12). Puis « Guide ».",
+        structure: [["Groupes titrés", "SaveSection (bricks/SaveSection.jsx) : C02 Section + C03 Rows + C07 SwitchRow / C08 SelectRow / C09 RangeRow"], ["Guide", "C22 GuideSection"]],
+        example: () => <><Section title="Affichage" help="Ce que l'écran montre."><SwitchExample /></Section><Section title="Flux" help="La qualité de l'image reçue."><SelectExample /></Section></>,
     },
     {
         code: "T06", name: "Panneau latéral",
         role: "Ce qui s'ouvre sur le côté sans quitter la page : les filtres d'une liste (C16), l'engrenage d'un jeu. Son titre est celui d'une page, sans sous-titre.",
-        structure: [["En-tête", "SidePanel : le rond de fermeture, le titre"], ["Groupes", "C16 FilterGroups, ou C23 QuickTiles + sections"]],
-        example: () => <FilterGroups groups={[switchGroup({ key: "s", title: "Statut", id: "tpl-t06", hidden: [], onChange: noop,
+        structure: [["En-tête", "SidePanel : le rond de fermeture, le titre"], ["Groupes", "C16 FilterGroups, ou C02 Section + C03 Rows"]],
+        example: () => <FilterGroups groups={[switchGroup({ key: "s", title: "Statut", help: "Comment chaque jeu tourne ici.", id: "tpl-t06", hidden: [], onChange: noop,
             choices: [{ value: "a", label: "Jouable" }, { value: "b", label: "Non testé" }] })]} />,
     },
 ];
@@ -543,7 +571,7 @@ export const PAGES = [
     ["/settings/federation/invitations/:id", "Une invitation", "T03", "à vérifier"],
     ["/settings/federation/servers", "Serveurs rejoints", "T02", "à vérifier"],
     ["/settings/federation/servers/:id", "Un serveur rejoint", "T03", "à vérifier"],
-    ["/settings/federation/new-token", "Nouvel accès", "T04", "à vérifier"],
+    ["/settings/federation/new-token", "Délivrer un nouvel accès au serveur", "T04", "à vérifier"],
     ["/settings/federation/add", "Rejoindre un serveur", "T04", "à vérifier"],
     ["/settings/resources", "Ressources internes/externes", "T01", "conforme"],
     ["/settings/resources/disks/:name", "Un disque interne", "T02", "conforme"],
@@ -576,7 +604,7 @@ export const PAGES = [
     ["/settings/profile/federation/servers", "Connexion auprès des serveurs fédérés", "T02", "à vérifier"],
     ["/settings/profile/federation/servers/:id", "Moi chez un serveur fédéré", "T03", "à vérifier"],
     ["/settings/profile/federation/connections", "Mon compte vers un serveur fédéré", "T02", "à vérifier"],
-    ["/settings/profile/federation/connections/new", "Créer une nouvelle connexion", "T04", "à vérifier"],
+    ["/settings/profile/federation/connections/new", "Délivrer une nouvelle connexion fédérée", "T04", "à vérifier"],
     ["/settings/profile/federation/connections/:id", "Une connexion", "T03", "à vérifier"],
     ["/settings/profile/federation/connections/pending", "Connexions en attente", "T02", "à vérifier"],
     ["/settings/profile/federation/connections/pending/:id", "Une connexion en attente", "T03", "à vérifier"],

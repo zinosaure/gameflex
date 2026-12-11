@@ -34,7 +34,7 @@ import { JoyCon } from "../../../controllers/Controllers.jsx";
 // JoyCon button name → /profile.json button id (see the joycon preset in
 // stream/onscreen/Controllers.jsx — L/R/ZL/ZR/A/B/X/Y/START/SELECT/
 // DPAD_*/L3/R3 plus the two analog sticks).
-const BUTTON_TO_PROFILE_ID = {
+export const BUTTON_TO_PROFILE_ID = {
 	A: "a",
 	B: "b",
 	X: "x",

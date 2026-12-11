@@ -22,8 +22,8 @@
 # recompile que ce qui a changé.
 set -euo pipefail
 
-COMMIT=d85bad89248fcae68f812d7e1c937436261404cb
-NIGHTLY=https://nightly.eden-emu.dev/v1794878467.d85bad8924/Eden-Linux-d85bad8924-aarch64-clang-pgo.AppImage
+COMMIT=34de325f733e0edd07dacbd3feb82328d99573de
+NIGHTLY=https://nightly.eden-emu.dev/v1796709313.34de325f73/Eden-Linux-34de325f73-aarch64-clang-pgo.AppImage
 JOBS=${JOBS:-$(( $(nproc) > 4 ? $(nproc) - 2 : 2 ))}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -86,7 +86,14 @@ docker run --rm -e JOBS="$JOBS" -e COMMIT="$COMMIT" -e NIGHTLY="$NIGHTLY" -e OUT
         [ -s eden.profdata ] || curl -fsSL -o eden.profdata https://github.com/Eden-CI/PGO/releases/latest/download/eden.profdata"
 
     FLAGS="-march=armv8-a -mtune=generic -O3 -pipe -fprofile-use=/root/eden/eden.profdata -Wno-backend-plugin -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
-    $P /bin/bash -c "cd /root/eden && cmake -S . -B build -G Ninja \
+    # LE MODULE « std » DE GCC, PAR SON VRAI CHEMIN (2026-12-10, nocturne 34de325f73) : la source scanne
+    # désormais ses modules C++ (src/CMakeLists.txt), et CMake 4.5 lit alors le libstdc++.modules.json que
+    # clang lui indique. Sous proot, clang répond /lib/libstdc++.modules.json (/lib est un lien vers usr/lib) :
+    # le chemin relatif du fichier (../include/…) mène à /include, qui n existe pas, et la configuration
+    # échoue. On donne à CMake le vrai chemin, et sa détection du compilateur est refaite à chaque passe
+    # (elle garderait sinon le mauvais chemin). Pas d apostrophe dans ce bloc : il est entre apostrophes.
+    $P /bin/bash -c "cd /root/eden && rm -rf build/CMakeFiles/[0-9]* && cmake -S . -B build -G Ninja \
+        -DCMAKE_CXX_STDLIB_MODULES_JSON=/usr/lib/libstdc++.modules.json \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
         -DCMAKE_C_FLAGS=\"$FLAGS\" -DCMAKE_CXX_FLAGS=\"$FLAGS\" \
         -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DYUZU_USE_BUNDLED_QT=OFF -DYUZU_USE_QT_MULTIMEDIA=OFF \

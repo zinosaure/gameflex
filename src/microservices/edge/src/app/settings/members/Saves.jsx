@@ -1,5 +1,4 @@
 // Route : /settings/members/<id>/saves — ses sauvegardes, de loin.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
@@ -33,7 +32,6 @@ const openDownload = (href) => {
 // compte : la page s'ouvre aussi pour root et pour soi.
 function MemberSaves({ member }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { back } = useSettingsNavigation();
     const [saves, setSaves] = useState(undefined);
 
@@ -45,7 +43,7 @@ function MemberSaves({ member }) {
             }
 
             if (!answer.ok) {
-                toast(answer.errorMessage || t("settings.loadFailed"));
+                toast(answer.errorMessage || t("settings.loadFailed"), "danger");
             }
             setSaves((answer.data?.users || []).find((entry) => entry.username === member.username) || null);
         });
@@ -72,7 +70,7 @@ function MemberSaves({ member }) {
             </Section>
             <Section title={t("more")} help={t("members.savesMoreHelp")} sense="play">
                 <Rows>
-                    <NavRow id="saves-download" icon="bi-download" label={t("settings.download")} help={unavailable || t("settings.savesDownloadHelp")} opens="action"
+                    <NavRow id="saves-download" icon="bi-download" label={t("settings.download")} help={unavailable || t("settings.savesDownloadHelp")} opens="download"
                         disabled={none} onOpen={() => openDownload(userSavesArchiveUrl(member.username))} />
                 </Rows>
             </Section>
@@ -82,11 +80,11 @@ function MemberSaves({ member }) {
                     const answer = await deleteUserSaves(member.username);
 
                     if (!answer.ok) {
-                        feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+                        toast(answer.errorMessage || t("settings.actionFailed"), "danger");
 
                         return;
                     }
-                    feedback.success(t(answer.data?.finished ? "settings.savesDeleted" : "settings.savesDeleteStarted", { user: member.username }));
+                    toast(t(answer.data?.finished ? "settings.savesDeleted" : "settings.savesDeleteStarted", { user: member.username }), "success");
                     back(`${MEMBERS}/${member.id}`);
                 }} />
         </>

@@ -105,8 +105,9 @@ export default (env = {}, argv = {}) => ({
         compress: true,
         allowedHosts: 'all',
         headers: { 'Cache-Control': 'no-store' },
-        client: { webSocketURL: 'auto://0.0.0.0:0/ws', reconnect: 5 },
-        webSocketServer: { options: { path: '/ws' } },
+        // Le socket du rechargement à chaud passe par le délai d'ouverture des autres (app/libs/hmr-socket.js, #911).
+        client: { webSocketURL: 'auto://0.0.0.0:0/ws', reconnect: 5, webSocketTransport: path.join(DIRNAME, 'app/libs/hmr-socket.js') },
+        webSocketServer: { type: 'ws', options: { path: '/ws' } },
         // Le relais de /api/v1/<domaine>, d'après la table (api-domains.json) : le
         // même que celui du frontal de la release.
         proxy: !env.WEBPACK_SERVE ? [] : (() => {

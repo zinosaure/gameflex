@@ -26,6 +26,14 @@ export function formatMegabytes(bytes) {
     return `${Number(value.toFixed(value >= 100 ? 0 : value >= 1 ? 1 : 2)) || 0.01} MB`;
 }
 
+// UN DÉBIT EN Mbps, DEUX DÉCIMALES (le porteur, 2026-11-25 : « le mieux c'est de commencer par mb. Au lieu qu'il affiche
+// 15100 KB, c'est mieux d'avoir 15.10 MB ») : 15100 kbps s'écrivent « 15.10 Mbps ». Une latence en millisecondes
+// entières. Un chiffre absent (NaN, undefined compris) est un tiret. Les statistiques d'une partie (Stats.jsx) et la
+// mesure du réseau (#843) les écrivent pareil.
+const finiteNumber = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+export const formatRate = (kbps) => (finiteNumber(kbps) != null ? `${(kbps / 1000).toFixed(2)} Mbps` : "—");
+export const formatLatency = (ms) => (finiteNumber(ms) != null ? `${Math.round(ms)} ms` : "—");
+
 // Les statuts d'un jeu (chantier 30) : le serveur les calcule, `rom.status.status`.
 export const GAME_STATUSES = ["playable", "patched", "glitches", "crashes", "unplayable", "untested"];
 // La couleur Bootstrap de chaque statut (son badge, son filtre).
@@ -33,6 +41,10 @@ export const STATUS_VARIANT = { playable: "success", patched: "info", glitches: 
 // La même couleur en pastille (Réglages : l'historique des signalements, la fiche d'un jeu).
 export const STATUS_TONE = { playable: "green", patched: "teal", glitches: "sky", crashes: "amber", unplayable: "rose", untested: "slate" };
 export const statusOf = (rom) => rom?.status?.status || "";
+// L'IDENTIFIANT D'UN JEU, JAMAIS SA RÉFÉRENCE : un jeu sans identifiant de disque (un jeu PC, un jeu rétro) range sa fiche
+// et son correctif sous sa référence, un UUID qui n'apprend rien (le porteur, 2026-12-09 : « le masquer, garder que
+// l'identifiant »). Rend l'identifiant, ou null.
+export const gameIdOf = (value) => (value && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value : null);
 
 // UNE INFORMATION D'UN SOUS-TITRE EN « CLÉ : VALEUR » (helpLines, bricks/) : la valeur seule à côté de sa clé ; rien
 // quand elle est vide.
@@ -53,6 +65,18 @@ const localeOf = (language) => (language === "fr" ? "fr-FR" : "en-GB");
 export const dateTime = (iso, language, missing = "—") => (iso ? new Date(iso).toLocaleString(localeOf(language), { dateStyle: "medium", timeStyle: "short" }) : missing);
 export const day = (iso, language, missing = "—") => (iso ? new Date(iso).toLocaleDateString(localeOf(language), { dateStyle: "medium" }) : missing);
 export const timeOf = (iso, language, missing = "") => (iso ? new Date(iso).toLocaleTimeString(localeOf(language), { hour: "2-digit", minute: "2-digit" }) : missing);
+// LE TEMPS DEPUIS UNE DATE, dans la langue de la page (« il y a 2 h », « 2 hr. ago ») : en secondes, minutes, heures,
+// jours, mois ou années, l'unité la plus grande qui fait au moins un (« maintenant » à zéro) ; vide sans date.
+const SINCE_UNITS = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
+export const since = (iso, language, now = Date.now()) => {
+    if (!iso) {
+        return "";
+    }
+    const seconds = Math.max(0, (now - new Date(iso).getTime()) / 1000);
+    const [unit, size] = SINCE_UNITS.find(([, length]) => seconds >= length) || ["second", 1];
+
+    return new Intl.RelativeTimeFormat(localeOf(language), { numeric: "auto", style: "short" }).format(-Math.floor(seconds / size), unit);
+};
 
 export const fact = (label, value) => (value === null || value === undefined || value === "" || value === false ? null : { label, value });
 

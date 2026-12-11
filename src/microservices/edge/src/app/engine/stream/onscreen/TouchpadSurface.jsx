@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getHapticFeedback } from "../../libs/gamepad-preferences.js";
 
 // LE PAVÉ TACTILE — une surface, pas un bouton.
@@ -26,6 +26,14 @@ import { getHapticFeedback } from "../../libs/gamepad-preferences.js";
 // taille et sa place, à la place de ceux de la disposition, et la
 // surface en transparence.
 
+// AFFICHÉ OU CACHÉ, À PART DE LA MANETTE À L'ÉCRAN (le porteur, 2026-12-09 : « quand on hide le touchpad, c'est juste
+// l'opacité qui change en vrai. Car toucher l'écran à l'endroit du touchpad doit réagir comme tel », « quand c'est hide :
+// l'opacité du touchpad (seulement) passe à 0 et quand c'est show : l'opacité suit la valeur de l'opacité de la manette
+// virtuelle ») : la page de jeu le dit ici (son interrupteur `isTouchpadVisible`, PlayShell.jsx). Caché, la surface
+// reste à sa place et répond au doigt, sans rien montrer, dans la manette entière comme seul. Hors d'une partie (l'éditeur
+// de disposition), il est affiché.
+export const TouchpadShownContext = createContext(true);
+
 const DEFAULT_VIBRATION_DURATION = 15; // milliseconds
 const FINGERS = [0, 1];
 // Un toucher plus long, ou qui a glissé plus loin que TAP_MAX_TRAVEL (en
@@ -42,6 +50,7 @@ export default function TouchpadSurface({ button, callback, isLandscape = false,
 	// durent plus longtemps qu'un rendu. On lit toujours les plus récents.
 	const callbackRef = useRef(callback);
 	callbackRef.current = callback;
+	const shown = useContext(TouchpadShownContext);
 	// pointerId → le doigt qu'il tient, où il a commencé, où il est.
 	const pointersRef = useRef(new Map());
 	// Les doigts occupés. Un doigt reste occupé jusqu'à ce qu'il soit VRAIMENT
@@ -167,13 +176,13 @@ export default function TouchpadSurface({ button, callback, isLandscape = false,
 					top: `${(isLandscape ? button.xl.y : button.y) * 100}%`,
 					transform: "translate(-50%, -50%)",
 				}),
-				opacity: alone ? alone.opacity ?? 0.5 : 1,
+				opacity: !shown ? 0 : alone ? alone.opacity ?? 0.5 : 1,
 				// Plus large que haut, comme le vrai pavé : le doigt y a de la
 				// place pour glisser de gauche à droite. En paysage, la largeur
 				// du préréglage quand il en donne une (un peu moins que le double).
 				width: (!alone && isLandscape && button.xl?.width) || size * 2,
 				height: size,
-				borderRadius: 12,
+				borderRadius: "var(--gf-radius)",
 				// Seul, à côté d'une vraie manette : sans fond au repos (le porteur, 2026-11-03), le liseré des boutons.
 				...(look ? { ...look.surface({ touched }), ...(alone && !touched ? { background: "transparent" } : {}) } : {
 					border: "1px solid rgba(255, 255, 255, 0.5)",

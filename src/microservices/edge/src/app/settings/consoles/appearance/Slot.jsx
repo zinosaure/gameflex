@@ -27,22 +27,27 @@ export default function Slot() {
 
     return (
         <SettingsPage title={t("appearance.slot", { slot: slotParam })} parent={parent} levels={levels} guides={[["consoles"], ["library", "3-get-the-emulators"]]}>
-            {!valid ? <NotFound /> : read === undefined ? <Section title={t("appearance.preview")} sense="info"><Loading /></Section> : (
+            {!valid ? <NotFound /> : read === undefined ? <Section title={t("appearance.preview")} help={t("appearance.previewHelp")} sense="info"><Loading /></Section> : (
                 <>
-                    <Section title={t("appearance.preview")} sense="info">
+                    <Section title={t("appearance.preview")} help={t("appearance.previewHelp")} sense="info">
                         <SlotPreview consoleId={consoleId} name={name} server={read.server} />
                     </Section>
-                    <Section title={t("details")} sense="info">
+                    <Section title={t("details")} help={t("appearance.slotDetailsHelp")} sense="info">
                         <Rows>
                             <InfoRow icon="bi-collection" label={t("appearance.slotLabel")} value={t("appearance.slotOf", { slot })} />
                             {name && <InfoRow icon="bi-file-earmark-image" label={t("consoles.paramsFileLabel")} value={name} />}
                             {read.server && <InfoRow icon="bi-arrow-left-right" label={t("game.origin")} value={read.serverName} />}
                         </Rows>
                     </Section>
-                    <Section title={t("more")} sense="modify">
+                    <Section title={t("more")} help={t("appearance.slotMoreHelp")} sense="modify">
                         <Rows>
-                            <NavRow id="ap-replace" icon="bi-search" label={t(name ? "appearance.replace" : "appearance.choose")} help={t(name ? "appearance.replaceSlotHelp" : "appearance.chooseHelp")}
-                                onOpen={() => open(slotSearchPath(consoleId, slot), "ap-replace")} />
+                            <NavRow
+                                id="ap-replace"
+                                icon="bi-search"
+                                label={t(name ? "appearance.replace" : "appearance.choose")}
+                                help={t(name ? "appearance.replaceSlotHelp" : "appearance.chooseHelp")}
+                                onOpen={() => open(slotSearchPath(consoleId, slot), "ap-replace")}
+                            />
                         </Rows>
                     </Section>
                 </>

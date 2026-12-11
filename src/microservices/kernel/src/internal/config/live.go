@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"gameflex/consoles"
 )
 
 // LES RÉGLAGES DU SERVEUR QUI CHANGENT SANS LE RELANCER (chantier 81 ; le porteur, 2026-11-25 : « On peut mettre les
@@ -19,18 +21,19 @@ import (
 type Live struct {
 	// ServerName — le nom sous lequel ce serveur s'annonce aux autres (la fédération) ; vide, son adresse publique.
 	ServerName string `json:"serverName"`
-	// Players — les manettes d'une partie, par console Streamex (le porteur, 2026-11-25 : « Le champ "Controllers per
-	// game" c'est aussi par console ») ; une console absente garde les places du registre (consoles.MaxPlayers). Les
-	// consoles rétro gardent les leurs, fixes.
+	// Players — les manettes d'une partie, par console (le porteur, 2026-11-25 : « Le champ "Controllers per game"
+	// c'est aussi par console ») ; une console absente garde les places du registre (consoles.MaxPlayers). Une console
+	// rétro aussi (`#968` ; le porteur, 2026-12-10 : une glissière par console rétro, partout), de 1 aux prises de son
+	// cœur, jamais au-delà (consoles.RetroSeats).
 	Players map[string]int `json:"players"`
-	// ConsoleLimits — les parties en même temps, par console (un sélecteur par console Streamex dans la page, le
+	// ConsoleLimits — les parties en même temps, par console (une glissière par console Streamex dans la page, le
 	// porteur, 2026-11-25) ; une console absente n'a pas de limite.
 	ConsoleLimits map[string]int `json:"consoleLimits"`
 	// GPU — l'adresse PCI du GPU des parties (« 0000:c4:00.0 ») ; vide, le premier.
 	GPU string `json:"gpu"`
 }
 
-// MaxConsoleLimit — au-delà, la machine ne suit pas : le sélecteur de la page s'arrête là.
+// MaxConsoleLimit — au-delà, la machine ne suit pas : la glissière de la page s'arrête là.
 const MaxConsoleLimit = 8
 
 // MaxPlayers — les manettes d'une partie, au plus (la Switch en a huit) ; DefaultSeats, celles d'une console que le
@@ -40,10 +43,12 @@ const (
 	DefaultSeats = 4
 )
 
-// DefaultLive — une partie à la fois pour chaque console récente (Streamex).
+// DefaultLive — une partie à la fois pour chaque console récente (Streamex) ; deux pour le PC et Steam (`#851` ; le
+// porteur, 2026-12-08 : « limite de sessions en simultanée », 2 par défaut pour Steam et PC). Ce qu'un administrateur
+// a enregistré dans la page passe avant (LoadServerConfig).
 func DefaultLive() Live {
-	limits := map[string]int{}
-	for _, console := range []string{"ps3", "ps4", "ps5", "wiiu", "switch", "switch2", "xbox", "xbox360", "pc", "ports"} {
+	limits := map[string]int{"pc": 2, "steam": 2}
+	for _, console := range []string{"ps3", "ps4", "ps5", "wiiu", "switch", "switch2", "xbox", "xbox360"} {
 		limits[console] = 1
 	}
 
@@ -65,8 +70,12 @@ func (live Live) Normalized() (Live, error) {
 	}
 	players := map[string]int{}
 	for console, count := range live.Players {
-		if !consoleID.MatchString(console) || count < 1 || count > MaxPlayers {
-			return live, fmt.Errorf("players: %s between 1 and %d", console, MaxPlayers)
+		ceiling := MaxPlayers
+		if consoles.MethodOf(console) == consoles.MethodRetroGaming {
+			ceiling = consoles.MaxPlayers(console)
+		}
+		if !consoleID.MatchString(console) || count < 1 || count > ceiling {
+			return live, fmt.Errorf("players: %s between 1 and %d", console, ceiling)
 		}
 		players[console] = count
 	}

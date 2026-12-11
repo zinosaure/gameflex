@@ -382,6 +382,13 @@ const AB_FACE_BUTTONS = [
     },
 ];
 
+// EN PAYSAGE, LES STICKS MONTENT ET RENTRENT VERS LE MILIEU (`#841` ; le porteur, 2026-12-07 : « c'est le stick qui est mal
+// placé. Il devrait être plus haut et un peu plus à droite comme les autres manettes », puis « Toutes, mais aussi faut
+// bouger le stick droit de la meme facon, effet mirroir ») : en bas de leur colonne, ils étaient sous la rangée ronde du
+// bas à gauche (retour, avance rapides, micro, raccourcis du doigt) et sous le bouton du menu. Le gauche passe sous la croix,
+// à sa droite (x 1,28 : il déborde de sa colonne vers le milieu), juste au-dessus de la rangée ; le droit en miroir
+// (x −0,28). Sur 915 × 412, entre les cercles : 8 px de la croix et des faces, 11 px au-dessus de la rangée. Le portrait
+// ne change pas.
 const LEFT_STICK_POSITION = [
     {
         name: "LEFT_STICK",
@@ -390,8 +397,8 @@ const LEFT_STICK_POSITION = [
         y: 0.9,
         size: STICK_ANALOG_SIZE,
         xl: {
-            x: 0.5,
-            y: 0.9,
+            x: 1.28,
+            y: 0.64,
             size: STICK_ANALOG_SIZE
         },
         analog: true,
@@ -406,8 +413,8 @@ const RIGHT_STICK_POSITION = [
         y: 0.9,
         size: STICK_ANALOG_SIZE,
         xl: {
-            x: 0.5,
-            y: 0.9,
+            x: -0.28,
+            y: 0.64,
             size: STICK_ANALOG_SIZE
         },
         analog: true,
@@ -513,23 +520,11 @@ export const CONTROLLER_PRESETS = {
             ...DPAD_POSITIONS,
         ],
     },
+    // PAS DE BOUTON PS SUR LA PS3 (le porteur, 2026-12-07, `#880` : « pour la PS3 ça devrait même être interdit »).
     dualshock3: {
         label: "PS3 (DualShock 3)",
         rumble: true,
         buttons: [
-            {
-                name: "PS",
-                column: "center",
-                x: 0.5,
-                y: 0.7,
-                size: DEFAULT_BUTTON_SIZE * LARGE_BUTTON_SIZE,
-                xl: {
-                    x: 0.5,
-                    y: 0.7,
-                    size: DEFAULT_BUTTON_SIZE * XLARGE_BUTTON_SIZE
-                },
-                icon: "bi bi-playstation fs-4",
-            },
             ...LEFT_STICK_CLICK,
             ...PS_LEFT_SHOULDER_BUTTONS,
             ...LEFT_STICK_POSITION,

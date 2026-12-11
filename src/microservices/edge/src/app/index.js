@@ -10,11 +10,14 @@ import "./styles/bootstrap.scss";
 import "bootstrap-icons/font/bootstrap-icons.css";
 import "./styles/launcher.css";
 import "./i18n.js";
-import { AuthProvider, DataProvider, useAuth, useData, usePlatforms } from "./libs/data.jsx";
+import { AuthProvider, can, DataProvider, useAuth, useData, usePlatforms } from "./libs/data.jsx";
+import { CLIENT, CLIENT_BASE } from "./libs/client.js";
+import { startClientVPN } from "./libs/client-vpn.js";
 import { installInput } from "./libs/input.js";
 import { registerServiceWorker } from "./libs/push.js";
 import { applyLayout } from "./libs/layout.js";
 import Login from "./screens/access/Login.jsx";
+import PinGate from "./screens/access/PinLock.jsx";
 import RootSetup from "./screens/access/RootSetup.jsx";
 import Join from "./screens/access/Join.jsx";
 import Invite from "./screens/access/Invite.jsx";
@@ -23,6 +26,7 @@ import Platforms from "./screens/library/Platforms.jsx";
 import Library from "./screens/library/Library.jsx";
 import Live from "./screens/live/Live.jsx";
 import Settings from "./settings/Settings.jsx";
+import { JOINED } from "./settings/Federation.jsx";
 import Play from "./screens/play/Play.jsx";
 import DesktopConsole from "./screens/desktop/Routes.jsx";
 import { Toast } from "./shell/Shell.jsx";
@@ -51,12 +55,14 @@ const CONSOLE_TABS = ["retrogaming", "streamex", "remoteplay"];
 //   /join/<code>                            le lien d'un compte (Join.jsx, chantier 55) : PUBLIQUE, avant la porte de connexion
 //   /invite/<code>                          le lien d'une invitation de fédération (Invite.jsx, chantier 56) : PUBLIQUE, avant la porte
 //   /cast/<session>                         envoyer une partie au téléviseur depuis Chrome (Cast.jsx, #124) : PUBLIQUE, avant la porte
+//   /fe/…                                   le client de la fédération (chantier 100, B3 ; libs/client.js) : les mêmes
+//                                           écrans, sans kernel à lui, chez les serveurs qu'il a rejoints
 //   ailleurs                                le dernier onglet ouvert dans ce navigateur (Retrogaming d'abord)
 
 function Screens() {
     const { t } = useTranslation();
     const { status, user } = useAuth();
-    const { consoles } = useData();
+    const { capabilities, consoles } = useData();
     const plats = usePlatforms();
     const joining = useMatch("/join/:code");
     const inviting = useMatch("/invite/:code");
@@ -74,7 +80,8 @@ function Screens() {
     }
 
     // Envoyer une partie au téléviseur (#124) : la fenêtre du PC ouvre cette page dans Chrome, qui n'y est pas connecté.
-    if (casting) {
+    // Là où l'hôte caste seulement : ni au client de la fédération, ni à GameFlex OS (#868).
+    if (casting && can(capabilities, "castToTv")) {
         return (
             <Routes>
                 <Route path="/cast/:sessionId" element={<Cast />} />
@@ -88,7 +95,8 @@ function Screens() {
 
     // REGARDER UNE PARTIE SANS COMPTE (`#747`) : son identifiant suffit, comme l'ancien /streaming public de la webapp
     // (le récepteur Chromecast l'ouvre ainsi). La page n'a pas de jeton : elle regarde, elle ne joue pas (Play.jsx).
-    if (status !== "in" && watching) {
+    // Une session PERDUE en route (`#852`, data.jsx) revient à la connexion.
+    if (status === "out" && watching) {
         return (
             <Routes>
                 <Route path="/play/:sessionId" element={<Play />} />
@@ -110,6 +118,17 @@ function Screens() {
     }
 
     if (!consoles.length) {
+        // LE CLIENT DE LA FÉDÉRATION SANS SERVEUR QUI RÉPONDE (chantier 100, B3.2) : son accueil est la liste de ses
+        // serveurs, d'où l'on en rejoint un.
+        if (can(capabilities, "federationClient")) {
+            return (
+                <Routes>
+                    <Route path="/settings/*" element={<Settings />} />
+                    <Route path="*" element={<Navigate to={JOINED} replace />} />
+                </Routes>
+            );
+        }
+
         return <div className="splash">{t("platforms.none")}</div>;
     }
 
@@ -130,8 +149,15 @@ function Screens() {
 function App() {
     useEffect(() => {
         installInput();
-        // Les notifications push : le service worker, là où le navigateur le permet (libs/push.js).
-        registerServiceWorker();
+        // Les notifications push : le service worker, là où le navigateur le permet (libs/push.js). Pas au client de la
+        // fédération (chantier 100, B4.1) : les notifications sont celles d'un compte du serveur, que la page cliente n'a
+        // pas, et dans la coquille Android un service worker servirait la page d'avant une mise à jour.
+        if (!CLIENT) {
+            registerServiceWorker();
+        }
+        // LE CLIENT VPN DE L'APPLICATION GAMEFLEX FE (chantier 101, V5b) : il travaille tant que la page est ouverte, même
+        // hors de sa page de réglages ; ailleurs que dans la coquille, rien.
+        startClientVPN();
         const onResize = () => applyLayout();
         window.addEventListener("resize", onResize);
 
@@ -158,13 +184,18 @@ function App() {
         );
     }
 
+    // LE CLIENT DE LA FÉDÉRATION (chantier 100, B3 ; libs/client.js) : les mêmes écrans sous `/fe/`, chaque route sous ce
+    // préfixe.
     return (
-        <BrowserRouter>
+        <BrowserRouter basename={CLIENT ? CLIENT_BASE : undefined}>
             <Skeleton>
                 <AuthProvider>
                     <AuthenticatedData>
                         <div id="app">
-                            <Screens />
+                            {/* Le code PIN de l'appareil, au client de la fédération (B3.7) : avant tout écran. */}
+                            <PinGate>
+                                <Screens />
+                            </PinGate>
                             <Toast />
                             <Keyboard />
                         </div>

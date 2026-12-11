@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { fromResource, hostRefusal, matchesQuery, useAuth, useData } from "../../libs/data.jsx";
+import { fromResource, hostRefusal, isOwnSession, matchesQuery, useAuth, useData } from "../../libs/data.jsx";
+import { useFederatedSessions } from "../../libs/session-pool.js";
 import { listRoms, romSource } from "../../libs/api.js";
-import { useScreenInput } from "../../libs/input.js";
+import { enterHeader, useScreenInput } from "../../libs/input.js";
 import { goUp, rememberGame } from "../../libs/memory.js";
-import { federationSession, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
+import { federationSession, needsFederatedSignIn, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
 import { federatedAccountPath } from "../../settings/profile/Federation.jsx";
 import { playPath, useLaunch } from "../../libs/play.js";
 import { fact, STATUS_VARIANT, statusOf } from "../../libs/format.js";
@@ -24,8 +25,8 @@ import { PlaceholderRow } from "../../bricks/PlaceholderRow.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { hiddenOf, toggleHidden } from "../../globals/filters.js";
 import { ICON_BUTTON, useButton, useDebounced } from "../../libs/ui.js";
-import HeroArt, { GameCover, useGameVisual } from "./HeroArt.jsx";
-import { biosChoice, ContinuePanel, coreChoice, GearPanel, presetChoicesOf, streamOf, useConsoleFacts, useSaveRAM, useUserSaves } from "./GameSettings.jsx";
+import HeroArt, { GameCover, GamePreload, useGameVisual } from "./HeroArt.jsx";
+import { biosChoice, ContinuePanel, coreChoice, GearPanel, presetChoicesOf, savesHost, streamOf, useConsoleFacts, useSaveRAM, useUserSaves } from "./GameSettings.jsx";
 import PlayLaunch from "../play/Launch.jsx";
 import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
 import { pill, STATUS_PILL } from "../../bricks/Pill.jsx";
@@ -300,16 +301,39 @@ export default function Library({ tab }) {
 
     // CE QUE FERA JOUER (voir l'en-tête) : une de mes parties, les sauvegardes du compte.
     const facts = useConsoleFacts(consoleId);
-    const saves = useUserSaves();
+    // Au client de la fédération, celles du compte choisi chez le serveur du jeu (savesHost).
+    const saveHost = useMemo(() => savesHost(peerServer, peerSession.session),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [peerServer?.link, peerSession.session]);
+    const saves = useUserSaves(saveHost);
     const metadata = useGameMetadata(consoleId, game?.discs[0].reference, romSource(game?.discs[0]));
     const retro = console?.method === "retrogaming";
     const sram = useSaveRAM(consoleId, rom?.reference, Boolean(rom) && retro && !rom.peer);
     const sessionOf = (session) => session.reference || session.romReference;
-    const running = game ? ownSessions.find((session) => session.consoleId === consoleId && game.discs.some((disc) => disc.reference === sessionOf(session))) : null;
-    const busy = running ? null : ownSessions[0] || null;
-    const states = rom && saves ? saves.states.filter((state) => state.consoleId === consoleId && state.reference === rom.reference).sort((left, right) => left.slot - right.slot) : [];
-    const streamexSave = !retro && metadata?.gameId && saves
-        ? saves.streamex.find((entry) => entry.id === metadata.gameId && String(entry.console).toLowerCase() === String(consoleId).toLowerCase()) || null
+    // LES PARTIES QUE J'AI EN COURS : celles d'ici, et celles d'un serveur fédéré où je joue sous mon compte de là-bas
+    // (`me`, useFederatedSessions) — la seule source du client de la fédération (B3.5). Une partie fédérée porte la
+    // référence de son serveur, sans le préfixe `srv<id>:` d'ici.
+    const federatedSessions = useFederatedSessions();
+    const mine = useMemo(() => [...ownSessions, ...federatedSessions.filter((session) => !session.watchOnly && isOwnSession(session))],
+        [ownSessions, federatedSessions]);
+    const bare = (reference) => String(reference || "").replace(/^srv:?\d+:/, "");
+    const running = game ? mine.find((session) => session.consoleId === consoleId && String(session.peer ?? "") === String(game.discs[0].peer ?? "")
+        && game.discs.some((disc) => bare(disc.reference) === sessionOf(session))) : null;
+    // UNE PARTIE À LA FOIS : une autre des miennes en cours, ici ou chez un serveur fédéré, grise Jouer — chez le serveur,
+    // un second lancement remplacerait la première sans le dire.
+    const busy = running ? null : mine[0] || null;
+    // Les états d'un jeu fédéré portent la référence de son serveur, sans le préfixe `srv<id>:` d'ici (`#873`).
+    const states = rom && saves ? saves.states.filter((state) => state.consoleId === consoleId && state.reference === bare(rom.reference)).sort((left, right) => left.slot - right.slot) : [];
+    // LA SAUVEGARDE DU JEU, PAR LE JEU QUE LE KERNEL LUI A TROUVÉ (le porteur, 2026-12-09 : « on ne retrouve pas toujours
+    // les sauvegardes dans le gameinfo ») : sa référence (metadata.NameSaves). C'est elle qui trouve celle d'un jeu PC,
+    // rangée sous le nom de son dossier, et celle d'un jeu Wii U, sous la moitié basse de son titre — aucune des deux
+    // n'est le `gameId` de la fiche. L'identifiant en repli : une copie du jeu sur un autre disque, que la liste ne relie
+    // qu'au premier.
+    const sameConsole = (entry) => String(entry.console).toLowerCase() === String(consoleId).toLowerCase();
+    const streamexSave = !retro && game && saves
+        ? saves.streamex.find((entry) => sameConsole(entry) && entry.reference && game.discs.some((disc) => bare(disc.reference) === entry.reference))
+            || saves.streamex.find((entry) => sameConsole(entry) && metadata?.gameId && String(entry.id).toLowerCase() === String(metadata.gameId).toLowerCase())
+            || null
         : null;
     const hasSaves = retro ? states.length > 0 || Boolean(sram?.exists) : Boolean(streamexSave);
 
@@ -326,7 +350,7 @@ export default function Library({ tab }) {
             const opened = server ? await federationSession(server.id) : { ok: false, code: "serverUnreachable" };
 
             if (!opened.ok) {
-                toast(t(`games.peer.${opened.code}`, { defaultValue: t("games.peer.offline") }));
+                toast(t(`games.peer.${opened.code}`, { defaultValue: t("games.peer.offline") }), "danger");
 
                 return;
             }
@@ -352,6 +376,25 @@ export default function Library({ tab }) {
         }
     };
 
+    // CE QUE DIT JOUER : jouer, reprendre, continuer, ou pourquoi il ne joue pas. SOUS QUEL COMPTE, la fiche le dit à côté
+    // du statut (accountOf).
+    const playKey = running ? "game.resume" : block ? PLAY_BLOCK_LABELS[block] : hasSaves ? "game.continue" : "game.play";
+    // LE COMPTE D'UN JEU EN FÉDÉRATION, une pastille de la fiche à côté du statut (le porteur, 2026-12-09 : « Ce pastille
+    // sera affiché que quand le jeu est en fédération. Quand c'est le cas tu écris : "Compte: (display name)" si pas de
+    // compte lié alors tu mets : "pas encore authentifié" »). Un jeu d'ici n'en a pas. Le compte de là-bas n'est connu
+    // que pour le serveur du jeu à l'écran (useFederationSession) ; tant qu'il ne l'est pas (la fiche voisine, la
+    // réponse attendue, un serveur qui ne répond pas), pas de pastille.
+    const accountOf = (disc) => {
+        if (disc?.peer == null || String(disc.peer) !== String(rom?.peer) || peerSession.loading) {
+            return "";
+        }
+        if (peerSession.session) {
+            return t("game.accountIs", { name: peerSession.session.displayName || peerSession.session.username });
+        }
+
+        return needsFederatedSignIn(peerSession.code) ? t("game.notSignedIn") : "";
+    };
+
     const play = () => {
         if (signIn && !running) {
             navigate(federatedAccountPath(rom.peer));
@@ -369,11 +412,13 @@ export default function Library({ tab }) {
 
     useScreenInput({
         // HAUT et BAS changent de jeu ; GAUCHE et DROITE ne font rien (le porteur, 2026-11-12 :
-        // « on passe que par des shortcuts »).
+        // « on passe que par des shortcuts »). HAUT sur le premier jeu entre dans l'en-tête (`#858`).
         direction: (direction) => {
             document.activeElement?.blur?.();
 
-            if (direction === "up" || direction === "down") {
+            if (direction === "up" && pager.target === 0) {
+                enterHeader();
+            } else if (direction === "up" || direction === "down") {
                 pager.step(direction === "down" ? 1 : -1);
             }
 
@@ -448,17 +493,21 @@ export default function Library({ tab }) {
                 <div className="pager" ref={pager.hostRef}>
                     {!empty && pager.visible.map((index) => (
                         <section key={games[index].key} className="pslide" ref={pager.slideRef(index)}>
-                            <Sheet console={console} game={games[index]} position={index + 1} rom={romOf(games[index])} />
+                            <Sheet console={console} game={games[index]} position={index + 1} rom={romOf(games[index])} account={accountOf(romOf(games[index]))} />
                         </section>
                     ))}
                 </div>
+                {!empty && pager.ahead.map((index) => (
+                    <GamePreload key={games[index].key} consoleId={console.id} reference={games[index].discs[0].reference}
+                        source={romSource(games[index].discs[0])} width={sheetWidth()} />
+                ))}
                 {rom && !empty && (
                     <div className="pactions d-flex align-items-center justify-content-between gap-2">
                         {/* UN BOUTON PORTE SOIT UN TEXTE, SOIT UNE ICÔNE (le porteur, 2026-11-13, bricks/) : Jouer est un
                             geste, en texte ; la clé, une icône seule. */}
                         <button type="button" className={`${button("main")} w-50 text-truncate`} data-nav data-key="f-play"
                             disabled={!running && !signIn && (Boolean(busy) || !playable || Boolean(block))} onClick={play}>
-                            {t(running ? "game.resume" : block ? PLAY_BLOCK_LABELS[block] : hasSaves ? "game.continue" : "game.play")}
+                            {t(playKey)}
                         </button>
                         {/* La clé : les informations et les réglages du jeu (GameSettings.jsx). */}
                         <button type="button" className={`${ICON_BUTTON} ${button("round")}`} data-nav data-key="f-settings" aria-haspopup="dialog"
@@ -486,7 +535,7 @@ export default function Library({ tab }) {
                     // Refermé, la fiche revient au point neutre : A y lance le jeu.
                     document.activeElement?.blur?.();
                 }} />}
-            {panel === "continue" && game && <ContinuePanel console={console} rom={rom} states={states}
+            {panel === "continue" && game && <ContinuePanel console={console} rom={rom} states={states} host={saveHost}
                 onChoose={(slot) => {
                     setPanel(null);
                     launch(slot);
@@ -534,14 +583,17 @@ export default function Library({ tab }) {
 // ligne du bas, le texte à gauche. Sans logo, le texte seul.
 // La fiche tient entre la ligne de la position et la ligne du bas : jamais sous
 // la barre. Les écarts sont ceux de Bootstrap (gap-*), les mêmes entre chaque ligne.
-function Sheet({ console, game, position, rom }) {
+// La largeur du visuel d'une fiche : l'écran entier, en 16:9. La même pour la fiche et pour celle qu'on prépare.
+const sheetWidth = () => widthFor(Math.max(innerWidth, innerHeight * 16 / 9));
+
+function Sheet({ console, game, position, rom, account }) {
     const { t } = useTranslation();
     const { servers } = useData();
     const portrait = useLayoutKind() === "portrait";
     const first = game.discs[0].reference;
     // La source du jeu (un disque, un serveur fédéré) sur chacun de ses appels (libs/api.js, romSource).
     const source = romSource(game.discs[0]);
-    const width = widthFor(Math.max(innerWidth, innerHeight * 16 / 9));
+    const width = sheetWidth();
     const parts = splitTitle(rom.title);
     // Le visuel et le logo, la règle du jeu définie une fois (HeroArt.jsx) : le filigrane est le titre du disque choisi.
     const { visual, logo } = useGameVisual(console.id, first, source, parts.main, width);
@@ -569,6 +621,10 @@ function Sheet({ console, game, position, rom }) {
                     {subtitle.length > 0 && <div className="fmeta m-0">{subtitle.map((part) => <span key={part}>{part}</span>)}</div>}
                     <div className="d-flex flex-wrap gap-2">
                         {status && <span className={`badge rounded-pill text-bg-${STATUS_VARIANT[status] || "secondary"}`}>{t(`status.${status}`)}</span>}
+                        {account && <span className="badge rounded-pill text-bg-secondary" data-key="f-account">{account}</span>}
+                        {/* UN JEU D'UN SERVEUR AMI (le porteur, 2026-12-09 : « rajouter le pastille "federation" quand le jeu/console
+                            est en federation ») : après le compte, qui est alors celui de là-bas. */}
+                        {rom.peer != null && <span className="badge rounded-pill text-bg-secondary" data-key="f-federated">{t("game.federated")}</span>}
                         {/* Les disques : « 4 disques », ou le disque choisi quand ce n'est pas le premier (« Disque 2 / 4 »). */}
                         {game.discs.length > 1 && (
                             <span className="badge rounded-pill text-bg-secondary d-inline-flex align-items-center gap-2"><i className="bi bi-disc"></i>{discIndex > 0
@@ -622,13 +678,13 @@ function GameList({ console, games, current, loading, failed, query, onQuery, so
     }, [games, current]);
 
     return (
-        <SidePanel label={t("library.gamesTitle")} className="glist" firstKey={games[current] ? `gl-${games[current].key}` : "gl-search"} onClose={onClose}>
+        <SidePanel label={t("library.gamesTitle")} className="glist" firstKey={games[current] ? `gl-${games[current].key}` : undefined} onClose={onClose}>
             {/* LE LISTING D'ABORD, SES FILTRES DERRIÈRE SON BOUTON (chantier 81 : le listing en premier, avec sa recherche et
                 son filtre, comme toute liste — Listing, FilterGroups) : la recherche et « N jeux », un trait, puis les jeux. */}
             <Section title={t("library.gamesTitle")} help={t("library.gamesHelp")} sense="play">
                 <Listing items={items} loading={loading} search={query} onSearch={onQuery} placeholder={t("games.search")} searchKey="gl-search"
                     filterCount={hiddenSources.length + hiddenStatuses.length} filters={[
-                        switchGroup({ key: "sources", title: t("library.sourcesTitle"), id: "src", choices: sources, hidden: hiddenSources, onChange: onSource }),
+                        switchGroup({ key: "sources", title: t("library.sourcesTitle"), help: t("filters.sourcesHelp"), id: "src", choices: sources, hidden: hiddenSources, onChange: onSource }),
                         statusGroup({ t, id: "st", hidden: hiddenStatuses, onChange: onStatus }),
                     ]}
                     page={page} onPage={setPage} pageSize={PAGE_SIZE}

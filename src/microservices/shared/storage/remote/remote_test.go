@@ -41,8 +41,9 @@ type fakePeer struct {
 	// sessions — les sessions échangées ; `alive`, celle qu'il accepte encore.
 	sessions int
 	alive    string
-	// caller — sous quel nom, quel compte et quel genre le dernier échange s'est présenté (#781, #787).
-	caller [3]string
+	// caller — sous quel nom, quel compte, quel nom affiché (chantier 100, S5) et quel genre le dernier échange s'est
+	// présenté (#781, #787).
+	caller [4]string
 }
 
 func sampleListing(at time.Time) listing.Listing {
@@ -114,7 +115,8 @@ func newFakePeer(t *testing.T, token string) *fakePeer {
 			return
 		}
 		peer.mu.Lock()
-		peer.caller = [3]string{r.Header.Get("X-GameFlex-From"), r.Header.Get("X-GameFlex-Member"), r.Header.Get("X-GameFlex-Kind")}
+		peer.caller = [4]string{r.Header.Get("X-GameFlex-From"), r.Header.Get("X-GameFlex-Member"),
+			remote.MemberName(r.Header.Get(remote.MemberNameHeader)), r.Header.Get("X-GameFlex-Kind")}
 		peer.sessions++
 		peer.alive = fmt.Sprintf("session-%d", peer.sessions)
 		session := peer.alive
@@ -305,7 +307,7 @@ func TestUnJetonDeCompteSEchangeContreUneSession(t *testing.T) {
 	fake := newFakePeer(t, "bon-jeton")
 	server, _ := remote.New(fake.URL, accountToken)
 
-	session, err := server.OpenSession(remote.Caller{Name: "mon-serveur", Member: "gino", Kind: "server"})
+	session, err := server.OpenSession(remote.Caller{Name: "mon-serveur", Member: "gino", MemberName: "Gino Dé", Kind: "server"})
 	if err != nil || session.Token != "session-1" || session.Username != "marc" || len(session.Consoles) != 1 {
 		t.Fatalf("session = %+v (%v)", session, err)
 	}
@@ -313,8 +315,8 @@ func TestUnJetonDeCompteSEchangeContreUneSession(t *testing.T) {
 	fake.mu.Lock()
 	caller := fake.caller
 	fake.mu.Unlock()
-	if caller != [3]string{"mon-serveur", "gino", "server"} {
-		t.Fatalf("appelant = %q, attendu mon-serveur, gino, server", caller)
+	if caller != [4]string{"mon-serveur", "gino", "Gino Dé", "server"} {
+		t.Fatalf("appelant = %q, attendu mon-serveur, gino, Gino Dé, server", caller)
 	}
 	// Vivante, et ce que son compte lance À L'INSTANT : relu chez lui.
 	if now, alive, err := server.SessionNow(session); err != nil || !alive || len(now.Consoles) != 2 {

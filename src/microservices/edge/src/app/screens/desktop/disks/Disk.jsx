@@ -9,13 +9,12 @@ import { EmptyRow } from "../../../bricks/EmptyRow.jsx";
 import { InfoRow } from "../../../bricks/InfoRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { DISK_GUIDES } from "../Disks.jsx";
 import { call, DesktopPage, useDesktopState } from "../Shared.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 export default function Disk() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const navigate = useNavigate();
     const { state, setState } = useDesktopState();
     const name = decodeURIComponent(useParams().name || "");
@@ -45,7 +44,7 @@ export default function Disk() {
                 confirmLabel={t("desktop.remove")} onConfirm={async () => {
                     const answer = await call(`/disks/${encodeURIComponent(disk.name)}`, "DELETE");
 
-                    feedback.result(answer.ok, t("desktop.diskRemoved", { name: disk.name }), t("settings.actionFailed"));
+                    toast(answer.ok ? t("desktop.diskRemoved", { name: disk.name }) : t("settings.actionFailed"), answer.ok ? "success" : "danger");
                     if (answer.ok) {
                         setState(answer);
                         navigate("/desktop/disks");

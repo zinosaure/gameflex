@@ -2,23 +2,22 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
+import { ButtonSection, saveState, useFormReply } from "../../../bricks/ButtonSection.jsx";
 import { GuideSection } from "../../../bricks/GuideSection.jsx";
 import { Loading } from "../../../bricks/Loading.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
-import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import { updateResource } from "../../../libs/api.js";
 import { FormButton, Ruleset } from "../../../ui/Forms.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../SettingsPage.jsx";
 import { accessOf, composeAddress, emptyResource, ResourceFields, resourceForm, resourceReady, sentValues, splitAddress } from "../../people/ExternalResources.jsx";
 import { EXTERNAL_GUIDES, useExternalResources } from "../../Resources.jsx";
+import { toast } from "../../../shell/Shell.jsx";
 
 // MODIFIER LA CONNEXION (`…/external/<id>/edit`) : le formulaire de son genre, rempli ; un mot de passe laissé vide garde
 // l'ancien. Enregistrée, la ressource se relit, et la page revient à sa fiche.
 export default function ExternalEdit() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { id } = useParams();
     const { back } = useSettingsNavigation();
     const list = useExternalResources();
@@ -26,6 +25,7 @@ export default function ExternalEdit() {
     const parent = `/settings/resources/external/${id}`;
     const [values, setValues] = useState(() => emptyResource(""));
     const [pending, setPending] = useState(false);
+    const reply = useFormReply(values);
 
     useEffect(() => {
         if (resource) {
@@ -50,26 +50,32 @@ export default function ExternalEdit() {
         if (!changed || !resourceReady(values, resource.kind) || Ruleset.hasFeedbacks(form)) {
             return;
         }
+        reply.clear();
         setPending(true);
         const answer = await updateResource(resource.id, { ...sentValues(values, resource.kind), kind: resource.kind });
         setPending(false);
-        feedback.result(answer.ok, t("fedService.connections.saved"), answer.errorMessage || t("fedService.failed"));
-        if (answer.ok) {
-            back(parent);
+        if (!answer.ok) {
+            reply.failed(answer.errorMessage || t("fedService.failed"));
+
+            return;
         }
+        toast(t("fedService.connections.saved"), "success");
+        back(parent);
     };
 
     return (
         <SettingsPage title={t("resources.external.edit")} parent={parent} levels={{ [parent]: resource.name }}>
-            <Section help={t(`fedService.kinds.${resource.kind}.intro`)} sense="modify">
-                <form onSubmit={save}>
+            <form onSubmit={save}>
+                <Section help={t(`fedService.kinds.${resource.kind}.intro`)} sense="modify">
                     <Rows>
                         <ResourceFields kind={resource.kind} form={form} values={values} setValues={setValues} editing />
-                        <SubmitRow><FormButton id="rx-save" label={t("fedService.save")} isReplaced={changed && resourceReady(values, resource.kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))}
-                            pending={pending} /></SubmitRow>
                     </Rows>
-                </form>
-            </Section>
+                </Section>
+                <ButtonSection state={saveState(t, { changed, broken: Ruleset.hasFeedbacks(form) || (changed && !resourceReady(values, resource.kind)), pending })} reply={reply.view}>
+                    <FormButton id="rx-save" label={t("fedService.save")} isReplaced={changed && resourceReady(values, resource.kind)} disabled={Boolean(Ruleset.hasFeedbacks(form))}
+                        pending={pending} />
+                </ButtonSection>
+            </form>
             <GuideSection guides={EXTERNAL_GUIDES} />
         </SettingsPage>
     );

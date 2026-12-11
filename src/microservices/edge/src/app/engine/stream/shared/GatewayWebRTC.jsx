@@ -8,6 +8,8 @@ import {
 import { applyReceiverLatencyHints } from "../../libs/webrtc-latency-hints.js";
 import { scanWebRTCReport, rateDeltas, nextCounters } from "../libs/webrtc-stats.js";
 import { ICE_SERVERS, NO_POSTER, answerGatewayOffer, applyLowLatencyAnswerSdp } from "./gateway-helpers.js";
+import { plausibleAspect, useGamePixels } from "./hooks/use-game-pixels.js";
+import { CrtPicture } from "./CrtPicture.jsx";
 import { streamHostOrigin } from "../../../libs/server-base.js";
 
 // GatewayVideoScreen — the ONE way any platform (retro-gaming, streamex,
@@ -168,6 +170,9 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
         // envoie plus non plus).
         voices = false,
         voicesMuted = false,
+        // LE FILTRE DE L'IMAGE D'UN JEU RÉTRO sur cet écran (#929) : « sharp », « smooth » ou « crt ». La page de jeu le
+        // passe ; une vignette garde les pixels nets.
+        pictureFilter = "sharp",
     },
     ref,
 ) {
@@ -205,6 +210,11 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
     const onQualityRef = useRef(onQuality);
     onQualityRef.current = onQuality;
     const qualitySequenceRef = useRef(0);
+    // Les proportions des pixels du jeu dans le flux reçu (#908, useGamePixels), 0 : le flux tel qu'il est.
+    const [gameAspect, setGameAspect] = useState(0);
+    // Les pixels du flux par pixel du jeu (#929), 0 inconnu : l'écran cathodique y lit les lignes du jeu.
+    const [gameScale, setGameScale] = useState(0);
+    const gamePixels = useGamePixels(videoRef, gameAspect, pictureFilter);
     const onIntroRef = useRef(onIntro);
     onIntroRef.current = onIntro;
     const keepMutedRef = useRef(keepMuted);
@@ -338,6 +348,8 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
 
         dataChannelsRef.current.clear();
         hasVideoTrackRef.current = false;
+        setGameAspect(0);
+        setGameScale(0);
 
         if (pcRef.current) {
             pcRef.current.close();
@@ -962,6 +974,9 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                         if (state?.type === "quality") {
                             const sequence = ++qualitySequenceRef.current;
                             const quality = { streams: Array.isArray(state.streams) ? state.streams : [], current: state.current || 0, want: state.want || 0 };
+                            const received = quality.streams[quality.current];
+                            setGameAspect(plausibleAspect(received?.aspect) ? received.aspect : 0);
+                            setGameScale(Number.isInteger(received?.scale) && received.scale > 0 ? received.scale : 0);
                             withReceivedSize(pcRef.current, quality).then((known) => {
                                 // Un état plus récent est arrivé pendant la lecture des statistiques.
                                 if (sequence === qualitySequenceRef.current) {
@@ -1167,8 +1182,12 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                     // that looks zoomed (reported live 2026-08-25 in
                     // fullscreen). `contain` letterboxes instead of cropping —
                     // black bars are the honest answer to a shape mismatch.
+                    // LES PIXELS DU JEU (#908) : ses proportions et des pixels nets, quand le flux les porte.
+                    ...gamePixels,
                 }}
             />
+            {/* L'ÉCRAN CATHODIQUE (#929), par-dessus la vidéo, que le doigt traverse. */}
+            {pictureFilter === "crt" && <CrtPicture videoRef={videoRef} aspect={gameAspect} scale={gameScale} />}
             {audioRef && <audio ref={audioRef} autoPlay muted={muted} />}
             {voices && Array.from({ length: VOICE_SLOTS }, (_, slot) => (
                 <audio key={`voice-${slot}`} ref={(element) => { voiceElementsRef.current[slot] = element; }} autoPlay muted={voicesMuted} data-voice={slot} />

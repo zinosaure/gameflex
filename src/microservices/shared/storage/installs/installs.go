@@ -42,6 +42,23 @@ func InstalledDir(root, consoleID string, sub ...string) string {
 	return filepath.Join(append([]string{root, "installs", consoleID}, sub...)...)
 }
 
+// PCGame — le nom d'un jeu PC pour ses dossiers (son préfixe Wine, le profil Windows de chaque compte, ses shaders) :
+// son dossier sous roms/pc (le premier segment de son chemin depuis là), ou son exécutable ou son ISO sans l'extension
+// quand il est posé seul. « jeu » pour un chemin vide ou qui remonterait. Le kernel en nomme les dossiers d'une partie,
+// et Mes sauvegardes y retrouve le jeu de la bibliothèque (metadata.SaveKey, `#900`).
+func PCGame(relPath string) string {
+	relPath = strings.Trim(filepath.ToSlash(relPath), "/")
+	game, _, folder := strings.Cut(relPath, "/")
+	if ext := strings.ToLower(filepath.Ext(game)); !folder && (ext == ".exe" || ext == ".iso") {
+		game = strings.TrimSuffix(game, filepath.Ext(game))
+	}
+	if game == "" || game == "." || game == ".." {
+		return "jeu"
+	}
+
+	return game
+}
+
 // Les natures d'une entrée, ce que l'écran en dit.
 const (
 	KindUnpacked    = "unpacked"    // un jeu PS4 déballé de son .pkg

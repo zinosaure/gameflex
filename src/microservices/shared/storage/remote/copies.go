@@ -114,6 +114,23 @@ func (copies *Copies) lastAnswer(key string) (answer, bool) {
 	return last, known
 }
 
+// State — LA DERNIÈRE RÉPONSE D'UN AMI, retenue (chantier 100, idée 1) : `online` (il a répondu), `offline` (il ne
+// répond pas), `refused` (il refuse notre jeton : l'accès qu'il nous a délivré ne vaut plus), vide tant qu'on ne lui a
+// rien demandé depuis le démarrage. Elle ne pose aucune question : la liste des serveurs la montre sans rien demander.
+func (copies *Copies) State(peer Peer) string {
+	last, known := copies.lastAnswer(Key(peer))
+	switch {
+	case !known:
+		return ""
+	case last.err == nil:
+		return "online"
+	case errors.Is(last.err, ErrDenied):
+		return "refused"
+	}
+
+	return "offline"
+}
+
 // failed — un ami qui refuse notre jeton perd sa copie ; un ami muet la garde.
 func (copies *Copies) failed(key string, err error) {
 	if errors.Is(err, ErrDenied) {

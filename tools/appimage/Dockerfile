@@ -95,6 +95,15 @@ RUN case "$TARGETARCH" in \
     && rm /opt/appimagetool.AppImage \
     && curl -fsSL -o /opt/runtime "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${arch}" \
     && echo "${runtime_sum}  /opt/runtime" | sha256sum -c -
+# LE QR DE LA FENÊTRE (#935) : sur GameFlex OS, quand la machine n'a plus ni manette, ni clavier, ni souris, la fenêtre
+# dessine le QR de l'appairage par-dessus toute page (window/main.js). Le générateur d'edge, qrcode-generator (MIT, sa
+# licence en tête du fichier), au paquet npm de la version qu'edge résout, à sa somme.
+ARG QRCODE_VERSION=1.4.4
+ARG QRCODE_SHA256=ab6ed47d378877441deae95972e07b2716c26545a735a23aa6b9d442b33026ed
+RUN curl -fsSL -o /tmp/qrcode.tgz "https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-${QRCODE_VERSION}.tgz" \
+    && echo "${QRCODE_SHA256}  /tmp/qrcode.tgz" | sha256sum -c - \
+    && mkdir -p /opt/window && tar xzf /tmp/qrcode.tgz -C /opt/window --strip-components=1 package/qrcode.js \
+    && rm /tmp/qrcode.tgz
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 COPY --from=xvfb /opt/xvfb /opt/xvfb
 COPY --from=pulse /opt/pulse /opt/pulse

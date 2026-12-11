@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { gameImagePath, readToken, remoteTargetNow } from "./api.js";
+import { gameImagePath, remoteTargetNow, tokenFor } from "./api.js";
+import { CLIENT, clientAddress } from "./client.js";
 
 // LES IMAGES D'UN JEU — `GET /api/v1/retrogaming/{console}/roms/{ref}/images/{kind}?w=`
 // (chantier 49), `kind` ∈ icon (carrée), background (16:9), logo (transparent) — et
@@ -29,9 +30,9 @@ const pump = () => {
         }
         running += 1;
         entry.state = "loading";
-        // Une image d'un serveur fédéré administré d'ici (chantier 73) : son jeton à lui.
-        const remote = remoteTargetNow();
-        const token = remote && entry.path.startsWith(remote.origin) ? remote.token : readToken();
+        // Une image d'un serveur fédéré administré d'ici (chantier 73), ou d'un serveur du client de la fédération : son
+        // jeton à lui (tokenFor).
+        const token = tokenFor(entry.path);
         // `no-cache` : toujours revalider (If-None-Match ou If-Modified-Since), comme la route le demande — y compris une
         // copie gardée du temps où elle répondait `max-age=86400`, qu'un navigateur aurait sinon resservie jusqu'à un jour.
         fetch(entry.path, { cache: "no-cache", headers: token ? { Authorization: `Bearer ${token}` } : {} })
@@ -56,6 +57,13 @@ const pump = () => {
                 }
                 entry.url = URL.createObjectURL(blob);
                 entry.type = blob.type;
+                // DÉCODÉE AVANT D'ÊTRE MONTRÉE (le porteur, 2026-12-07, les transitions) : une image donnée à l'écran dès
+                // son arrivée se décode pendant le défilement, et la page saute une image ou la pose en deux temps.
+                // Gardée tant que l'entrée vit : le navigateur garde le décodage d'une image qu'on tient.
+                const decoded = new Image();
+                decoded.src = entry.url;
+                await decoded.decode().catch(() => {});
+                entry.decoded = decoded;
                 entry.state = "ok";
             })
             .catch(() => {
@@ -131,6 +139,10 @@ export function forgetGameImages(consoleId, reference) {
 // `server` : le serveur fédéré qui prête le fond d'une console qui n'a aucune image ici (sa liste le nomme, `#740`) —
 // le kernel relaie l'image de chez lui.
 export const consoleBackgroundPath = (consoleId, name, width, server = null) => {
+    // Au client de la fédération, chez ce serveur lui-même (libs/client.js).
+    if (CLIENT && server) {
+        return versioned(clientAddress(server, `/metadata/${encodeURIComponent(consoleId)}/backgrounds/${encodeURIComponent(name)}?w=${width}`), `band:${consoleId}`);
+    }
     const peer = server ? `&server=${encodeURIComponent(server)}` : "";
 
     return versioned(`/api/v1/retrogaming/consoles/${encodeURIComponent(consoleId)}/backgrounds/${encodeURIComponent(name)}?w=${width}${peer}`, `band:${consoleId}`);
@@ -160,6 +172,7 @@ const release = (entry) => {
         if (entry.users === 0 && entry.url) {
             URL.revokeObjectURL(entry.url);
             entry.url = null;
+            entry.decoded = null;
             entry.state = "idle";
         }
     }, LINGER_MS);
@@ -207,6 +220,24 @@ export function useImage(given) {
     }
 
     return entry.state === "ok" ? { url: entry.url, type: entry.type } : entry.state === "none" ? null : undefined;
+}
+
+// PRÉPARER SANS MONTRER (le porteur, 2026-12-07, les transitions : « Oui on suit ta recommandation ») : les images d'une
+// page à deux pas de celle affichée — le pager n'en monte que la page et ses deux voisines (libs/pager.js) —, chargées et
+// décodées avant qu'on y arrive ; le défilement n'attend plus ni le réseau ni le décodage. Les mêmes entrées que
+// `useImage` : l'écran qui les montre ensuite les trouve prêtes. `paths` : leurs chemins, les nuls ignorés.
+export function usePreloadImages(paths) {
+    const key = paths.filter(Boolean).map(remoteImage).join("\n");
+
+    useEffect(() => {
+        if (!key) {
+            return undefined;
+        }
+        const held = key.split("\n").map(entryFor);
+        held.forEach(acquire);
+
+        return () => held.forEach(release);
+    }, [key]);
 }
 
 // L'image d'un jeu : `undefined`, `null` ou l'adresse locale. `enabled` à faux n'en demande rien (une carte hors de vue).

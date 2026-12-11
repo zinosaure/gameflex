@@ -1,5 +1,4 @@
 // Route : /settings/consoles/<console>/metadata-orphans — les métadonnées sans jeu.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -44,7 +43,6 @@ function OrphanCover({ consoleId, orphan }) {
 // s'en va ; gardée — un jeu la porte de nouveau (409), les jeux pas encore lus (503) —, l'avis le dit et la ligne revient.
 export default function Orphans() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId } = useParams();
     const confirm = useConfirm();
     const entry = useEmulated().find((item) => item.id === consoleId);
@@ -82,7 +80,7 @@ export default function Orphans() {
             }
 
             if (!answer.ok) {
-                toast(answer.errorMessage || t("settings.loadFailed"));
+                toast(answer.errorMessage || t("settings.loadFailed"), "danger");
             }
             setReading(false);
             setOrphans(answer.ok ? answer.data?.orphans || [] : []);
@@ -110,12 +108,12 @@ export default function Orphans() {
         setRemoving((current) => current.filter((other) => other !== key));
 
         if (!answer.ok && answer.status !== 404) {
-            feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
 
             return;
         }
         setOrphans((current) => (current || []).filter((other) => keyOf(other) !== key));
-        feedback.success(t("consoles.orphanRemoved", { name }));
+        toast(t("consoles.orphanRemoved", { name }), "success");
     };
     const ask = (orphan) => {
         const name = orphan.title || orphan.gameId;

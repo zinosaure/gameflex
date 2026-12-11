@@ -1,95 +1,131 @@
-import { useConsoles } from "../../libs/data.jsx";
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useConsoles, useData } from "../../libs/data.jsx";
+import React, { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { isOwnSession, nameIn } from "../../libs/session-pool.js";
 import { useNames } from "../../libs/display-names.js";
-import { can, capabilities } from "../../libs/capabilities.js";
+import { can, capabilities, offersTouchControls } from "../../libs/capabilities.js";
 import { canInvite, shareOrigin, streamHostOrigin } from "../../libs/server-base.js";
 import { copyTextToClipboard, canShareLink, qrImage, shareLink } from "../../libs/share-link.js";
-import { deleteSaveSlot, fetchStateScreenshot, listMembers, listSaveSlots, playedHost, sendInvite } from "../../libs/api.js";
-import { dateTime, fact, formatDuration } from "../../libs/format.js";
+import { deleteSaveSlot, fetchStateScreenshot, listMembers, listSaveSlots, playedHost, romSource, sendInvite } from "../../libs/api.js";
+import { dateTime, fact, formatDuration, formatLatency, formatRate, statusOf, timeOf } from "../../libs/format.js";
+import { sourcesOf, useGameMetadata } from "../../libs/metadata.js";
 import { focusElement, navigatingPadIndex, onNavigatingPad } from "../../libs/input.js";
+import { cheatCode, cheatOrigin, cheatRules } from "../../libs/cheats.js";
+import { chooseOrientation } from "../../libs/orientation.js";
+import { useScreenOrientation } from "../../libs/screen-orientation.js";
 import { setHapticFeedback, setInvisibleSticks, setRumbleEnabled, useGamepadPreferences } from "../../engine/libs/gamepad-preferences.js";
 import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
+import { RETRO_CONTROLLER_PRESET_MAP } from "../../engine/controllers/Controllers.jsx";
+import { CONTROLLER_PRESETS } from "../../engine/controllers/presets.js";
+import { deleteKeyMapping, gamepadDeviceId } from "../../libs/key-mapping.js";
 import { DEFAULT_PAD_OPACITY, setPadOpacity, usePadOpacity } from "../../engine/stream/onscreen/pad-opacity.js";
-import i18n from "../../i18n.js";
+import { KEYBOARD_MOUSE_CONSOLES } from "../../engine/stream/streamex/pad-mapping.js";
+import { probeNetworkAndSuggestPreset } from "../../engine/stream/shared/libs/network-probe.js";
 import SidePanel from "../../shell/SidePanel.jsx";
-import { Form, FormButton, formContext } from "../../ui/Forms.jsx";
-import { slotName } from "../library/GameSettings.jsx";
+import { Form, FormButton, formContext, Ruleset } from "../../ui/Forms.jsx";
+import { CheatsSourceSection, PictureFilterRow, probeState, savePictureFilter, slotName, streamOptionsOf } from "../library/GameSettings.jsx";
+import { RemoteDetails } from "../library/RemoteDetails.jsx";
+import { ButtonSection, saveState, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { Avatar } from "../../bricks/Avatar.jsx";
 import { ChoiceRow } from "../../bricks/ChoiceRow.jsx";
 import { CopyField } from "../../bricks/CopyField.jsx";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { EmptyRow } from "../../bricks/EmptyRow.jsx";
 import { EmptyState } from "../../bricks/EmptyState.jsx";
+import { GameFacts } from "../../bricks/GameFacts.jsx";
+import { GameImages } from "../../bricks/GameImages.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
+import { Listing, useListSearch } from "../../bricks/Listing.jsx";
 import { RecentNotices, RequestRow } from "../../bricks/RecentNotices.jsx";
 import { InvisibleSticksRow } from "../../bricks/InvisibleSticksRow.jsx";
+import { KeyMappingRows, useKeyMapping } from "../../bricks/KeyMapping.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Note } from "../../bricks/Note.jsx";
-import { OrientationFailed } from "../../bricks/OrientationFailed.jsx";
-import { offersOrientation, OrientationRows } from "../../bricks/OrientationRows.jsx";
+import { offersOrientation } from "../../bricks/OrientationRows.jsx";
+import { originView } from "../../bricks/Origin.jsx";
+import { PadButtonsSection } from "../../bricks/PadButtonsSection.jsx";
 import { PadOpacityRow } from "../../bricks/PadOpacityRow.jsx";
-import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { RadioRow } from "../../bricks/RadioRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SelectRow } from "../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
 
-// Le sens de chaque groupe du menu : ce qui se règle (modifier), qui joue (info), inviter (ajouter), sortir (danger).
-const GROUP_SENSES = { game: "play", sound: "modify", picture: "modify", pad: "modify", players: "info", pads: "modify", together: "add", leave: "danger" };
+// Le sens de chaque groupe du menu et de chaque panneau des Réglages du flux : ce qui se règle (modifier), qui joue
+// (info), inviter (ajouter).
+const GROUP_SENSES = { session: "modify", mouse: "modify", control: "play", screen: "modify", game: "modify", console: "modify", timeTravel: "modify", stream: "modify", input: "modify",
+    sound: "modify", picture: "modify", pad: "modify", players: "info", pads: "modify", together: "add" };
 
-// LE MENU D'UNE PARTIE (#408, #409 ; chantier 52, P3) — un panneau du launcher, la moitié de l'écran en
-// paysage, tout l'écran en portrait, en direction C (validée par le porteur le 2026-11-13, les modèles de
-// docs/reports/2026-11-13-launcher-modeles/) : des tuiles en tête (Reprendre, Manette à l'écran, Son du jeu,
-// Plein écran ; les sauvegardes d'état dans « La partie », le retour et l'avance rapides à l'écran depuis le chantier 69), puis les groupes du regroupement proposé — La partie, La
-// manette (ce que touche le pouce de CET appareil), À plusieurs (ce qui concerne d'autres personnes : la manette
-// qui passe de main en main, le partage), L'image et le son (les mesures à l'écran en un choix à trois cases, qui
-// dit qu'elles s'excluent), Sortir (remettre à zéro et quitter, à part, en bas). Il s'ouvre au bouton rond, par
-// L2 + Home tenus trois secondes, ou par Échap ; B ou Échap le referment. Une entrée qui a un sous-écran l'ouvre
-// dans un second panneau ; un interrupteur se règle sur place, le menu reste ouvert. UN BOUTON QUI ACHÈVE UN GESTE —
-// une tuile qui règle, une ligne qui agit — FERME LE MENU juste après (le porteur, 2026-11-14 : « quand on clique sur les
-// boutons en fin d'action. Tu peux faire en sorte qu'il ferme le menu juste après ? »), pour qu'on voie l'effet sur le jeu.
-// LA TUILE « REPRENDRE » DIT LE TEMPS DE JEU (le porteur : « rajouter le temps de jeux dans la case "Resume" ») : depuis
-// le début de la partie (`startedAt`), à la seconde.
+// LE MENU D'UNE PARTIE (#408, #409 ; chantier 52, P3) — un panneau du launcher, la moitié de l'écran en paysage, tout
+// l'écran en portrait. Il s'ouvre au bouton rond, par Home (#880) ou par Échap ; B ou Échap le referment. Une entrée qui
+// a un sous-écran l'ouvre dans un second panneau. UN BOUTON QUI ACHÈVE UN GESTE — une tuile qui règle, une ligne qui
+// agit — FERME LE MENU juste après (le porteur, 2026-11-14), pour qu'on voie l'effet sur le jeu.
 //
-// Ce qu'il propose vient du moteur, jamais d'une liste tenue ici — « absent = pas d'entrée », la règle
-// du menu de la webapp (FloatingPanel.jsx) : `input.extraProps` dit ce que la plateforme sait faire
-// (sauvegardes, disques, triches, remise à zéro, clavier, voyage dans le temps), l'hôte ce qu'il permet
+// SA FORME (`#881` ; le porteur, 2026-12-07) : « Le mieux serait d'avoir en haut 4 ou 6 tuiles permanentes : Fullscreen,
+// Manette, Rotation écran - anticlockwise (-90 à chaque fois) (téléphone), Rotation écran - clockwise (+90 à chaque fois)
+// (téléphone), Reset et Quitter. Puis dans l'autre section de tuiles qui varie » — le rétro (sauvegardes d'état, codes,
+// retour et avance rapides, le disque d'un jeu à plusieurs disques), PC et Steam (le mode souris, écrire un texte),
+// streamex (les mêmes, le mode souris grisé), rien pour le Remote Play ; puis « Tuiles, Notifications, Réglages du flux,
+// Joueurs, Invitation ». Les Réglages du flux sont quatre liens : la vidéo, le son, la manette, les manettes connectées,
+// chacun son panneau. Une tuile qui ne concerne pas la partie est GRISÉE, jamais cachée (« pour streamex et remoteplay,
+// les tuiles qui ne sont pas concernées deviennent disabled ») ; seuls le retour et l'avance rapides quittent le menu
+// quand ils sont à l'écran (« ils restent sur l'écran »), et la rotation n'est que pour un appareil qu'on tient en main.
+//
+// Ce qu'il propose vient du moteur, jamais d'une liste tenue ici : `input.extraProps` dit ce que la plateforme sait faire
+// (sauvegardes, disques, triches, remise à zéro, clavier, mode souris, voyage dans le temps), l'hôte ce qu'il permet
 // (`can`), le child qui tient quoi (la place, le prêt, qui regarde).
 //
-// Les pouvoirs du PROPRIÉTAIRE qui JOUE (sauvegardes, triches, retour, disque, remise à zéro) : un invité
-// ne réécrit pas les sauvegardes d'un autre, et qui regarde ne rembobine pas le jeu sous les joueurs.
+// Les pouvoirs du PROPRIÉTAIRE qui JOUE (sauvegardes, triches, retour, disque, remise à zéro) : un invité ne réécrit pas
+// les sauvegardes d'un autre, et qui regarde ne rembobine pas le jeu sous les joueurs.
 //
 // REGARDER SANS COMPTE (`watchOnly`, `#747` ; le porteur, 2026-11-16 : « Ce watch ne permet que de voir. Le menu à le
 // strict minimum comme information, son, Fullscreen, inviter d'autres personnes, (qualité vidéo si on peut) et
-// quitter. ») : le même menu, réduit à ces entrées — les tuiles Reprendre, Son et Plein écran, une section
-// d'informations (la console, qui l'a lancée, depuis quand, le serveur qui la tient), le lien pour regarder (copier ou
-// envoyer, le QR code), la vidéo, et Quitter. Ni manette, ni prise de manette, ni sauvegarde, ni triche.
+// quitter. ») : les mêmes tuiles permanentes, la manette, la rotation et la remise à zéro grisées ; une section
+// d'informations (la console, qui l'a lancée, depuis quand, le serveur qui la tient), la vidéo et le son, le lien pour
+// regarder (copier ou envoyer, le QR code).
 
 // LA MANETTE NE CHANGE DE MAINS QU'APRÈS UNE DEMANDE (chantier 69 ; le porteur, 2026-11-19 : « on ne peut pas savoir à
 // qui prêter s'il y a 10 personnes qui regardent. Pour passer la manette, il faut une demande avant ») : la section
 // Joueurs la demande (playersRows), la cloche et les Notifications y répondent. « Prêter ma manette » est supprimé.
 
+// LES PANNEAUX DES RÉGLAGES DU FLUX ET DES ENTRÉES (`#881`, `#891`), dans l'ordre de leurs liens, et leur icône : la
+// vidéo et le son dans « Réglages du flux », la manette et les manettes connectées dans « Entrées ».
+const STREAM_PANELS = ["picture", "sound", "pad", "pads"];
+const PANEL_GROUPS = { stream: ["picture", "sound"], input: ["pad", "pads"] };
+const STREAM_ICONS = { picture: "bi-display", sound: "bi-volume-up", pad: "bi-controller", pads: "bi-joystick" };
+
+// LA ROTATION DE L'ÉCRAN PAR LE MENU (`#891`) : le paysage antihoraire (−90°, « Pivoter à gauche »), l'écran tenu droit
+// (`auto`), le paysage horaire (+90°, « Pivoter à droite ») — les orientations de Réglages › Application
+// (libs/screen-orientation.js). Le demi-écran compte pour l'écran droit ; il n'y a pas d'écran à l'envers.
+const ROTATION = ["landscape", "auto", "landscape-reverse"];
+
 // Les sous-panneaux, par leur nom dans la pile de la page (PlayShell.jsx : `panels`).
-const SUBPANELS = ["states", "disk", "cheats", "invite", "keyboard", "video", "link", "qr"];
+const SUBPANELS = ["states", "disk", "cheats", "invite", "keyboard", "video", "link", "qr", "padMap", "info", "quit", ...STREAM_PANELS];
+
+// SES TOUCHES SUR TOUTES LES PLATEFORMES (`#922` ; le porteur, 2026-12-09 : « Le but du remap en jeu c'est pour qu'on
+// puisse changer de manette en cours de jeux et remapper les boutons sans besoin d'éteindre la session […] le remapping
+// doit être disponible pour toutes les plateformes ») : la manette virtuelle que la partie lit — celle de la console au
+// rétro et au téléphone, celle du dessin en streamex (use-streamex-input.js), la DualSense au Remote Play
+// (use-streaming-connection.js). Un jeu PC ou Steam aussi (le porteur, 2026-12-09, question 1 (a) de l'issue #106) : la
+// manette Xbox de sa partie (ou la disposition choisie) ; ce que fait chaque bouton dans le jeu reste à son préréglage.
+// Le panneau d'une manette en édite les touches, PlayShell.jsx y lit celles réglées sur HOME (`#946`).
+export const padControllerOf = (session) => (session.platform === "retrogaming" || session.platform === "device" ? RETRO_CONTROLLER_PRESET_MAP[session.consoleId] || "default"
+    : session.platform === "streamex" ? RETRO_CONTROLLER_PRESET_MAP[session.pad || session.consoleId] || null
+        : session.platform === "remoteplay" ? "dualsense" : null);
 
 export function PlayMenu({ session, user, input, isWatching, switchesStore, sessionSend, players, roster, departed, notifications, loan, context, panels, openPanel, closePanel, closeMenu, onQuit,
-    watchOnly = false, hostName = "", voice = null, seats = { pads: [], waiting: [] } }) {
+    quitStore, othersPlay = false, watchOnly = false, hostName = "", voice = null, seats = { pads: [], waiting: [] }, hasTouchpad = false }) {
     const { t } = useTranslation();
     const switches = useSyncExternalStore(switchesStore.subscribe, switchesStore.getSnapshot);
     // Les réglages de la manette de CET APPAREIL : leur seule source, celle de Réglages › Manettes (#758).
     const device = useGamepadPreferences();
     // L'opacité de la manette à l'écran : celle de sa disposition en jeu (pad-opacity.js), lue par la manette dessinée.
     const padOpacity = usePadOpacity();
-    // L'orientation : l'application pivote son activité ; un navigateur, le plein écran et le verrou. Refusée, la ligne le dit.
+    // L'orientation : l'application pivote son activité ; un navigateur, le plein écran et le verrou. Refusée, un toast le dit.
     const turnsTheApp = can("screenOrientation");
-    const [turnFailed, setTurnFailed] = useState(false);
-    const displayNames = useNames();
+    const orientation = useScreenOrientation();
+    const displayNames = useNames([], playedHost());
     const nameOf = (username) => displayNames[username] || username;
     // Mon nom DANS CETTE PARTIE (celui de mon compte chez l'hôte quand elle vit ailleurs) : les joueurs
     // et les spectateurs viennent de son child et portent ses noms à lui.
@@ -120,7 +156,7 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
         };
     }, [listDisks]);
 
-    // Le temps de jeu de la tuile « Reprendre », à la seconde, tant que le menu est ouvert.
+    // Le temps de jeu (les joueurs, les informations du spectateur), à la seconde, tant que le menu est ouvert.
     const [now, setNow] = useState(Date.now());
     useEffect(() => {
         const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -184,8 +220,8 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
         closeMenu();
     };
 
-    // LES TUILES (direction C) : Reprendre, puis la manette — à prendre, à récupérer, ou à rendre.
-    // PRENDRE OU LIBÉRER LA MANETTE, UNE TUILE (chantier 69 ; le porteur, 2026-11-19 : « quand le même joueur a 2 ou
+    // LA LIGNE DE LA MANETTE (section Contrôle) : à prendre, à récupérer, ou à rendre.
+    // PRENDRE OU LIBÉRER LA MANETTE (chantier 69 ; le porteur, 2026-11-19 : « quand le même joueur a 2 ou
     // plusieurs onglets ouverts, le lien pour "prendre la manette" ou "libérer la manette" doit être dans une tuile ») :
     // cet onglet regarde et peut jouer (sa partie, une place libre, ou sa place tenue par un autre de ses onglets — qui
     // la libère alors, chantier 65) ; ou il joue alors qu'un autre de ses onglets regarde, et la rend pour lui.
@@ -231,28 +267,118 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                 ? { id: "pm-release", icon: "bi-box-arrow-right", tone: "green", label: t("play.release"), value: t("play.releaseTile"),
                     onClick: () => act(() => sessionSend({ type: "releaseslot" })) }
                 : giveBackTile;
-    // LES TUILES : reprendre la partie, et prendre ou récupérer la manette (le porteur, 2026-11-23). La manette à l'écran,
-    // le son du jeu et le plein écran sont des interrupteurs de leur section (Manette, Son, Vidéo).
-    const tiles = [
-        { id: "pm-resume", icon: "bi-play-fill", tone: "indigo", label: t("play.menu.resume"), value: playTime ? fact(t("play.info.duration"), playTime) : t("play.menu.resumeTile"), primary: true,
-            onClick: closeMenu },
-        padTile,
+    // LE MENU EN SECTIONS, PLUS DE TUILES (`#891` ; le porteur, 2026-12-08 : « plus de tuiles dans le menu du streaming ,
+    // on aura comme sections : notifications, la session (status [avec le temps écoulé], redémarrer, éteindre la console),
+    // écran (fullscreen (switch), pivoter à droite (switch), pivoter à gauche (switch)), le jeu (sauvegardes rapide, cheats
+    // code, retour rapide (switch), avance rapide (switch), changement de disque, info), réglages du flux (vidéo, son),
+    // input (manette, manette connectées), joueurs, invitations », puis, pour la manette, le mode souris et « Écrire un
+    // texte » : « Dans une section qu'on appellera "contrôle" » ; et `#889` : « les décisions passées sont à ignorer »).
+    // Chaque ligne grisée là où elle ne sert pas, jamais cachée ; les lignes d'une seule plateforme (le jeu d'une console
+    // rétro, le mode souris et le clavier de streamex) ne sont que sur elle.
+    const resets = playing && emulates && extra.reset;
+    // LA ROTATION, DEUX INTERRUPTEURS QUI S'EXCLUENT : à droite (+90°), à gauche (−90°) ; les deux éteints, l'écran droit.
+    // Refusée par l'écran, un toast le dit. Le demi-écran compte pour l'écran droit. POUR CETTE PARTIE SEULEMENT (`#906`) :
+    // rien n'est gardé, la partie quittée rend l'orientation de Réglages › Application (PlayShell.jsx).
+    const turned = ROTATION.includes(orientation) ? orientation : "auto";
+    const turn = (target) => {
+        chooseOrientation(target, turnsTheApp, { forGame: true }).then((applied) => {
+            if (applied) {
+                closeMenu();
+
+                return;
+            }
+            context.toast.open(t(turnsTheApp ? "settings.orientationFailed" : "settings.orientationRefused"), { variant: "warning" });
+        });
+    };
+    const rotates = offersOrientation(turnsTheApp);
+    //   - « Redémarrer la console » ou « le PC » (un jeu PC ou Steam) : le Reset d'un cœur, grisé ailleurs ;
+    //   - « Quitter la partie », POUR TOUT LE MONDE (`#918` ; le porteur, 2026-12-09 : « le titre "Éteindre la console"
+    //     n'est pas approprié car on a l'option de laisser la console allumée et juste quitter la partie », puis, dans
+    //     l'issue #102, « "Quitter la partie" pour tout le monde ») : elle ouvre son panneau (QuitPanel). En rouge pour qui
+    //     peut y arrêter la partie (le propriétaire qui joue ou qui regarde, `#885` : c'est sa partie) ; l'invité,
+    //     l'emprunteur et le spectateur, eux, ne font que partir.
+    const machine = KEYBOARD_MOUSE_CONSOLES.has(session.consoleId) ? "pc" : "console";
+    const ends = isOwner && !loan?.canReturn;
+    // LA SESSION : son état et le temps écoulé, redémarrer, éteindre ou quitter.
+    const sessionRows = [
+        <InfoRow key="state" icon="bi-activity" label={t("play.session.state")} value={playTime ? t("play.session.runningFor", { time: playTime }) : t("play.session.running")} />,
+        // REDÉMARRER ET ÉTEINDRE, EN ROUGE (le porteur, 2026-12-09 : « Éteindre la console, redémarrer la console doit être en
+        // couleur danger ») : la couleur de DangerRow. Quitter, pour l'invité, le spectateur et l'emprunteur, ne détruit rien.
+        <NavRow key="reset" id="pm-reset" icon="bi-arrow-counterclockwise" tone={resets ? "rose" : "slate"} danger={resets} label={t(`play.reset.restart.${machine}`)}
+            help={t("play.reset.tileHelp")} opens="confirm" disabled={!resets}
+            onOpen={() => ask({ title: t("play.reset.confirmTitle"), message: t("play.reset.confirmMessage"), confirm: t("play.reset.confirm"), danger: true,
+                onConfirm: () => act(() => extra.reset()) })} />,
+        <NavRow key="quit" id="pm-quit" icon="bi-box-arrow-left" tone={ends ? "rose" : null} danger={ends} label={t("play.menu.quit")}
+            help={t(isWatching && !ends ? "play.menu.quitTileWatching" : "play.menu.quitTile")} opens="page" onOpen={() => openPanel("quit")} />,
     ];
+    // LA SOURIS, SA SECTION, AU-DESSUS DU CONTRÔLE (`#923` ; le porteur, 2026-12-09 : « Mets le switch mode souris dans une
+    // autre section afin que les 2 autres puissent être des liens », puis « au dessus de Contrôle. C'est toujours mieux de
+    // le voir en premier quand on est sur PC ou Steam ») : un interrupteur est un formulaire, sans traits ; parmi les liens
+    // du Contrôle, il les effaçait. En streamex, un jeu PC ou Steam seulement, grisé ailleurs.
+    const mouseRows = [
+        session.platform === "streamex" && <SwitchRow key="mouse" id="pm-mouse-mode" label={t("play.mouseMode.label")} texts="enabled" help={t("play.mouseMode.help")}
+            note={extra.mouseMode ? null : t("play.mouseMode.pcOnly")} checked={Boolean(extra.mouseMode && switches.isMouseMode)} disabled={!extra.mouseMode}
+            onChange={then((on) => set({ isMouseMode: on }))} />,
+    ].filter(Boolean);
+    // LE CONTRÔLE : la manette (la prendre, la récupérer, la reprendre, la rendre), puis, en streamex, écrire un texte.
+    const padAction = padTile || { id: "pm-take", icon: "bi-controller", label: t("play.noPad"), value: t(watchOnly ? "play.info.watchOnly" : "play.noPadTile"), disabled: true };
+    const controlRows = [
+        <NavRow key="pad" id={padAction.id} icon={padAction.icon} label={padAction.label} help={padAction.value} opens="action" disabled={Boolean(padAction.disabled)}
+            onOpen={padAction.onClick} />,
+        session.platform === "streamex" && <NavRow key="keyboard" id="pm-keyboard" icon="bi-keyboard" label={t("play.keyboard.title")} help={t("play.keyboard.tile")}
+            disabled={isWatching || !extra.keyboard} onOpen={() => openPanel("keyboard")} />,
+    ].filter(Boolean);
+    // L'ÉCRAN : le plein écran (grisé là où la page l'est déjà : l'application, GameFlex OS), puis la rotation (un appareil
+    // tenu en main).
+    const screenRows = [
+        <SwitchRow key="fullscreen" id="pm-fullscreen" label={t("play.fullscreen.label")} texts="fullscreen" help={t("play.fullscreen.help")}
+            note={can("fullscreen") ? null : t("play.fullscreen.already")} checked={can("fullscreen") && Boolean(switches.isFullscreen)} disabled={!can("fullscreen")}
+            onChange={then((on) => set({ isFullscreen: on }))} />,
+        rotates && <SwitchRow key="right" id="pm-rotate-right" label={t("play.rotate.right")} help={t("play.rotate.help")} checked={turned === "landscape-reverse"}
+            disabled={watchOnly} onChange={(on) => turn(on ? "landscape-reverse" : "auto")} />,
+        rotates && <SwitchRow key="left" id="pm-rotate-left" label={t("play.rotate.left")} help={t("play.rotate.help")} checked={turned === "landscape"}
+            disabled={watchOnly} onChange={(on) => turn(on ? "landscape" : "auto")} />,
+    ].filter(Boolean);
+    // LE JEU : en rétro (et au téléphone), les sauvegardes d'état, les codes, le retour et l'avance rapides (qui
+    // s'excluent ; à l'écran aussi sur un écran tactile), le disque d'un jeu qui en a plusieurs — les pouvoirs du
+    // propriétaire qui joue, grisés sinon, ou quand le cœur ne les a pas. Puis ses informations, partout.
+    // EN REMOTE PLAY, LA SECTION EST CELLE DE LA CONSOLE (`#924` ; le porteur, 2026-12-09 : « sur remoteplay, dans le menu du
+    // streaming, la section doit devenir section console et les information ce seraient l'info de la console ») : le jeu
+    // tourne sur la vraie console, GameFlex n'en sait rien ; ses Informations sont celles de la console (RemoteDetails).
+    const remotePlay = session.platform === "remoteplay";
+    const travel = extra.timeTravelProps;
+    const travelRow = (id, name, key, supported, other) => (
+        <SwitchRow key={id} id={id} label={t(`play.timeTravel.${name}`)} texts="enabled" help={t(`play.timeTravel.${name}Help`)} checked={Boolean(switches[key])}
+            disabled={!(playing && supported)} onChange={then((on) => set({ [key]: on, ...(on ? { [other]: false } : {}) }))} />
+    );
+    const gameRows = [
+        emulates && <NavRow key="states" id="pm-states" icon="bi-floppy" label={t("play.states.title")} help={t("play.states.tile")} disabled={!(playing && extra.saves)}
+            onOpen={() => openPanel("states")} />,
+        emulates && <NavRow key="cheats" id="pm-cheats" icon="bi-braces" label={t("play.cheats.title")} help={t("play.cheats.tile")} disabled={!(playing && extra.cheats?.cheatsSupported)}
+            onOpen={() => openPanel("cheats")} />,
+        emulates && <NavRow key="disk" id="pm-disk" icon="bi-disc" label={t("play.disk.title")} help={t("play.disk.help")}
+            value={disks.count > 1 ? t("play.disk.number", { number: disks.current + 1 }) : null} disabled={!playing || disks.count < 2} onOpen={() => openPanel("disk")} />,
+        <NavRow key="info" id="pm-info" icon="bi-info-circle" label={t("play.info.title")} help={t(remotePlay ? "play.info.helpConsole" : "play.info.help")} onOpen={() => openPanel("info")} />,
+    ].filter(Boolean);
+    // LE RETOUR ET L'AVANCE RAPIDES, LEUR SECTION (le porteur, 2026-12-09 : « Si les switches pose problème alors autant les
+    // mettre dans une section "Time travel" et laisser les 4 autres dans un section de liens ») : un groupe d'interrupteurs
+    // est un formulaire, sans traits ; parmi les liens de « Jeu », ils les effaçaient tous.
+    const timeTravelRows = [
+        emulates && travelRow("pm-rewind", "rewind", "isRewinding", can("rewind") && travel?.rewindSupported, "isFastForwarding"),
+        emulates && travelRow("pm-forward", "fastForward", "isFastForwarding", travel?.fastForwardSupported, "isRewinding"),
+    ].filter(Boolean);
+    // LA LUMIÈRE À L'OUVERTURE : prendre ou reprendre la manette quand c'est le geste à faire ; sinon, en rétro, les
+    // sauvegardes d'état, et en streamex ou Remote Play, la vidéo (le porteur, 2026-12-09 : « il faut que sauvegarde rapide
+    // soit auto focus quand je suis sur Rétrogaming […] Quand c'est streamex ou Remoteplay, ce serait sur vidéo » — son lien
+    // est toujours là) ; à défaut le plein écran, la rotation, la manette, puis les informations du jeu (toujours là).
+    const firstKey = (padTile?.primary && padTile.id) || (emulates ? playing && extra.saves && "pm-states" : "pm-picture-panel")
+        || (can("fullscreen") && "pm-fullscreen") || (rotates && !watchOnly && "pm-rotate-right") || (!padAction.disabled && padAction.id) || "pm-info";
     // LES MESURES À L'ÉCRAN : les statistiques et la vue discrète s'excluent — un choix à trois cases le dit.
     const measures = switches.isResourceMonitoringVisible ? "panel" : switches.isCompactStatsVisible ? "compact" : "none";
 
-    // Les entrées de chaque groupe, dans l'ordre ; un groupe sans entrée ne s'affiche pas.
-    // LA PARTIE (chantier 69 ; le porteur, 2026-11-19) : les sauvegardes d'état y viennent des tuiles ; le retour et
-    // l'avance rapides sont partis à l'écran (PlayShell.jsx), là où l'on voit ce qu'ils font.
-    const game = [
-        playing && emulates && extra.saves && <NavRow key="states" id="pm-states" icon="bi-floppy" label={t("play.states.title")} help={t("play.states.tile")} onOpen={() => openPanel("states")} />,
-        playing && emulates && disks.count > 1 && <NavRow key="disk" id="pm-disk" icon="bi-disc" label={t("play.disk.title")} help={t("play.disk.help")}
-            value={t("play.disk.number", { number: disks.current + 1 })} onOpen={() => openPanel("disk")} />,
-        playing && emulates && extra.cheats?.cheatsSupported && <NavRow key="cheats" id="pm-cheats" icon="bi-braces" label={t("play.cheats.title")} help={t("play.cheats.help")}
-            onOpen={() => openPanel("cheats")} />,
-    ].filter(Boolean);
+    // Les entrées de chaque groupe et de chaque panneau, dans l'ordre ; un groupe sans entrée ne s'affiche pas.
     // LA MANETTE : seulement ce que touche le pouce de CET appareil, dont les sticks invisibles, la même ligne que dans
-    // Réglages › Manettes.
+    // Réglages › Manettes. Le mode souris et le clavier sont des tuiles (`#881`).
     // LA MANETTE À L'ÉCRAN COUPÉE, SES RÉGLAGES RESTENT, GRISÉS (le porteur, 2026-11-24 : « on doit quand même voir les
     // autres paramètres qui sont liés à la manette […] au pire tu les mets en disabled mais jamais tu les caches ») —
     // SAUF L'OPACITÉ, qui reste active : elle règle aussi le pavé tactile resté seul (« ça concerne aussi le touchpad sur
@@ -263,20 +389,19 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     const pad = [
         !isWatching && <SwitchRow key="pad" id="pm-pad" label={t("play.pad.label")} texts="shownF" help={t("play.pad.help")} checked={Boolean(switches.isControllerVisible)}
             onChange={then((on) => set({ isControllerVisible: on }))} />,
-        !isWatching && <SwitchRow key="haptic" id="pm-haptic" label={t("play.haptic.label")} texts="enabled" help={t("play.haptic.help")} checked={device.hapticFeedback} disabled={padHidden}
-            onChange={then(setHapticFeedback)} />,
-        !isWatching && <InvisibleSticksRow key="invisible-sticks" id="pm-invisible-sticks" disabled={padHidden} onChange={then(setInvisibleSticks)} />,
+        // LE PAVÉ TACTILE, À PART (le porteur, 2026-12-09) : la manette qui en a un (PS4, PS5) ; caché, il répond toujours
+        // au doigt. Jamais grisé avec la manette coupée : il se montre seul à côté.
+        !isWatching && hasTouchpad && <SwitchRow key="touchpad" id="pm-touchpad" label={t("play.touchpad.label")} texts="shown" help={t("play.touchpad.help")}
+            checked={Boolean(switches.isTouchpadVisible)} onChange={then((on) => set({ isTouchpadVisible: on }))} />,
+        // LE RETOUR TACTILE ET LES STICKS INVISIBLES, À LA MANETTE À L'ÉCRAN SEULE (`#945`) : pas sur l'écran de GameFlex OS.
+        !isWatching && offersTouchControls() && <SwitchRow key="haptic" id="pm-haptic" label={t("play.haptic.label")} texts="enabled" help={t("play.haptic.help")}
+            checked={device.hapticFeedback} disabled={padHidden} onChange={then(setHapticFeedback)} />,
+        !isWatching && offersTouchControls() && <InvisibleSticksRow key="invisible-sticks" id="pm-invisible-sticks" disabled={padHidden} onChange={then(setInvisibleSticks)} />,
         !isWatching && session.consoleId === "ps1" && <SwitchRow key="dualshock" id="pm-dualshock" label={t("play.dualShock.label")} help={t("play.dualShock.help")}
             checked={switches.isDualShockController} onChange={then((on) => set({ isDualShockController: on }))} />,
-        // LE MODE SOURIS, déclaré par la plateforme : un jeu PC ou Steam (KEYBOARD_MOUSE_CONSOLES, pad-mapping.js).
-        !isWatching && extra.mouseMode && <SwitchRow key="mouse-mode" id="pm-mouse-mode" label={t("play.mouseMode.label")} texts="enabled" help={t("play.mouseMode.help")}
-            checked={Boolean(switches.isMouseMode)} onChange={then((on) => set({ isMouseMode: on }))} />,
         !watchOnly && <SwitchRow key="rumble" id="pm-rumble" label={t("play.rumble.label")} texts="enabled" help={t("play.rumble.help")} checked={device.rumble} onChange={then(setRumbleEnabled)} />,
         // L'OPACITÉ (#758) : celle de « Modifier la disposition », pour la disposition en jeu ; la manette la suit aussitôt.
         !isWatching && (padOpacity.name || padOpacity.lastName) && <PadOpacityRow key="opacity" id="pm-pad-opacity" value={padOpacity.opacity ?? DEFAULT_PAD_OPACITY} onChange={setPadOpacity} />,
-        // LE CLAVIER, déclaré par la plateforme (#420) : streamex seul tape dans son émulateur.
-        !isWatching && extra.keyboard && <NavRow key="keyboard" id="pm-keyboard" icon="bi-keyboard" label={t("play.keyboard.title")} help={t("play.keyboard.help")}
-            onOpen={() => openPanel("keyboard")} />,
     ].filter(Boolean);
     // LES JOUEURS (chantier 68 ; le porteur, 2026-11-19) : une ligne par manette de la console — son joueur (connecté, et
     // depuis quand), un joueur parti (« déconnecté », 30 s, PlayShell.jsx), le propriétaire absent (sa place l'attend ; le
@@ -291,31 +416,49 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     // Aucune n'est prioritaire : la manette 1 peut rendre la sienne et laisser la 2 en jeu. MAIS UNE MANETTE NE REND QUE
     // SA PLACE (le porteur, 2026-12-02 : « le pad 1 peut déconnecter le pad 2 […] un bug ») : quand une manette parcourt
     // le menu, les lignes des autres sont grisées ; à la souris ou au doigt, l'appareil les rend toutes.
+    // CHAQUE MANETTE OUVRE SON PANNEAU (`#893` ; le porteur, 2026-12-08 : « dans manettes connectée, avoir la possibilité
+    // de remapper les boutons », puis « Dans le menu ») : rendre sa place, puis ses touches (PadPanel).
     const connectedPads = useDevicePads();
     const navPad = useSyncExternalStore(onNavigatingPad, navigatingPadIndex);
-    const padRows = connectedPads.length === 0 ? [<EmptyRow key="none" icon="bi-controller" text={t("play.pads.none")} />] : connectedPads.map((entry) => {
+    const [mappedPad, setMappedPad] = useState(null);
+    const describePad = (entry) => {
         const seat = entry.number ? seats.pads.find((one) => one.pad === entry.number)?.slotId : null;
         const state = !entry.enabled ? t("play.pads.off") : seat ? t("play.players.place", { slot: seat, max: padsMax || "?" })
             : seats.waiting.includes(entry.number) ? t("play.pads.waiting") : t("play.pads.free");
-        const label = entry.number ? t("play.pads.pad", { number: entry.number }) : entry.name;
+
+        return { seat, state, label: entry.number ? t("play.pads.pad", { number: entry.number }) : entry.name };
+    };
+    const padRows = connectedPads.length === 0 ? [<EmptyRow key="none" icon="bi-controller" text={t("play.pads.none")} />] : connectedPads.map((entry) => {
+        const { state, label } = describePad(entry);
 
         return (
             <NavRow key={entry.key} id={`pm-pad-${entry.number || entry.key}`} icon="bi-controller" label={label} help={[entry.name, fact(t("facts.state"), state)]}
-                opens="confirm" disabled={connectedPads.length < 2 || !seat || (navPad !== null && navPad !== entry.index)}
-                onOpen={() => ask({ title: t("play.pads.releaseTitle", { label }), message: t("play.pads.releaseMessage"), confirm: t("play.pads.release"),
-                    onConfirm: () => act(() => sessionSend({ type: "releaseslot", pad: entry.number })) })} />
+                disabled={navPad !== null && navPad !== entry.index} onOpen={() => {
+                    setMappedPad(entry.key);
+                    openPanel("padMap");
+                }} />
         );
     });
+    // Le panneau de la manette ouverte : rendre sa place (une manette parmi plusieurs, qui en tient une), après confirmation.
+    const padPanel = (() => {
+        const entry = connectedPads.find((one) => one.key === mappedPad);
+
+        if (!entry) {
+            return null;
+        }
+        const { seat, state, label } = describePad(entry);
+
+        return {
+            entry, state, label, releasable: connectedPads.length > 1 && Boolean(seat),
+            release: () => ask({ title: t("play.pads.releaseTitle", { label }), message: t("play.pads.releaseMessage"), confirm: t("play.pads.release"),
+                onConfirm: () => act(() => sessionSend({ type: "releaseslot", pad: entry.number })) }),
+        };
+    })();
+    const padController = padControllerOf(session);
     const playerRows = !watchOnly ? playersRows({ players, roster, departed, consoleMax: consoleMaxPlayers, now, self, t, nameOf, canAsk, freeSlots, ask, askForPad,
         join: () => act(() => sessionSend({ type: "requestslot" })) }) : [];
-    // À PLUSIEURS : ce qui concerne d'autres personnes — la manette qui passe de main en main, puis le partage.
+    // LES INVITATIONS : faire venir quelqu'un. Reprendre ou rendre la manette prêtée est la ligne de la manette (Contrôle).
     const together = [
-        // PRENDRE LA MANETTE : tout le monde arrive en spectateur, le propriétaire aussi ; c'est le geste qui démarre
-        // une partie, et le retour après un rechargement. Les autres rejoignent par une place libre de la section Joueurs.
-        loan.canReclaim && <NavRow key="reclaim" id="pm-reclaim" icon="bi-arrow-counterclockwise" label={t("play.handover.reclaim")} help={t("play.handover.reclaimHelp")} opens="action"
-            onOpen={() => act(() => sessionSend({ type: "reclaimslot" }))} />,
-        loan.canReturn && <NavRow key="return" id="pm-return" icon="bi-arrow-return-left" label={t("play.handover.return")} help={t("play.handover.returnHelp")} opens="action"
-            onOpen={() => act(() => sessionSend({ type: "returnslot" }))} />,
         // LE PARTAGE, dès que quelqu'un peut rejoindre : sans adresse sur le réseau, le lien pointerait vers le
         // localhost de qui le reçoit (`canInvite`). Copier OU envoyer, jamais les deux.
         canInvite() && invitesAccounts && !watchOnly && <NavRow key="invite" id="pm-invite" icon="bi-person-plus" label={t("play.invite.title")} help={t("play.invite.help")}
@@ -336,11 +479,13 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     const voiceYou = !watchOnly ? voice?.you : null;
     const voiceWhy = voiceYou && !voiceYou.usable ? t(`play.voice.why.${voiceYou.reason}`) : null;
     const voiceRows = voiceYou ? [
-        <SwitchRow key="voice-mic" id="pm-voice-mic" label={t("play.voice.mic")} texts="open" help={voiceWhy || t(voice.microphone ? "play.voice.micHelp" : "play.voice.why.insecure")}
+        <SwitchRow key="voice-mic" id="pm-voice-mic" label={t("play.voice.mic")} texts="open" help={t("play.voice.micHelp")}
+            note={voiceWhy || (voice.microphone ? null : t("play.voice.why.insecure"))}
             checked={Boolean(voiceYou.mic)} disabled={!voiceYou.usable || !voice.microphone} onChange={then(voice.toggleMic)} />,
-        <SwitchRow key="voice-hear" id="pm-voice-hear" label={t("play.voice.hear")} help={voiceWhy || t("play.voice.hearHelp")}
+        <SwitchRow key="voice-hear" id="pm-voice-hear" label={t("play.voice.hear")} help={t("play.voice.hearHelp")} note={voiceWhy}
             checked={voice.hearing} disabled={!voiceYou.usable} onChange={then(voice.toggleHear)} />,
-        isOwner && <SwitchRow key="voice-spectators" id="pm-voice-spectators" label={t("play.voice.spectators")} help={t(voiceYou.canOpen ? "play.voice.spectatorsHelp" : "play.voice.why.nobody")}
+        isOwner && <SwitchRow key="voice-spectators" id="pm-voice-spectators" label={t("play.voice.spectators")} help={t("play.voice.spectatorsHelp")}
+            note={voiceYou.canOpen ? null : t("play.voice.why.nobody")}
             checked={Boolean(voice.room?.spectators)} disabled={!voiceYou.canOpen} onChange={then(voice.toggleSpectators)} />,
     ].filter(Boolean) : [];
     // LE SON (le porteur, 2026-11-23 : « rajouter dans la section son, le son du jeu. C'est un switch qui n'est pas
@@ -354,40 +499,35 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
         // LA VIDÉO (chantier 58) : toujours là (le porteur, 2026-11-16 : « Le second flux s'affiche toujours ») — une
         // partie qui n'a qu'un flux le dit dans son panneau.
         <NavRow key="video" id="pm-video" icon="bi-badge-hd" label={t("play.video.title")} help={t("play.video.short")} value={videoChoiceLabel(t, switches)} onOpen={() => openPanel("video")} />,
-        // LE PLEIN ÉCRAN (le porteur, 2026-11-23 : « dans la section vidéo, rajoute le switch Fullscreen ») ; sans objet dans
-        // l'application, déjà en plein écran : l'hôte le dit (`fullscreen`).
-        can("fullscreen") && <SwitchRow key="fullscreen" id="pm-fullscreen" label={t("play.fullscreen.label")} texts="fullscreen" help={t("play.fullscreen.help")}
-            checked={Boolean(switches.isFullscreen)} onChange={then((on) => set({ isFullscreen: on }))} />,
-        // L'ORIENTATION DE L'ÉCRAN (#758) : les lignes de Réglages › Application, le même réglage ; choisie ici, elle vaut
-        // tout de suite, la partie continue. Le spectateur sans compte ne l'a pas (son menu est au strict minimum).
-        !watchOnly && offersOrientation(turnsTheApp) && <OrientationRows key="orientation" idPrefix="pm" turnsTheApp={turnsTheApp} onFailed={setTurnFailed} onApplied={closeMenu} />,
+        // Le plein écran est une tuile (`#881`). L'ORIENTATION N'EST PLUS ICI (`#885` ; le porteur, 2026-12-07 : « Orientation
+        // n'a plus lieu d'être dans menu > Vidéo ») : les tuiles de rotation la tournent, et le demi-écran se choisit dans
+        // Réglages › Application, le même réglage.
         can("castToTv") && !watchOnly && switches.castApplicationId && <SwitchRow key="cast" id="pm-cast" label={t("play.cast.label")} help={t("play.cast.help")} checked={switches.isChromeCasting}
             onChange={then((on) => set({ isChromeCasting: on }))} />,
         !watchOnly && <ChoiceRow key="measures" id="pm-measures" label={t("play.stats.label")} help={t("play.stats.help")} value={measures}
             options={[["none", t("play.stats.none")], ["compact", t("play.stats.compact")], ["panel", t("play.stats.panel")]]}
             onChange={then((next) => set({ isResourceMonitoringVisible: next === "panel", isCompactStatsVisible: next === "compact" }))} />,
     ].filter(Boolean);
-    // LES INFORMATIONS DU SPECTATEUR SANS COMPTE : ce que la partie dit d'elle ; le menu d'un joueur les a ailleurs (la
-    // tuile Reprendre, la page du jeu).
-    const info = watchOnly ? [
-        <InfoRow key="console" icon="bi-controller" label={t("play.info.console")} value={consoleName} />,
-        <InfoRow key="owner" icon="bi-person" label={t("play.info.owner")} value={session.owner || ""} />,
-        <InfoRow key="duration" icon="bi-clock" label={t("play.info.duration")} value={playTime || ""} />,
-        <InfoRow key="server" icon="bi-hdd-network" label={t("play.info.server")} value={hostName} />,
-    ] : [];
     // `after` : ce qui se lit sous les lignes d'un groupe (l'avis d'une orientation refusée).
     // CHAQUE GROUPE, SA DESCRIPTION ET SON SENS (chantier 81 ; le porteur, 2026-11-25 : « ces modifications s'appliquent aussi
     // côté front office, sur les panneaux latéraux comme le menu du streaming ») — `play.menuHelp.<clé>`, GROUP_SENSES.
     const group = (key, title, rows, after = null) => rows.length > 0 && (
         <Section key={key} title={title} help={t(`play.menuHelp.${key}`)} sense={GROUP_SENSES[key] || "modify"}><Rows>{rows}</Rows>{after}</Section>
     );
+    // LES PANNEAUX DES RÉGLAGES DU FLUX : la vidéo, puis le son, avant la manette (le porteur, 2026-11-23 et 2026-11-30),
+    // puis les manettes connectées (pas pour le spectateur sans compte).
+    const streamPanels = {
+        picture: { title: t("play.menu.picture"), rows: picture },
+        sound: { title: t("play.menu.sound"), rows: sound },
+        pad: { title: t("play.menu.controller"), rows: pad },
+        pads: { title: t("play.pads.title"), rows: watchOnly ? [] : padRows },
+    };
 
     return (
         <>
-            <SidePanel label={input.title || session.title || t("play.menu.title")} firstKey="pm-resume" onClose={closeMenu}>
-                <QuickTiles items={tiles} />
-                {/* LES NOTIFICATIONS DE LA PARTIE (chantier 68, Bell.jsx), en tête : les cinq dernières (RecentNotices ; le
-                    porteur, 2026-11-25) ; une demande en attente se répond sur sa ligne. TOUJOURS LÀ, même vide (le porteur,
+            <SidePanel label={input.title || session.title || t("play.menu.title")} firstKey={firstKey} onClose={closeMenu}>
+                {/* LES NOTIFICATIONS DE LA PARTIE (chantier 68, Bell.jsx), en tête (`#891`) : les cinq dernières (RecentNotices ;
+                    le porteur, 2026-11-25) ; une demande en attente se répond sur sa ligne. TOUJOURS LÀ, même vide (le porteur,
                     2026-11-19 : « fais comme sur la page d'accueil ») : sa ligne « Aucune notification. ». Pas pour le spectateur
                     sans compte. */}
                 {notifications && !watchOnly && (
@@ -398,28 +538,21 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                         }))} />
                     </Section>
                 )}
-                {watchOnly && <Section title={t("details")} help={t("play.info.watchOnly")} sense="info"><Rows>{info}</Rows></Section>}
-                {group("game", t("play.menu.game"), game)}
-                {/* LA VIDÉO, PUIS LE SON, AVANT LA MANETTE (le porteur, 2026-11-23 : « dans le menu de la session, tu peux mettre
-                    son et vidéo au dessus de la section manette » ; puis, le 2026-11-30 : « Section vidéo avant la section
-                    son dans le menu du streaming »). */}
-                {group("picture", t("play.menu.picture"), picture, turnFailed && <OrientationFailed turnsTheApp={turnsTheApp} />)}
-                {group("sound", t("play.menu.sound"), sound)}
-                {group("pad", t("play.menu.controller"), pad)}
+                {group("session", t("play.menu.session"), sessionRows)}
+                {group("mouse", t("play.menu.mouse"), mouseRows)}
+                {group("control", t("play.menu.control"), controlRows)}
+                {/* LE JEU ET LE VOYAGE DANS LE TEMPS AVANT L'ÉCRAN (le porteur, 2026-12-09 : « jeu (et time travel) passe
+                    avant écran ») : ce qu'on ouvre en partie, plus haut que ce qu'on règle une fois. */}
+                {group(remotePlay ? "console" : "game", t(remotePlay ? "play.menu.console" : "play.menu.game"), gameRows)}
+                {group("timeTravel", t("play.menu.timeTravel"), timeTravelRows)}
+                {group("screen", t("play.menu.screen"), screenRows)}
+                {/* LES RÉGLAGES DU FLUX (la vidéo, le son) ET LES ENTRÉES (la manette, les manettes connectées) : un lien par
+                    panneau qui a des lignes. */}
+                {Object.entries(PANEL_GROUPS).map(([key, keys]) => group(key, t(`play.menu.${key}`), keys.filter((panel) => streamPanels[panel].rows.length > 0).map((panel) => (
+                    <NavRow key={panel} id={`pm-${panel}-panel`} icon={STREAM_ICONS[panel]} label={streamPanels[panel].title} help={t(`play.menuHelp.${panel}`)} onOpen={() => openPanel(panel)} />
+                ))))}
                 {group("players", t("play.players.title"), playerRows)}
-                {!watchOnly && group("pads", t("play.pads.title"), padRows)}
                 {group("together", t("play.menu.together"), together)}
-                {/* SORTIR : les deux gestes qui mettent fin à ce qu'on fait, à part, en bas — loin des réglages qu'on
-                    touche en jouant. Remettre à zéro se confirme. */}
-                {group("leave", t("play.menu.leave"), [
-                    playing && emulates && extra.reset && (
-                        <NavRow key="reset" id="pm-reset" icon="bi-arrow-counterclockwise" label={t("play.reset.title")} help={t("play.reset.help")} opens="confirm"
-                            onOpen={() => ask({ title: t("play.reset.confirmTitle"), message: t("play.reset.confirmMessage"), confirm: t("play.reset.confirm"), danger: true,
-                                onConfirm: () => act(() => extra.reset()) })} />
-                    ),
-                    <NavRow key="quit" id="pm-quit" icon="bi-box-arrow-left" label={t("play.menu.quit")} help={t(isWatching ? "play.menu.quitHelpWatching" : "play.menu.quitHelp")} opens="confirm"
-                        onOpen={onQuit} />,
-                ].filter(Boolean))}
             </SidePanel>
 
             {panels.filter((name) => SUBPANELS.includes(name)).map((name) => {
@@ -429,13 +562,35 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
                     case "disk":
                         return <DiskPanel key={name} disks={disks} change={extra.disks?.change} context={context} onChange={setDisks} onClose={closePanel} onDone={closeMenu} />;
                     case "cheats":
-                        return <CheatsPanel key={name} cheats={extra.cheats} context={context} onClose={closePanel} onDone={closeMenu} />;
+                        return <CheatsPanel key={name} session={session} cheats={extra.cheats} context={context} onClose={closePanel} onDone={closeMenu} />;
                     case "invite":
                         return <InvitePanel key={name} session={session} self={self} ask={ask} context={context} onClose={closePanel} />;
+                    case "quit":
+                        return <QuitPanel key={name} session={session} isWatching={isWatching} isOwner={isOwner} borrowing={Boolean(loan?.canReturn)} othersPlay={othersPlay}
+                            store={quitStore} onQuit={onQuit} onClose={closePanel} />;
                     case "keyboard":
                         return <KeyboardPanel key={name} typeText={extra.keyboard?.typeText} context={context} onClose={closePanel} onDone={closeMenu} />;
                     case "video":
-                        return <VideoPanel key={name} switches={switches} set={set} platform={session.platform} onClose={closePanel} onDone={closeMenu} />;
+                        return <VideoPanel key={name} switches={switches} set={set} platform={session.platform} consoleId={session.consoleId}
+                            resize={extra.resize} onClose={closePanel} onDone={closeMenu} />;
+                    case "info":
+                        return (
+                            <SidePanel key={name} label={t("play.info.title")} onClose={closePanel}>
+                                {remotePlay ? <ConsoleDetails session={session} hostName={hostName} />
+                                    : <SessionDetails session={session} consoleName={consoleName} hostName={hostName} />}
+                            </SidePanel>
+                        );
+                    case "padMap":
+                        return padPanel ? <PadPanel key={name} {...padPanel} controllerName={padController} pcGame={machine === "pc"} context={context} onClose={closePanel} /> : null;
+                    case "picture":
+                    case "sound":
+                    case "pad":
+                    case "pads":
+                        return (
+                            <SidePanel key={name} label={streamPanels[name].title} onClose={closePanel}>
+                                {group(name, streamPanels[name].title, streamPanels[name].rows, streamPanels[name].after)}
+                            </SidePanel>
+                        );
                     case "qr":
                         return (
                             <SidePanel key={name} label={t("play.share.qr")} onClose={closePanel}>
@@ -462,6 +617,124 @@ export function PlayMenu({ session, user, input, isWatching, switchesStore, sess
     );
 }
 
+// UNE MANETTE CONNECTÉE, DANS LA PARTIE (`#893`) : sa place (la rendre), puis ses touches — les lignes de Réglages ›
+// Manettes (bricks/KeyMapping.jsx), pour la manette virtuelle de cette console. Une touche réglée vaut aussitôt dans la
+// partie ; le menu ouvert, les boutons pressés pour l'écoute ne vont pas au jeu. Sur un jeu PC ou Steam, l'aide renvoie au
+// préréglage pour ce que chaque bouton fait dans le jeu (une touche, un clic).
+function PadPanel({ entry, state, label, releasable, release, controllerName, pcGame, context, onClose }) {
+    const { t } = useTranslation();
+    const device = { id: gamepadDeviceId(entry.gamepad), pad: entry.gamepad };
+    const editor = useKeyMapping(device, controllerName || "default");
+    const controller = CONTROLLER_PRESETS[controllerName]?.label || controllerName;
+
+    return (
+        <SidePanel label={label} onClose={onClose}>
+            <Section title={t("gamepads.connected.padTitle")} help={t("play.pads.seatHelp")} sense="modify">
+                <Rows>
+                    <NavRow id="pp-release" icon="bi-box-arrow-left" label={t("play.pads.release")} help={[entry.name, fact(t("facts.state"), state)]} opens="confirm"
+                        disabled={!releasable} onOpen={release} />
+                </Rows>
+            </Section>
+            {/* Ses boutons partout (#104, #105), au-dessus de ses touches : la section de Réglages › Manettes. */}
+            <PadButtonsSection id="pp-buttons" pad={entry.gamepad} />
+            {controllerName && (
+                <>
+                    <Section title={t("gamepads.connected.mappingTitle")} help={t(pcGame ? "play.pads.mappingHelpPc" : "play.pads.mappingHelp", { controller })} sense="modify">
+                        <KeyMappingRows editor={editor} device={device} controllerName={controllerName} />
+                    </Section>
+                    <DangerSection id="pp-reset" icon="bi-arrow-counterclockwise" label={t("gamepads.reset")} help={t("gamepads.resetHelp")} question={t("gamepads.resetConfirm")}
+                        onConfirm={async () => {
+                            editor.setMapping({});
+                            const answer = await deleteKeyMapping(device.id, controllerName);
+                            context.toast.open(answer.ok ? t("gamepads.resetDone") : answer.detail || t("gamepads.saveFailed"), { variant: answer.ok ? "success" : "error" });
+                            answer.ok && editor.reload();
+                        }} />
+                </>
+            )}
+        </SidePanel>
+    );
+}
+
+// LES INFORMATIONS DE LA PARTIE SONT CELLES DE LA FICHE DU JEU (le porteur, 2026-12-09 : « Le panneau Informations doit
+// être là même que game Info. C'est ça le but de l'information. Et non pas mettre de choses qu'on sait déjà ») : la
+// section « Détails » de l'engrenage d'un jeu (GameSettings.jsx), avec les mêmes faits — la console, la provenance, le
+// moteur d'un jeu PC, le statut, la taille — et la même fiche (GameFacts). Le jeu se trouve parmi les jeux d'ici de la
+// bibliothèque (loadHere : la bibliothèque et chaque disque, chaque copie sous son disque), à sa référence. Un jeu
+// qu'on n'y trouve pas (celui d'un serveur fédéré) a pour provenance le serveur qui tient la partie (`hostName`).
+// SES IMAGES EN TÊTE, comme sur la page du jeu des Réglages (le porteur, 2026-12-09, en recette : « il faut rajouter aussi
+// le carousel [d'images] dans menu/information du jeu ») : le même carrousel (GameImages).
+function SessionDetails({ session, consoleName, hostName }) {
+    const { t } = useTranslation();
+    const { loadHere, servers } = useData();
+    const [rom, setRom] = useState(null);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        loadHere(session.consoleId).then((answer) => {
+            if (!cancelled) {
+                setRom((answer.copies || []).find((entry) => entry.reference === session.reference) || null);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [loadHere, session.consoleId, session.reference]);
+    const metadata = useGameMetadata(session.consoleId, session.reference, romSource(rom));
+    const facts = rom
+        ? {
+            console: consoleName,
+            origin: originView(rom, servers, t),
+            engine: rom.engine ? t(`gear.engines.${rom.engine}`, { defaultValue: rom.engine }) : "",
+            status: statusOf(rom) || "untested", statusNote: rom.status?.note || "", sizeBytes: rom.sizeBytes,
+        }
+        : { console: consoleName, origin: hostName };
+
+    return (
+        <>
+            <GameImages consoleId={session.consoleId} reference={session.reference} game={romSource(rom)} />
+            <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info">
+                <GameFacts facts={facts} metadata={metadata} sources={sourcesOf(metadata)} />
+            </Section>
+        </>
+    );
+}
+
+// LES INFORMATIONS D'UNE PARTIE REMOTE PLAY : celles de la console (`#924`), les détails de son engrenage
+// (RemoteDetails.jsx). La console se retrouve parmi celles que la page connaît (les siennes, puis celles des serveurs
+// fédérés), à son identifiant de console : le kernel le pose en référence de la partie (`Reference` = `hostId`). Une
+// console qu'on n'y trouve pas montre ce que la partie en dit : son type, et le serveur qui la tient (`hostName`).
+function ConsoleDetails({ session, hostName }) {
+    const { t } = useTranslation();
+    const { devices } = useData();
+    const device = (devices || []).find((entry) => entry.hostId === session.reference || entry.id === session.id);
+
+    return device ? <RemoteDetails device={device} session={session} /> : (
+        <Section title={t("details")} help={t("remoteplay.device.detailsHelp")} sense="info">
+            <Rows>
+                <InfoRow icon="bi-playstation" label={t("remoteplay.device.type")} value={String(session.consoleId || "").toUpperCase()} />
+                <InfoRow icon="bi-hdd-network" label={t("game.origin")} value={hostName || t("rp.sourceHere")} />
+            </Rows>
+        </Section>
+    );
+}
+
+// SAUVER OU CHARGER UN ÉTAT, et le dire dans un toast — écrit une fois, pour les sauvegardes du menu et pour les boutons
+// d'une manette qui en font une sauvegarde ou un chargement rapides (#105, PlayShell.jsx). `saves` : celles de la partie
+// (`input.extraProps.saves`).
+export function saveStateNow(saves, slot, context, t) {
+    saves.saveState(slot, (error) => context.toast.open(error || t("play.states.saved"), { variant: error ? "error" : undefined }));
+}
+
+export function loadStateNow(saves, slot, context, t) {
+    saves.loadState(slot, (error, _info, answer) => {
+        // Un état d'un autre cœur : le refus le dit (un état ne se charge que dans l'émulateur qui l'a écrit).
+        const refused = answer?.code === "state-refused" ? t("play.states.refused", { core: answer.stateCore || answer.core || "" }) : null;
+        context.toast.open(error ? (refused || error) : t("play.states.loaded"), { variant: error ? "error" : undefined });
+    });
+}
+
 // LES SAUVEGARDES D'ÉTAT DE LA PARTIE : dix emplacements, le premier réservé à « sauvegarder en partant ».
 // Chacun est une entrée (sa vignette, sa date) qui ouvre son panneau — aucun geste sur la ligne (bricks/) :
 // sauver ici, ou écraser, charger, chaque remplacement confirmé sur place, et la suppression en bas. Sauver ou
@@ -482,15 +755,11 @@ function SaveStates({ session, saves, context, onClose, onDone }) {
     const nameOf = (slot) => slotName(slot, t);
     const save = (slot) => {
         onDone();
-        saves.saveState(slot, (error) => context.toast.open(error || t("play.states.saved"), { variant: error ? "error" : undefined }));
+        saveStateNow(saves, slot, context, t);
     };
     const load = (slot) => {
         onDone();
-        saves.loadState(slot, (error, _info, answer) => {
-            // Un état d'un autre cœur : le refus le dit (un état ne se charge que dans l'émulateur qui l'a écrit).
-            const refused = answer?.code === "state-refused" ? t("play.states.refused", { core: answer.stateCore || answer.core || "" }) : null;
-            context.toast.open(error ? (refused || error) : t("play.states.loaded"), { variant: error ? "error" : undefined });
-        });
+        loadStateNow(saves, slot, context, t);
     };
     // Le panneau d'un emplacement se referme : la lumière revient sur sa ligne.
     const closeSlot = (slot) => {
@@ -527,14 +796,14 @@ function SaveStates({ session, saves, context, onClose, onDone }) {
             </SidePanel>
             {open !== null && (
                 <SidePanel key={open} label={nameOf(open)} subtitle={when(info(open))} firstKey={info(open)?.exists ? "ps-load-ask" : "ps-save"} onClose={() => closeSlot(open)}>
-                    <Section title={t("saves.stateTitle")} sense="info">
+                    <Section title={t("saves.stateTitle")} help={t("play.states.slotHelp")} sense="info">
                         <SlotThumbnail session={session} slot={open} info={info(open)} />
                     </Section>
                     {/* Ses gestes en lignes, dans « Plus » (le porteur, 2026-11-13 : un geste orphelin est une ligne) ;
                         charger et écraser se confirment dans la fenêtre de Skeleton. Le premier emplacement s'écrit
                         seul, en quittant la partie : on n'y sauvegarde pas. */}
                     {(info(open)?.exists || open !== 0) && (
-                        <Section title={t("more")} sense="modify">
+                        <Section title={t("more")} help={t("play.states.moreHelp")} sense="modify">
                             <Rows>
                                 {info(open)?.exists && (
                                     <NavRow id="ps-load-ask" icon="bi-box-arrow-in-down" label={t("play.states.load")} help={t("play.states.loadConfirm")} opens="confirm"
@@ -611,7 +880,7 @@ function DiskPanel({ disks, change, context, onChange, onClose, onDone }) {
 
     return (
         <SidePanel label={t("play.disk.title")} firstKey={`pd-disk-${disks.current}`} onClose={onClose}>
-            <Section title={t("play.disk.listTitle")} sense="modify">
+            <Section title={t("play.disk.listTitle")} help={t("play.disk.listHelp")} sense="modify">
                 <Rows>
                     <RadioRow id="pd-disk" help={t("play.disk.help")} value={disks.current} onChange={choose}
                         options={Array.from({ length: disks.count },
@@ -622,73 +891,129 @@ function DiskPanel({ disks, change, context, onChange, onClose, onDone }) {
     );
 }
 
-// LES CODES DE TRICHE : enregistrés sur le compte par le moteur (`setCheats`), appliqués en direct.
-// Un code s'ajoute (nom, code) ; chacun est une entrée de la liste qui ouvre son panneau — l'activer, le
-// modifier, le retirer (aucun geste sur la ligne : bricks/).
-function CheatsPanel({ cheats, context, onClose, onDone }) {
+// LES CODES DE TRICHE (`#884`, chantier 102) : ceux du dossier du jeu, `cheats/<console>/<jeu>/`, que tous les comptes
+// voient, appliqués en direct par le moteur (`setCheats`). Un code ajouté ici va au fichier du compte (`<compte>.txt`) :
+// c'est une entrée de la liste qui ouvre son panneau — l'activer, le modifier, le retirer (aucun geste sur la ligne :
+// bricks/). Un code d'un autre fichier (la base de libretro, un autre compte) n'est qu'un interrupteur : seul son auteur
+// le modifie. Aucun code ne s'allume tout seul ; ce que le compte allume est gardé pour lui (le porteur, 2026-12-08 :
+// « les cheats code ne s'activer jamais seul. C'est l'utilisateur qui choisit »). UN LISTING, EN PREMIER (le porteur,
+// 2026-12-09 : « tu n'as pas rajouter le listing dans la liste des cheats code. C'est un règle que tu n'as pas suivi. Car
+// la il n'y a pas de pagination. Et autre règle aussi, le listing toujours en premier dans la page ») : ses codes
+// d'abord, puis les autres — une base peut en avoir des centaines (725 pour Super Mario Bros.), ils n'enterrent pas les
+// siens ; dix par page, une recherche au-delà d'une page. Puis « Télécharger » (CheatsSourceSection, son nombre dans le
+// sous-titre de « Retélécharger », plus de ligne à lui), puis « Plus », toujours en dernier (le porteur, 2026-12-09 : « la
+// section plus est toujours en dernier (c'est une règle) ») : un téléchargement
+// fait relire son dossier à la partie, sans la redémarrer (la liste repart, `setcheats`, et revient avec les nouveaux
+// codes).
+// UN CODE SUR UNE LIGNE, BORNÉ (`#884`) : libs/cheats.js, avec la page d'un jeu des Réglages (`#902`).
+
+// L'AJOUT D'UN CODE A SA PAGE (`#892` ; le porteur, 2026-12-08 : « il faut respecter la règle pas de formulaire avec le
+// listing. Pour rajouter un nouveau cheat code ça doit être dans une page dédiée. ») : le panneau des codes est une liste,
+// et sa section « Plus » ouvre ce panneau-ci, comme la ligne d'ajout du VPN ouvre le sien dans les Réglages (Vpn.jsx).
+function CheatsPanel({ session, cheats, context, onClose, onDone }) {
     const { t } = useTranslation();
-    const [entries, setEntries] = useState(cheats?.initialCheats || []);
-    const [values, setValues] = useState({ "pt-name": "", "pt-code": "" });
+    const [entries, setEntries] = useState(cheats?.appliedCheats || []);
     const [open, setOpen] = useState(null);
+    const [adding, setAdding] = useState(false);
     const [pending, setPending] = useState(false);
-    const push = (next, done) => {
+    const [page, setPage] = useState(1);
+    // La liste part entière ; la réponse rend celle qui est appliquée (les codes sur une ligne). Refusée, la liste
+    // d'avant revient, et le refus se dit sous le bouton du panneau qui l'a demandée (`refused`, `#917`), sinon en avis.
+    const push = (next, done, refused) => {
+        const before = entries;
         setEntries(next);
         setPending(true);
-        cheats.setCheats(next, (error) => {
+        cheats.setCheats(next, (error, applied) => {
             setPending(false);
 
             if (error) {
-                context.toast.open(error, { variant: "error" });
+                setEntries(before);
+                refused ? refused(error) : context.toast.open(error, { variant: "error" });
+
+                return;
             }
-            done?.();
+            applied && setEntries(applied);
+            done?.(applied || next);
         });
     };
-    const add = (event) => {
-        event.preventDefault();
-        const code = (values["pt-code"] || "").trim();
+    // La lumière sur une ligne du panneau des codes, une fois le panneau du dessus refermé et la liste redessinée (quelques
+    // images au plus) ; à défaut, sur « Ajouter un code ».
+    const focusRow = (key, tries = 10) => requestAnimationFrame(() => {
+        const row = document.querySelector(`.npanel [data-key="${key}"]`);
 
-        if (!code) {
+        if (row || tries <= 0) {
+            focusElement(row || document.querySelector('.npanel [data-key="pt-new"]'), true);
+
             return;
         }
-        push([...entries, { code, enabled: true, description: (values["pt-name"] || "").trim() }], () => setValues({ "pt-name": "", "pt-code": "" }));
+        focusRow(key, tries - 1);
+    });
+    // Ses codes (ceux qu'il a ajoutés, ou qu'il vient d'ajouter), puis ceux des autres fichiers ; chacun garde son index.
+    const ordered = (list) => {
+        const indexed = list.map((entry, index) => ({ entry, index }));
+        const mine = ({ entry }) => !entry.origin || entry.mine;
+
+        return [...indexed.filter(mine), ...indexed.filter((item) => !mine(item))];
     };
-    // Le panneau d'un code se referme : la lumière revient sur sa ligne, ou au formulaire s'il a été retiré.
+    // D'où vient un code qui n'est pas du compte : la base de libretro, un serveur fédéré, ou le compte qui l'a ajouté
+    // (libs/cheats.js). Le nom d'un serveur se lit dans mes serveurs, sauf pour une partie chez un serveur fédéré : ses
+    // fichiers parlent de SON registre.
+    const { servers } = useData();
+    const originOf = (origin) => cheatOrigin(origin, t, playedHost() ? null : servers);
+    const listed = useListSearch(ordered(entries), ({ entry }) => [entry.description, entry.code, entry.origin ? originOf(entry.origin) : ""].join(" "));
+    // Ajouté, il rejoint ses codes, allumé ; le panneau d'ajout se referme, la recherche s'efface, la liste va à sa page et
+    // la lumière sur lui. Un code que la liste a déjà (celui de la base) n'y est pas deux fois (cheats.ReadFolder) : la
+    // lumière va sur celui-là, allumé.
+    const add = (entry, refused) => {
+        push([...entries, entry], (list) => {
+            const index = list.findIndex((item) => item.code === entry.code);
+            setAdding(false);
+            listed.onSearch("");
+            setPage(Math.floor(Math.max(0, ordered(list).findIndex((item) => item.index === index)) / 10) + 1);
+            focusRow(`pt-cheat-${index}`);
+        }, refused);
+    };
+    // Le panneau d'un code se referme : la lumière revient sur sa ligne, ou sur « Ajouter un code » s'il a été retiré.
     const closeEntry = (index) => {
         setOpen(null);
-        setTimeout(() => focusElement(document.querySelector(`.npanel [data-key="pt-cheat-${index}"]`) || document.querySelector('.npanel [data-key="pt-name"]'), true), 0);
+        focusRow(`pt-cheat-${index}`);
     };
+    // La lumière, à l'ouverture, sur la première ligne de la liste, jamais sur un champ.
+    const first = listed.found[0];
+    // Un code du compte s'ouvre (son panneau : l'activer, le modifier, le retirer) ; celui d'un autre fichier n'est qu'un
+    // interrupteur.
+    const row = ({ entry, index }) => (!entry.origin || entry.mine
+        ? <NavRow key={index} id={`pt-cheat-${index}`} icon={entry.enabled ? "bi-magic" : "bi-slash-circle"} label={entry.description || entry.code}
+            help={[entry.description ? fact(t("play.cheats.code"), entry.code) : null, fact(t("facts.state"), t(entry.enabled ? "settings.switchOn" : "settings.switchOff"))]}
+            onOpen={() => setOpen(index)} />
+        : <SwitchRow key={index} id={`pt-cheat-${index}`} label={entry.description || entry.code} texts="enabled"
+            help={[entry.description ? fact(t("play.cheats.code"), entry.code) : null, fact(t("play.cheats.origin"), originOf(entry.origin))]}
+            checked={Boolean(entry.enabled)} onChange={(enabled) => push(entries.map((item, at) => (at === index ? { ...item, enabled } : item)))} />);
 
     return (
         <>
-            <SidePanel label={t("play.cheats.title")} firstKey="pt-name" onClose={onClose}>
-                <Form props={{ onSubmit: add }}>
-                    <Section title={t("play.cheats.addTitle")} help={t("play.cheats.help")} sense="modify">
+            <SidePanel label={t("play.cheats.title")} firstKey={first ? `pt-cheat-${first.index}` : "pt-new"} onClose={onClose}>
+                <Section title={t("play.cheats.list")} help={t("play.cheats.listHelp")} sense="modify">
+                    <Listing items={listed.found} search={listed.search} onSearch={listed.onSearch} placeholder={t("gameAdmin.cheatsSearch")} searchKey="pt-search"
+                        found={t("play.cheats.found", { count: listed.found.length })} empty={t("play.cheats.none")} page={page} onPage={setPage} render={row} />
+                </Section>
+                <CheatsSourceSection consoleId={session.consoleId} reference={session.reference} host={playedHost()}
+                    onMessage={(text, failed) => context.toast.open(text, { variant: failed ? "error" : "success" })} onDownloaded={() => push(entries)} />
+                {/* « Ajouter un code » en dernier, « Plus » l'est toujours ; dix codes par page, la ligne reste à portée de la
+                    manette (`#892`). */}
+                <Section title={t("more")} help={t("play.cheats.moreHelp")} sense="modify">
                     <Rows>
-                        <TextRow id="pt-name" label={t("play.cheats.name")} context={formContext(values, setValues)} props={{ placeholder: t("play.cheats.namePlaceholder") }} />
-                        <TextRow id="pt-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={formContext(values, setValues)}
-                            props={{ rows: 3, className: "font-monospace", placeholder: t("play.cheats.codePlaceholder") }} />
-                        <SubmitRow>
-                            <FormButton id="pt-submit" label={t("play.cheats.add")} isReplaced={Boolean((values["pt-name"] || "").trim() || (values["pt-code"] || "").trim())} pending={pending}
-                                disabled={!(values["pt-code"] || "").trim()} />
-                        </SubmitRow>
+                        <NavRow id="pt-new" icon="bi-plus-lg" label={t("play.cheats.addTitle")} help={t("play.cheats.help")} onOpen={() => setAdding(true)} />
                     </Rows>
-                    </Section>
-                </Form>
-                <Section title={t("play.cheats.list")} sense="modify">
-                    {entries.length ? (
-                        <Rows>
-                            {entries.map((entry, index) => (
-                                <NavRow key={index} id={`pt-cheat-${index}`} icon={entry.enabled ? "bi-magic" : "bi-slash-circle"} label={entry.description || entry.code}
-                                    help={[entry.description ? fact(t("play.cheats.code"), entry.code) : null, fact(t("facts.state"), t(entry.enabled ? "settings.switchOn" : "settings.switchOff"))]}
-                                        onOpen={() => setOpen(index)} />
-                            ))}
-                        </Rows>
-                    ) : <EmptyState icon="bi-braces" text={t("play.cheats.none")} />}
                 </Section>
             </SidePanel>
+            {adding && <CheatAddPanel pending={pending} onAdd={add} onClose={() => {
+                setAdding(false);
+                focusRow("pt-new");
+            }} />}
             {open !== null && entries[open] && (
                 <CheatPanel key={open} entry={entries[open]} pending={pending} onClose={() => closeEntry(open)}
-                    onSave={(next) => push(entries.map((item, at) => (at === open ? next : item)), () => closeEntry(open))}
+                    onSave={(next, refused) => push(entries.map((item, at) => (at === open ? next : item)), () => closeEntry(open), refused)}
                     onToggle={(enabled) => push(entries.map((item, at) => (at === open ? { ...item, enabled } : item)), onDone)}
                     onDelete={() => push(entries.filter((_, at) => at !== open), () => closeEntry(open))} />
             )}
@@ -696,34 +1021,79 @@ function CheatsPanel({ cheats, context, onClose, onDone }) {
     );
 }
 
+// AJOUTER UN CODE : son nom, son code, « Ajouter » — le seul formulaire du panneau (`#892`, `#850`).
+function CheatAddPanel({ pending, onAdd, onClose }) {
+    const { t } = useTranslation();
+    const [values, setValues] = useState({ "pt-name": "", "pt-code": "" });
+    const form = formContext(values, setValues, cheatRules(t, "pt-code"));
+    // Ajouté, le panneau se referme ; refusé, la raison sous le bouton (`#917`).
+    const reply = useFormReply(values);
+    const add = (event) => {
+        event.preventDefault();
+        const code = cheatCode(values["pt-code"]);
+
+        if (!code || Ruleset.hasFeedbacks(form)) {
+            return;
+        }
+        reply.clear();
+        onAdd({ code, enabled: true, description: (values["pt-name"] || "").trim() }, reply.failed);
+    };
+
+    return (
+        <SidePanel label={t("play.cheats.addTitle")} onClose={onClose}>
+            <Form props={{ onSubmit: add }}>
+                <Section title={t("play.cheats.addTitle")} help={t("play.cheats.help")} sense="modify">
+                    <Rows>
+                        <TextRow id="pt-name" label={t("play.cheats.name")} context={form} props={{ placeholder: t("play.cheats.namePlaceholder") }} />
+                        <TextRow id="pt-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={form}
+                            props={{ rows: 3, className: "font-monospace", placeholder: t("play.cheats.codePlaceholder") }} />
+                    </Rows>
+                </Section>
+                <ButtonSection state={pending ? t("submit.state.pending") : !cheatCode(values["pt-code"]) ? t("submit.cheatAdd.idle") : Ruleset.hasFeedbacks(form) ? t("submit.state.broken")
+                        : t("submit.cheatAdd.ready")} reply={reply.view}>
+                    <FormButton id="pt-submit" label={t("play.cheats.add")} isReplaced={Boolean((values["pt-name"] || "").trim() || (values["pt-code"] || "").trim())} pending={pending}
+                        disabled={!cheatCode(values["pt-code"]) || Boolean(Ruleset.hasFeedbacks(form))} />
+                </ButtonSection>
+            </Form>
+        </SidePanel>
+    );
+}
+
 // UN CODE DE TRICHE : l'activer sur place, modifier son code (son nom reste celui donné à l'ajout), le retirer.
 function CheatPanel({ entry: cheat, pending, onClose, onSave, onToggle, onDelete }) {
     const { t } = useTranslation();
     const [values, setValues] = useState({ "pc-code": cheat.code });
+    const form = formContext(values, setValues, cheatRules(t, "pc-code"));
+    const reply = useFormReply(values);
     const save = (event) => {
         event.preventDefault();
-        const code = (values["pc-code"] || "").trim();
-        code && onSave({ ...cheat, code });
+        const code = cheatCode(values["pc-code"]);
+
+        if (code && !Ruleset.hasFeedbacks(form)) {
+            reply.clear();
+            onSave({ ...cheat, code }, reply.failed);
+        }
     };
 
     return (
         <SidePanel label={cheat.description || t("play.cheats.title")} firstKey="pc-enabled" onClose={onClose}>
-            <Section title={t("play.cheats.usageTitle")} sense="info">
+            <Section title={t("play.cheats.usageTitle")} help={t("play.cheats.usageHelp")} sense="info">
                 <Rows>
                     <SwitchRow id="pc-enabled" label={t("play.cheats.apply")} help={t("play.cheats.applyHelp")} checked={Boolean(cheat.enabled)} onChange={onToggle} />
                 </Rows>
             </Section>
             <Form props={{ onSubmit: save }}>
-                <Section title={t("play.cheats.code")} sense="modify">
+                <Section title={t("play.cheats.code")} help={t("play.cheats.codeSectionHelp")} sense="modify">
                     <Rows>
-                        <TextRow id="pc-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={formContext(values, setValues)}
+                        <TextRow id="pc-code" kind="longtext" label={t("play.cheats.code")} help={t("play.cheats.codeHelp")} context={form}
                             props={{ rows: 3, className: "font-monospace" }} />
-                        <SubmitRow>
-                            <FormButton id="pc-save" label={t("play.cheats.update")} isReplaced={(values["pc-code"] || "").trim() !== cheat.code} pending={pending}
-                                disabled={!(values["pc-code"] || "").trim()} />
-                        </SubmitRow>
                     </Rows>
                 </Section>
+                <ButtonSection state={saveState(t, { changed: cheatCode(values["pc-code"]) !== cheat.code, broken: !cheatCode(values["pc-code"]) || Boolean(Ruleset.hasFeedbacks(form)), pending })}
+                    reply={reply.view}>
+                    <FormButton id="pc-save" label={t("play.cheats.update")} isReplaced={cheatCode(values["pc-code"]) !== cheat.code} pending={pending}
+                        disabled={!cheatCode(values["pc-code"]) || Boolean(Ruleset.hasFeedbacks(form))} />
+                </ButtonSection>
             </Form>
             <DangerSection id="pc-delete" label={t("play.cheats.delete")} question={t("play.cheats.deleteConfirm")} disabled={pending} onConfirm={onDelete} />
         </SidePanel>
@@ -826,7 +1196,11 @@ function InvitePanel({ session, self, ask, context, onClose }) {
             confirm: t("play.invite.send"),
             onConfirm: async () => {
                 const answer = await sendInvite({ username: member.username, platform: session.platform, consoleId: session.consoleId, reference: session.reference, sessionId: session.id });
-                context.toast.open(t(answer.ok ? "play.invite.sent" : "play.invite.failed", { name }), { variant: answer.ok ? "success" : "error" });
+                // Le toast dit si l'invité l'a reçue tout de suite (`deliveredLive`) ou s'il la recevra en notification
+                // (#919 ; le porteur, 2026-12-09, réponse A).
+                const live = answer.item?.deliveredLive !== false;
+                const [text, variant] = !answer.ok ? ["failed", "error"] : live ? ["sent", "success"] : ["sentPush", "info"];
+                context.toast.open(t(`play.invite.${text}`, { name }), { variant });
             },
         });
     };
@@ -862,19 +1236,21 @@ function KeyboardPanel({ typeText, context, onClose, onDone }) {
     };
 
     return (
-        <SidePanel label={t("play.keyboard.title")} firstKey="pk-text" onClose={onClose}>
+        <SidePanel label={t("play.keyboard.title")} onClose={onClose}>
 
             <Form props={{ onSubmit: (event) => {
                 event.preventDefault();
                 text && send();
             } }}>
                 <Section title={t("play.keyboard.text")} help={t("play.keyboard.help")} sense="modify">
-                <Rows>
-                    <TextRow id="pk-text" label={t("play.keyboard.text")} help={t("play.keyboard.textHelp")} value={text} onChange={(value) => setText(value || "")}
-                        props={{ id: "pk-text", autoCapitalize: "off", spellCheck: false }} />
-                    <SubmitRow><FormButton id="pk-send" label={t("play.keyboard.send")} isReplaced={Boolean(text)} /></SubmitRow>
-                </Rows>
+                    <Rows>
+                        <TextRow id="pk-text" label={t("play.keyboard.text")} help={t("play.keyboard.textHelp")} value={text} onChange={(value) => setText(value || "")}
+                            props={{ id: "pk-text", autoCapitalize: "off", spellCheck: false }} />
+                    </Rows>
                 </Section>
+                <ButtonSection state={text ? t("submit.keyboardSend.ready") : t("submit.keyboardSend.idle")}>
+                    <FormButton id="pk-send" label={t("play.keyboard.send")} isReplaced={Boolean(text)} />
+                </ButtonSection>
             </Form>
         </SidePanel>
     );
@@ -902,11 +1278,69 @@ function videoChoiceLabel(t, switches) {
 // ou un type de partie sans paliers (le rétro, le téléphone).
 const singleReason = (platform) => (platform === "streamex" ? "single" : platform === "remoteplay" ? "singleConsole" : "singleKind");
 
-function VideoPanel({ switches, set, platform, onClose, onDone }) {
-    const { t } = useTranslation();
+// LE TEST DE VITESSE, EN PARTIE AUSSI (#843 ; le porteur, 2026-12-08 : dans les réglages du flux et dans ce menu) : le
+// même « Détecter le réseau » que les réglages du flux, vers le serveur de la partie (la page de jeu y adresse déjà ses
+// requêtes, setStreamBase). Il montre la latence et le débit, puis choisit le plus grand flux de la partie que la mesure
+// permet. Une partie qui n'a qu'un flux ne montre que les chiffres. Le flux en cours occupe une part du réseau pendant la
+// mesure : le débit lu est ce qui reste à côté de lui.
+const streamFitting = (streams, resolution) => {
+    const height = parseInt(resolution, 10);
+    const index = streams.findIndex((stream) => stream.height <= height);
+
+    return index >= 0 ? index : streams.length - 1;
+};
+
+// LA TAILLE DU FLUX D'UNE PARTIE RÉTRO CHANGE EN PLEINE PARTIE (`#93` ; le porteur, 2026-12-08 : « Je n'avais pas la
+// possibilité de baisser la qualité de l'image quand j'étais en 1080p@60 ça ne me proposait pas les résolutions plus
+// basses », puis A) : un seul flux, que le propriétaire redimensionne (`resize`, déclaré par la partie : le téléphone ne
+// le sait pas encore) ; les autres le reçoivent à la nouvelle taille. L'échelle est celle du lancement (streamOptionsOf).
+function VideoPanel({ switches, set, platform, consoleId, resize, onClose, onDone }) {
+    const { t, i18n } = useTranslation();
+    const [probing, setProbing] = useState(false);
+    // La dernière mesure, l'état du geste (`#844`, comme dans la fiche du jeu : probeState).
+    const [measured, setMeasured] = useState(null);
     const streams = switches.videoStreams;
     const single = streams.length < 2;
-    const options = single
+    const resizes = single && Boolean(resize) && streams.length === 1;
+    const sizeLabel = (resolution) => streamLabel(t, { height: parseInt(resolution, 10), fps: streams[0]?.fps });
+    // La réussite et l'échec de la mesure, sous son bouton (`#917`), jusqu'au prochain choix du flux.
+    const reply = useFormReply(switches.videoQuality);
+    const detect = async () => {
+        reply.clear();
+        setProbing(true);
+
+        try {
+            const { latencyMs, throughputKbps, suggestion } = await probeNetworkAndSuggestPreset();
+            const figures = { latency: formatLatency(latencyMs), throughput: formatRate(throughputKbps) };
+            // Ce que la mesure a trouvé, une chose par puce, comme dans les réglages du flux (« en bullet points »).
+            const found = [t("gear.probeLatency", figures), t("gear.probeThroughput", figures)];
+            setMeasured(suggestion ? { ...figures, at: timeOf(new Date().toISOString(), i18n.language) } : { failed: t("gear.probeUnreachable") });
+
+            if (!suggestion) {
+                reply.warning(t("gear.probeUnreachable"));
+            } else if (resizes) {
+                resize(suggestion.resolution);
+                reply.success(t("gear.probeDone"), [...found, t("play.video.probeStream", { stream: sizeLabel(suggestion.resolution) })]);
+            } else if (single) {
+                reply.success(t("gear.probeDone"), found);
+            } else {
+                const index = streamFitting(streams, suggestion.resolution);
+                set({ videoQuality: String(index) });
+                reply.success(t("gear.probeDone"), [...found, t("play.video.probeStream", { stream: streamLabel(t, streams[index]) })]);
+            }
+        } catch {
+            setMeasured({ failed: t("gear.probeFailed") });
+            reply.failed(t("gear.probeFailed"));
+        }
+        setProbing(false);
+    };
+    const options = resizes
+        ? streamOptionsOf("resolution").map((resolution) => ({
+            value: resolution,
+            icon: streamIcon({ height: parseInt(resolution, 10) }),
+            label: sizeLabel(resolution),
+        }))
+        : single
         ? streams.map((stream) => ({ value: "0", icon: streamIcon(stream), label: streamLabel(t, stream), help: t("play.video.hostHelp") }))
         : [
             { value: "auto", icon: "bi-magic", label: t("play.video.auto"), help: t("play.video.autoHelp") },
@@ -917,99 +1351,126 @@ function VideoPanel({ switches, set, platform, onClose, onDone }) {
                 help: t(index === 0 ? "play.video.hostHelp" : "play.video.tierHelp"),
             })),
         ];
-    const value = single ? "0" : switches.videoQuality;
+    // LA RÉSOLUTION CHOISIE EST UN PLAFOND (#908) : un jeu rétro plus petit part à sa taille, et la carte cochée reste
+    // celle qu'on a choisie (`ceiling`) ; « En ce moment » dit le flux tel qu'il part.
+    const value = resizes ? `${streams[0].ceiling || streams[0].height}p` : single ? "0" : switches.videoQuality;
     const current = streams[switches.videoCurrent];
 
     return (
         <SidePanel label={t("play.video.title")} firstKey={`pv-quality-${Math.max(0, options.findIndex((option) => option.value === value))}`} onClose={onClose}>
-            <Section title={t("play.video.streamTitle")} sense="modify">
-                {options.length > 0 && (
-                    <Rows>
-                        <RadioRow id="pv-quality" help={t("play.video.short")} value={value} onChange={(next) => {
-                            set({ videoQuality: next });
+            <Section title={t("play.video.streamTitle")} help={t("play.video.streamHelp")} sense="modify">
+                <Rows>
+                    {options.length > 0 && (
+                        <RadioRow id="pv-quality" help={t(resizes ? "play.video.resizeHelp" : "play.video.short")} value={value} onChange={(next) => {
+                            if (resizes) {
+                                resize(next);
+                            } else {
+                                set({ videoQuality: next });
+                            }
                             onDone();
-                        }} options={options} disabled={single} />
-                    </Rows>
-                )}
-                {single ? <Note>{t(`play.video.${singleReason(platform)}`)}</Note> : current && <Note>{t("play.video.now", { stream: streamLabel(t, current) })}</Note>}
+                        }} options={options} disabled={single && !resizes} />
+                    )}
+                </Rows>
+                {single && !resizes ? <Note>{t(`play.video.${singleReason(platform)}`)}</Note> : current && <Note>{t("play.video.now", { stream: streamLabel(t, current) })}</Note>}
             </Section>
+            <ButtonSection state={probeState(t, probing, measured)} reply={reply.view}>
+                <FormButton id="pv-probe" type="button" kind="other" isReplaced pending={probing} label={t("gear.autoDetect")} onClick={detect} />
+            </ButtonSection>
+            {/* LE FILTRE DE L'IMAGE D'UN JEU RÉTRO (#929) : le même choix que dans « Réglages du flux » de la console, gardé dans
+                ce navigateur et appliqué tout de suite, sans relancer la partie. Après le bouton de mesure, qui ne le touche
+                pas. */}
+            {platform === "retrogaming" && (
+                <Section title={t("play.video.pictureTitle")} help={t("play.video.pictureHelp")} sense="modify">
+                    <Rows>
+                        <PictureFilterRow id="pv-filter" value={switches.pictureFilter} onChange={(filter) => {
+                            savePictureFilter(consoleId, filter);
+                            set({ pictureFilter: filter });
+                            onDone();
+                        }} />
+                    </Rows>
+                </Section>
+            )}
         </SidePanel>
     );
 }
 
-// QUITTER UNE PARTIE : LA FENÊTRE DE CONFIRMATION DE SKELETON (useConfirm ; le porteur, 2026-11-16 : « le modal quand on
-// quitte une session doit être avec confirmation. Utilise toujours ce que propose skeleton »), son choix dans son corps
-// (`body`, comme la note d'un backup) — et toujours UN SÉLECTEUR, jamais trois boutons côte à côte (le porteur,
-// 2026-11-14, chantier 53, P12 : « avoir les 3 boutons avant de quitter n'est pas ergonomique et c'est moche. On peut
-// facilement cliquer sur l'autre bouton sans faire exprès. Il faut un selectbox qui demande quoi faire. Et par défaut
-// quitter et tuer la session car j'ai remarqué que beaucoup de gens ne tue pas la session après avoir quitté. ») :
-//   - le propriétaire qui joue : « Que faire de la partie ? » — quitter et l'arrêter (le défaut, `store`), quitter et la
-//     laisser tourner, quitter et la mettre en pause (un cœur seulement : une PS5 ou un conteneur streamex ne se gèlent
-//     pas) —, l'état à sauver en partant (rétro) ; puis Annuler et Quitter, les boutons de Skeleton ;
-//   - qui ne peut pas arrêter la partie (il regarde, il a emprunté une manette, il joue chez un autre) : sa seule issue,
-//     dite en question, et son bouton — ni sélecteur ni choix ;
-//   - Annuler, B, Échap ou un toucher sur le voile referment sans rien faire ; la lumière revient sur « Quitter la
-//     partie ».
-// À LA MANETTE : la lumière arrive sur Annuler (toute confirmation de Skeleton), HAUT mène au sélecteur, GAUCHE et
-// DROITE y changent l'option. La partie ne se quitte qu'une fois la fenêtre refermée (`whenClosed`) : rien d'elle ne
-// reste dans la page de jeu qui s'en va (en plein écran, Skeleton la pose, voile compris, dans l'élément en plein écran :
-// skeleton.js).
-// UNE CONSOLE REMOTE PLAY SE MET EN VEILLE en partant, en deuxième choix (chantier 69 ; le porteur, 2026-11-19 : « envoyer
-// un signal d'arrêt à la console […] et le mettre en seconde position »).
-// REMOTE PLAY N'A PAS « ARRÊTER LA PARTIE » (le porteur, 2026-11-19 : « c'est exactement ce que fait "Mettre la console en
-// veille et quitter" ») : la veille d'abord, puis partir en la laissant tourner.
+// QUITTER UNE PARTIE : UN PANNEAU DU MENU, PLUS UNE FENÊTRE (`#918` ; le porteur, 2026-12-09 : « le modal pour quitter
+// une partie est trop gros quand on est en landscape sur certains téléphone. Ce que je propose c'est de faire passer
+// "Éteindre la console/PC" en lien plutôt que modal », puis, dans l'issue #102, « bouton mais qui change d'état par
+// rapport à l'option choisie : quitter et laisser tourner ou quitter et éteindre la console ») : le panneau défile, il
+// tient sur un téléphone couché. Jamais trois boutons côte à côte (le porteur, 2026-11-14, chantier 53, P12 : « avoir les
+// 3 boutons avant de quitter n'est pas ergonomique et c'est moche. On peut facilement cliquer sur l'autre bouton sans
+// faire exprès. […] Et par défaut quitter et tuer la session car j'ai remarqué que beaucoup de gens ne tue pas la session
+// après avoir quitté. ») ; LE SÉLECTEUR D'ALORS EST DEVENU DES INTERRUPTEURS (le porteur, 2026-12-09 : « Tu peux
+// remplacer le selectbox par des switches : arrêter la partie en quittant, défaut checked si on est propriétaire et seul
+// joueur, si pas seul joueur alors un chèque. Pareil pour le reste qui varie d'après la console ») :
+//   - qui peut arrêter la partie (le propriétaire, qu'il joue ou qu'il regarde, `#885`) : « Arrêter la partie en
+//     quittant », allumé quand il joue seul, éteint quand d'autres jouent ; « Mettre la partie en pause en quittant »
+//     (un cœur seulement : une PS5 ou un conteneur streamex ne se gèlent pas) ; en Remote Play, « Mettre la console en
+//     veille en quittant » à la place d'arrêter. Ils s'excluent : en allumer un éteint l'autre ; tous éteints, la partie
+//     continue sans lui. Puis l'état à sauver en partant (rétro), et le bouton, qui porte ce qui est allumé : son nom, et
+//     le rouge quand il arrête la partie ou endort la console ;
+//   - qui ne peut pas l'arrêter (il regarde, il a emprunté une manette, il joue chez un autre) : sa seule issue, son état
+//     et son bouton — ni sélecteur ni choix (`#918`, réponse 3 : « A », le même panneau pour tout le monde).
+// Le retour arrière ouvre le menu sur ce panneau (PlayShell.jsx, `openQuit` ; réponse 2 : « A »).
+// UNE CONSOLE REMOTE PLAY SE MET EN VEILLE en partant (chantier 69 ; le porteur, 2026-11-19 : « envoyer un signal d'arrêt
+// à la console »). ELLE N'A PAS « ARRÊTER LA PARTIE » (le porteur, 2026-11-19 : « c'est exactement ce que fait "Mettre la
+// console en veille et quitter" ») : son interrupteur est la veille ; éteint, on part en la laissant tourner.
+// `quitChoices` : ce que la partie permet, le premier allumé par défaut quand on joue seul ; « leave » = tout éteint.
 const quitChoices = (retro, remote = false) => (remote ? ["standby", "leave"] : ["kill", "leave", ...(retro ? ["pause"] : [])]);
 const quitChoiceOf = (values, retro, remote = false) => (quitChoices(retro, remote).includes(values.onQuit) ? values.onQuit : quitChoices(retro, remote)[0]);
 
-// Le corps de la fenêtre : le choix, et l'état à sauver d'un jeu rétro — retenus dans `store`, lu à la confirmation.
-function QuitChoice({ retro, remote, store }) {
+// Le choix vit dans `store` (PlayShell.jsx) : l'état à sauver y reste le temps de la page. `onQuit({ onQuit,
+// saveStateOnQuit })` quitte (PlayShell.jsx, `quit`).
+function QuitPanel({ session, isWatching, isOwner, borrowing, othersPlay, store, onQuit, onClose }) {
     const { t } = useTranslation();
     const values = useSyncExternalStore(store.subscribe, store.getSnapshot);
-    const choice = quitChoiceOf(values, retro, remote);
-
-    return (
-        <div className="text-start">
-            <Rows>
-                <SelectRow id="pq-choice" label={t("play.quit.what")} help={t(`play.quit.help.${choice}`)} value={choice} onChange={(next) => store.setValues({ onQuit: next })}
-                    options={quitChoices(retro, remote).map((name) => ({ value: name, label: t(`play.quit.choice.${name}`) }))} />
-                {retro && <SwitchRow id="pq-save" label={t("play.quit.save")} help={t("play.quit.saveHelp")} checked={Boolean(values.saveStateOnQuit)}
-                    onChange={(on) => store.setValues({ saveStateOnQuit: on })} />}
-            </Rows>
-        </div>
-    );
-}
-
-// `useQuitFlow(options)` rend la fonction qui ouvre la sortie. `options` : la partie (`session`), qui je suis
-// (`isWatching`, `isOwner`, `borrowing`), le choix retenu (`store`), et ce qui quitte (`onConfirm({ onQuit,
-// saveStateOnQuit })`, PlayShell.jsx) — lus à l'ouverture, jamais figés.
-export function useQuitFlow(options) {
-    const { t } = useTranslation();
-    const confirm = useConfirm();
-    const latest = useRef(options);
-    latest.current = options;
-
-    return useCallback(() => {
-        const { session, isWatching, isOwner, borrowing, othersPlay, store } = latest.current;
-        const canEnd = isOwner && !isWatching && !borrowing;
-        const retro = session.platform === "retrogaming" || session.platform === "device";
-        const remote = session.platform === "remoteplay";
-        // D'AUTRES JOUENT : le choix s'ouvre sur « Quitter et laisser la partie tourner » (le porteur, 2026-11-19 : « ça
-        // permettra de ne pas couper tout de suite la session des autres ») ; sinon sur le premier choix.
+    const [pending, setPending] = useState(false);
+    const canEnd = isOwner && !borrowing;
+    const retro = (session.platform === "retrogaming" || session.platform === "device") && !isWatching;
+    const remote = session.platform === "remoteplay";
+    const kind = borrowing ? "return" : isWatching ? "watch" : "leave";
+    // D'AUTRES JOUENT : rien d'allumé, la partie continuera (le porteur, 2026-11-19 : « ça permettra de ne pas couper tout
+    // de suite la session des autres ») ; seul, arrêter (ou endormir la console) est allumé. À l'ouverture.
+    useLayoutEffect(() => {
         if (canEnd) {
             store.setValues({ onQuit: othersPlay ? "leave" : quitChoices(retro, remote)[0] });
         }
-        const kind = borrowing ? "return" : isWatching ? "watch" : "leave";
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const choice = quitChoiceOf(values, retro, remote);
+    const leave = async () => {
+        setPending(true);
+        try {
+            await onQuit({ ...store.getSnapshot(), onQuit: canEnd ? choice : kind });
+        } finally {
+            setPending(false);
+        }
+    };
 
-        confirm({
-            title: t(canEnd ? "play.menu.quit" : `play.quit.title.${kind}`),
-            body: canEnd ? <QuitChoice retro={retro} remote={remote} store={store} /> : null,
-            message: canEnd || !i18n.exists(`play.quit.help.${kind}`) ? null : t(`play.quit.help.${kind}`),
-            confirmLabel: t(canEnd ? "play.quit.submit" : `play.quit.confirm.${kind}`),
-            whenClosed: true,
-            onConfirm: () => {
-                const values = store.getSnapshot();
-                latest.current.onConfirm({ ...values, onQuit: canEnd ? quitChoiceOf(values, retro, remote) : kind });
-            },
-        });
-    }, [confirm, t]);
+    return (
+        <SidePanel label={t("play.menu.quit")} onClose={onClose}>
+            <Form props={{ onSubmit: (event) => {
+                event.preventDefault();
+                !pending && leave();
+            } }}>
+                {canEnd && (
+                    <Section title={t("play.quit.section")} help={t("play.quit.sectionHelp")} sense="modify">
+                        <Rows>
+                            {quitChoices(retro, remote).filter((name) => name !== "leave").map((name) => (
+                                <SwitchRow key={name} id={`pq-${name}`} label={t(`play.quit.switch.${name}`)} help={t(`play.quit.help.${name}`)} checked={choice === name}
+                                    onChange={(on) => store.setValues({ onQuit: on ? name : "leave" })} />
+                            ))}
+                            {retro && <SwitchRow id="pq-save" label={t("play.quit.save")} help={t("play.quit.saveHelp")} checked={Boolean(values.saveStateOnQuit)}
+                                onChange={(on) => store.setValues({ saveStateOnQuit: on })} />}
+                        </Rows>
+                    </Section>
+                )}
+                <ButtonSection state={t(`play.quit.help.${canEnd ? choice : kind}`)}>
+                    <FormButton id="pq-submit" label={t(canEnd ? `play.quit.choice.${choice}` : `play.quit.confirm.${kind}`)} isReplaced pending={pending}
+                        kind={canEnd && (choice === "kill" || choice === "standby") ? "danger" : "main"} />
+                </ButtonSection>
+            </Form>
+        </SidePanel>
+    );
 }

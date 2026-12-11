@@ -1,0 +1,76 @@
+#!/bin/sh
+# LE PROGRAMME DE LA SESSION DE GAMEFLEX OS (chantier 93), lancé par cage sous l'utilisateur `gameflex`.
+#
+# L'AppImage livrée avec l'image (/usr/lib/gameflex) est copiée dans le dossier de l'utilisateur, sur la partition des
+# données : c'est là que sa mise à jour (la console de GameFlex, update.go) la remplace. La copie est écrite sur le
+# disque avant d'être mise à sa place (une console se débranche sans prévenir), et refaite si elle n'est pas entière —
+# ou plus ancienne que celle livrée (`#941` : une nouvelle image du système gardait l'interface d'avant). Chacune a sa
+# fiche à côté d'elle (`<AppImage>.json`, tools/appimage/build.sh, et update.go qui l'écrit à chaque mise à jour) ; la
+# date de construction qu'elle porte dit la plus récente.
+# GAMEFLEX_KIOSK=1 : la fenêtre prend tout l'écran, sans cadre (window/main.js).
+set -eu
+# L'AppImage de la machine : GameFlex-x86_64 (clé USB d'un PC) ou GameFlex-aarch64 (carte SD d'un Raspberry Pi).
+arch=$(uname -m)
+shipped=/usr/lib/gameflex/GameFlex-$arch.AppImage
+installed="$HOME/.local/share/gameflex/GameFlex-$arch.AppImage"
+
+# whole — l'AppImage est entière : le système de fichiers qu'elle porte (squashfs) commence par sa signature, et le
+# fichier va jusqu'à la fin que ce système de fichiers déclare.
+whole() {
+    offset=$("$1" --appimage-offset 2>/dev/null) || return 1
+    [ "$(od -An -c -j "$offset" -N 4 "$1" | tr -d ' ')" = hsqs ] || return 1
+    used=$(od -An -t u8 -j $((offset + 40)) -N 8 "$1" | tr -d ' ')
+    [ "$(stat -c %s "$1")" -ge $((offset + used)) ]
+}
+
+# builtAt — la date de construction qu'une fiche porte ; rien sans fiche.
+builtAt() {
+    [ -f "$1" ] && sed -n 's/.*"builtAt": *"\([^"]*\)".*/\1/p' "$1" || true
+}
+
+# older — la copie installée est-elle plus ancienne que celle livrée ? Les dates ont la même forme (aaaa-mm-jjThh:mm:ssZ) :
+# l'ordre des chaînes est celui du temps ; une copie sans fiche l'est dès que la livrée en a une.
+older() {
+    shippedAt=$(builtAt "$shipped.json")
+    installedAt=$(builtAt "$installed.json")
+    [ "$(printf '%s\n%s\n' "$installedAt" "$shippedAt" | sort | tail -n 1)" != "$installedAt" ]
+}
+
+if [ ! -x "$installed" ] || ! whole "$installed" || older; then
+    mkdir -p "$(dirname "$installed")"
+    cp "$shipped" "$installed.part"
+    chmod 755 "$installed.part"
+    sync "$installed.part"
+    mv "$installed.part" "$installed"
+    if [ -f "$shipped.json" ]; then
+        cp "$shipped.json" "$installed.json"
+    else
+        rm -f "$installed.json"
+    fi
+    sync "$(dirname "$installed")"
+fi
+
+# SUR UN RASPBERRY PI, L'ÉCRAN EN 1080P AU PLUS, à sa fréquence la plus haute. Sans cela, un téléviseur 4K tourne dans
+# sa définition, que la puce du Pi 4 ne sort qu'à 30 Hz : quatre fois plus de points à dessiner, deux fois moins
+# d'images. Sur un vrai Pi 4, la bibliothèque mettait deux secondes à passer d'une console à l'autre (2026-12-07).
+# cage laisse wlr-randr choisir le mode de chaque écran ; le meilleur est le plus grand qui tient dans 1920 × 1080,
+# puis le plus rapide.
+if grep -qs 'Raspberry Pi' /proc/device-tree/model; then
+    wlr-randr | awk '
+        /^[^ ]/ { output = $1 }
+        /^    [0-9]+x[0-9]+ px/ {
+            split($1, size, "x")
+            area = size[1] * size[2]
+            if (size[1] <= 1920 && size[2] <= 1080 && (area > best_area[output] || (area == best_area[output] && $3 + 0 > best_rate[output]))) {
+                best_area[output] = area
+                best_rate[output] = $3 + 0
+                best[output] = $1 "@" $3 "Hz"
+            }
+        }
+        END { for (output in best) print output, best[output] }' |
+        while read -r output mode; do
+            wlr-randr --output "$output" --mode "$mode" || true
+        done
+fi
+export GAMEFLEX_KIOSK=1
+exec "$installed"

@@ -9,11 +9,11 @@ import { Section } from "../../bricks/Section.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 
 // LES NOTIFICATIONS (profile/settings/Notifications.jsx de la webapp), sur la page Application
-// (Application.jsx) : l'abonnement de CET appareil (les invitations, même la page fermée) est une tuile en
+// (Application.jsx) : l'abonnement de CET appareil (les invitations, même la page fermée) est un interrupteur en
 // tête de la page (usePush) ; cette section dit l'autorisation du navigateur et les types de notification du
 // compte — tous grisés, comme dans la webapp : seules les invitations sont envoyées pour l'instant. Sur une
 // adresse qui n'est pas sûre (http hors localhost), le navigateur refuse service worker et push : on le dit,
-// et la tuile reste grisée plutôt que de faire semblant.
+// et l'interrupteur reste grisé plutôt que de faire semblant.
 
 const PERMISSIONS = { granted: "push.permissionGranted", denied: "push.permissionDenied", default: "push.permissionDefault" };
 const TYPES = [
@@ -43,8 +43,8 @@ export function usePush(enabled) {
         };
     }, [enabled]);
 
-    // ALLUMER OU ÉTEINDRE, au bouton de la section (Application.jsx, SaveSection) : la réponse lui revient
-    // (`{ ok, detail | errorMessage }`), qu'elle montre en fenêtre.
+    // ALLUMER OU ÉTEINDRE, au changement de l'interrupteur (Application.jsx, SaveSection, `#845`) : la réponse lui revient
+    // (`{ ok, detail | errorMessage }`), qu'elle montre dans un toast.
     const toggle = async (wanted) => {
         setDevice(wanted);
 

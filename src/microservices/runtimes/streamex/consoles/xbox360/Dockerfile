@@ -37,7 +37,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # depuis le 2026-03-24, et ses adresses répondent 404 depuis le 2026-06-24.
 # Le nom de l'AppImage de l'éditeur ne porte pas la version : le fichier
 # rangé dans la bibliothèque, lui, la porte (consoles/emulators.sh).
-ARG XENIA_RELEASE=f9431eb
+ARG XENIA_RELEASE=47c5fe5
 ARG XENIA_FILE=xenia_canary_linux-${XENIA_RELEASE}.AppImage
 # La version, pour que le journal d'une partie dise contre quoi on jouait.
 ENV XENIA_RELEASE=${XENIA_RELEASE}

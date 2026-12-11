@@ -62,13 +62,13 @@
 emulator_file() {
     case "$1" in
         switch) echo "citron_nightly-0237a9b88-linux-x86_64_v3.AppImage" ;;
-        switch-eden) echo "Eden-Linux-d85bad8924-amd64-clang-pgo.AppImage" ;;
+        switch-eden) echo "Eden-Linux-34de325f73-amd64-clang-pgo.AppImage" ;;
         # Lichii publie, comme Xenia, un nom SANS version : celui rangé ici la
-        # porte (sa version publiée, build-457).
-        switch2) echo "Lichii-build-457-x86_64-pgo.AppImage" ;;
-        xbox)   echo "xemu-0.8.139-x86_64.AppImage" ;;
+        # porte (sa version publiée, build-596).
+        switch2) echo "Lichii-build-596-x86_64-pgo.AppImage" ;;
+        xbox)   echo "xemu-0.8.140-x86_64.AppImage" ;;
         wiiu)   echo "Cemu-2.6-x86_64.AppImage" ;;
-        ps3)    echo "rpcs3-v0.0.44-20684-67d37631_linux64.AppImage" ;;
+        ps3)    echo "rpcs3-v0.0.44-20699-10714e5f_linux64.AppImage" ;;
         # La PS4 publie un ZIP qui CONTIENT l'AppImage : le fichier gardé est
         # donc le zip, et le déballage fait les deux étages (unzip, puis
         # --appimage-extract). Le pkgextract, lui, est un outil et non
@@ -79,15 +79,15 @@ emulator_file() {
         # Xenia publie une AppImage par commit, sous un nom SANS version :
         # celui rangé ici la porte, pour qu'une montée de version ne
         # retrouve pas l'ancienne sous le même nom.
-        xbox360) echo "xenia_canary_linux-f9431eb.AppImage" ;;
+        xbox360) echo "xenia_canary_linux-47c5fe5.AppImage" ;;
         # La console PC (chantier 97) : Wine, la construction wine-proton de
         # Kron4ek en WoW64. DXVK et VKD3D-Proton se rangent à côté, dans
-        # cores/pc/ (dxvk-3.2.tar.gz, vkd3d-proton-3.2.tar.zst) : l'image les
+        # cores/pc/ (dxvk-3.2.1.tar.gz, vkd3d-proton-3.2.tar.zst) : l'image les
         # nomme dans GAMEFLEX_DXVK_FILE et GAMEFLEX_VKD3D_FILE.
         pc)     echo "wine-proton-11.0-3-amd64-wow64.tar.xz" ;;
         # Proton, le second émulateur du PC (chantier 99) : GE-Proton, rangé
         # à côté de Wine dans cores/pc/. Il porte ses DXVK et VKD3D-Proton.
-        pc-proton) echo "GE-Proton11-16-x86_64.tar.gz" ;;
+        pc-proton) echo "GE-Proton11-17-x86_64.tar.gz" ;;
         *)      echo "" ;;
     esac
 }

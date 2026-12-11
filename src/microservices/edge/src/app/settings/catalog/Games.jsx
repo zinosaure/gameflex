@@ -324,7 +324,7 @@ export default function Catalog() {
 
     return (
         <SettingsPage title={t("settings.items.catalogGames.label")} parent="/settings">
-            <Section title={t("library.gamesTitle")} sense="info">
+            <Section title={t("library.gamesTitle")} help={t("catalog.gamesHelp")} sense="info">
                 <Listing items={shown} overall={games.length} loading={!games.length && pending} search={search} onSearch={(q) => update({ q, page: null })} placeholder={t("games.search")}
                     searchKey="cg-search"
                     page={read("page")} onPage={(page) => update({ page })}
@@ -332,16 +332,18 @@ export default function Catalog() {
                     empty={t(games.length ? "catalog.noneMatching" : "catalog.none")}
                     filterCount={filterCount} filters={[
                         {
-                            key: "favorites", title: t("catalog.filters.favorites"), rows: (
+                            key: "favorites", title: t("catalog.filters.favorites"), help: t("catalog.filters.favoritesHelp"), rows: (
                                 <SwitchRow id="cf-favorites" label={t("catalog.onlyFavorites")} help={t("catalog.onlyFavoritesHelp")} checked={onlyFavorites}
                                     onChange={(on) => update({ fav: on ? "1" : null, page: null })} />
                             ),
                         },
-                        switchGroup({ key: "sources", title: t("library.sourcesTitle"), id: "cf-src", choices: sources, hidden: hiddenSources, onChange: toggle("nosource", hiddenSources) }),
+                        switchGroup({ key: "sources", title: t("library.sourcesTitle"), help: t("filters.sourcesHelp"), id: "cf-src", choices: sources, hidden: hiddenSources,
+                            onChange: toggle("nosource", hiddenSources) }),
                         statusGroup({ t, id: "cf-st", hidden: hiddenStatuses, onChange: toggle("nostatus", hiddenStatuses) }),
                         sizeGroup({ t, id: "cf", minSize, onMinSize: (value) => update({ minSize: value, page: null }), heaviest,
                             onHeaviest: (on) => update({ sort: on ? "size" : null, page: null }) }),
-                        switchGroup({ key: "consoles", title: t("catalog.filters.consoles"), id: "cf-console", hidden: hiddenConsoles, onChange: toggle("noconsole", hiddenConsoles),
+                        switchGroup({ key: "consoles", title: t("catalog.filters.consoles"), help: t("catalog.filters.consolesHelp"), id: "cf-console",
+                            hidden: hiddenConsoles, onChange: toggle("noconsole", hiddenConsoles),
                             choices: consoleChoices.map((entry) => ({ value: entry.id, label: entry.name })) }),
                     ]}
                     placeholderRow={() => <PlaceholderRow lead="cover" />}
@@ -482,7 +484,7 @@ export function GameSheet({ console, game, onRemoved = null }) {
 
         if (!ticket) {
             setPending(null);
-            toast(downloadRefusalOf(answer, game, origin, t));
+            toast(downloadRefusalOf(answer, game, origin, t), "danger");
 
             return;
         }
@@ -490,7 +492,7 @@ export function GameSheet({ console, game, onRemoved = null }) {
         setPending(null);
 
         if (handed) {
-            toast(t("catalog.download.inBrowser"));
+            toast(t("catalog.download.inBrowser"), "info");
         }
     };
 
@@ -498,7 +500,7 @@ export function GameSheet({ console, game, onRemoved = null }) {
         setPending("favorite");
         const answer = await setFavorite({ consoleId: console.id, reference: game.reference, serverId: game.peer, title: game.title }, !favorite);
         setPending(null);
-        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name }) : answer.detail || t("favorites.failed"));
+        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name }) : answer.detail || t("favorites.failed"), answer.ok ? "success" : "danger");
 
         if (answer.ok && favorite) {
             onRemoved?.();
@@ -536,9 +538,9 @@ export function GameSheet({ console, game, onRemoved = null }) {
                 <Rows>
                     <NavRow id="cg-download-game" icon="bi-download" label={t("catalog.download.game")}
                         help={[formatSize(game.sizeBytes), game.peer != null ? origin : null].filter(Boolean)}
-                        pending={pending === "game"} opens="action" onOpen={() => download("game", downloadTicket, ticketDownloadUrl)} />
+                        pending={pending === "game"} opens="download" onOpen={() => download("game", downloadTicket, ticketDownloadUrl)} />
                     <NavRow id="cg-download-metadata" icon="bi-file-earmark-zip" label={t("catalog.download.metadata")} help={t("catalog.download.metadataHelp")}
-                        pending={pending === "metadata"} opens="action" onOpen={() => download("metadata", metadataArchiveTicket, metadataArchiveUrl)} />
+                        pending={pending === "metadata"} opens="download" onOpen={() => download("metadata", metadataArchiveTicket, metadataArchiveUrl)} />
                 </Rows>
             </Section>
             <Section title={t("more")} help={t("catalog.moreHelp")} sense="optional">

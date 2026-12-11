@@ -1,0 +1,39 @@
+# LA SESSION DE GAMEFLEX OS (chantier 93) : l'utilisateur `gameflex` connecté seul sur le premier écran (tty1), cage (un
+# compositeur Wayland « kiosque » : une seule fenêtre, en plein écran) et GameFlex dedans (/usr/lib/gameflex/session).
+# Relancée si elle s'arrête. Le patron est celui que cage documente pour démarrer avec systemd.
+[Unit]
+Description=GameFlex
+After=systemd-user-sessions.service dbus.socket systemd-logind.service
+Wants=dbus.socket systemd-logind.service
+# Le premier écran est à elle : pas d'invite de connexion dessus.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+ConditionPathExists=/dev/tty0
+# Les données (la partition montée sur /home) d'abord.
+RequiresMountsFor=/home/gameflex
+# Relancée sans fin : une console ne renonce pas après cinq essais.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=gameflex
+WorkingDirectory=~
+# Une vraie session (logind) : l'écran, le son, les manettes passent à l'utilisateur de la session active.
+PAMName=gameflex-session
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+UtmpIdentifier=tty1
+UtmpMode=user
+# Ce que GameFlex écrit va au journal (journalctl -u gameflex-session), pas à l'écran.
+StandardOutput=journal
+StandardError=journal
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/bin/cage -d -- /usr/lib/gameflex/session
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

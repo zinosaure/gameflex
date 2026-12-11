@@ -136,8 +136,10 @@ type federationTokenResponse struct {
 	// les serveurs fédérés d'ici qu'on relaie au porteur de cet accès, un par un.
 	RelayAllowed   bool    `json:"relay_allowed"`
 	RelayedServers []int64 `json:"relayed_servers"`
-	CreatedAt      any     `json:"created_at"`
-	LastUsedAt     any     `json:"last_used_at"`
+	// Kind — qui a échangé l'accès (chantier 100, S2) : `server`, `phone`, `client`, ou vide (un jeton collé à la main).
+	Kind       string `json:"kind"`
+	CreatedAt  any    `json:"created_at"`
+	LastUsedAt any    `json:"last_used_at"`
 	// Token n'est rempli qu'à la création, jamais dans une liste.
 	Token string `json:"token,omitempty"`
 }
@@ -217,7 +219,7 @@ func (server *Server) handleCreateFederationToken(w http.ResponseWriter, r *http
 // handleListFederationTokens — GET /api/v1/federation/tokens.
 func (server *Server) handleListFederationTokens(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	rows, err := server.db.Query(
-		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers FROM federation_tokens ORDER BY id DESC`,
+		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers, kind FROM federation_tokens ORDER BY id DESC`,
 	)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -230,7 +232,7 @@ func (server *Server) handleListFederationTokens(w http.ResponseWriter, r *http.
 		var item federationTokenResponse
 		var createdAt, lastUsedAt sql.NullString
 		var granted, relayed string
-		if err := rows.Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed); err != nil {
+		if err := rows.Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed, &item.Kind); err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
 		}
@@ -262,6 +264,9 @@ func (server *Server) handleListFederationTokens(w http.ResponseWriter, r *http.
 // qui pouvait déjà révoquer et recréer.
 func (server *Server) handleUpdateFederationToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
+		// Label — son nom : celui du serveur qui a échangé le code d'appairage, ou celui tapé pour un QR code ou un jeton
+		// (chantier 106) ; il se change ensuite.
+		Label          *string   `json:"label"`
 		Scopes         *[]string `json:"scopes"`
 		Consoles       *[]string `json:"consoles"`
 		RemoteAdmin    *bool     `json:"remote_admin"`
@@ -275,6 +280,17 @@ func (server *Server) handleUpdateFederationToken(w http.ResponseWriter, r *http
 		return
 	}
 	answer := federationTokenResponse{}
+	if body.Label != nil {
+		label := trimmedTo(*body.Label, accountTokenLabelMax)
+		if label == "" {
+			respondErrorCode(w, http.StatusBadRequest, "bad_request", "A name is required.")
+			return
+		}
+		if !server.updateFederationToken(w, r, `UPDATE federation_tokens SET label = ? WHERE id = ?`, label) {
+			return
+		}
+		answer.Label = label
+	}
 	if body.Scopes != nil {
 		scopes, err := parseScopes(*body.Scopes)
 		if err != nil {
@@ -439,9 +455,9 @@ func (server *Server) verifyFederationToken(token string) (federationTokenRespon
 	var createdAt, lastUsedAt sql.NullString
 	var granted, relayed string
 	err := server.db.QueryRow(
-		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers FROM federation_tokens WHERE token_hash = ?`,
+		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers, kind FROM federation_tokens WHERE token_hash = ?`,
 		hashToken(token),
-	).Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed)
+	).Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed, &item.Kind)
 	if errors.Is(err, sql.ErrNoRows) || token == "" {
 		return federationTokenResponse{}, ErrCatalogTokenRefused
 	}
@@ -555,6 +571,8 @@ func (server *Server) handleAddFederationServer(w http.ResponseWriter, r *http.R
 	}
 	id, _ := result.LastInsertId()
 
+	// Un serveur rejoint : le client VPN de cet appareil lui demande son tunnel s'il est allumé (vpn_client.go).
+	server.vpnClientChanged()
 	respondItem(w, http.StatusCreated, federationServerResponse{
 		ID: id, Link: link, Hostname: hostname, Identity: strings.TrimSpace(body.Identity),
 	})
@@ -599,6 +617,38 @@ func (server *Server) handleListFederationServers(w http.ResponseWriter, r *http
 	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
 }
 
+// handleRenameFederationServer — PATCH /api/v1/server-registry/{id} {hostname} : le nom d'un serveur rejoint, dans notre
+// liste. Il prend celui que l'autre se donne en le rejoignant (chantier 106 ; le porteur, 2026-12-10 : « On récupère le
+// nom directement mais on garde toujours la possibilité de le changer si on veut ») ; vide, il reprend son adresse,
+// comme à l'ajout.
+func (server *Server) handleRenameFederationServer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	var body struct {
+		Hostname string `json:"hostname"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	result, err := server.db.Exec(`UPDATE federation_servers SET hostname = COALESCE(NULLIF(?, ''), link) WHERE id = ?`,
+		trimmedTo(body.Hostname, accountTokenLabelMax), r.PathValue("id"))
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		respondErrorCode(w, http.StatusNotFound, "not_found", "Server not found.")
+		return
+	}
+	var item federationServerResponse
+	var identity sql.NullString
+	if err := server.db.QueryRow(`SELECT id, link, hostname, identity FROM federation_servers WHERE id = ?`, r.PathValue("id")).
+		Scan(&item.ID, &item.Link, &item.Hostname, &identity); err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	item.Identity = identity.String
+	respondItem(w, http.StatusOK, item)
+}
+
 // handleRemoveFederationServer — DELETE /api/v1/server-registry/{id}.
 func (server *Server) handleRemoveFederationServer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	result, err := server.db.Exec(`DELETE FROM federation_servers WHERE id = ?`, r.PathValue("id"))
@@ -610,6 +660,8 @@ func (server *Server) handleRemoveFederationServer(w http.ResponseWriter, r *htt
 		respondErrorCode(w, http.StatusNotFound, "not_found", "Server not found.")
 		return
 	}
+	// Son tunnel est parti avec lui (ON DELETE CASCADE) : le client le démonte.
+	server.vpnClientChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
 

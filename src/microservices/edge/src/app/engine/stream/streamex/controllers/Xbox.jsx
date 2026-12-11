@@ -16,7 +16,7 @@ import { Xbox } from "../../../controllers/Controllers.jsx";
 
 // Xbox pad button name → /profile.json button id (gp:* family — the xemu
 // container serves defaultSwitchPadProfile, same ids as the Switch pad).
-const BUTTON_TO_PROFILE_ID = {
+export const BUTTON_TO_PROFILE_ID = {
 	A: "a",
 	B: "b",
 	X: "x",

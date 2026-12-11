@@ -1,5 +1,5 @@
 #!/bin/bash
-# run-steam.sh [<steamapps/appmanifest_<identifiant>.acf>] — Steam pour Linux en Big Picture (chantier 98). Avec un
+# run-steam.sh [<steamapps/appmanifest_<identifiant>.acf> | --shutdown] — Steam pour Linux en Big Picture (chantier 98). Avec un
 # jeu, Steam le lance (steam://rungameid/<identifiant>) et reste derrière : la plupart des jeux exigent que le client
 # tourne et soit connecté. Sans jeu, Big Picture seul : sa bibliothèque, son magasin, son écran de connexion.
 #
@@ -14,6 +14,17 @@ set -eu
 
 uid=${GAMEFLEX_STEAM_UID:?}
 home=${GAMEFLEX_STEAM_HOME:?}
+
+# --shutdown — « ÉTEINDRE » DANS STEAM (`#839`) : streamex répond à la place de logind (adapter.json, `answer_power`) et
+# demande ici au client de se fermer proprement, comme `steam -shutdown` : il synchronise, puis quitte, et sa sortie
+# termine la partie. Par steam-runtime-steam-remote, que le lanceur de Debian emploie lui-même : jamais un second Steam
+# lancé si le premier ne répond pas (streamex envoie alors un SIGTERM).
+if [ "${1:-}" = "--shutdown" ]; then
+    remote="$home/.steam/root/ubuntu12_32/steam-runtime/amd64/usr/bin/steam-runtime-steam-remote"
+    [ -x "$remote" ] || { echo "[steam] ERROR: $remote absent" >&2; exit 1; }
+    exec setpriv --reuid="$uid" --regid="$uid" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
+        env HOME="$home" USER=steam LOGNAME=steam "$remote" -shutdown
+fi
 
 # La bibliothèque est là où le lanceur de Debian installe Steam (~/.steam/debian-installation) : streamex y lit les
 # jeux, elle doit exister avant même le premier lancement.

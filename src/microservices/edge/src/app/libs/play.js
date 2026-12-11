@@ -5,8 +5,8 @@ import { can, loadHostCapabilities } from "./capabilities.js";
 import { federatedId } from "./federated-host.js";
 import { withStep } from "../engine/stream/shared/hooks/use-launch-progress.js";
 import { withNetworkBitrate } from "../engine/stream/shared/libs/network-probe.js";
-import { connectedGamepads } from "../engine/libs/key-mapping.js";
-import { menuGestureOf } from "../engine/libs/game-input.js";
+import { connectedGamepads, gamepadDeviceId, getCachedKeyMapping, loadKeyMapping, menuInputHeld } from "../engine/libs/key-mapping.js";
+import { padActionsPressed, padButtons } from "../engine/libs/gamepad-preferences.js";
 import { explained, readToken, tokenUsername } from "./api.js";
 
 // LES COMMANDES D'UNE PARTIE, par le canal du kernel (le centre de messages) : le serveur ET le téléphone les servent sous
@@ -116,6 +116,10 @@ export function useLaunch() {
         };
 
         await loadHostCapabilities();
+        // L'ÉMULATEUR QUI MANQUE ICI (le porteur, 2026-12-07, `#869` : « rajouter le bouton qui va directement vers la page
+        // du settings/consoles/emulators ») : le refus `emulator_missing` garde sa console, et l'écran mène à ses émulateurs.
+        // Pas chez un serveur fédéré : ce qui lui manque ne s'installe pas d'ici.
+        const missing = (code) => (code === "emulator_missing" && !host ? { consoleId: console.id, streamex: console.method === "streamex" } : null);
         const spawns = console.method === "streamex" && (Boolean(host) || can("spawnsSessions"));
         const platform = spawns ? "streamex" : "retrogaming";
         // LE FOND D'ABORD (chantier 35) : le premier message donne l'identifiant du lancement — l'écran
@@ -130,7 +134,7 @@ export function useLaunch() {
                     return;
                 }
                 if (message.type === "failed") {
-                    run.failure = { step: message.step, error: explained(message.errorCode || "", message.error || "") || null };
+                    run.failure = { step: message.step, error: explained(message.errorCode || "", message.error || "") || null, emulator: missing(message.errorCode) };
                 }
                 update((current) => ({
                     steps: withStep(current.steps, { step: message.step, detail: message.detail || null, state: message.type === "failed" ? "error" : "done", at: message.at || null }),
@@ -158,11 +162,14 @@ export function useLaunch() {
         }
 
         if (!sessionId) {
-            // Une étape en erreur garde l'écran (la croix, « Signaler ») ; un refus sans étape se dit.
-            const conflict = result?.activeSessionId ? { id: result.activeSessionId, platform: result.activeSessionPlatform, title: result.activeSessionTitle } : null;
+            // Une étape en erreur garde l'écran (la croix, « Signaler ») ; un refus sans étape se dit. La partie déjà en cours
+            // chez un hôte fédéré repart préfixée, comme celle qu'on y lance : c'est le préfixe qui dit chez qui l'ouvrir.
+            const conflict = result?.activeSessionId
+                ? { id: host ? federatedId(host.serverId, result.activeSessionId) : result.activeSessionId, platform: result.activeSessionPlatform, title: result.activeSessionTitle }
+                : null;
 
             if (!run.failure) {
-                update(() => ({ failure: { step: null, error: result?.errorMessage || null }, conflict }));
+                update(() => ({ failure: { step: null, error: result?.errorMessage || null, emulator: missing(result?.errorCode) }, conflict }));
             }
 
             return { ok: false, errorMessage: result?.errorMessage || "", conflict };
@@ -187,62 +194,48 @@ export function useLaunch() {
     return { screen, start, cancel, close };
 }
 
-// LE MENU D'UNE PARTIE, À LA MANETTE (le geste : libs/game-input.js, menuGestureOf) — Home seul en rétro, un appui ;
-// L2 + R2 + Home tenus deux secondes pour streamex et le Remote Play. Tant que le geste est tenu, Home n'atteint pas le
-// jeu (isMenuHome : les trois plateformes le lisent comme lâché).
-//
-// Rend l'avancement (0 à 1) d'un geste tenu, pour que la page le montre ; il faut relâcher pour réarmer. Toutes les
-// manettes branchées comptent, pas les manettes virtuelles du serveur (connectedGamepads les écarte). Échap ouvre le
-// menu sur-le-champ (PlayShell.jsx).
-export function useMenuHotkey(enabled, onOpen, platform) {
-    const [progress, setProgress] = useState(0);
-    const onOpenRef = useRef(onOpen);
-    onOpenRef.current = onOpen;
+// LES ACTIONS DES BOUTONS HOME, M1 ET M2, À LA MANETTE (#105) : ouvrir le menu (Home par défaut, sur toutes les
+// plateformes, `#880`), le retour rapide, une sauvegarde rapide… — un appui, l'action de chaque manette, `onAction(action)`
+// (PlayShell.jsx la fait). Le bouton d'un rôle n'atteint pas le jeu (padButtons le lit lâché, sur les trois
+// plateformes) ; il faut le relâcher pour réarmer. Toutes les manettes branchées comptent, pas les manettes virtuelles du
+// serveur (connectedGamepads les écarte). Échap ouvre le menu sur-le-champ (PlayShell.jsx).
+// UNE TOUCHE RÉGLÉE SUR HOME (`#946`, issue #130) ouvre aussi le menu : celle de la correspondance de chaque manette pour
+// la manette virtuelle que lit la partie (`controllerName`, Menu.jsx `padControllerOf`), lue une fois par manette.
+export function usePadActions(enabled, onAction, controllerName = null) {
+    const onActionRef = useRef(onAction);
+    onActionRef.current = onAction;
 
     useEffect(() => {
         if (!enabled) {
-            setProgress(0);
-
             return undefined;
         }
-        const { buttons, holdMs } = menuGestureOf(platform);
         let raf;
-        let since = null;
-        let armed = true;
-        let shown = 0;
-        const show = (value) => {
-            if (value !== shown) {
-                shown = value;
-                setProgress(value);
+        let held = new Set();
+        const loaded = new Set();
+        const menuHeld = (pad) => {
+            if (!controllerName) {
+                return false;
             }
+            const deviceId = gamepadDeviceId(pad);
+
+            if (!loaded.has(deviceId)) {
+                loaded.add(deviceId);
+                loadKeyMapping(deviceId, controllerName).catch(() => {});
+            }
+            const down = new Set(padButtons(pad).flatMap((button, index) => (button?.pressed ? [String(index)] : [])));
+
+            return menuInputHeld(getCachedKeyMapping(deviceId, controllerName), down);
         };
         const tick = () => {
-            const held = connectedGamepads().some((pad) => pad && buttons.every((index) => pad.buttons?.[index]?.pressed));
-            const now = performance.now();
+            const now = new Set(connectedGamepads().flatMap((pad) => [...padActionsPressed(pad), ...(menuHeld(pad) ? ["menu"] : [])]
+                .map((action) => `${pad.index}:${action}`)));
 
-            if (!held) {
-                since = null;
-                armed = true;
-                show(0);
-            } else if (armed) {
-                since ??= now;
-                // Par pas de 2 % : cinquante positions pour l'anneau, pas un rendu par image. Un appui (holdMs 0) : aussitôt.
-                const value = holdMs > 0 ? Math.min(1, Math.floor(((now - since) / holdMs) * 50) / 50) : 1;
-                show(holdMs > 0 ? value : 0);
-
-                if (value >= 1) {
-                    armed = false;
-                    since = null;
-                    show(0);
-                    onOpenRef.current();
-                }
-            }
+            now.forEach((key) => !held.has(key) && onActionRef.current(key.slice(key.indexOf(":") + 1)));
+            held = now;
             raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
 
         return () => cancelAnimationFrame(raf);
-    }, [enabled, platform]);
-
-    return progress;
+    }, [enabled, controllerName]);
 }

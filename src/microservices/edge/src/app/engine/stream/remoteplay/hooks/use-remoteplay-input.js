@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
 import { resolveControllerLayout } from "../../shared/controller-layout.js";
 import { remoteplayInputService as controllerService } from "../service/input.service.js";
+import { REMOTE_DIAGONALS } from "../service/gamepad.service.js";
 import { useStreamingConnection } from "./use-streaming-connection.js";
 import { setVirtualStick, setVirtualStickActive } from "./use-streaming-connection/virtual-joystick-state.js";
 import {
@@ -196,12 +197,6 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 
 	useRemotePlayKeyMapping(token);
 
-	const REMOTE_DIAGONALS = {
-		DPAD_UP_LEFT: ["DPAD_UP", "DPAD_LEFT"],
-		DPAD_UP_RIGHT: ["DPAD_UP", "DPAD_RIGHT"],
-		DPAD_DOWN_LEFT: ["DPAD_DOWN", "DPAD_LEFT"],
-		DPAD_DOWN_RIGHT: ["DPAD_DOWN", "DPAD_RIGHT"],
-	};
 	const handleRemoteButtonDown = (name) => {
 		if (!hasControl || name === "LEFT_STICK" || name === "RIGHT_STICK") {
 			return;
@@ -364,8 +359,10 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 		controller: () => {
 			const { Component: ControllerComponent, label } = resolveControllerLayout({ session });
 
+			// `touchpad` : la DualSense a son pavé tactile (PlayShell.jsx lui donne son interrupteur).
 			return {
 				label,
+				touchpad: true,
 				Component: (
 					<ControllerComponent
 						onButtonDown={handleRemoteButtonDown}
@@ -376,6 +373,8 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 				),
 			};
 		},
-		extraProps: null,
+		// LE BOUTON PS DE LA CONSOLE (#880) : Home d'une manette ouvre la fenêtre PS / Menu de la page de jeu, et n'atteint
+		// plus la console ; sa ligne PS l'appuie, comme le PS de la manette à l'écran.
+		extraProps: { pressGuide: () => controllerService.sendButton("ps", "tap").catch(() => { }) },
 	};
 }

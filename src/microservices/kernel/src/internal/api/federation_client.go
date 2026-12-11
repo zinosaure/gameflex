@@ -118,7 +118,7 @@ func (server *Server) handleServerSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	session, err := server.peerSessions.At(entry.ID, entry.Link, member, token, remote.Caller{Name: server.federationHostname(), Member: member, Kind: "server", Access: entry.Token})
+	session, err := server.peerSessions.At(entry.ID, entry.Link, member, token, remote.Caller{Name: server.federationHostname(), Member: member, MemberName: server.accounts.DisplayName(member), Kind: "server", Access: entry.Token})
 	if errors.Is(err, remote.ErrDenied) {
 		writeErrorCode(w, http.StatusForbidden, "accountRefused", "this server refused your token")
 
@@ -203,7 +203,8 @@ func (server *Server) handleSetServerAccount(w http.ResponseWriter, r *http.Requ
 
 		return
 	}
-	session, err := client.OpenSession(remote.Caller{Name: server.federationHostname(), Member: auth.Username(r.Context()), Kind: "server", Access: entry.Token})
+	session, err := client.OpenSession(remote.Caller{Name: server.federationHostname(), Member: auth.Username(r.Context()),
+		MemberName: server.accounts.DisplayName(auth.Username(r.Context())), Kind: "server", Access: entry.Token})
 	if errors.Is(err, remote.ErrDenied) {
 		writeErrorCode(w, http.StatusForbidden, "accountRefused", "this server refused this token")
 
@@ -228,17 +229,20 @@ func (server *Server) handleSetServerAccount(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, server.sessionWithVia(entry, member, session))
 }
 
-// handleForgetServerAccount — DELETE /api/v1/servers/{id}/account : oublier le
-// jeton de l'appelant chez ce serveur. Ses jeux restent à voir et à
-// télécharger.
+// handleForgetServerAccount — DELETE /api/v1/servers/{id}/account : se déconnecter de ce serveur. Ses jeux restent à
+// voir et à télécharger.
+//
+// LA CONNEXION SE RÉVOQUE CHEZ LUI (chantier 100 ; le porteur, 2026-12-07 : « Par sécurité je dirais que oui, c'est
+// mieux de révoquer la connexion »), puis le jeton s'oublie ici. Un serveur qui ne répond pas n'empêche pas de se
+// déconnecter : le jeton s'oublie quand même, et la réponse le dit (`revoked: false`) — la page avertit que la
+// connexion vaut encore là-bas, jusqu'à ce qu'on l'y supprime.
 func (server *Server) handleForgetServerAccount(w http.ResponseWriter, r *http.Request) {
 	entry, ok := server.registeredByID(w, r)
 	if !ok {
 		return
 	}
 	member := auth.Username(r.Context())
-	query := url.Values{"username": {member}, "server": {strconv.FormatInt(entry.ID, 10)}}
-	err := server.storeFederatedAccount(http.MethodDelete, query)
+	token, err := server.federatedAccountToken(member, entry.ID)
 	if errors.Is(err, errNoFederatedAccount) {
 		writeErrorCode(w, http.StatusNotFound, "noFederatedAccount", "no token of yours for this server")
 
@@ -249,9 +253,32 @@ func (server *Server) handleForgetServerAccount(w http.ResponseWriter, r *http.R
 
 		return
 	}
+	revoked := revokeConnection(entry.Link, token)
+	query := url.Values{"username": {member}, "server": {strconv.FormatInt(entry.ID, 10)}}
+	if err := server.storeFederatedAccount(http.MethodDelete, query); err != nil && !errors.Is(err, errNoFederatedAccount) {
+		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot forget your token: "+err.Error())
+
+		return
+	}
 	server.peerSessions.Forget(entry.ID, member)
 
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
+}
+
+// revokeConnection — révoquer chez ce serveur la connexion de ce jeton (remote.RevokeConnection). Vrai si elle ne vaut
+// plus là-bas : révoquée, ou déjà inconnue de lui.
+func revokeConnection(link, token string) bool {
+	client, err := remote.New(link, token)
+	if err == nil {
+		err = client.RevokeConnection()
+	}
+	if err != nil && !errors.Is(err, remote.ErrDenied) {
+		slog.Warn("la connexion n'a pas pu être révoquée chez le serveur fédéré", "server", link, "error", err)
+
+		return false
+	}
+
+	return true
 }
 
 // errNoFederatedAccount — ce membre n'a pas de jeton pour ce serveur.

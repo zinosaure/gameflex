@@ -19,25 +19,25 @@ import { DangerRow } from "../../../../bricks/DangerRow.jsx";
 import { DangerSection } from "../../../../bricks/DangerSection.jsx";
 import { GuideSection } from "../../../../bricks/GuideSection.jsx";
 import { InfoRow } from "../../../../bricks/InfoRow.jsx";
+import NavRow from "../../../../bricks/NavRow.jsx";
 import { Loading } from "../../../../bricks/Loading.jsx";
 import { Rows } from "../../../../bricks/Rows.jsx";
 import { Section } from "../../../../bricks/Section.jsx";
 import { SelectRow } from "../../../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../../../bricks/SubmitRow.jsx";
-import { useFeedback } from "../../../../bricks/use-feedback.jsx";
+import { ButtonSection, useFormReply } from "../../../../bricks/ButtonSection.jsx";
 import { atUsername } from "../../../../globals/accounts.js";
 import { CONNECTIONS, connectionIcon, connectionLive, durationOptions, TOKEN_GUIDES, useLevels } from "../../Federation.jsx";
 
 export default function Connection() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { id } = useParams();
-    const { back } = useSettingsNavigation();
+    const { back, open } = useSettingsNavigation();
     const levels = useLevels();
     const origin = useShareOrigin();
     const [state, setState] = useState(undefined);
     const [duration, setDuration] = useState("");
     const [pending, setPending] = useState(false);
+    const reply = useFormReply(duration);
 
     useEffect(() => {
         let cancelled = false;
@@ -58,29 +58,35 @@ export default function Connection() {
     const live = connectionLive(state);
     const users = state.connections || [];
 
-    // Un geste de la page : la connexion telle que le serveur la rend ensuite ; `viaForm`, la réponse du FormButton en
-    // fenêtre (useFeedback), les lignes de « Danger » en toast.
+    // Un geste de la page : la connexion telle que le serveur la rend ensuite ; `viaForm`, la réponse sous le FormButton
+    // (`#917`), les lignes de « Danger » en toast.
     const apply = async (call, done, viaForm = false) => {
+        viaForm && reply.clear();
         setPending(true);
         const answer = await call();
         setPending(false);
 
         if (!answer.ok) {
-            (viaForm ? feedback.failed : toast)(answer.detail || t("settings.actionFailed"));
+            (viaForm ? reply.failed : toast)(answer.detail || t("settings.actionFailed"));
 
             return;
         }
         setState(answer.item);
         setDuration("");
-        (viaForm ? feedback.success : toast)(done);
+        (viaForm ? reply.success : toast)(done);
     };
 
     return (
         <SettingsPage title={state.label} parent={CONNECTIONS} levels={levels}>
             <Section title={t("details")} help={t("myFed.connectionDetailsHelp")} sense="info">
                 <Rows>
+                    {/* SON NOM, celui de qui a échangé le code d'appairage, changé ici (chantier 106). */}
+                    <NavRow id="mf-connection-name" icon="bi-pencil" label={t("fed.nameLabel")} value={state.label}
+                        onOpen={() => open(`${CONNECTIONS}/${encodeURIComponent(state.id)}/name`, "mf-connection-name")} />
                     <InfoRow icon="bi-key" label={t("members.tokenState")} value={t(live ? "members.tokenLive" : "members.tokenOver")} pill={live ? "success" : "danger"} />
-                    <InfoRow icon="bi-calendar-event" label={t(live ? "members.tokenExpiresAt" : "members.tokenExpiredAt")} value={dateTime(state.expires_at, i18n.language)} />
+                    {state.expires_at == null
+                        ? <InfoRow icon="bi-calendar-event" label={t("members.tokenDuration")} value={t("members.tokenDurations.signout")} />
+                        : <InfoRow icon="bi-calendar-event" label={t(live ? "members.tokenExpiresAt" : "members.tokenExpiredAt")} value={dateTime(state.expires_at, i18n.language)} />}
                     <InfoRow icon="bi-box-arrow-in-right" label={t("members.tokenSessions")} value={counted(t, "sessions", state.use_count || 0)} />
                     <InfoRow icon="bi-clock-history" label={t("members.tokenLastUsed")} value={state.last_used_at ? dateTime(state.last_used_at, i18n.language) : t("members.tokenNever")} />
                 </Rows>
@@ -90,7 +96,10 @@ export default function Connection() {
                     {users.length ? users.map((row) => (
                         <InfoRow key={`${row.name}|${row.address}`} icon={connectionIcon(row)} label={row.name || t("myFed.connectionUnnamed")}
                             value={dateTime(row.last_used_at, i18n.language)}
-                            help={[row.member ? atUsername(row.member) : "", row.address || t("myFed.connectionNoAddress"), row.here ? t("myFed.connectionHere") : ""].filter(Boolean).join(" • ")} />
+                            help={[
+                                row.member_name, row.member ? atUsername(row.member) : "", row.address || t("myFed.connectionNoAddress"),
+                                row.here ? t("myFed.connectionHere") : "",
+                            ].filter(Boolean).join(" • ")} />
                     )) : <InfoRow icon="bi-plug" label={t("myFed.usedByNobody")} />}
                 </Rows>
             </Section>
@@ -98,12 +107,12 @@ export default function Connection() {
                 <Rows>
                     <SelectRow id="mf-duration" label={t("members.tokenDuration")} help={t("members.tokenDurationHelp")} value={duration}
                         onChange={(value) => setDuration(value || "")} options={durationOptions(t)} />
-                    <SubmitRow>
-                        <FormButton id="mf-extend" type="button" label={t("members.tokenExtend")} isReplaced={duration !== ""} pending={pending}
-                            onClick={() => apply(() => extendMyConnection(state.id, duration), t("myFed.extended"), true)} />
-                    </SubmitRow>
                 </Rows>
             </Section>
+            <ButtonSection state={pending ? t("submit.state.pending") : duration ? t("submit.myFedExtend.ready") : t("submit.myFedExtend.idle")} reply={reply.view}>
+                <FormButton id="mf-extend" type="button" label={t("members.tokenExtend")} isReplaced={duration !== ""} pending={pending}
+                    onClick={() => apply(() => extendMyConnection(state.id, duration), t("myFed.extended"), true)} />
+            </ButtonSection>
             <Section title={t("members.tokenValue")} help={t("myFed.tokenSectionHelp")} sense="play">
                 <Rows>
                     <CopyField id="mf-link" label={t("members.tokenLink")} help={t("members.tokenLinkHelp")} value={origin} />
@@ -117,7 +126,7 @@ export default function Connection() {
                 <DangerRow id="mf-revoke" icon="bi-x-circle" label={t("myFed.revoke")} help={t("myFed.revokeHelp")} disabled={pending}
                     question={t("myFed.revokeConfirm", { label: state.label })} onConfirm={async () => {
                         const answer = await revokeMyConnection(state.id);
-                        feedback.result(answer.ok, t("myFed.revoked", { label: state.label }), answer.detail || t("settings.actionFailed"));
+                        toast(answer.ok ? t("myFed.revoked", { label: state.label }) : answer.detail || t("settings.actionFailed"), answer.ok ? "success" : "danger");
 
                         if (answer.ok) {
                             back(CONNECTIONS);

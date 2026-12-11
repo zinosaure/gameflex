@@ -1,5 +1,4 @@
 // Route : /settings/consoles/<console>/games/<source>/game?ref= — un jeu : d'ici, d'un serveur fédéré, d'une ressource.
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -14,11 +13,11 @@ import { RadioRow } from "../../../bricks/RadioRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { useConfirm } from "../../../bricks/use-confirm.jsx";
-import { copyFederatedSheet, deleteInstall, deleteRom, gamePatch } from "../../../libs/api.js";
+import { copyFederatedSheet, deleteInstall, deleteRom, gameCheats, gamePatch } from "../../../libs/api.js";
 import { useData } from "../../../libs/data.jsx";
-import { downloadOutcome, followDownload, queuedNotice, runDownload, useDownloads } from "../../../libs/downloads.js";
+import { downloadOutcome, downloadTone, followDownload, queuedNotice, runDownload, useDownloads } from "../../../libs/downloads.js";
 import { isFavorite, setFavorite, useFavorites } from "../../../libs/favorites.js";
-import { fact, formatSize, statusOf } from "../../../libs/format.js";
+import { counted, fact, formatSize, statusOf } from "../../../libs/format.js";
 import { gameMetadataStatus, useGameMetadata } from "../../../libs/metadata.js";
 import { gameScreenPath } from "../../../libs/tabs.js";
 import { splitTitle } from "../../../libs/visuals.js";
@@ -47,7 +46,7 @@ function PlaySection({ console, game, serverId = null, here }) {
         setPending(true);
         const answer = await setFavorite({ consoleId: console.id, reference: game.reference, serverId, title: game.title }, !favorite);
         setPending(false);
-        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name: splitTitle(game.title).main }) : answer.detail || t("favorites.failed"));
+        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name: splitTitle(game.title).main }) : answer.detail || t("favorites.failed"), answer.ok ? "success" : "danger");
     };
 
     return (
@@ -87,19 +86,21 @@ function MoreSection({ console, game, serverId = null, metadata, onMatch = null 
 // retirer de son disque ou de la bibliothèque, dans « Danger » (ses sauvegardes restent : deleteRom n'y touche pas).
 function LocalGame({ consoleId, slug, source, game }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { refreshCounts, consoles } = useData();
     const console = consoles.find((entry) => entry.id === consoleId);
     const { open, back } = useSettingsNavigation();
     const gameSource = gameSourceOf(source);
     const metadata = useGameMetadata(consoleId, game.reference, gameSource);
     const [patch, setPatch] = useState(undefined);
+    // SES CODES DE TRICHE (`#902`) : si son émulateur en applique, et combien le dossier du jeu en a (cheats.State).
+    const [cheats, setCheats] = useState(undefined);
     const disk = source.kind === "disk" ? source.id : null;
     const missingId = Boolean(patch) && !patch.gameId;
 
     useEffect(() => {
         let cancelled = false;
         gamePatch(consoleId, game.reference, gameSource).then((answer) => !cancelled && setPatch(answer.ok ? answer.data : null));
+        gameCheats(consoleId, game.reference, "", gameSource).then((answer) => !cancelled && setCheats(answer.ok ? answer.data : null));
 
         return () => {
             cancelled = true;
@@ -113,7 +114,8 @@ function LocalGame({ consoleId, slug, source, game }) {
         <>
             <GameImages consoleId={consoleId} reference={game.reference} game={gameSource} />
             <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info">
-                <GameFacts facts={{ console: console?.name, origin: disk || t("consoles.sourceHere"), status: statusOf(game) || "untested", gameId: patch?.gameId, sizeBytes: game.sizeBytes }}
+                <GameFacts facts={{ console: console?.name, origin: disk || t("consoles.sourceHere"), status: statusOf(game) || "untested", gameId: patch?.gameId, sizeBytes: game.sizeBytes,
+                    onStatus: page("status", "g-status") }}
                     metadata={metadata} />
             </Section>
             <Section title={t("gameAdmin.sections.appearance")} help={t("gameAdmin.sections.appearanceHelp")} sense="modify">
@@ -121,6 +123,11 @@ function LocalGame({ consoleId, slug, source, game }) {
                     <NavRow id="gm-patch" icon="bi-bandaid" label={t("gameAdmin.patch")} help={t(missingId ? "gameAdmin.noGameId" : "gameAdmin.patchHelp")}
                         value={patch?.gameId ? t(patch.installed ? "consoles.installed" : "consoles.missing") : null} valueTone={patch?.installed ? "success" : "danger"} disabled={missingId}
                             onOpen={page("patch", "gm-patch")} />
+                    {/* SES CODES DE TRICHE (`#902`) : grisés, leur raison dessous, quand son émulateur n'en applique pas. */}
+                    <NavRow id="gm-cheats" icon="bi-braces" label={t("play.cheats.title")}
+                        help={cheats === undefined ? t("settings.loading") : cheats === null ? t("settings.loadFailed") : t(cheats.supported ? "gameAdmin.cheatsHelp" : "gameAdmin.cheatsUnsupported")}
+                        value={cheats?.supported ? counted(t, "codes", cheats.count) : null} pending={cheats === undefined} disabled={!cheats?.supported}
+                        onOpen={page("cheats", "gm-cheats")} />
                     <NavRow id="gm-appearance" icon="bi-palette" label={t("consoles.appearance")} help={t("gameAdmin.appearanceHelp")} onOpen={page("appearance", "gm-appearance")} />
                     <NavRow id="gm-infos" icon="bi-pencil" label={t("gameAdmin.fixInfos")} help={t("gameAdmin.fixInfosHelp")} onOpen={page("infos", "gm-infos")} />
                 </Rows>
@@ -146,11 +153,11 @@ function LocalGame({ consoleId, slug, source, game }) {
                             const answer = await deleteInstall(consoleId, game.title, disk || "");
 
                             if (!answer.ok) {
-                                feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+                                toast(answer.errorMessage || t("settings.actionFailed"), "danger");
 
                                 return;
                             }
-                            feedback.success(t("installs.uninstalled", { name: game.title }));
+                            toast(t("installs.uninstalled", { name: game.title }), "success");
                             refreshCounts();
                             back(sourcePath(consoleId, slug));
                         }} />
@@ -165,14 +172,14 @@ function LocalGame({ consoleId, slug, source, game }) {
                         const answer = await deleteRom(consoleId, game.reference, disk);
 
                         if (!answer.ok || !answer.data?.downloadId) {
-                            feedback.failed(answer.errorMessage || t("consoles.removeFailed"));
+                            toast(answer.errorMessage || t("consoles.removeFailed"), "danger");
 
                             return;
                         }
-                        feedback.success(t("consoles.removing", { name: game.title }));
+                        toast(t("consoles.removing", { name: game.title }), "success");
                         back(sourcePath(consoleId, slug));
                         followDownload(answer.data.downloadId).then((done) => {
-                            feedback.result(done.ok, t("consoles.removed", { name: game.title }), done.errorMessage || t("consoles.removeFailed"));
+                            toast(done.ok ? t("consoles.removed", { name: game.title }) : done.errorMessage || t("consoles.removeFailed"), done.ok ? "success" : "danger");
                             refreshCounts();
                         });
                     }} />}
@@ -212,7 +219,7 @@ function PeerGame({ consoleId, source, from, game, reload }) {
 
     const start = async () => {
         const answer = await runDownload({
-            key, label: game.title, source: `server:${source.id}`, onQueued: (position) => toast(queuedNotice(game.title, position, t)), command: {
+            key, label: game.title, source: `server:${source.id}`, onQueued: (position) => toast(queuedNotice(game.title, position, t), "info"), command: {
                 route: "server", server: source.id, section: "roms",
                 body: {
                     consoleId, reference: peerReference(game.reference), title: game.title, files: game.files || [], folder: Boolean(game.folder),
@@ -221,14 +228,14 @@ function PeerGame({ consoleId, source, from, game, reload }) {
                 ...(game.sizeBytes ? { total: game.sizeBytes } : {}),
             }
         });
-        toast(downloadOutcome(answer, game.title, t));
+        toast(downloadOutcome(answer, game.title, t), downloadTone(answer));
     };
 
     const copySheet = async () => {
         setCopying(true);
         const answer = await copyFederatedSheet(consoleId, game.reference, gameSource);
         setCopying(false);
-        toast(answer.ok ? t("gameAdmin.sheetCopied", { name: metadata?.title || game.title }) : answer.errorMessage || t("settings.actionFailed"));
+        toast(answer.ok ? t("gameAdmin.sheetCopied", { name: metadata?.title || game.title }) : answer.errorMessage || t("settings.actionFailed"), answer.ok ? "success" : "danger");
     };
 
     const askSheet = () => confirm({
@@ -308,13 +315,13 @@ function ResourceGame({ consoleId, source, from, game, reload }) {
 
     const start = async () => {
         const answer = await runDownload({
-            key, label: game.title, source: `resource:${source.id}`, onQueued: (position) => toast(queuedNotice(game.title, position, t)), command: {
+            key, label: game.title, source: `resource:${source.id}`, onQueued: (position) => toast(queuedNotice(game.title, position, t), "info"), command: {
                 route: "resource", resource: source.id, section: "roms",
                 body: { consoleId, reference: game.reference, title: game.title, files: game.files || [], folder: Boolean(game.folder) },
                 ...(game.sizeBytes ? { total: game.sizeBytes } : {}),
             }
         });
-        toast(downloadOutcome(answer, game.title, t));
+        toast(downloadOutcome(answer, game.title, t), downloadTone(answer));
     };
 
     const ask = () => confirm({
@@ -353,7 +360,7 @@ export default function Game() {
 
     return (
         <SettingsPage title={title || reference} parent={sourcePath(consoleId, slug)} levels={levels} guides={[["consoles"], ["library", "browse-the-catalog-and-keep-favorites"]]}>
-            {game === undefined ? <Section title={t("details")} sense="info"><Loading /></Section>
+            {game === undefined ? <Section title={t("details")} help={t("gameAdmin.sections.detailsHelp")} sense="info"><Loading /></Section>
                 : game === null ? <NotFound />
                     : source.kind === "server" ? <PeerGame consoleId={consoleId} source={source} from={name} game={game} reload={reload} />
                         : source.kind === "resource" ? <ResourceGame consoleId={consoleId} source={source} from={name} game={game} reload={reload} />

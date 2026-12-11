@@ -1,20 +1,21 @@
 import React, { useState } from "react";
 import SettingsPage, { useSearchParam } from "../SettingsPage.jsx";
-import { Form, formContext, FormButton, helpOrReason, Ruleset } from "../../ui/Forms.jsx";
+import { Form, formContext, FormButton, FormButtons, helpOrReason, Ruleset } from "../../ui/Forms.jsx";
 import { AccountName } from "../../bricks/AccountName.jsx";
 import { AdminMark } from "../../bricks/AdminMark.jsx";
 import { Avatar } from "../../bricks/Avatar.jsx";
+import { ButtonSection } from "../../bricks/ButtonSection.jsx";
 import { EmptyRow } from "../../bricks/EmptyRow.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
-import { IconAddon } from "../../bricks/IconAddon.jsx";
+import { FieldButton } from "../../bricks/FieldButton.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import { Listing } from "../../bricks/Listing.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
-import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { RecentNotices, RequestRow } from "../../bricks/RecentNotices.jsx";
 import { DownloadRow } from "../../bricks/DownloadRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
+import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 
 // LES MAQUETTES DU CHANTIER 81 (le porteur, 2026-11-25 : « Si tu peux faire des screenshots avant de lancer les vraies
 // modifications ce serait mieux ») : les règles du §0 de docs/roadmap/chantier-81-refonte-des-pages.md dessinées avec
@@ -54,7 +55,7 @@ function MockListing({ items, placeholder, filters = true }) {
 
     return (
         <Listing items={shown} render={(item) => <Item key={item.id} {...item} />} search={search} onSearch={setSearch} placeholder={placeholder}
-            filters={filters ? [{ key: "state", title: "État", rows: [] }] : null} filterCount={0} pageSize={10} />
+            filters={filters ? [{ key: "state", title: "État", help: "Où en est chaque élément.", rows: [] }] : null} filterCount={0} pageSize={10} />
     );
 }
 
@@ -222,26 +223,23 @@ function Account() {
     );
 }
 
-// L'ACCUEIL DE L'APPLICATION, LE MÊME AU TÉLÉPHONE ET AU PC (§7) : l'écran d'edge du PC (screens/desktop/Routes.jsx)
-// devient celui des deux ; une capacité dit ce qui diffère (le disque externe du téléphone, le port du PC).
+// L'ACCUEIL DE L'APPLICATION, LE MÊME AU TÉLÉPHONE ET AU PC (§7) : l'écran d'edge du PC (screens/desktop/Desktop.jsx)
+// et l'écran natif de l'APK ; une capacité dit ce qui diffère (le disque externe du téléphone, le port du PC). Des
+// sections et leurs liens, plus de bannière ni de tuiles (`#890`).
 function Home() {
     return (
         <>
-            <div className="rounded-4 d-flex flex-column align-items-center justify-content-center mt-3 text-center"
-                style={{ height: 180, background: "radial-gradient(circle at 50% 40%, rgba(47,134,207,.35), transparent 60%), #10141c" }}>
-                <i className="bi bi-controller text-primary" style={{ fontSize: 48 }}></i>
-                <div className="fs-4 fw-semibold">GameFlex</div>
-                <div className="small text-body-secondary">github.com/zinosaure/gameflex</div>
-            </div>
-            <QuickTiles items={[
-                { id: "h-open", icon: "bi-play-fill", label: "Ouvrir", value: "La bibliothèque, les parties", tone: "green", primary: true },
-                { id: "h-stop", icon: "bi-stop-circle", label: "Arrêter le serveur", value: "En marche • port 10200", tone: "rose" },
-                { id: "h-restart", icon: "bi-arrow-repeat", label: "Redémarrer", value: "Arrêter, puis relancer", tone: "amber" },
-                { id: "h-invite", icon: "bi-qr-code", label: "Inviter à rejoindre", value: "Le QR code et le lien", tone: "indigo" },
-                { id: "h-join", icon: "bi-box-arrow-in-right", label: "Rejoindre un serveur", value: "Un autre GameFlex", tone: "indigo" },
-            ]} />
-            <Sense sense="modify" title="Serveur" help="Ce qui change la façon dont ce serveur répond.">
+            <Sense sense="play" title="GameFlex" help="Jouer sur ce téléphone, ou sur le GameFlex d'un ami.">
+                <NavRow id="h-open" icon="bi-controller" label="Ouvrir GameFlex" help="La bibliothèque, les parties et les réglages." opens="action" onOpen={noop} />
+                <NavRow id="h-join" icon="bi-box-arrow-in-right" label="Rejoindre un serveur" help="Ouvrir un autre GameFlex dans l'application." onOpen={noop} />
+            </Sense>
+            <Sense sense="modify" title="Serveur" help="Le serveur GameFlex de ce téléphone : le démarrer, l'arrêter, inviter à le rejoindre, son port.">
+                <SwitchRow id="h-power" label="Serveur GameFlex" help="GameFlex sur ce téléphone, pour les appareils qui s'y connectent." texts="running" checked onChange={noop} />
+                <NavRow id="h-restart" icon="bi-arrow-repeat" label="Redémarrer le serveur" help="Arrête le serveur, puis le relance." opens="action" onOpen={noop} />
+                <NavRow id="h-invite" icon="bi-qr-code" label="Inviter à rejoindre" help="Le QR code et l'adresse de ce téléphone." onOpen={noop} />
                 <NavRow id="h-port" icon="bi-ethernet" label="Port" help="10200" onOpen={noop} />
+            </Sense>
+            <Sense sense="modify" title="Compte root" help="Le compte qui administre ce serveur.">
                 <NavRow id="h-root" icon="bi-key" label="Mot de passe root" help="@root • 1 administrateur" onOpen={noop} />
             </Sense>
             <Sense sense="info" title="Stockage" help="Où GameFlex range les jeux.">
@@ -335,17 +333,17 @@ function ProfileForm() {
 
     return (
         <>
-            <Section title="Informations personnelles" help="Ce que les autres voient de vous, dans GameFlex et dans les parties.">
-                <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+            <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+                <Section title="Informations personnelles" help="Ce que les autres voient de vous, dans GameFlex et dans les parties.">
                     <Rows>
                         <InputField name="username" label="Identifiant" help="Votre nom de connexion." context={form} />
                         <InputField name="display_name" label="Nom affiché" help="Le nom que les autres voient." context={form} />
-                        <div className="list-group-item gf-row gf-row-submit">
-                            <FormButton id="m-profile-save" label="Enregistrer" isReplaced={changed} disabled={Boolean(Ruleset.hasFeedbacks(form))} />
-                        </div>
                     </Rows>
-                </Form>
-            </Section>
+                </Section>
+                <ButtonSection state={Ruleset.hasFeedbacks(form) ? "Un champ est à compléter ou à corriger." : changed ? "Des changements à enregistrer." : "Rien n'a changé."}>
+                    <FormButton id="m-profile-save" label="Enregistrer" isReplaced={changed} disabled={Boolean(Ruleset.hasFeedbacks(form))} />
+                </ButtonSection>
+            </Form>
             <End guides={[["remoteAccess"]]} />
         </>
     );
@@ -408,20 +406,20 @@ function MemberForm() {
 
     return (
         <>
-            <Section title="Le compte" help="Son nom de connexion, et le nom que les autres verront.">
-                <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+            <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+                <Section title="Le compte" help="Son nom de connexion, et le nom que les autres verront.">
                     <Rows>
                         <InputField name="username" label="Identifiant" help="3 à 20 caractères, sans espace ; il ne change plus ensuite." context={form} />
                         <InputField name="display_name" label="Nom affiché" help="Le nom que les autres verront." context={form} />
                         <SwitchLine name="admin" context={form} label="Administrateur" help="Il règle le serveur, ses consoles et ses membres." />
                         <SwitchLine name="link" context={form} label="Par un lien d'invitation" help="Il choisit son mot de passe en ouvrant le lien ; sinon, donnez-le ici." />
                         <InputField name="password" label="Mot de passe" help="Celui qu'il donnera pour se connecter." type="password" context={form} />
-                        <div className="list-group-item gf-row gf-row-submit">
-                            <FormButton id="m-member-add" label="Ajouter le membre" isReplaced={ready} />
-                        </div>
                     </Rows>
-                </Form>
-            </Section>
+                </Section>
+                <ButtonSection state={ready ? "Des changements à enregistrer." : "Rien n'a changé."}>
+                    <FormButton id="m-member-add" label="Ajouter le membre" isReplaced={ready} />
+                </ButtonSection>
+            </Form>
             <End guides={[["remoteAccess"]]} />
         </>
     );
@@ -441,19 +439,19 @@ function ResourceForm() {
 
     return (
         <>
-            <Section title="Connexion" help="Où trouver le partage, et comment s'y connecter.">
-                <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+            <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+                <Section title="Connexion" help="Où trouver le partage, et comment s'y connecter.">
                     <Rows>
                         <InputField name="host" label="Adresse" help="Le nom ou l'adresse de la machine." context={form} />
                         <InputField name="user" label="Utilisateur" help="Le compte sur cette machine." context={form} />
                         <InputField name="password" label="Mot de passe" help="Jamais réaffiché ; vide, il ne change pas." type="password" context={form} placeholder={stored} />
                         <InputField name="key" label="Clé SSH" help="Facultative ; vide, elle ne change pas." context={form} placeholder={stored} />
-                        <div className="list-group-item gf-row gf-row-submit">
-                            <FormButton id="m-resource-save" label="Enregistrer" isReplaced={changed} />
-                        </div>
                     </Rows>
-                </Form>
-            </Section>
+                </Section>
+                <ButtonSection state={changed ? "Des changements à enregistrer." : "Rien n'a changé."}>
+                    <FormButton id="m-resource-save" label="Enregistrer" isReplaced={changed} />
+                </ButtonSection>
+            </Form>
             <End guides={[["storage", "more-disks-of-games"]]} />
         </>
     );
@@ -465,7 +463,7 @@ function ResourceForm() {
 // chaque champ passe par son Ruleset — invalide (le message de Skeleton sous le champ) ou désactivé (sa raison à la
 // place de sa description), jamais caché. Les champs : Form.Text, Form.Password, Form.IntFloat, Form.Longtext,
 // Form.Select, Form.SearchText, Form.Range, Form.SkeletonRadio, Form.SkeletonSwitch, Form.Date, Form.DateRange,
-// Form.File, un champ et son bouton accolé (IconAddon).
+// Form.File, un champ et son bouton dessous (FieldButton).
 
 // UN CHAMP DE SAISIE : Form.Text de Skeleton (un Form.Input de type texte : son retour, le contour rouge et le message,
 // vient de Form.Input par Form.Feedback), ou Form.Password, dans sa ligne ; son bouton accolé à côté, le champ prenant
@@ -476,7 +474,8 @@ function InputField({ name, context, label, help, type = "text", placeholder = u
 
     return (
         <Field name={name} context={context} label={label} help={help}>
-            {addon ? <div className="d-flex gap-2 align-items-start"><div className="flex-grow-1 min-w-0">{input}</div>{addon}</div> : input}
+            {input}
+            {addon && <div className="mt-2">{addon}</div>}
         </Field>
     );
 }
@@ -555,8 +554,8 @@ function AllFields() {
                     <Field name="source" context={context} label="Source (Form.Select)" help="Un kDrive désactive l'adresse, le port et l'image.">
                         <Form.Select name="source" context={context} options={[{ value: "sftp", label: "SFTP" }, { value: "webdav", label: "WebDAV" }, { value: "kdrive", label: "kDrive" }]} />
                     </Field>
-                    <InputField name="address" context={context} label="Adresse, et son bouton (Form.Text + IconAddon)" help="Le bouton accolé teste la connexion."
-                        addon={<IconAddon id="fields-test" icon="bi-plug" label="Tester la connexion" disabled={values.source === "kdrive"} onClick={() => {}} />} />
+                    <InputField name="address" context={context} label="Adresse, et son bouton (Form.Text + FieldButton)" help="Le bouton dessous teste la connexion."
+                        addon={<FieldButton id="fields-test" label="Tester la connexion" disabled={values.source === "kdrive"} onClick={() => {}} />} />
                     <Field name="console" context={context} label="Console (Form.SearchText)" help="Ce qu'on tape propose les consoles qui y ressemblent.">
                         <Form.SearchText name="console" context={context} callback={(term) => consoles.filter((item) => item.toLowerCase().includes(String(term).toLowerCase()))} />
                     </Field>
@@ -588,12 +587,80 @@ function AllFields() {
                     <Field name="upload" context={context} label="Envoyer une image (Form.File)" help="PNG ou JPEG, 16 Mo au plus.">
                         <Form.File name="upload" context={context} accept="image/*" maxFileSize={16 * 1024 * 1024} />
                     </Field>
-                    <div className="list-group-item gf-row gf-row-submit">
-                        <FormButton id="fields-save" label="Enregistrer" isReplaced disabled={Boolean(Ruleset.hasFeedbacks(context))} />
-                    </div>
                 </Rows>
             </Section>
+            <ButtonSection state={Ruleset.hasFeedbacks(context) ? "Un champ est à compléter ou à corriger." : "Des changements à enregistrer."}>
+                <FormButton id="fields-save" label="Enregistrer" isReplaced disabled={Boolean(Ruleset.hasFeedbacks(context))} />
+            </ButtonSection>
             <End guides={[["storage", "more-disks-of-games"]]} />
+        </>
+    );
+}
+
+// LE BOUTON D'UN FORMULAIRE DANS SA PROPRE SECTION (`#844` ; le porteur, 2026-12-07 : « il faut les rendre dans une
+// section indépendante. Avec toujours un texte juste au dessus de la ligne horizontale » ; ses réponses du 2026-12-08 :
+// une section entière avec son titre et sa description, un texte d'état, partout). La maquette avant de toucher les
+// formulaires : sous les champs, une section à part — son titre, sa description, puis l'état (« Rien n'a changé »,
+// « Des changements à enregistrer »), le trait, le bouton. Les trois cas : un formulaire qui s'enregistre, un geste qui
+// n'enregistre rien (`?gesture=` : la variante du texte d'un geste), deux boutons côte à côte. Depuis, la brique
+// (bricks/ButtonSection.jsx) ; ses réponses du 2026-12-08 : un titre et une description par formulaire, un état par geste.
+// Depuis `#917` (2026-12-09), la section de la brique n'a plus ni titre ni description, et la réponse du bouton prend la
+// place de son état : ces maquettes gardent la forme d'avant, en mémoire de la décision.
+
+const GESTURE_STATES = {
+    a: ["Mesure la latence et le débit vers le serveur du jeu.", "Mesure la latence et le débit vers le serveur du jeu."],
+    b: ["Rien n'a encore été mesuré.", "Mesuré à 14:32 : 54 ms, 14.14 Mbps."],
+};
+
+function ButtonsForm() {
+    const saved = { display_name: "Claude" };
+    const [values, setValues] = useState(saved);
+    const form = formContext(values, setValues, {
+        display_name: (data) => (String(data.display_name || "").trim().length < 3 ? Ruleset.isInvalid("Trois caractères au moins.") : null),
+    });
+    const changed = values.display_name !== saved.display_name;
+    const invalid = Boolean(Ruleset.hasFeedbacks(form));
+    const [gesture] = useSearchParam("gesture", "b");
+    const [measured, setMeasured] = useState(false);
+    const [pin, setPin] = useState({ pin: "" });
+    const pinForm = formContext(pin, setPin);
+
+    return (
+        <>
+            <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+                <Section title="Informations personnelles" help="Ce que les autres voient de vous, dans GameFlex et dans les parties.">
+                    <Rows>
+                        <InputField name="display_name" label="Nom affiché" help="Le nom que les autres voient." context={form} />
+                    </Rows>
+                </Section>
+                <ButtonSection state={invalid ? "Un champ est à corriger." : changed ? "Des changements à enregistrer." : "Rien n'a changé."}>
+                    <FormButton id="m-buttons-save" label="Enregistrer" isReplaced={changed} disabled={invalid} />
+                </ButtonSection>
+            </Form>
+
+            <Section title="Réglages du flux" help="L'image que reçoit ce navigateur pour cette console.">
+                <Rows>
+                    <InfoRow icon="bi-aspect-ratio" label="Résolution" value="720p" />
+                </Rows>
+            </Section>
+            <ButtonSection state={(GESTURE_STATES[gesture] || GESTURE_STATES.b)[measured ? 1 : 0]}>
+                <FormButton id="m-buttons-probe" type="button" kind="other" label="Détecter le réseau" isReplaced onClick={() => setMeasured(true)} />
+            </ButtonSection>
+
+            <Form props={{ onSubmit: (event) => event.preventDefault() }}>
+                <Section title="Code de l'appareil" help="Le code à quatre chiffres choisi pour cet appareil.">
+                    <Rows>
+                        <InputField name="pin" label="Code" help="Quatre chiffres." type="password" context={pinForm} />
+                    </Rows>
+                </Section>
+                <ButtonSection state={pin.pin ? "Des changements à enregistrer." : "Rien n'a changé."}>
+                    <FormButtons split="25/75">
+                        <FormButton id="m-buttons-switch" type="button" kind="other" label="Changer de compte" isReplaced bare />
+                        <FormButton id="m-buttons-unlock" label="Déverrouiller" isReplaced={Boolean(pin.pin)} bare />
+                    </FormButtons>
+                </ButtonSection>
+            </Form>
+            <End guides={[["remoteAccess"]]} />
         </>
     );
 }
@@ -604,6 +671,7 @@ function Empty() {
 
 const MOCKS = {
     rules: ["Les règles", Rules],
+    buttons: ["Le bouton dans sa section (#844)", ButtonsForm],
     settings: ["Réglages", SettingsHome],
     profile: ["Mon compte", ProfileForm],
     logs: ["Réglages des journaux", LogsForm],

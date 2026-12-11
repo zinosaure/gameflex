@@ -1,5 +1,4 @@
 // Route : /settings/consoles/<console>/cores/<nom> et …/bios/<nom> — un émulateur ou un BIOS (cores/Core.jsx, bios/File.jsx).
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -17,7 +16,7 @@ import { Section } from "../../bricks/Section.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { consoleDefaults, deleteInstalled, fetchAvailability, fetchRequired, setConsoleDefaults } from "../../libs/api.js";
-import { downloadOutcome, runDownload, useDownloads } from "../../libs/downloads.js";
+import { downloadOutcome, downloadTone, runDownload, useDownloads } from "../../libs/downloads.js";
 import { fact, formatMegabytes } from "../../libs/format.js";
 import { toast } from "../../shell/Shell.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../SettingsPage.jsx";
@@ -27,8 +26,10 @@ import { consolePath, inService, loadSection, useEmulated } from "../Consoles.js
 const sourceKey = (source) => (source.source === "official" ? "official" : `server:${source.serverId}`);
 const sourceLabel = (source, item,
     t) => (source.source === "official" ? t(item.package ? "consoles.sourceStreamex" : "consoles.sourceOfficial") : source.name || t("consoles.serverNamed", { id: source.serverId }));
-// La raison d'une source qui ne l'a pas : injoignable, notre jeton refusé, ou elle ne l'a pas.
-export const reasonOf = (reason, t) => t(reason === "unreachable" ? "consoles.sourceUnreachable" : reason === "denied" ? "consoles.sourceDenied" : "consoles.sourceLacks");
+// La raison d'une source qui ne l'a pas : injoignable, notre jeton refusé, pas pour cet appareil (un cœur d'une autre
+// architecture, #872, ou un émulateur qu'il ne fait pas tourner), ou elle ne l'a pas.
+export const reasonOf = (reason, t) => t(reason === "unreachable" ? "consoles.sourceUnreachable" : reason === "denied" ? "consoles.sourceDenied"
+    : reason === "not for this device" ? "consoles.sourceNotForDevice" : "consoles.sourceLacks");
 const hostOf = (address) => {
     try {
         return new URL(address).host;
@@ -89,7 +90,7 @@ function FetchSources({ section, consoleId, item }) {
             ? { route: "cores", body: { consoleId, core: item.name } }
             : { route: "server", server: String(source.serverId), section, body: { consoleId, name: item.name }, ...(total ? { total } : {}) };
         const answer = await runDownload({ key, label: item.name, source: sourceKey(source), command });
-        toast(downloadOutcome(answer, item.name, t));
+        toast(downloadOutcome(answer, item.name, t), downloadTone(answer));
     };
 
     const ask = (source) => {
@@ -144,7 +145,6 @@ function FetchSources({ section, consoleId, item }) {
 // Un téléchargement fini relit la page : l'élément est là.
 export function RequiredPage({ section }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId, name } = useParams();
     const { back } = useSettingsNavigation();
     const entry = useEmulated().find((item) => item.id === consoleId);
@@ -193,8 +193,8 @@ export function RequiredPage({ section }) {
     const chosen = Boolean(item) && inService(section, item, defaults?.inUse);
     const implicit = chosen && stored !== item.name;
 
-    // PAR LE BOUTON DE SA SECTION (le porteur, 2026-11-25 : « Faudra rajouter des boutons pour tous les formulaires qui
-    // n'en ont pas ») : plus de confirmation à l'interrupteur — le bouton l'est —, la réponse en fenêtre (SaveSection).
+    // AU CHANGEMENT, SANS CONFIRMATION (`#845` ; le porteur, 2026-12-07 : « pas de confirmation, il part tout de
+    // suite ») : la réponse dans un toast (SaveSection).
     const choose = async ({ on }) => {
         const answer = await setConsoleDefaults(consoleId, { [field]: on ? item.name : "" });
 
@@ -217,7 +217,7 @@ export function RequiredPage({ section }) {
         <SettingsPage title={name} parent={parent} enter={usage ? "cs-default" : null} guides={[["consoles"], ["library", "3-get-the-emulators"]]}>
             {item === undefined ? <Section><Loading /></Section> : item === null ? <NotFound /> : (
                 <>
-                    <Section title={t("details")} sense="info">
+                    <Section title={t("details")} help={t("consoles.requiredDetailsHelp")} sense="info">
                         <Rows>
                             <InfoRow icon={item.installed ? "bi-check2-circle" : "bi-x-circle"} label={t("games.status")} value={facts} />
                             {section === "cores" && <InfoRow icon={phone ? "bi-phone" : "bi-pc-display"} label={t("resources.typeLabel")}
@@ -227,7 +227,7 @@ export function RequiredPage({ section }) {
                         </Rows>
                     </Section>
                     {usage && (
-                        <SaveSection id="cs-default" title={t("consoles.usage")} saved={{ on: chosen }} disabled={!usage.known || implicit || defaults === null}
+                        <SaveSection id="cs-default" title={t("consoles.usage")} help={t("consoles.usageHelp")} saved={{ on: chosen }} disabled={!usage.known || implicit || defaults === null}
                             onSave={choose} success={({ on }) => t(on ? "consoles.defaultSaved" : "consoles.defaultCleared", { name: item.name })}>
                             {(values, set) => (
                                 <SwitchRow id="cs-default-on" label={t(usage.label)} checked={values.on}
@@ -242,7 +242,7 @@ export function RequiredPage({ section }) {
                             <DangerRow id="cs-remove" label={t(section === "bios" ? "consoles.removeBios" : "consoles.removeEmulator")} help={t("consoles.removeHelp")}
                                 question={t("consoles.removeConfirm", { name: item.name })} confirmLabel={t("consoles.remove")} onConfirm={async () => {
                                     const answer = await deleteInstalled(section, consoleId, item.name);
-                                    feedback.result(answer.ok, t("consoles.removed", { name: item.name }), answer.errorMessage || t("consoles.removeFailed"));
+                                    toast(answer.ok ? t("consoles.removed", { name: item.name }) : answer.errorMessage || t("consoles.removeFailed"), answer.ok ? "success" : "danger");
 
                                     if (answer.ok) {
                                         back(parent);

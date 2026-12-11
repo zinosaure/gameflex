@@ -23,6 +23,7 @@ func installsRouter(server *Server) http.Handler {
 	router.Get("/storage/installs/pc/pending", server.handleStoragePendingInstalls)
 	router.Get("/storage/installs/pc/places", server.handleStorageInstallsPlaces)
 	router.Post("/storage/installs/pc/portable", server.handlePCPortable)
+	router.Post("/storage/installs/pc/confirm", server.handlePCConfirmInstall)
 
 	return router
 }

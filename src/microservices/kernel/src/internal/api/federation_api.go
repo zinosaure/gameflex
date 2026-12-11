@@ -45,7 +45,9 @@ import (
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/metadata"
 	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 )
 
 // federationIdentity — ce qu'un client apprend du serveur avant même
@@ -183,11 +185,17 @@ var errFederationDenied = errors.New("invalid catalogue token")
 // ambiante du navigateur, donc rien à protéger contre une requête forgée par
 // un site tiers — il n'obtiendrait que ce qu'il a déjà, à savoir un jeton
 // qu'il faudrait lui avoir donné.
+//
+// CE QUE CETTE SURFACE DEMANDE, dit ici ; c'est la sortie du kernel qui a le
+// dernier mot (normalizeCORS, api.go). Le POST et les en-têtes X-GameFlex-* :
+// `/session` et `/redeem`, qu'appelle aussi une page, le client de la
+// fédération (chantier 100). Les routes du catalogue restent en lecture seule
+// par leur routage, pas par ces en-têtes.
 func federationCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-GameFlex-Access, X-GameFlex-From, X-GameFlex-Member, X-GameFlex-Member-Name, X-GameFlex-Kind")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		// Le pré-vol n'a pas de jeton à présenter : il demande la permission
 		// de poser la question, pas la réponse. Le laisser traverser
 		// l'authentification le ferait échouer en 401, et le navigateur
@@ -250,25 +258,73 @@ func (server *Server) handleFederationIdentity(w http.ResponseWriter, r *http.Re
 // `/storage/bios`), supprimées. Dans l'en-tête, ce que SON jeton lui ouvre
 // ici : c'est par là qu'il sait s'il peut lancer nos jeux chez nous.
 func (server *Server) handleFederationListing(w http.ResponseWriter, r *http.Request) {
-	server.ensureSelf()
-	served, err := listing.Load(listingCacheDir, listing.SelfKey)
+	served, err := server.friendListing(r)
 	if err != nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "games_not_ready", "the listing of this server is not built yet")
 
 		return
 	}
-	served.Header.Scopes = scopesOf(r)
-	served.Header.Consoles, served.Header.DisabledConsoles = server.consolesFor(r)
-	// Les disques internes avec la bibliothèque, comme une seule (chantier 23).
-	server.withInternalDisks(r.Context(), &served)
-	// Puis les ressources externes (`#808`) : ce qu'elles seules portent.
-	server.withResources(&served)
+
+	writeJSON(w, http.StatusOK, served)
+}
+
+// handleFederationListingHeader — GET /api/v1/federation/listing/header (chantier 100, S7) : l'en-tête du même listing,
+// sans ses jeux. Le client de la fédération n'a pas de copie à tenir : il lit ses jeux console par console (S3), et de
+// l'en-tête ce qu'un kernel lit de sa copie (le nombre de jeux par console, ce que l'accès laisse lancer, ce qui est
+// coupé). Le listing complet porte chaque jeu : plusieurs Mo, qu'un téléviseur relirait à chaque ouverture.
+func (server *Server) handleFederationListingHeader(w http.ResponseWriter, r *http.Request) {
+	served, err := server.friendListing(r)
+	if err != nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "games_not_ready", "the listing of this server is not built yet")
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, served.Header)
+}
+
+// friendListing — le listing tel qu'un porteur de jeton le reçoit : servedListing, sa date, et le relais (chantier 83 :
+// l'accès du porteur le laisse-t-il nous relayer à ses appareils, et ce qu'on lui relaie).
+func (server *Server) friendListing(r *http.Request) (listing.Listing, error) {
+	served, err := server.servedListing(r)
+	if err != nil {
+		return listing.Listing{}, err
+	}
 	server.withFreshness(&served)
-	// LE RELAIS (chantier 83) : l'accès du porteur le laisse-t-il nous relayer à ses appareils, et ce qu'on lui relaie.
 	served.Header.RelayAllowed, _ = r.Context().Value(tokenRelayAllowedKey{}).(bool)
 	served.Header.Relayed = server.relayedFor(r)
 
-	writeJSON(w, http.StatusOK, served)
+	return served, nil
+}
+
+// servedListing — le listing tel que le porteur d'un jeton le lit : la bibliothèque, les disques internes (chantier 23)
+// et ce que les seules ressources externes portent (`#808`) ne font qu'un, avec ce que son jeton lui ouvre ici.
+func (server *Server) servedListing(r *http.Request) (listing.Listing, error) {
+	server.ensureSelf()
+	served, err := listing.Load(listingCacheDir, listing.SelfKey)
+	if err != nil {
+		return listing.Listing{}, err
+	}
+	served.Header.Scopes = scopesOf(r)
+	served.Header.Consoles, served.Header.DisabledConsoles = server.consolesFor(r)
+	server.withInternalDisks(r.Context(), &served)
+	server.withResources(&served)
+
+	return served, nil
+}
+
+// handleFederationGames — GET /api/v1/federation/games/{consoleId}?q= (chantier 100, S3) : les jeux d'une console,
+// MIS EN FORME ICI comme la liste des jeux d'edge les montre — statut, disques, série (metadata.GameRows). Pour le client
+// de la fédération, qui n'a pas de kernel pour le faire ; un serveur, lui, garde la copie du listing.
+func (server *Server) handleFederationGames(w http.ResponseWriter, r *http.Request) {
+	served, err := server.servedListing(r)
+	if err != nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "games_not_ready", "the listing of this server is not built yet")
+
+		return
+	}
+	consoleID := chi.URLParam(r, "consoleId")
+	writeJSON(w, http.StatusOK, metadata.GameRows(consoleID, served.Header.Statuses[consoleID], served.Section(listing.Roms)[consoleID], r.URL.Query().Get("q")))
 }
 
 // handleFederationListingUpdated — GET /api/v1/federation/listing/updated : la
@@ -303,13 +359,16 @@ func (server *Server) handleFederationListingUpdated(w http.ResponseWriter, r *h
 		"relayAllowed": relayAllowed, "relayed": relayed})
 }
 
-// federationSession — une session ouverte ici par le jeton d'un compte.
+// federationSession — une session ouverte ici par le jeton d'un compte. `ExpiresAt` est celle de la SESSION (sept jours
+// au plus) ; `ConnectionExpiresAt` celle de la CONNEXION même (chantier 100, S6), que la fiche d'un jeu dit (« Claude
+// (jusqu'au 13 déc. 2026) ») : nulle pour « jusqu'à déconnexion ».
 type federationSession struct {
-	Token       string    `json:"token"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"displayName"`
-	Consoles    []string  `json:"consoles"`
-	ExpiresAt   time.Time `json:"expiresAt"`
+	Token               string     `json:"token"`
+	Username            string     `json:"username"`
+	DisplayName         string     `json:"displayName"`
+	Consoles            []string   `json:"consoles"`
+	ExpiresAt           time.Time  `json:"expiresAt"`
+	ConnectionExpiresAt *time.Time `json:"connectionExpiresAt"`
 }
 
 // handleFederationSession — POST /api/v1/federation/session (chantier 20).
@@ -338,7 +397,8 @@ func (server *Server) handleFederationSession(w http.ResponseWriter, r *http.Req
 	// PAR QUEL ACCÈS (chantier 66) : le jeton de catalogue que ce serveur tient de nous. Sans lui, pas de session.
 	response, err := server.identityPost("/internal/federation/session", map[string]string{
 		"token": token, "from": r.Header.Get("X-GameFlex-From"), "member": r.Header.Get("X-GameFlex-Member"),
-		"kind": r.Header.Get("X-GameFlex-Kind"), "address": claimedAddress(r), "access": r.Header.Get("X-GameFlex-Access"),
+		"member_name": remote.MemberName(r.Header.Get(remote.MemberNameHeader)), "kind": r.Header.Get("X-GameFlex-Kind"),
+		"address": claimedAddress(r), "access": r.Header.Get("X-GameFlex-Access"),
 	})
 	if err != nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot open a session: "+err.Error())
@@ -364,8 +424,9 @@ func (server *Server) handleFederationSession(w http.ResponseWriter, r *http.Req
 
 	var decoded struct {
 		Item struct {
-			AccessToken string `json:"access_token"`
-			User        struct {
+			AccessToken         string     `json:"access_token"`
+			ConnectionExpiresAt *time.Time `json:"connection_expires_at"`
+			User                struct {
 				Username    string   `json:"username"`
 				DisplayName string   `json:"display_name"`
 				Consoles    []string `json:"consoles"`
@@ -395,7 +456,39 @@ func (server *Server) handleFederationSession(w http.ResponseWriter, r *http.Req
 		DisplayName: decoded.Item.User.DisplayName,
 		Consoles:    decoded.Item.User.Consoles,
 		ExpiresAt:   claims.ExpiresAt.Time.UTC(),
+		// L'échéance de la connexion telle que le service des comptes la dit : nulle, jusqu'à déconnexion.
+		ConnectionExpiresAt: decoded.Item.ConnectionExpiresAt,
 	})
+}
+
+// handleRevokeFederationSession — POST /api/v1/federation/session/revoke (chantier 100, S4).
+//
+// L'APPAREIL QUI SE DÉCONNECTE RÉVOQUE SA CONNEXION, avec le jeton même (`Authorization: Bearer`) : c'est ce qui finit
+// une connexion « jusqu'à déconnexion », que rien d'autre n'arrêterait — oublier le jeton sur la TV le laisserait valoir
+// pour toujours. Avoir le jeton suffit : qui l'a joue déjà avec, la révoquer est moins. Ni accès délivré, ni compte
+// d'ici : une page sans kernel (le FE) l'appelle comme un serveur.
+func (server *Server) handleRevokeFederationSession(w http.ResponseWriter, r *http.Request) {
+	token := auth.BearerToken(r)
+	if token == "" || server.config.CredentialURL == "" || server.config.InternalSecret == "" {
+		writeErrorCode(w, http.StatusUnauthorized, "token_refused", "missing account token")
+
+		return
+	}
+	response, err := server.identityPost("/internal/federation/session/revoke", map[string]string{"token": token})
+	if err != nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot revoke the connection: "+err.Error())
+
+		return
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusNoContent:
+		w.WriteHeader(http.StatusNoContent)
+	case http.StatusUnauthorized:
+		writeErrorCode(w, http.StatusUnauthorized, "token_refused", "invalid account token")
+	default:
+		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot revoke the connection: identity service answered "+response.Status)
+	}
 }
 
 // handleFederationCore — GET /api/v1/federation/cores/{consoleId}/{name}.
@@ -616,6 +709,7 @@ func (server *Server) federationRouter() http.Handler {
 	// jeton de catalogue, et le jeton de catalogue ne passe pas par lui. Un
 	// appel de serveur à serveur, pas d'un navigateur.
 	router.Post("/session", server.handleFederationSession)
+	router.Post("/session/revoke", server.handleRevokeFederationSession)
 	// UNE INVITATION, À PART AUSSI (chantier 33) : son code tient lieu de
 	// jeton, une seule fois (federation_invitations.go).
 	router.Post("/redeem", server.handleFederationRedeem)
@@ -642,6 +736,10 @@ func (server *Server) catalogRoutes(router chi.Router) {
 	// bibliothèque, pas de la machine — la portée du catalogue.
 	router.Get("/listing", requireScope(scopeCatalog, server.handleFederationListing))
 	router.Get("/listing/updated", requireScope(scopeCatalog, server.handleFederationListingUpdated))
+	// SON EN-TÊTE SEUL (chantier 100, S7) : pour le client de la fédération, qui n'a pas de copie à tenir.
+	router.Get("/listing/header", requireScope(scopeCatalog, server.handleFederationListingHeader))
+	// LES JEUX D'UNE CONSOLE, DÉJÀ MIS EN FORME (chantier 100, S3) : pour le client de la fédération.
+	router.Get("/games/{consoleId}", requireScope(scopeCatalog, server.handleFederationGames))
 	router.Get("/roms/{consoleId}/{ref}", requireScope(scopeCatalog, server.handleFederationRom))
 	router.Head("/roms/{consoleId}/{ref}", requireScope(scopeCatalog, server.handleFederationRom))
 	router.Get("/bios/{consoleId}/{name}", requireScope(scopeCatalog, server.handleFederationBios))
@@ -678,6 +776,10 @@ func (server *Server) catalogRoutes(router chi.Router) {
 	// les miennes seulement, sans `?server=`. Le segment `backgrounds` l'emporte sur `{ref}`, comme `search`.
 	router.Get("/metadata/{consoleId}/backgrounds", requireScope(scopeCatalog, server.handleFederationConsoleBackgrounds))
 	router.Get("/metadata/{consoleId}/backgrounds/{name}", requireScope(scopeCatalog, server.serveConsoleBackground))
+
+	// LES CODES DE TRICHE D'UN JEU, par son `gameId` (`#884`, `#902`, game_cheats_api.go) : partager ses jeux, c'est
+	// partager leurs codes — la portée du catalogue, comme les fiches.
+	router.Get("/cheats/{consoleId}/{gameId}", requireScope(scopeCatalog, server.handleFederationCheats))
 
 	// SES PARTIES EN COURS, à regarder (`#747`, federation_sessions.go) : poussées en WebSocket à l'ami qui a son lien,
 	// de quoi dessiner une carte et regarder — la portée du catalogue ; jouer reste au compte de chez lui.

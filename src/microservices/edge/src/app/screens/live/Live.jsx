@@ -5,7 +5,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { LAUNCH_BACKGROUND } from "../../engine/stream/shared/launch-backdrop.js";
 import { SessionStream } from "../../engine/stream/shared/SessionStream.jsx";
 import { readToken, romSource } from "../../libs/api.js";
-import { isOwnSession, useAuth, useData } from "../../libs/data.jsx";
+import { can, isOwnSession, useAuth, useData } from "../../libs/data.jsx";
+import { CLIENT } from "../../libs/client.js";
 import { useDownloadNotices } from "../../libs/downloads.js";
 import { federatedHostOf, parseFederatedId } from "../../libs/federated-host.js";
 import { counted, fact, formatDuration } from "../../libs/format.js";
@@ -15,7 +16,7 @@ import { playPath, stopSession } from "../../libs/play.js";
 import { useFederatedSessions } from "../../libs/session-pool.js";
 import { useNames } from "../../libs/display-names.js";
 import { gameScreenPath, rememberTab } from "../../libs/tabs.js";
-import { MUTED, SQUARE_ICON_BUTTON, useButton } from "../../libs/ui.js";
+import { MUTED, ICON_BUTTON, useButton } from "../../libs/ui.js";
 import { hash, randomFrom, splitTitle } from "../../libs/visuals.js";
 import { DownloadRow } from "../../bricks/DownloadRow.jsx";
 import { EmptyRow } from "../../bricks/EmptyRow.jsx";
@@ -185,7 +186,7 @@ function useStopSession(session, host) {
 
         if (!answer.ok) {
             setStopping(false);
-            toast(answer.errorMessage || t("play.quit.stopFailed"));
+            toast(answer.errorMessage || t("play.quit.stopFailed"), "danger");
         }
     };
 
@@ -235,8 +236,8 @@ function OwnSessionRow({ session }) {
 }
 
 // LA PARTIE D'UN AUTRE : Rejoindre, Regarder ; l'arrêt pour un administrateur. `nameOf` : le nom affiché d'un compte, son
-// identifiant sinon — celui d'un serveur fédéré tel quel : nos comptes ne sont pas les siens. `live` : sa vidéo se montre
-// (SessionVisual).
+// identifiant sinon — celui d'une partie fédérée, demandé à son serveur : nos comptes ne sont pas les siens (#876).
+// `live` : sa vidéo se montre (SessionVisual).
 function SessionCard({ session, own = false, consoleName, nameOf: localName, live = true }) {
     const { t, i18n } = useTranslation();
     const button = useButton();
@@ -247,7 +248,11 @@ function SessionCard({ session, own = false, consoleName, nameOf: localName, liv
     const host = useFederatedHost(session.id);
     const [stopping, stop] = useStopSession(session, host);
     const open = usePlayOpener(session.id);
-    const nameOf = federated ? (username) => username : localName;
+    // Ses noms, chez son hôte (libs/display-names.js) : ses comptes ne sont pas les nôtres. Jamais demandés au nôtre en
+    // attendant l'hôte : notre `gino` n'est pas le sien.
+    const peer = useMemo(() => (host?.token ? { origin: host.link, token: host.token } : null), [host]);
+    const peerNames = useNames(federated && peer ? [session.owner, ...(session.connectionPool || []).map((entry) => entry.username)] : [], peer);
+    const nameOf = federated ? (username) => (peer && peerNames[username]) || username : localName;
     const seats = session.maxPlayers || (session.playerCount ?? 0) + (session.openSlots ?? 0);
     const players = counted(t, "playersOf", seats, { players: `${session.playerCount ?? 0}/${seats}` });
     const owner = nameOf(session.owner || "");
@@ -281,7 +286,7 @@ function SessionCard({ session, own = false, consoleName, nameOf: localName, liv
                 </>
             )}
             {isAdmin && !federated && !own && (
-                <button type="button" className={`${SQUARE_ICON_BUTTON} ${button("danger")} ms-auto`} data-nav data-key={key("stop")} disabled={stopping} aria-label={t("live.stop")}
+                <button type="button" className={`${ICON_BUTTON} ${button("danger")} ms-auto`} data-nav data-key={key("stop")} disabled={stopping} aria-label={t("live.stop")}
                     title={t("live.stop")} onClick={askStop}>
                     {stopping ? <span className="spinner-border spinner-border-sm" role="status"></span> : <i className="bi bi-power"></i>}
                 </button>
@@ -517,6 +522,9 @@ const FAVORITES_PER_PAGE = 10;
 // jeu se met en favori.
 function FavoritesSection() {
     const { t } = useTranslation();
+    const { capabilities } = useData();
+    // Le Catalogue, là où Réglages le montrent : ni au client de la fédération, ni à GameFlex OS (#865).
+    const catalog = !can(capabilities, "federationClient") && !can(capabilities, "consoleWindow");
     const navigate = useNavigate();
     const { favorites, items, stateOf, loading } = useFavoriteList();
     const [page, setPage] = useSearchParam("favorites", "1");
@@ -526,7 +534,7 @@ function FavoritesSection() {
             {favorites.loaded && !items.length ? (
                 <Rows>
                     <EmptyRow icon="bi-star" text={t(favorites.failed ? "favorites.unreadable" : "favorites.empty")} />
-                    <NavRow id="lv-catalog" icon="bi-disc" label={t("live.catalog")} help={t("settings.items.catalogGames.help")} onOpen={() => navigate("/settings/catalog/games")} />
+                    {catalog && <NavRow id="lv-catalog" icon="bi-disc" label={t("live.catalog")} help={t("settings.items.catalogGames.help")} onOpen={() => navigate("/settings/catalog/games")} />}
                 </Rows>
             ) : (
                 <Listing items={items} loading={loading} page={page} onPage={setPage} pageSize={FAVORITES_PER_PAGE} placeholderRow={() => <PlaceholderRow lead="cover" />}
@@ -665,13 +673,13 @@ export default function Live() {
                 <div className="lcol px-0 flex-grow-1" data-scroller>
                     <div className="settings-box live-box w-100 mx-auto">
                         {ownSessions.length > 0 && (
-                            <Section title={t("live.mine")} sense="modify">
+                            <Section title={t("live.mine")} help={t("live.mineHelp")} sense="modify">
                                 <Rows>
                                     {ownSessions.map((session) => <OwnSessionRow key={session.id} session={session} />)}
                                 </Rows>
                             </Section>
                         )}
-                        <Section title={t("live.others")} help={sessions.length === 0 && showcase.games.length > 0 ? t("live.showcaseHelp") : null}>
+                        <Section title={t("live.others")} help={t("live.othersHelp")}>
                             {sessions.length > 0 ? (
                                 <LiveCarousel items={sessions.map((session) => ({ key: session.id, session }))} stepRef={stepRef}
                                     render={(item, index, active) => <SessionCard session={item.session} own={ownSessions.includes(item.session)} consoleName={consoleName(item.session)}
@@ -680,7 +688,8 @@ export default function Live() {
                                 <LiveCarousel items={showcase.games} auto stepRef={stepRef} render={(game, index) => <ShowcaseCard game={game} index={index} />} />
                             ) : <IntroCard />}
                         </Section>
-                        <FavoritesSection />
+                        {/* Au client de la fédération, pas de favoris : ils se posent sous un compte, et l'appareil n'en a pas (B3.6). */}
+                        {!CLIENT && <FavoritesSection />}
                         <div id="notifications">
                             <Section title={t("notifications.title")} help={t("notifications.help")} className="mb-4" sense="modify">
                                 <RecentNotices notices={notices} limit={10} />

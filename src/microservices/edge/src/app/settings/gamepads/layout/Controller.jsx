@@ -16,10 +16,9 @@ import { PadOpacityRow } from "../../../bricks/PadOpacityRow.jsx";
 import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { SelectRow } from "../../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../../bricks/SubmitRow.jsx";
+import { ButtonSection, saveState, useFormReply } from "../../../bricks/ButtonSection.jsx";
 import { SwitchRow } from "../../../bricks/SwitchRow.jsx";
 import { TextRow } from "../../../bricks/TextRow.jsx";
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 
 // LA DISPOSITION DE LA MANETTE À L'ÉCRAN (profile/settings/gamepad/ButtonPositioning.jsx de la webapp) :
 // cinq dispositions par manette virtuelle (`/key-positioning`), dont une en jeu ; l'opacité ; la
@@ -101,7 +100,6 @@ const canonical = (value) => JSON.stringify(value, (key, item) => (item && typeo
 
 function LayoutEditor({ controllerName }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const landscape = useLandscape();
     const [slotIndex, setSlotIndex] = useState(1);
     const [slots, setSlots] = useState([]);
@@ -114,6 +112,7 @@ function LayoutEditor({ controllerName }) {
     // CE QU'ON TAPE dans X, Y ou la taille, tel quel : « 0. » s'écrit avant « 0.5 » ; la valeur ne
     // s'applique qu'une fois lisible, et le brouillon tombe quand la sélection change ou qu'on glisse.
     const [drafts, setDrafts] = useState({});
+    const reply = useFormReply([layout, opacity]);
     const selectedButton = layout.find((button) => button.name === selectedName) || null;
     const members = selectedGroup ? layout.filter((button) => button.group === selectedGroup) : [];
     const geometry = selectedGroup ? groupGeometry(members, landscape) : selectedButton ? readGeometry(selectedButton, landscape) : null;
@@ -165,18 +164,19 @@ function LayoutEditor({ controllerName }) {
 
     // Enregistrer : sans autre disposition en jeu, celle-ci le devient.
     const save = async () => {
+        reply.clear();
         setPending(true);
         const effective = isDefault || !slots.some((slot) => slot.is_default && slot.slot_index !== slotIndex);
         const answer = await savePositioning(controllerName, slotIndex, layout, effective, opacity);
         setPending(false);
 
         if (!answer.ok) {
-            feedback.failed(answer.detail || t("layout.saveFailed"));
+            reply.failed(answer.detail || t("layout.saveFailed"));
 
             return;
         }
         setIsDefault(effective);
-        feedback.success(t("layout.saved"));
+        reply.success(t("layout.saved"));
         setSlots((previous) => [...previous.filter((slot) => slot.slot_index !== slotIndex).map((slot) => (effective ? { ...slot, is_default: false } : slot)),
             ...(answer.item ? [answer.item] : [])].sort((a, b) => a.slot_index - b.slot_index));
     };
@@ -199,7 +199,7 @@ function LayoutEditor({ controllerName }) {
         const answer = await deletePositioning(controllerName, slotIndex);
 
         if (!answer.ok) {
-            toast(answer.detail || t("settings.actionFailed"));
+            toast(answer.detail || t("settings.actionFailed"), "danger");
 
             return;
         }
@@ -211,7 +211,7 @@ function LayoutEditor({ controllerName }) {
 
     return (
         <>
-            <Section title={t("layout.slotTitle")} sense="modify">
+            <Section title={t("layout.slotTitle")} help={t("layout.slotSectionHelp")} sense="modify">
                 <Rows>
                     <SelectRow id="ly-slot" label={t("layout.slotLabel")} help={t("layout.slotHelp")} value={String(slotIndex)} onChange={(value) => setSlotIndex(Number(value))}
                         options={SLOTS.map((index) => {
@@ -255,11 +255,11 @@ function LayoutEditor({ controllerName }) {
                             </PadLookContext.Provider>
                         </div>
                     </BlockRow>
-                    <SubmitRow>
-                        <FormButton id="ly-save" type="button" label={t("settings.save")} isReplaced={isReplaced} pending={pending} onClick={save} />
-                    </SubmitRow>
                 </Rows>
             </Section>
+            <ButtonSection state={saveState(t, { changed: isReplaced, pending })} reply={reply.view}>
+                <FormButton id="ly-save" type="button" label={t("settings.save")} isReplaced={isReplaced} pending={pending} onClick={save} />
+            </ButtonSection>
             <DangerSection id="ly-delete" label={t("layout.delete")} help={t("layout.deleteHelp")} question={t("layout.deleteConfirm")} disabled={pending} onConfirm={remove} />
             <GuideSection guides={[["controllers", "the-on-screen-controller"]]} />
         </>

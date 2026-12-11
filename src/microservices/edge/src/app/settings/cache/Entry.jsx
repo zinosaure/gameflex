@@ -1,5 +1,4 @@
 // Route : /settings/cache/<console>/<nom> — une entrée du cache.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
@@ -14,10 +13,10 @@ import { formatSize } from "../../libs/format.js";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../SettingsPage.jsx";
 import { cacheKind, cacheTitle, readCache } from "../Cache.jsx";
 import { CONSOLE_ICON } from "../../globals/icons.js";
+import { toast } from "../../shell/Shell.jsx";
 
 export default function CacheEntry() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId, name } = useParams();
     const location = useLocation();
     const { back } = useSettingsNavigation();
@@ -36,7 +35,7 @@ export default function CacheEntry() {
         <SettingsPage title={entry ? cacheTitle(entry) : name} parent={parent} guides={[["storage", "cache"]]}>
             {entry === undefined ? <Section><Loading /></Section> : entry === null ? <NotFound /> : (
                 <>
-                    <Section title={t("details")} sense="info">
+                    <Section title={t("details")} help={t("settings.cacheEntryHelp")} sense="info">
                         <Rows>
                             <InfoRow icon={CONSOLE_ICON} label={t("settings.cacheConsole")} value={entry.console} />
                             <InfoRow icon="bi-tag" label={t("settings.cacheKind")} value={cacheKind(entry, t)} />
@@ -54,10 +53,10 @@ export default function CacheEntry() {
                             const answer = await deleteCacheEntry(entry.consoleId, entry.name);
 
                             if (answer.ok) {
-                                feedback.success(t("settings.cacheDeleted", { name: cacheTitle(entry) }));
+                                toast(t("settings.cacheDeleted", { name: cacheTitle(entry) }), "success");
                                 back(parent);
                             } else {
-                                feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+                                toast(answer.errorMessage || t("settings.actionFailed"), "danger");
                             }
                         }} />
                 </>

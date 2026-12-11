@@ -14,11 +14,6 @@ contain no emulator either: they unpack, when a game is launched, the emulator f
 from Settings › Consoles (each console's page), or from the user ([5. Streamex packages](#5-streamex-packages)). Cores,
 BIOS files and games are always supplied by the user.
 
-**The optional WireGuard VPN is not a GameFlex artifact either.** `docker-compose.yml` names the
-image of [wg-easy](https://github.com/wg-easy/wg-easy) (`ghcr.io/wg-easy/wg-easy`, AGPL-3.0), which
-Docker downloads from its publisher when you turn the VPN on; GameFlex neither modifies nor
-redistributes it.
-
 This inventory was made on the builds that became GameFlex **0.3.0** by reading the artifacts themselves: the Go build
 information embedded in each binary, the Debian package database of each image, the webpack
 module list of the web interface, the Gradle dependency tree and the files inside the APK, and a
@@ -38,6 +33,7 @@ any later version", and so on.
 - [4. Runtime archives for the Android app](#4-runtime-archives-for-the-android-app)
 - [5. Streamex packages](#5-streamex-packages)
 - [6. AppImage for a Linux PC](#6-appimage-for-a-linux-pc)
+- [7. GameFlex OS images](#7-gameflex-os-images)
 - [Copyleft components and their source code](#copyleft-components-and-their-source-code)
 - [Finding the licenses and sources yourself](#finding-the-licenses-and-sources-yourself)
 - [Notices reproduced as required](#notices-reproduced-as-required)
@@ -46,15 +42,17 @@ any later version", and so on.
 
 | Artifact | Third-party content |
 |---|---|
-| `zinosaure/gameflex-edge` | Debian 12 base (91 packages), Go standard library, web interface (31 npm packages) |
+| `zinosaure/gameflex-edge` | Debian 12 base (91 packages), Go standard library, web interface (32 npm packages) |
 | `zinosaure/gameflex-kernel`, `-credential`, `-gateway-webrtc`, `-remoteplay` | Debian 12 base (93 packages), Go modules (13 to 26 per binary) |
 | `zinosaure/gameflex-federation` | Debian 12 base (93 packages), 20 Go modules, the web interface (from the npm packages of `gameflex-edge`) |
 | `zinosaure/gameflex-retrogaming` | Debian 12 base (293 packages, including FFmpeg and Mesa), 2 Go modules, `libretro.h` |
 | `zinosaure/gameflex-ps3`, `-ps4`, `-ps5`, `-switch`, `-switch-eden`, `-switch2`, `-wiiu`, `-xbox`, `-xbox360` | Debian 13 base (411 to 436 packages, Mesa from trixie-backports), 4 Go modules, FFmpeg 9.0.2 (shared libraries, LGPL, with its source), `pkgextract` (PS4 image only). **No emulator.** |
-| `gameflex.apk` | AndroidX, Kotlin, ZXing (Apache-2.0), 35 Go modules, the web interface, the glibc dynamic loader (LGPL), `xkbcomp` (MIT) |
+| `gameflex.apk` | AndroidX, Kotlin, ZXing (Apache-2.0), 38 Go modules, the web interface, the glibc dynamic loader (LGPL), `xkbcomp` (MIT) |
+| `gameflex-fe.apk` | AndroidX, Kotlin (Apache-2.0), the WireGuard tunnel library (Apache-2.0) and wireguard-go (MIT), the web interface |
 | `glibc-x86_64.zip`, `glibc-aarch64.zip` | ~115 libraries from Debian forky (glibc, Mesa, LLVM, PulseAudio, X11…), DejaVu fonts, MIME database |
 | `xvfb-bundle-x86_64.zip`, `xvfb-bundle-aarch64.zip` | Xvfb and its libraries from the Termux package repository (X.Org, Mesa, LLVM, ICU, OpenSSL, GNU libiconv…) |
-| `GameFlex-x86_64.AppImage` | Electron 38.8.6 (Chromium, Node.js), a static FFmpeg 7.1.1 with x264 and Opus, the AppImage runtime, the Go modules of the app, the web interface |
+| `GameFlex-x86_64.AppImage`, `GameFlex-aarch64.AppImage` | Electron 38.8.6 (Chromium, Node.js), a static FFmpeg 7.1.1 with x264 and Opus, the AppImage runtime, the Go modules of the app, the web interface |
+| `gameflex-os-x86_64.img.xz`, `gameflex-os-arm64.img.xz` | Debian 13 packages (the Linux kernel, systemd, NetworkManager, BlueZ, PipeWire, Mesa, cage…), each listed with its version in the `.manifest` next to the image; the Raspberry Pi's kernel and boot firmware (arm64 image); the AppImage above |
 
 The Go standard library, linked into every GameFlex binary, is under the
 [BSD-3-Clause license of the Go project](https://go.dev/LICENSE). Toolchains found in the
@@ -108,13 +106,13 @@ the same version, see [below](#finding-the-licenses-and-sources-yourself).
 |---|---|---|
 | `gameflex-edge` | `/app/edge` | none (Go standard library only) |
 | `gameflex-kernel` | `/app/sessions` | 26 |
-| `gameflex-credential` | `/app/auth` | 13 |
+| `gameflex-credential` | `/app/auth` | 16 |
 | `gameflex-gateway-webrtc` | `/app/gatewaywebrtc` | 23 |
 | `gameflex-remoteplay` | `/app/remoteplay` | 13 |
 | `gameflex-retrogaming` | `/app/retrogaming` | 2, plus `libretro.h` (see below) |
 | `gameflex-federation` | `/app/federation` | 20 (listed [on their own](#gameflex-federation)) |
 
-52 distinct modules in total: 22 MIT, 14 Apache-2.0, 12 BSD-3-Clause, 3 BSD-2-Clause, 1 ISC.
+55 distinct modules in total: 23 MIT, 16 Apache-2.0, 12 BSD-3-Clause, 3 BSD-2-Clause, 1 ISC.
 
 | Module | Version | License | Linked into |
 |---|---|---|---|
@@ -130,6 +128,8 @@ the same version, see [below](#finding-the-licenses-and-sources-yourself).
 | [github.com/opencontainers/image-spec](https://github.com/opencontainers/image-spec) | v1.1.1 | Apache-2.0 | kernel |
 | [go.opentelemetry.io/otel](https://github.com/open-telemetry/opentelemetry-go), `/metric`, `/trace` | v1.21.0 | Apache-2.0 | kernel |
 | [go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp](https://github.com/open-telemetry/opentelemetry-go-contrib) | v0.44.0 | Apache-2.0 | kernel |
+| [gvisor.dev/gvisor](https://github.com/google/gvisor) (its network stack, for the built-in VPN) | v0.0.0-20250503011706-39ed1f5ac29c | Apache-2.0 | credential |
+| [github.com/google/btree](https://github.com/google/btree) | v1.1.2 | Apache-2.0 | credential |
 | [github.com/dustin/go-humanize](https://github.com/dustin/go-humanize) | v1.0.1 | MIT | credential, remoteplay |
 | [github.com/felixge/httpsnoop](https://github.com/felixge/httpsnoop) | v1.0.3 | MIT | kernel |
 | [github.com/go-chi/chi/v5](https://github.com/go-chi/chi) | v5.3.1 (kernel), v5.1.0 (gateway-webrtc, remoteplay) | MIT | kernel, gateway-webrtc, remoteplay |
@@ -137,6 +137,7 @@ the same version, see [below](#finding-the-licenses-and-sources-yourself).
 | [github.com/golang-jwt/jwt/v5](https://github.com/golang-jwt/jwt) | v5.3.1 | MIT | kernel, credential, remoteplay |
 | [github.com/morikuni/aec](https://github.com/morikuni/aec) | v1.1.0 | MIT | kernel |
 | [github.com/pion/webrtc/v4](https://github.com/pion/webrtc) and its 15 companion modules: `datachannel` v1.5.9, `dtls/v3` v3.0.3, `ice/v4` v4.0.2, `interceptor` v0.1.37, `logging` v0.2.2, `mdns/v2` v2.0.7, `randutil` v0.1.0, `rtcp` v1.2.14, `rtp` v1.8.9, `sctp` v1.8.33, `sdp/v3` v3.0.9, `srtp/v3` v3.0.4, `stun/v3` v3.0.0, `transport/v3` v3.0.7, `turn/v4` v4.0.0 | v4.0.0 | MIT | gateway-webrtc |
+| [golang.zx2c4.com/wireguard](https://git.zx2c4.com/wireguard-go) (wireguard-go, the built-in VPN) | v0.0.0-20261024220952-b3bc704ef0ee | MIT | credential |
 | [github.com/geoffgarside/ber](https://github.com/geoffgarside/ber) | v1.1.0 | BSD-3-Clause | kernel, credential |
 | [github.com/gogo/protobuf](https://github.com/gogo/protobuf) | v1.3.2 | BSD-3-Clause | kernel |
 | [github.com/google/uuid](https://github.com/google/uuid) | v1.6.0 | BSD-3-Clause | kernel, credential, gateway-webrtc, remoteplay, retrogaming |
@@ -193,7 +194,7 @@ packages), in the binary.
 ### Web interface (`gameflex-edge`)
 
 `gameflex-edge` serves the web interface from `/app/web`, a webpack bundle. The bundle and its
-`*.LICENSE.txt` files contain code from 31 npm packages; nothing else from `node_modules` is in the
+`*.LICENSE.txt` files contain code from 32 npm packages; nothing else from `node_modules` is in the
 image. Versions are those resolved when the image was built (no lockfile is used), so they may
 differ slightly from one build to the next; the inventoried build of the image contained:
 
@@ -205,6 +206,7 @@ differ slightly from one build to the next; the inventoried build of the image c
 | [i18next](https://github.com/i18next/i18next) | 23.16.8 | MIT |
 | [jquery](https://github.com/jquery/jquery) | 3.7.1 | MIT |
 | [popper.js](https://github.com/floating-ui/floating-ui/tree/v1.x) | 1.16.1 | MIT |
+| [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 1.4.4 | MIT |
 | [react](https://github.com/facebook/react) | 18.3.1 | MIT |
 | [react-dom](https://github.com/facebook/react) | 18.3.1 | MIT |
 | [react-bootstrap](https://github.com/react-bootstrap/react-bootstrap) | 2.10.10 | MIT |
@@ -369,14 +371,17 @@ Resolved from the app's release runtime classpath; all are Apache-2.0.
 
 The app's server runs in `libgojni.so`, built with go1.26.0 and `gomobile bind`
 ([golang.org/x/mobile](https://go.googlesource.com/mobile), BSD-3-Clause, which also provides the
-Java glue classes `go.Seq`). Both ABIs link the same 35 modules: 18 MIT, 14 BSD-3-Clause,
-2 BSD-2-Clause, 1 ISC. The code is also compiled with `libretro.h` (The RetroArch team, MIT).
+Java glue classes `go.Seq`). Both ABIs link the same 38 modules: 19 MIT, 2 Apache-2.0,
+14 BSD-3-Clause, 2 BSD-2-Clause, 1 ISC. The code is also compiled with `libretro.h` (The RetroArch team, MIT).
 
 | Module | Version | License |
 |---|---|---|
 | [github.com/pion/webrtc/v4](https://github.com/pion/webrtc) and its 15 companion modules: `datachannel` v1.6.2, `dtls/v3` v3.1.8, `ice/v4` v4.4.2, `interceptor` v0.1.48, `logging` v0.2.4, `mdns/v2` v2.2.0, `randutil` v0.1.0, `rtcp` v1.2.17, `rtp` v1.10.5, `sctp` v1.11.1, `sdp/v3` v3.0.19, `srtp/v3` v3.0.13, `stun/v4` v4.0.0, `transport/v4` v4.1.0, `turn/v5` v5.1.0 | v4.2.20 | MIT |
 | [github.com/dustin/go-humanize](https://github.com/dustin/go-humanize) | v1.0.1 | MIT |
 | [github.com/golang-jwt/jwt/v5](https://github.com/golang-jwt/jwt) | v5.3.1 | MIT |
+| [golang.zx2c4.com/wireguard](https://git.zx2c4.com/wireguard-go) (the built-in VPN, and the tunnel of **This device's VPN**) | v0.0.0-20261024220952-b3bc704ef0ee | MIT |
+| [gvisor.dev/gvisor](https://github.com/google/gvisor) | v0.0.0-20250503011706-39ed1f5ac29c | Apache-2.0 |
+| [github.com/google/btree](https://github.com/google/btree) | v1.1.2 | Apache-2.0 |
 | [github.com/geoffgarside/ber](https://github.com/geoffgarside/ber) | v1.1.0 | BSD-3-Clause |
 | [github.com/google/uuid](https://github.com/google/uuid) | v1.6.0 | BSD-3-Clause |
 | [github.com/jezek/xgb](https://github.com/jezek/xgb) | v1.1.1 | BSD-3-Clause |
@@ -397,7 +402,7 @@ Java glue classes `go.Seq`). Both ABIs link the same 35 modules: 18 MIT, 14 BSD-
 
 ### Web interface (`assets/web`)
 
-The app embeds the same web interface as `gameflex-edge`, built from the same 31 npm packages
+The app embeds the same web interface as `gameflex-edge`, built from the same 32 npm packages
 (see [the table above](#web-interface-gameflex-edge)). In the inventoried APK the only version
 that differs is `bootstrap-icons` 1.13.1. The app also carries `assets/fonts/bootstrap-icons.ttf`
 (Bootstrap Icons, MIT).
@@ -410,6 +415,22 @@ that differs is `bootstrap-icons` 1.13.1. The app also carries `assets/fonts/boo
 | `libxkbcomp.so` | `xkbcomp`, the X keymap compiler, from the Termux package `xorg-xkbcomp`; identical to `bin/xkbcomp` of the Xvfb archive (see [section 4](#xvfb-bundle-x86_64zip-and-xvfb-bundle-aarch64zip)) | 1.5.0 | MIT / HPND (X.Org) | <https://gitlab.freedesktop.org/xorg/app/xkbcomp>, build recipe <https://github.com/termux/termux-packages> |
 | `libgojni.so` | GameFlex (Go), see above | — | MIT + the licenses above | — |
 | `libptracer.so`, `libspawner.so`, `libgfudev.so`, `libahbprobe.so` | GameFlex's own C code | — | MIT | — |
+
+### GameFlex FE (`gameflex-fe.apk`)
+
+The app that connects to servers without being one (ABIs `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`). It
+embeds the same web interface as `gameflex-edge`, built from [the same npm packages](#web-interface-gameflex-edge).
+
+| Part | Version | License | Source |
+|---|---|---|---|
+| AndroidX `webkit` | 1.11.0 | Apache-2.0 | <https://developer.android.com/jetpack/androidx> |
+| AndroidX: `core` 1.1.0, `lifecycle-runtime` and `lifecycle-common` 2.0.0, `arch.core:core-common` 2.0.0, `versionedparcelable` 1.1.0, `annotation` 1.9.1, `collection` 1.5.0 | as listed | Apache-2.0 | same |
+| Kotlin standard library (`kotlin-stdlib`) | 1.9.24 | Apache-2.0 | <https://github.com/JetBrains/kotlin> |
+| The WireGuard tunnel library for Android (`com.wireguard.android:tunnel`), the tunnel of **This device's VPN** | 1.0.20260102 | Apache-2.0 | <https://git.zx2c4.com/wireguard-android> |
+| `lib/<abi>/libwg-go.so`, from that library: [wireguard-go](https://git.zx2c4.com/wireguard-go) v0.0.0-20250521234502-f333402bd9cb, built with go1.24.3, linking `golang.org/x/crypto` v0.38.0, `golang.org/x/net` v0.40.0 and `golang.org/x/sys` v0.33.0 | — | MIT (wireguard-go); BSD-3-Clause (the Go standard library and the `golang.org/x` modules) | same |
+
+The library also ships `wg` and `wg-quick` (wireguard-tools, GPL-2.0) for its backend that needs a rooted phone.
+GameFlex FE does not use that backend, and leaves both out of the APK.
 
 ---
 
@@ -570,6 +591,7 @@ repositories.
 
 `GameFlex-x86_64.AppImage` (and `gameflex-desktop-x86_64.tar.gz`, its program and window alone) is
 assembled by `tools/appimage/` from pinned downloads, each checked against its SHA-256 there.
+`GameFlex-aarch64.AppImage`, for a Raspberry Pi, carries the same parts at the same versions, built for arm64.
 
 | Part | Version | License | Source |
 |---|---|---|---|
@@ -580,11 +602,30 @@ assembled by `tools/appimage/` from pinned downloads, each checked against its S
 | Opus, linked into `ffmpeg` (Debian 12 `libopus-dev`) | the version in `SOURCE.txt` | BSD-3-Clause | Debian source package `opus` |
 | The AppImage runtime ([type2-runtime](https://github.com/AppImage/type2-runtime)), at the head of the file | continuous build of 2026-11-24 | MIT; it links libfuse (LGPL-2.1+), squashfuse (BSD-2-Clause) and zstd (BSD-3-Clause) | <https://github.com/AppImage/type2-runtime> |
 | `usr/share/gameflex/web/`, the web interface | — | MIT + the npm packages of [`gameflex-edge`](#web-interface-gameflex-edge) | this repository |
+| `usr/share/gameflex/window/qrcode.js`, the QR code the window draws on GameFlex OS: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), unmodified | 1.4.4 | MIT (in the file's header) | <https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-1.4.4.tgz> |
 | `usr/bin/Xvfb`, the screen of the recent consoles' emulators (Debian 12 `xvfb`), and the X libraries in `usr/lib/gameflex/xvfb/` (pixman, libXfont2, libfontenc, libXau, libXdmcp, libunwind, libaudit, libcap-ng, libbsd, libmd) | the versions in `usr/share/doc/xvfb/SOURCE.txt` | MIT/X11; libunwind MIT; libaudit LGPL-2.1+; libcap-ng LGPL-2.1+; libbsd BSD-3-Clause and others; libmd BSD-3-Clause and others | Debian source packages `xorg-server` and the others named in `SOURCE.txt` |
 | `usr/lib/gameflex/pulse/`, the private sound server of the recent consoles' emulators (Debian 12 `pulseaudio`: the daemon, four modules, and the libraries it loads outside glibc) | the versions in `usr/share/doc/pulseaudio/SOURCE.txt` | LGPL-2.1+ (PulseAudio); its libraries under their own licenses (libsndfile, FLAC, Vorbis, Opus, speexdsp, soxr, orc, systemd, D-Bus, Kerberos, libgcrypt, TDB…) | Debian source package `pulseaudio` and those of its libraries, versions in the Debian 12 archive |
 
 GameFlex's licenses and these notices are in `usr/share/doc/gameflex/` inside the AppImage
 (`./GameFlex-x86_64.AppImage --appimage-extract` unpacks it).
+
+## 7. GameFlex OS images
+
+`gameflex-os-x86_64.img.xz` (a PC) and `gameflex-os-arm64.img.xz` (a Raspberry Pi 4 or 5) are disk images that
+`tools/os/` builds with [mkosi](https://github.com/systemd/mkosi) from **unmodified Debian 13 binary packages**,
+plus GameFlex's own files. Each image is published with `gameflex-os-<arch>.manifest`: the list of every package it
+contains, with its version. That list is authoritative: it is made by the build of the image it comes with.
+
+| Part | Version | License | Source |
+|---|---|---|---|
+| Debian 13 packages: the Linux kernel (PC image), systemd, NetworkManager, BlueZ, PipeWire and WirePlumber, Mesa, cage, Xwayland, GTK and the other libraries the window uses, fonts, and the base system | in the `.manifest` | each package's own, in its copyright file at `/usr/share/doc/<package>/copyright` inside the image | the Debian source package it was built from, at that version (`https://snapshot.debian.org/binary/<package>/` names it) |
+| Firmware for graphics, Wi-Fi and Bluetooth chips (Debian's `non-free-firmware`: `firmware-misc-nonfree`, `firmware-realtek`, `firmware-amd-graphics`, `firmware-iwlwifi`…) | in the `.manifest` | the redistribution terms of each maker, in the package's copyright file | binary only, as their makers publish them |
+| Raspberry Pi image only: the packages of the [Raspberry Pi repository](http://archive.raspberrypi.com/debian/) for Debian 13, which take the place of Debian's: the Linux kernels for the Pi 4 and the Pi 5 (`linux-image-rpi-v8`, `linux-image-rpi-2712`), the boot firmware (`raspi-firmware`), and every package whose version carries `+rpt`, Raspberry Pi's builds of Debian packages (Mesa, the GNU C Library, PipeWire, BlueZ, NetworkManager, GTK, cage, Xwayland, firmware…) | in the `.manifest` | each package's own, in its copyright file inside the image; GPL-2.0 (kernel); the boot firmware under Raspberry Pi's binary redistribution terms | the Raspberry Pi source packages of the same versions, at `http://archive.raspberrypi.com/debian/pool/`, and <https://github.com/raspberrypi/linux> for the kernel |
+| `usr/lib/gameflex/GameFlex-<arch>.AppImage`, the same file as the release's AppImage | as in [section 6](#6-appimage-for-a-linux-pc) | as in section 6 | as in section 6 |
+| GameFlex's session, rules and settings (`usr/lib/gameflex/session`, the `gameflex` files under `/etc` and `/usr/lib`) | — | MIT | `tools/os/mkosi.extra/` in this repository |
+
+GameFlex's licenses and these notices are in `/usr/share/doc/gameflex/` inside the image, next to the copyright file of
+every package.
 
 ## Copyleft components and their source code
 
@@ -601,10 +642,11 @@ binary form in the artifacts above:
 | PulseAudio, GTK, GLib, GStreamer, GnuTLS, AT-SPI2, libusb, other LGPL libraries | LGPL-2.1+ (and others as listed) | Docker images; `glibc-*.zip` | Debian source packages, versions above |
 | libstdc++, libgcc_s, libgomp | GPL-3+ WITH GCC-exception-3.1 | Docker images; `glibc-*.zip` | Debian source package `gcc-16` 16.2.0-3 (archives), `gcc-12` / `gcc-14` (images) |
 | shared-mime-info database | GPL-2+ | `glibc-*.zip` | Debian source package `shared-mime-info` 2.4-5+b3 |
-| FFmpeg 7.1.1 (static, `--enable-gpl`) and x264 | GPL-2+ | `GameFlex-x86_64.AppImage` | <https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz>; Debian source package `x264` of the version in `usr/share/doc/ffmpeg/SOURCE.txt` |
-| libfuse (in the AppImage runtime) | LGPL-2.1+ | `GameFlex-x86_64.AppImage` | <https://github.com/AppImage/type2-runtime> and <https://github.com/libfuse/libfuse> |
-| PulseAudio 16.1 and its LGPL libraries (libsndfile, libltdl, libaudit, libcap-ng, TDB, libgcrypt…) | LGPL-2.1+ | `GameFlex-x86_64.AppImage` (`usr/lib/gameflex/pulse/`, `usr/lib/gameflex/xvfb/`) | Debian 12 source packages `pulseaudio` and the others, versions in `usr/share/doc/pulseaudio/SOURCE.txt` and `usr/share/doc/xvfb/SOURCE.txt` |
+| FFmpeg 7.1.1 (static, `--enable-gpl`) and x264 | GPL-2+ | `GameFlex-x86_64.AppImage`, `GameFlex-aarch64.AppImage` | <https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz>; Debian source package `x264` of the version in `usr/share/doc/ffmpeg/SOURCE.txt` |
+| libfuse (in the AppImage runtime) | LGPL-2.1+ | `GameFlex-x86_64.AppImage`, `GameFlex-aarch64.AppImage` | <https://github.com/AppImage/type2-runtime> and <https://github.com/libfuse/libfuse> |
+| PulseAudio 16.1 and its LGPL libraries (libsndfile, libltdl, libaudit, libcap-ng, TDB, libgcrypt…) | LGPL-2.1+ | `GameFlex-x86_64.AppImage`, `GameFlex-aarch64.AppImage` (`usr/lib/gameflex/pulse/`, `usr/lib/gameflex/xvfb/`) | Debian 12 source packages `pulseaudio` and the others, versions in `usr/share/doc/pulseaudio/SOURCE.txt` and `usr/share/doc/xvfb/SOURCE.txt` |
 | GNU libiconv | LGPL-2.1+ | `xvfb-bundle-*.zip` | <https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz> and the Termux recipe |
+| The Linux kernel, the GNU C Library, systemd, BlueZ, PipeWire, NetworkManager, GTK, GLib and the other GPL and LGPL packages | GPL-2 / GPL-2+ / LGPL-2.1+ (and others as listed in each copyright file) | the GameFlex OS images | the Debian source packages of the versions in each image's `.manifest` (`https://snapshot.debian.org/binary/<package>/`); on the Raspberry Pi image, the kernel and every version that carries `+rpt` are Raspberry Pi's, with their source at `http://archive.raspberrypi.com/debian/pool/` |
 
 Debian source packages are kept, for every version ever published, at
 `https://snapshot.debian.org/package/<source>/<version>/` (for example
@@ -620,8 +662,8 @@ the component.
 **The licenses travel with the artifacts.** Every GameFlex Docker image carries this file,
 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) and GameFlex's [LICENSE](LICENSE) in
 `/usr/share/doc/gameflex/`, next to the Debian copyright files in `/usr/share/doc/<package>/`. The
-Android app carries them in its web assets (served by the phone at `/licenses/`), and the runtime
-archives under `lic/gameflex/`.
+Android app carries them in its web assets (served by the phone at `/licenses/`), the runtime
+archives under `lic/gameflex/`, and the AppImage and the GameFlex OS images in `usr/share/doc/gameflex/`.
 
 ---
 
@@ -646,6 +688,9 @@ archives under `lic/gameflex/`.
   `gameflex-ps5`'s `/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so`, rebuilt from the same
   Debian source plus two patches. `dpkg --verify mesa-vulkan-drivers` reports it as changed, and
   `/usr/share/doc/gameflex/radv/` holds its version and the patches.
+- **Packages in a GameFlex OS image.** `gameflex-os-<arch>.manifest`, attached to the release next to the image, lists
+  them with their versions (the image itself keeps no package database). The license of each is in
+  `/usr/share/doc/<package>/copyright` inside the image.
 - **Go modules in a GameFlex binary.** `go version -m <binary>` prints every module and version
   linked into it. Each module's license is in its source at that version, also shown at
   `https://pkg.go.dev/<module>@<version>`.

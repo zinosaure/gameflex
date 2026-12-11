@@ -331,3 +331,61 @@ func TestNoPresetIsLeftForAGame(t *testing.T) {
 		}
 	}
 }
+
+// UN JEU PC GARDE L'ÉMULATEUR ET LE PRÉRÉGLAGE DE SON INSTALLATION (le porteur, 2026-12-09) : son correctif, écrit à
+// l'installation sous sa référence, désigne Proton et porte chaque champ de son préréglage, le choix de l'installation
+// compris ; les lancements suivants le suivent. Wine n'a pas de correctif pour lui (un autre `system`).
+func TestAPCGameKeepsTheEmulatorAndThePresetOfItsInstallation(t *testing.T) {
+	store := Store{Root: t.TempDir()}
+	wine, proton := Ref{ConsoleID: "pc", Emulator: "wine"}, Ref{ConsoleID: "pc", Emulator: "proton"}
+	const game = "02c4079c-119d-5a12-b91b-a990c171807a"
+	if _, ok := store.PatchedEmulator(game, []Ref{wine, proton}); ok {
+		t.Fatal("un émulateur sans correctif")
+	}
+
+	choices := Choices{Values: map[string]any{"windowsVersion": "win11"}}
+	if err := store.InstallPatch(proton, "", game, "Black Myth Wukong", "installé avec Proton", choices); err != nil {
+		t.Fatalf("InstallPatch: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(store.Root, "patches", "pc", game, gamePatchFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written gamePatch
+	if err := json.Unmarshal(content, &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.System != "Proton" || written.Name != "Black Myth Wukong" || written.Values["windowsVersion"] != "win11" ||
+		written.Values["frameRate"] != "auto" || written.Values["controller"] != "xbox" || written.Values["internet"] != false ||
+		len(written.Values) != 4 {
+		t.Fatalf("le correctif : %s", content)
+	}
+
+	if ref, ok := store.PatchedEmulator(game, []Ref{wine, proton}); !ok || ref != proton {
+		t.Fatalf("l'émulateur du correctif : %+v %v, attendu Proton", ref, ok)
+	}
+	if got := valueAt(store.SettingsFor(proton, "", game), "Environment > GAMEFLEX_PC_WINDOWS"); got != "win11" {
+		t.Fatalf("un lancement sous Proton : GAMEFLEX_PC_WINDOWS %q, attendu win11", got)
+	}
+	settings, err := store.SettingsWith(proton, "", game, Choices{Values: map[string]any{"windowsVersion": "win7"}})
+	if err != nil || valueAt(settings, "Environment > GAMEFLEX_PC_WINDOWS") != "win7" {
+		t.Fatalf("un choix au lancement vaut pour lui : %+v %v", settings, err)
+	}
+	if form := store.GameForm(wine, "", game); form.Patched {
+		t.Fatalf("Wine n'a pas de correctif pour ce jeu : %+v", form)
+	}
+
+	// Réinstallé avec Wine, sans choix : le correctif est réécrit, il désigne Wine, et le choix d'avant n'y est plus.
+	if err := store.InstallPatch(wine, "", game, "Black Myth Wukong", "", Choices{}); err != nil {
+		t.Fatal(err)
+	}
+	if ref, ok := store.PatchedEmulator(game, []Ref{wine, proton}); !ok || ref != wine {
+		t.Fatalf("réinstallé avec Wine : %+v %v", ref, ok)
+	}
+	if got := valueAt(store.SettingsFor(wine, "", game), "Environment > GAMEFLEX_PC_WINDOWS"); got != "win10" {
+		t.Fatalf("réinstallé sans choix : GAMEFLEX_PC_WINDOWS %q, attendu win10", got)
+	}
+	if err := store.InstallPatch(wine, "", "../ailleurs", "", "", Choices{}); err == nil {
+		t.Fatal("un identifiant qui n'en est pas un")
+	}
+}

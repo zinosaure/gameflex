@@ -119,7 +119,7 @@ export default function Credits() {
                         help={fact(t("facts.authors"), entry.authors)} />
                 )} />
             </Section>
-            <Section title={t("credits.games")} sense="optional">
+            <Section title={t("credits.games")} help={t("credits.gamesSectionHelp")} sense="optional">
                 <Rows>
                     <CreditRow id="cr-games" name={GAMES.work} license={GAMES.license} href={GAMES.href} help={t("credits.gamesHelp")} />
                 </Rows>

@@ -36,9 +36,9 @@ export function RescanPage() {
 
         if (answer.ok) {
             setUpdatedAt(answer.data?.updatedAt || null);
-            toast(t("settings.rescanned"));
+            toast(t("settings.rescanned"), "success");
         } else {
-            toast(answer.errorMessage || t("settings.actionFailed"));
+            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
         }
     };
 

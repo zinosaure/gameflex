@@ -20,7 +20,7 @@ import { DualShock3 } from "../../../controllers/Controllers.jsx";
 // DualShock3 button name → /profile.json button id (the preset names in
 // stream/onscreen/Controllers.jsx vs the RPCS3 profile — ids are
 // the same in keyboard and evdev mode, only the key codes differ).
-const BUTTON_TO_PROFILE_ID = {
+export const BUTTON_TO_PROFILE_ID = {
 	CROSS: "cross",
 	CIRCLE: "circle",
 	SQUARE: "square",
@@ -33,7 +33,6 @@ const BUTTON_TO_PROFILE_ID = {
 	R3: "r3",
 	START: "start",
 	SELECT: "select",
-	PS: "ps",
 	DPAD_UP: "dup",
 	DPAD_DOWN: "ddown",
 	DPAD_LEFT: "dleft",

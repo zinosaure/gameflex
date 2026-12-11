@@ -14,6 +14,8 @@
 // Par défaut — donc dans un navigateur — tout est disponible : c'est le
 // comportement d'aujourd'hui, et rien ne bouge.
 
+import { CLIENT } from "./client.js";
+
 export const WEB_DEFAULTS = {
     // Y a-t-il un annuaire d'utilisateurs ? Sans lui : pas d'administration
     // des membres, pas de réglages de compte, pas de connexion.
@@ -123,7 +125,8 @@ export const WEB_DEFAULTS = {
     // LE NOM DE CET HÔTE pour ses serveurs fédérés (Réglages › Configuration du serveur, chantier 81) : la fenêtre d'un code
     // d'appairage le montre. Vide : son adresse seule.
     serverName: "",
-    // SA CONFIGURATION SE RÈGLE-T-ELLE DE LA PAGE (Réglages › Configuration du serveur, chantier 81) ? Un serveur seulement.
+    // SA CONFIGURATION SE RÈGLE-T-ELLE DE LA PAGE (Réglages › Configuration du serveur, chantier 81) ? Le serveur, et le
+    // téléphone et le PC pour leur seul nom (chantier 106).
     serverConfig: false,
     // LES GUIDES PROPRES À CET HÔTE (chantier 81, la vérification des capacités) : `{ sujet: [guide, ancre] }` — le
     // téléphone a les siens (ses disques, inviter quand il est le serveur) ; ailleurs, la page garde son guide général.
@@ -163,6 +166,12 @@ export const WEB_DEFAULTS = {
     emulatorPackage: "server",
 
     platform: "web",
+    // LE NOM DE GAMEFLEX SUR CET HÔTE, après « GameFlex » dans la marque et le pied de page (#951 ; le porteur, 2026-12-10 :
+    // « pour OS, ça devient GameFlex OS, pour Fe c'est GameFlex FE et pour mobile c'est GameFlex MB, pour GameFlex AppImage
+    // c'est DK (pour Desktop). Pour le serveur le header/brand name reste. Le changement se fait que dans le brand name et le
+    // footer ») : « OS », « MB », « DK » déclarés par le kernel du téléphone et du PC, « FE » par le client ; vide sur un
+    // serveur. Lu par `brandName`, nulle part ailleurs.
+    edition: "",
 
     // CE QUI S'ÉCRIT DANS LES JOURNAUX se règle de la page (Réglages › Journaux) : le serveur le déclare ; le téléphone
     // non, son journal a son interrupteur sur la console d'accueil.
@@ -172,6 +181,36 @@ export const WEB_DEFAULTS = {
     reports: true,
     // Un téléchargement confié au navigateur du téléphone (handToBrowser, libs/api.js).
     nativeBrowse: false,
+    // LE CLIENT DE LA FÉDÉRATION (chantier 100, B3, libs/client.js) : la page ouverte sous `/fe/`, sans kernel à elle, qui
+    // ne tient que des connexions à des serveurs. Ses écrans propres (l'accueil Serveurs, les Réglages réduits) le lisent.
+    federationClient: false,
+    // LA CONSOLE DE GAMEFLEX OS (chantier 93) : la fenêtre du PC en mode console, devant une TV, sans navigateur ni
+    // bureau derrière elle. Les kernels la déclarent à cette fenêtre seule (son agent porte « GameFlexConsole/ »). Comme
+    // au client de la fédération, ni le Catalogue de Réglages › Ce serveur, qui télécharge par le navigateur (#865), ni
+    // Google Cast (#868).
+    consoleWindow: false,
+};
+
+// CE QUE DÉCLARE LE CLIENT DE LA FÉDÉRATION, à la place de son hôte : il n'en a pas. Rien de ce qui demande un kernel ou un
+// annuaire à lui — ni comptes, ni serveur à administrer, ni partie à faire naître, ni console à appairer, ni accès à
+// délivrer ; ni l'application à télécharger, ni images à chercher, ni notifications, ni signalements, ni diffusion.
+const CLIENT_CAPABILITIES = {
+    accounts: false,
+    serverAdmin: false,
+    spawnsSessions: false,
+    pairsConsoles: false,
+    issuesCatalogTokens: false,
+    appDownload: false,
+    metadataServices: false,
+    pushNotifications: false,
+    reports: false,
+    castToTv: false,
+    federationClient: true,
+    edition: "FE",
+    // LE CLIENT VPN (chantier 101) : dans l'application GameFlex FE, dont la coquille monte le tunnel (V5b,
+    // libs/client-vpn.js). Un navigateur (l'iPhone, Vega) ne le peut pas : sa page le dit, et renvoie au QR ou au
+    // `.conf` du serveur pour l'application WireGuard du système (V6).
+    vpnClient: true,
 };
 
 
@@ -186,7 +225,7 @@ export function capabilities() {
     if (cached) {
         return cached;
     }
-    cached = { ...WEB_DEFAULTS };
+    cached = CLIENT ? { ...WEB_DEFAULTS, ...CLIENT_CAPABILITIES } : { ...WEB_DEFAULTS };
 
     return cached;
 }
@@ -212,6 +251,10 @@ export async function loadHostCapabilities() {
 // (loadHostCapabilities), et quand le launcher recharge ce qu'il sait (data.jsx). Le moteur (`can`) et les écrans
 // (`can(capabilities, …)` de data.jsx) lisent donc la même déclaration, complétée par la même table.
 export async function refreshCapabilities() {
+    if (CLIENT) {
+        return capabilities();
+    }
+
     try {
         const response = await fetch("/api/v1/capabilities", { cache: "no-store" });
         const declared = response.ok ? (await response.json())?.capabilities : null;
@@ -231,9 +274,24 @@ export function hostGuide(topic, fallback = null) {
     return capabilities().hostGuides?.[topic] || fallback;
 }
 
+/** La marque de cet hôte : « GameFlex », suivi de son édition s'il en déclare une (`edition`, #951). */
+export function brandName(edition = capabilities().edition) {
+    return edition ? `GameFlex ${edition}` : "GameFlex";
+}
+
 /** Raccourci lisible : `can("accounts")`. */
 export function can(name) {
     return !!capabilities()[name];
+}
+
+/**
+ * CE QUI SE TOUCHE À L'ÉCRAN A LIEU D'ÊTRE — partout, sauf sur l'écran de GameFlex OS sans dalle tactile : on y joue à
+ * la manette, tout passe par le menu. Les boutons par-dessus l'image (le porteur, 2026-12-07, `#870`, puis 2026-12-08 :
+ * « Quand on est sur du touchscreen on revoit les boutons des 2 côtés »), et les réglages de la manette à l'écran
+ * (`#945` : « retour tactile et stick invisible n'a pas lieu d'être si on est sur l'os ») suivent cette seule règle.
+ */
+export function offersTouchControls() {
+    return !can("consoleWindow") || matchMedia("(any-pointer: coarse)").matches;
 }
 
 // C8-P5 : `isNativeHost()` a été SUPPRIMÉE.

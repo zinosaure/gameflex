@@ -132,19 +132,94 @@ type Redeemed struct {
 	DisplayName string   `json:"displayName,omitempty"`
 	Scopes      []string `json:"scopes,omitempty"`
 	Hostname    string   `json:"hostname"`
+	// VPN — le tunnel livré avec l'accès (chantier 101, V3), quand l'appareil a donné sa clé publique WireGuard
+	// (`vpnKey`) et que le VPN intégré de ce serveur est allumé.
+	VPN *VPNTunnel `json:"vpn,omitempty"`
+}
+
+// VPNTunnel — ce qu'il faut à un appareil, avec la clé privée qu'il garde, pour monter son tunnel vers ce serveur.
+type VPNTunnel struct {
+	ServerKey  string   `json:"serverKey"`
+	Endpoint   string   `json:"endpoint"`
+	Address    string   `json:"address"`
+	AllowedIPs []string `json:"allowedIPs"`
+	Keepalive  int      `json:"keepalive"`
+}
+
+// ErrNoTunnel — ce serveur n'a pas de VPN intégré allumé (éteint, ou sans adresse publique) : il
+// ne livre pas de tunnel.
+var ErrNoTunnel = errors.New("ce serveur ne livre pas de tunnel")
+
+// Tunnel — le tunnel de cet appareil chez ce serveur (chantier 101, V4), demandé avec le jeton de l'accès qu'il tient
+// (`POST /api/v1/vpn/tunnel`) : `publicKey`, sa clé publique WireGuard (la privée ne quitte jamais l'appareil) ; `from`,
+// le nom sous lequel le serveur le montre. ErrNoTunnel si ce serveur n'en livre pas ; ErrDenied si l'accès est refusé.
+func (server *Server) Tunnel(publicKey, from string) (VPNTunnel, error) {
+	payload, _ := json.Marshal(map[string]string{"vpnKey": publicKey, "from": from})
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.link+"/api/v1/vpn/tunnel", bytes.NewReader(payload))
+	if err != nil {
+		return VPNTunnel{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+server.token)
+	response, err := server.lister.Do(request)
+	if err != nil {
+		return VPNTunnel{}, err
+	}
+	defer response.Body.Close()
+
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return VPNTunnel{}, ErrDenied
+	case http.StatusNotFound:
+		// Un serveur d'avant le chantier 101 : il ne sait pas ce qu'est un tunnel.
+		return VPNTunnel{}, ErrNoTunnel
+	default:
+		return VPNTunnel{}, &answeredError{code: response.StatusCode, status: response.Status}
+	}
+
+	// La réponse du service des comptes, en snake_case (api/vpn.go, VPNTunnel).
+	var envelope struct {
+		Item struct {
+			VPN *struct {
+				ServerKey  string   `json:"server_key"`
+				Endpoint   string   `json:"endpoint"`
+				Address    string   `json:"address"`
+				AllowedIPs []string `json:"allowed_ips"`
+				Keepalive  int      `json:"keepalive"`
+			} `json:"vpn"`
+		} `json:"item"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+		return VPNTunnel{}, fmt.Errorf("réponse illisible : %w", err)
+	}
+	block := envelope.Item.VPN
+	if block == nil {
+		return VPNTunnel{}, ErrNoTunnel
+	}
+	if block.ServerKey == "" || block.Endpoint == "" || block.Address == "" || len(block.AllowedIPs) == 0 {
+		return VPNTunnel{}, errors.New("un tunnel incomplet")
+	}
+
+	return VPNTunnel{ServerKey: block.ServerKey, Endpoint: block.Endpoint, Address: block.Address, AllowedIPs: block.AllowedIPs, Keepalive: block.Keepalive}, nil
 }
 
 // Redeem — échanger chez ce serveur une invitation de la sorte attendue contre
-// son jeton. Une seule fois : un second appel est refusé. `from` est notre nom,
-// que la fenêtre d'un code d'appairage montre là-bas (« Code utilisé par … »).
-func (server *Server) Redeem(code, kind, from string) (Redeemed, error) {
-	payload, _ := json.Marshal(map[string]string{"code": code, "kind": kind, "from": from})
+// son jeton. Une seule fois : un second appel est refusé. `caller` dit qui nous
+// sommes : notre nom (`from`), que la fenêtre d'un code d'appairage montre
+// là-bas (« Code utilisé par … »), et ce que nous sommes (`X-GameFlex-Kind`,
+// comme pour une session), qu'il garde avec l'accès (chantier 100, S2).
+func (server *Server) Redeem(code, kind string, caller Caller) (Redeemed, error) {
+	payload, _ := json.Marshal(map[string]string{"code": code, "kind": kind, "from": caller.Name})
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		server.link+"/api/v1/federation/redeem", bytes.NewReader(payload))
 	if err != nil {
 		return Redeemed{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if caller.Kind != "" {
+		request.Header.Set("X-GameFlex-Kind", caller.Kind)
+	}
 	response, err := server.lister.Do(request)
 	if err != nil {
 		return Redeemed{}, err
@@ -199,7 +274,7 @@ func RedeemAccountCode(link, code, from string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	redeemed, err := distant.Redeem(code, InvitationAccount, from)
+	redeemed, err := distant.Redeem(code, InvitationAccount, Caller{Name: from})
 	if err != nil {
 		return "", err
 	}

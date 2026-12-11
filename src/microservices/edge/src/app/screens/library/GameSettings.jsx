@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { consoleDefaults, fetchServer, gamePreset, listBios, listCores, listStreamexSaves, listUserStates, readToken, romSource, saveRAMOf, stateThumbnailPath } from "../../libs/api.js";
-import { counted, dateTime, fact, formatSize, STATUS_VARIANT, statusOf } from "../../libs/format.js";
+import { consoleDefaults, downloadGameCheats, fetchServer, gameCheats, gamePreset, listBios, listCores, listStreamexSaves, listUserStates, readToken, romSource, saveRAMOf,
+    stateThumbnailPath } from "../../libs/api.js";
+import { counted, dateTime, day, fact, formatLatency, formatRate, formatSize, serverNamed, STATUS_VARIANT, statusOf, timeOf } from "../../libs/format.js";
+import { cheatServerFile } from "../../libs/cheats.js";
 import { discName } from "../../libs/games.js";
 import { sourcesOf } from "../../libs/metadata.js";
 import { splitTitle } from "../../libs/visuals.js";
-import { probeNetworkAndSuggestPreset } from "../../engine/stream/shared/libs/network-probe.js";
-import { useFederationSession } from "../../libs/federation.js";
-import { FederatedRefusal } from "../access/FederatedAccount.jsx";
+import { autoBitrateOf, probeNetworkAndSuggestPreset } from "../../engine/stream/shared/libs/network-probe.js";
+import { CLIENT, clientAccounts } from "../../libs/client.js";
+import { federationSession, needsFederatedSignIn, peerOrigin, useFederationSession } from "../../libs/federation.js";
+import { accountChoices, ClientAccountSection, FederatedRefusal, FederatedTokenForm } from "../access/FederatedAccount.jsx";
 import { federatedAccountPath } from "../../settings/profile/Federation.jsx";
 import { allows, hostRefusal, useAuth, useData } from "../../libs/data.jsx";
 import { isFavorite, setFavorite, useFavorites } from "../../libs/favorites.js";
@@ -18,6 +21,7 @@ import SidePanel from "../../shell/SidePanel.jsx";
 import { FormButton } from "../../ui/Forms.jsx";
 import { GameBanner } from "./HeroArt.jsx";
 import { gameSettingsPath } from "../../settings/consoles/Games.jsx";
+import { ButtonSection, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { ChoiceRow } from "../../bricks/ChoiceRow.jsx";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
 import { EmptyState } from "../../bricks/EmptyState.jsx";
@@ -25,20 +29,19 @@ import { GameFacts } from "../../bricks/GameFacts.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import { Loading } from "../../bricks/Loading.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
-import { Note } from "../../bricks/Note.jsx";
-import { QuickTiles } from "../../bricks/QuickTiles.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { SelectRow } from "../../bricks/SelectRow.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
+import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { paramInLanguage } from "../../settings/consoles/params/Emulator.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { originView } from "../../bricks/Origin.jsx";
 import { useDevicePads } from "../../engine/libs/gamepad-presence.js";
-import { ARROWS, DIRECTIONS, KEY_TARGETS, KEYBOARD_MOUSE_CONSOLES, MOUSE_SPEEDS, MOUSE_TARGETS, mouseSpeedOf, NO_BUTTON, PAD_TARGETS, padButtonsOf, padMappingOf, PC_LAYOUT_PADS, savePadMapping, stickKeyFallback,
-    stickKeyOf, stickModeOf, STICK_MODES, STICKS, withChoice } from "../../engine/stream/streamex/pad-mapping.js";
-import { padFamily } from "../../libs/glyphs.js";
+import {
+    ARROWS, DIRECTIONS, KEY_TARGETS, KEYBOARD_MOUSE_CONSOLES, MOUSE_SPEEDS, MOUSE_TARGETS, mouseSpeedOf, NO_BUTTON, PAD_TARGETS, padButtonsOf,
+    padMappingOf, PC_LAYOUT_PADS, savePadMapping, stickKeyFallback, stickKeyOf, stickModeOf, STICK_MODES, STICKS, withChoice,
+} from "../../engine/stream/streamex/pad-mapping.js";
+import { padKind } from "../../libs/glyphs.js";
 
 // L'ENGRENAGE D'UN JEU : « Informations et réglages » — ce que la fiche verrouillée
 // montrait, et les réglages de la fiche d'un jeu de la webapp (GameDetailPanel.jsx),
@@ -118,7 +121,7 @@ const STREAM_OPTIONS = {
 // LE REMOTE PLAY S'ARRÊTE À 1080p, 60 ET 15 Mbps : une PlayStation n'ouvre que ses modes (consoles.RemotePlayResolution,
 // côté kernel) — ses choix s'arrêtent là aussi.
 const REMOTE_PLAY_LIMITS = { resolution: "1080p", frameRate: "60", bitrate: "15000" };
-const streamOptionsOf = (name, remotePlay) => (remotePlay
+export const streamOptionsOf = (name, remotePlay) => (remotePlay
     ? STREAM_OPTIONS[name].slice(0, STREAM_OPTIONS[name].indexOf(REMOTE_PLAY_LIMITS[name]) + 1)
     : STREAM_OPTIONS[name]);
 const STREAM_DEFAULTS = { resolution: "720p", frameRate: "60", bitrate: "auto" };
@@ -133,7 +136,29 @@ export const streamOf = (key) => {
     return Object.fromEntries(Object.entries(STREAM_DEFAULTS).map(([name, fallback]) => [name, STREAM_OPTIONS[name].includes(chosen[name]) ? chosen[name] : fallback]));
 };
 
-// Le résumé d'un flux, sur sa tuile : « 720p · 60 FPS · Auto ».
+// LE FILTRE DE L'IMAGE D'UN JEU RÉTRO (#929 ; le porteur, 2026-12-09 : par console, comme le flux ; « Pixels nets » par
+// défaut ; le rétro seulement) : comment CET ÉCRAN dessine les pixels du jeu, que la partie envoie à deux fois sa taille
+// (#908). Gardé avec le flux de la console, dans ce navigateur, mais jamais envoyé au lancement : le serveur n'en sait
+// rien, c'est la page qui dessine (engine/stream/shared/hooks/use-game-pixels.js, CrtPicture.jsx). La page de la TV
+// (le Chromecast) prend celui du téléphone qui l'envoie, par son lien (`?filter=`).
+export const PICTURE_FILTERS = ["sharp", "smooth", "crt"];
+export const pictureFilterOf = (key) => {
+    const chosen = streamChoiceOf(key).filter;
+
+    return PICTURE_FILTERS.includes(chosen) ? chosen : "sharp";
+};
+export const savePictureFilter = (key, filter) => saveStreamChoice(key, { ...streamChoiceOf(key), filter });
+// La ligne du filtre, la même dans « Réglages du flux » et dans le panneau Vidéo du menu d'une partie.
+export function PictureFilterRow({ id, value, onChange }) {
+    const { t } = useTranslation();
+
+    return (
+        <ChoiceRow id={id} label={t("gear.filter")} help={t("gear.filterHelp")} value={value} onChange={onChange}
+            options={PICTURE_FILTERS.map((filter) => [filter, t(`gear.filters.${filter}`)])} />
+    );
+}
+
+// Le résumé d'un flux, sous sa ligne : « 720p · 60 FPS · Auto ».
 export const streamSummaryOf = (stream,
     t) => [fact(t("gear.resolution"), stream.resolution), fact(t("facts.fps"), counted(t, "fps", stream.frameRate)), fact(t("gear.bitrate"), streamLabel("bitrate", stream.bitrate))];
 
@@ -152,37 +177,79 @@ function StreamFields({ values, onChange, remotePlay }) {
     });
 }
 
+// L'ÉTAT DE « DÉTECTER LE RÉSEAU », ici et dans le menu de la partie (screens/play/Menu.jsx) : rien de mesuré, la
+// mesure en cours, la dernière mesure et son heure, ou pourquoi elle n'a rien donné.
+export const probeState = (t, probing, measured) => {
+    if (probing) {
+        return t("submit.probe.measuring");
+    }
+
+    return measured ? measured.failed || t("submit.probe.measured", measured) : t("submit.probe.idle");
+};
+
 // LE PANNEAU DU FLUX, LE MÊME PARTOUT : celui de l'engrenage d'un jeu (`choiceKey`, sa console) et celui de l'engrenage
 // d'une console Remote Play (son appareil, d'ici ou d'un serveur fédéré ; Platforms.jsx). Chaque choix est retenu
 // aussitôt dans ce navigateur (le porteur, 2026-11-14 : « c'était automatiquement sauvegarde au changement ») ; puis
-// l'auto-détection (StreamSettings.jsx de la webapp) : la latence et le débit vers ce serveur
+// l'auto-détection (StreamSettings.jsx de la webapp) : la latence et le débit vers le serveur du jeu
 // (engine/stream/shared/libs/network-probe.js), qui proposent une définition et une cadence. Ce qui n'est pas choisi
 // montre le défaut, le même pour toutes les consoles (`streamOf`) ; `onChanged` : la tuile qui le résume se redessine.
-export function StreamPanel({ choiceKey, onChanged, onClose, remotePlay = false }) {
-    const { t } = useTranslation();
-    const feedback = useFeedback();
+// LE TEST DE VITESSE EST CETTE DÉTECTION (#843 ; le porteur, 2026-12-08 : « Détecter le réseau » montre ses chiffres, en
+// plus de régler les champs) : la latence, le débit, et le débit qu'un flux « Auto » en prendrait au lancement. Il
+// mesure vers le serveur qui servira la partie, comme le lancement : `serverId`, le serveur fédéré du jeu ou de la
+// console, sinon le nôtre.
+// `filters` : une console rétro, qui a aussi le filtre de l'image (#929).
+export function StreamPanel({ choiceKey, onChanged, onClose, remotePlay = false, serverId = null, filters = false }) {
+    const { t, i18n } = useTranslation();
+    const { servers } = useData();
     const [, redraw] = useState(0);
     const [probing, setProbing] = useState(false);
+    // La dernière mesure, l'état du geste (`#844` ; le porteur, 2026-12-08 : « Rien n'a encore été mesuré », puis
+    // « Mesuré à 14:32 : 54 ms, 14.14 Mbps ») ; `failed` : pourquoi elle n'a rien donné.
+    const [measured, setMeasured] = useState(null);
     const stream = streamOf(choiceKey);
+    // La réussite et l'échec de la mesure se disent sous son bouton (`#917`), jusqu'au prochain choix du panneau.
+    const reply = useFormReply(stream);
     const keep = (change) => {
         saveStreamChoice(choiceKey, { ...streamChoiceOf(choiceKey), ...change });
         redraw((value) => value + 1);
         onChanged();
     };
+    // Le serveur fédéré se joint par l'adresse de ma session chez lui (peerOrigin : son relais, s'il en a un) ; sans
+    // session, pas de chiffre plutôt que celui d'un autre serveur.
+    const hostToMeasure = async () => {
+        if (!serverId) {
+            return null;
+        }
+        const server = (servers || []).find((entry) => String(entry.id) === String(serverId));
+        const opened = server ? await federationSession(server.id) : { ok: false };
+
+        return opened.ok ? { origin: peerOrigin(server, opened.session) } : false;
+    };
     const autoDetect = async () => {
+        reply.clear();
         setProbing(true);
 
         try {
-            const { suggestion } = await probeNetworkAndSuggestPreset();
+            const host = await hostToMeasure();
+            const { latencyMs, throughputKbps, suggestion } = host === false ? {} : await probeNetworkAndSuggestPreset(host);
 
             if (suggestion) {
+                setMeasured({ at: timeOf(new Date().toISOString(), i18n.language), latency: formatLatency(latencyMs), throughput: formatRate(throughputKbps) });
                 keep({ resolution: suggestion.resolution, frameRate: suggestion.frameRate });
-                feedback.success(t("gear.probeApplied", { resolution: suggestion.resolution, frameRate: suggestion.frameRate }));
+                // Ce que la mesure a trouvé et réglé, une chose par puce (le porteur, 2026-12-09 : « en bullet points »).
+                reply.success(t("gear.probeDone"), [
+                    t("gear.probeLatency", { latency: formatLatency(latencyMs) }),
+                    t("gear.probeThroughput", { throughput: formatRate(throughputKbps) }),
+                    t("gear.probeSet", { resolution: suggestion.resolution, frameRate: suggestion.frameRate }),
+                    ...(streamOf(choiceKey).bitrate === "auto" ? [t("gear.probeAuto", { bitrate: formatRate(autoBitrateOf(throughputKbps, suggestion.resolution)) })] : []),
+                ]);
             } else {
-                feedback.warning(t("gear.probeUnreachable"));
+                setMeasured({ failed: t("gear.probeUnreachable") });
+                reply.warning(t("gear.probeUnreachable"));
             }
         } catch {
-            feedback.failed(t("gear.probeFailed"));
+            setMeasured({ failed: t("gear.probeFailed") });
+            reply.failed(t("gear.probeFailed"));
         }
         setProbing(false);
     };
@@ -192,14 +259,14 @@ export function StreamPanel({ choiceKey, onChanged, onClose, remotePlay = false 
             <Section title={t("gear.stream")} help={t("gear.streamHelp")} sense="modify">
                 <Rows>
                     <StreamFields values={stream} remotePlay={remotePlay} onChange={(name, value) => keep({ [name]: value })} />
-                    {/* L'auto-détection règle les champs de ce groupe : son bouton est dans l'encadré (le porteur,
-                        2026-11-13). Un geste, rien à comparer : `isReplaced` tel quel. */}
-                    <SubmitRow>
-                        <FormButton id="gear-probe" type="button" kind="other" isReplaced pending={probing} label={t("gear.autoDetect")} onClick={autoDetect} />
-                    </SubmitRow>
+                    {filters && <PictureFilterRow id="filter" value={pictureFilterOf(choiceKey)} onChange={(filter) => keep({ filter })} />}
                 </Rows>
-                <Note>{t("gear.autoDetectHelp")}</Note>
             </Section>
+            {/* L'auto-détection règle les champs du groupe d'avant : son bouton suit, dans sa propre section. Un geste, rien à
+                comparer : `isReplaced` tel quel. */}
+            <ButtonSection state={probeState(t, probing, measured)} reply={reply.view}>
+                <FormButton id="gear-probe" type="button" kind="other" isReplaced pending={probing} label={t("gear.autoDetect")} onClick={autoDetect} />
+            </ButtonSection>
         </SidePanel>
     );
 }
@@ -207,6 +274,91 @@ export function StreamPanel({ choiceKey, onChanged, onClose, remotePlay = false 
 // LES CŒURS ET LES BIOS D'UNE CONSOLE, et son défaut (l'émulateur en service, le BIOS par défaut — chantier 53), lus
 // une fois pour la page.
 const consoleFacts = new Map();
+
+// LA BASE DE CODES D'UN JEU RÉTRO (`#884`, chantier 102) : ce que son dossier a de libretro-database, et la ligne qui les
+// télécharge, ou les retélécharge après confirmation (le porteur, 2026-12-08 : « on peut retélécharger » ; un
+// `libretro.txt` supprimé ramène « Télécharger »). Une ligne d'action, pas un bouton : la page n'a qu'un formulaire à
+// bouton (`#850`). Dans le préréglage et dans le panneau des codes de la partie ; cachée quand l'émulateur n'applique pas
+// de codes. Rien ne s'y active : chaque joueur choisit dans sa partie. `onMessage(texte, échec)` : le toast de la page ;
+// `onDownloaded` : après un téléchargement réussi (la partie relit son dossier). LE NOMBRE DE CODES DE LA BASE DANS LE
+// SOUS-TITRE DE « RETÉLÉCHARGER », plus de ligne à lui (le porteur, 2026-12-09 : « retirer code de la base dans
+// préréglage, tu mettras le nombre de code dans le sous de retélécharger. Par exemple tu peux avoir un sous-titres : 709
+// codes dans la base • remplacer les codes par leur dernière version »).
+//
+// « TÉLÉCHARGER », DEPUIS LIBRETRO OU UN SERVEUR FÉDÉRÉ (le porteur, 2026-12-09 : « il faut aussi rajouter dans la section
+// "Base de codes libretro" qui en passant devient "Télécharger". Les liens pour télécharger depuis les fédérations. Tu
+// auras donc, télécharger depuis Libreto, télécharger depuis (nom de la fédération) ») : une ligne pour libretro, puis
+// une par serveur fédéré de mon registre, sans les interroger à l'ouverture (sa réponse : « Tous mes serveurs ») — un
+// serveur sans codes pour ce jeu le dit au geste. Ce qu'un serveur prête, toute sa liste du jeu, va dans
+// `server-<id>.txt` ; sa ligne propose de retélécharger quand ce fichier est là. Pas de serveur pour le jeu d'une partie
+// fédérée (`host`) : ses codes sont chez son serveur, qui a son propre registre.
+export function CheatsSourceSection({ consoleId, reference, core = "", game = null, host = null, onMessage, onDownloaded = null }) {
+    const { t } = useTranslation();
+    const confirm = useConfirm();
+    const { servers } = useData();
+    const [state, setState] = useState(undefined);
+    // La source en cours de téléchargement : « libretro », ou l'identifiant d'un serveur.
+    const [pending, setPending] = useState(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        setState(undefined);
+        gameCheats(consoleId, reference, core, game, host).then((answer) => !cancelled && setState(answer.ok ? answer.data : null));
+
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [consoleId, reference, core, game?.disk, host?.origin]);
+
+    if (state === null || (state && !state.supported)) {
+        return null;
+    }
+    // Le fichier d'un serveur dans l'état du dossier (null s'il n'y est pas), et ses codes.
+    const serverFile = (data, serverId) => (data?.files || []).find((file) => file.name === cheatServerFile(serverId)) || null;
+    const download = async (serverId) => {
+        setPending(serverId ?? "libretro");
+        const answer = await downloadGameCheats(consoleId, reference, core, game, host, serverId);
+        setPending(null);
+
+        if (!answer.ok) {
+            onMessage(answer.errorMessage || t("gear.cheats.downloadFailed"), true);
+
+            return;
+        }
+        setState(answer.data);
+        onMessage(t("gear.cheats.downloaded", { count: serverId === null ? answer.data?.libretro || 0 : serverFile(answer.data, serverId)?.count || 0 }), false);
+        onDownloaded?.();
+    };
+    // Une ligne de téléchargement : télécharger, ou retélécharger après confirmation, son nombre de codes dans le sous-titre.
+    const sourceRow = ({ id, icon, name, serverId, downloaded, count, help, countKey }) => (
+        <NavRow key={id} id={id} icon={icon} label={t(downloaded ? "gear.cheats.redownload" : "gear.cheats.download", { name })}
+            help={downloaded ? [fact(t("play.cheats.title"), t(countKey, { count })), fact(t("gear.cheats.redownload", { name }), t("gear.cheats.redownloadHelp"))] : help}
+            opens={downloaded ? "confirm" : "action"} pending={pending === (serverId ?? "libretro")} disabled={pending !== null && pending !== (serverId ?? "libretro")}
+            onOpen={downloaded
+                ? () => confirm({ title: t("gear.cheats.redownloadTitle", { name }), message: t("gear.cheats.redownloadConfirm", { name }),
+                    confirmLabel: t("gear.cheats.redownload", { name }), onConfirm: () => download(serverId) })
+                : () => download(serverId)} />
+    );
+    const peers = host ? [] : servers || [];
+
+    return (
+        <Section title={t("gear.cheats.sourceTitle")} help={t(peers.length > 0 ? "gear.cheats.sourceHelpServers" : "gear.cheats.sourceHelp")} sense="modify">
+            {state === undefined ? <Loading /> : (
+                <Rows>
+                    {sourceRow({ id: "cs-download", icon: "bi-cloud-download", name: t("gear.cheats.libretro"), serverId: null, downloaded: Boolean(state.downloaded),
+                        count: state.libretro || 0, help: t("gear.cheats.downloadHelp"), countKey: "gear.cheats.inBase" })}
+                    {peers.map((server) => {
+                        const file = serverFile(state, server.id);
+
+                        return sourceRow({ id: `cs-server-${server.id}`, icon: "bi-arrow-left-right", name: serverNamed(server, server.id, t), serverId: server.id,
+                            downloaded: file !== null, count: file?.count || 0, help: t("gear.cheats.serverHelp"), countKey: "gear.cheats.inServer" });
+                    })}
+                </Rows>
+            )}
+        </Section>
+    );
+}
 
 export function useConsoleFacts(consoleId) {
     const [facts, setFacts] = useState(() => consoleFacts.get(consoleId) || null);
@@ -241,12 +393,14 @@ export function useConsoleFacts(consoleId) {
 
 // LES SAUVEGARDES DU COMPTE : les états de tout le rétro et les jeux des consoles
 // récentes qui en ont une — deux lectures pour la bibliothèque. `null` tant qu'on ne sait pas.
-export function useUserSaves() {
+// `host` — au client de la fédération, celles du compte choisi chez le serveur du jeu (`{origin, token}`, sa session ;
+// savesHost) : vues, jamais gérées d'ici (chantier 100, idée 8).
+export function useUserSaves(host = null) {
     const [saves, setSaves] = useState(null);
 
     useEffect(() => {
         let cancelled = false;
-        Promise.all([listUserStates(), listStreamexSaves()]).then(([states, streamex]) => {
+        Promise.all([listUserStates("", host), listStreamexSaves("", host)]).then(([states, streamex]) => {
             if (!cancelled) {
                 setSaves({ states: states.ok ? states.data || [] : [], streamex: streamex.ok ? streamex.data?.games || [] : [] });
             }
@@ -255,10 +409,19 @@ export function useUserSaves() {
         return () => {
             cancelled = true;
         };
-    }, []);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [host?.origin, host?.token]);
 
     return saves;
 }
+
+// LÀ OÙ SE LISENT LES SAUVEGARDES D'UN JEU FÉDÉRÉ : chez son serveur, avec ma session de là-bas — au client de la
+// fédération celle du compte choisi (chantier 100, idée 8 ; le porteur : « Les sauvegardes suivent le compte choisi »).
+// PARTOUT, pas seulement au client (le porteur, 2026-12-07, `#873` : « En federation, le continue qui permet de choisir
+// les save states ne fonctionne », « On ne le voit pas du tout ») : sur un serveur, le téléphone, un PC et GameFlex OS,
+// la partie part aussi chez le pair, sous le compte de là-bas, où sont ses états. Null pour un jeu d'ici, et sans
+// session : notre kernel.
+export const savesHost = (server, session) => (server && session ? { origin: peerOrigin(server, session), token: session.token } : null);
 
 // La SRAM d'un disque (sa carte mémoire, sa cartouche), pour ce compte : `undefined` tant qu'on ne sait pas.
 const sramCache = new Map();
@@ -317,13 +480,16 @@ export const coreChoice = (console, facts, game, rom) => {
         return name.endsWith(")") ? `${name.slice(0, -1)} - ${kind})` : `${name} (${kind})`;
     };
     const installed = (name) => !facts?.cores?.length || facts.cores.some((core) => core.installed && core.name === name);
+    // UN JEU PC INSTALLÉ GARDE L'ÉMULATEUR DE SON INSTALLATION (le porteur, 2026-12-09, « Verrouillé ») : son correctif
+    // le désigne (`rom.installedWith`), et le kernel le prend de toute façon. Il en change en se réinstallant.
+    const locked = names.includes(rom?.installedWith) ? rom.installedWith : "";
     const chosen = choiceOf(game.key).core;
     const fallback = facts?.defaults?.core;
-    const selected = names.includes(chosen) && accepts(chosen) ? chosen
+    const selected = locked || (names.includes(chosen) && accepts(chosen) ? chosen
         : names.includes(fallback) && accepts(fallback) && installed(fallback) ? fallback
-            : emulators.find(installed) || emulators[0] || "";
+            : emulators.find(installed) || emulators[0] || "");
 
-    return { names, hasPorts: ports.length > 0, accepts, labelOf, installed, selected };
+    return { names, hasPorts: ports.length > 0, accepts, labelOf, installed, selected, locked: locked !== "" };
 };
 
 // LES BIOS d'une console : ceux qu'elle réclame, ceux qu'elle accepte, puis ceux
@@ -400,21 +566,25 @@ export function StateThumbnail({ consoleId, reference, slot, source = "", host =
 // lien. »). Sans compte, ou avec un jeton refusé, la ligne mène à la page de ce compte, où l'on colle son invitation ou son
 // jeton ; une autre raison de ne pas y être se dit (FederatedAccount.jsx). Chacun de ces blocs est son propre groupe,
 // titre compris : rien autour, sinon deux intitulés se suivent.
-function PeerAccount({ serverId }) {
+// `server` et `federation` : le serveur du jeu et ma session chez lui, lus une fois par l'engrenage (la ligne Compte s'en
+// sert aussi).
+// Au client de la fédération, ses comptes connectés : S'authentifier (`onSignIn`, l'écran du code) et Se déconnecter.
+function PeerAccount({ server, federation, onSignIn }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const { servers } = useData();
-    const server = (servers || []).map((entry) => ({ ...entry, name: entry.hostname || entry.link })).find((entry) => String(entry.id) === String(serverId));
-    const { session, code, loading } = useFederationSession(server ? server.id : null);
+    const { session, code, loading } = federation;
 
     if (!server) {
         return null;
+    }
+    if (CLIENT) {
+        return <ClientAccountSection server={server} federation={federation} onSignIn={onSignIn} />;
     }
     if (session) {
         return <Section title={t("federation.playingAtTitle", { server: server.name })} help={t("federation.playingAtHelp", { name: session.displayName || session.username, server: server.name })} />;
     }
     if (loading) {
-        return <Section title={t("gear.peerAccount")} sense="info"><Loading /></Section>;
+        return <Section title={t("gear.peerAccount")} help={t("myFed.accountHelp")} sense="info"><Loading /></Section>;
     }
     if (code === "noFederatedAccount" || code === "accountRefused") {
         return (
@@ -479,13 +649,15 @@ export function serverInfo(console, rom, capabilities, peer, t) {
 // envoie au jeu — un bouton de la manette, une touche du clavier ou la souris (« On mappe la manette avec les touches du
 // clavier. Les sticks avec la souris et les touches aussi ») —, retenu dans ce navigateur pour ce jeu (pad-mapping.js).
 // Une manette physique branchée : ses boutons, sous leurs noms, sans la disposition — la manette dessinée ne s'affiche
-// pas en partie quand une vraie est là. Puis les sticks : la manette, la souris ou quatre touches. Un jeu Steam (le
+// pas en partie quand une vraie est là. Puis les sticks : la manette, la souris ou quatre touches, et la vitesse de la
+// souris, en choix segmentés (`#883` : « remplace les selectbox de Sticks par des button groups ») ; les quatre touches
+// d'un stick restent des listes, quatre-vingts touches n'y tiennent pas. Un jeu Steam (le
 // porteur, 2026-12-06 : « Dans préréglage de jeux steam tu as oublié le mappage des touches pour manette comme pour pc
 // windows ») : le même mappage, sans disposition — sa partie dessine toujours la Xbox 360.
 function PadMappingSections({ consoleId, reference, layout, layoutRow }) {
     const { t } = useTranslation();
     const physical = useDevicePads().find((entry) => entry.enabled);
-    const family = physical ? padFamily(physical.gamepad.id) : null;
+    const family = physical ? padKind(physical.gamepad) : null;
     const pad = PC_LAYOUT_PADS[layout] || PC_LAYOUT_PADS.xbox;
     const [mapping, setMapping] = useState(() => padMappingOf(consoleId, reference, pad));
     const keep = (next) => {
@@ -507,8 +679,8 @@ function PadMappingSections({ consoleId, reference, layout, layoutRow }) {
         const name = t(`gear.stick.${stick}`);
 
         return [
-            <SelectRow key={stick} id={`gm-stick-${stick}`} label={name} value={mode} onChange={(chosen) => keep(withChoice(mapping, `stick-${stick}`, chosen, "pad"))}
-                options={STICK_MODES.map((value) => ({ value, label: t(`gear.stickMode.${value}`) }))} />,
+            <ChoiceRow key={stick} id={`gm-stick-${stick}`} label={name} value={mode} onChange={(chosen) => keep(withChoice(mapping, `stick-${stick}`, chosen, "pad"))}
+                options={STICK_MODES.map((value) => [value, t(`gear.stickMode.${value}`)])} />,
             ...(mode === "keys" ? DIRECTIONS.map((direction) => (
                 <SelectRow key={`${stick}-${direction}`} id={`gm-stick-${stick}-${direction}`} label={`${name} ${ARROWS[direction]}`} value={stickKeyOf(mapping, stick, direction)}
                     onChange={(code) => keep(withChoice(mapping, `stick-${stick}-${direction}`, code, stickKeyFallback(stick, direction)))} options={directionOptions} />
@@ -532,15 +704,53 @@ function PadMappingSections({ consoleId, reference, layout, layoutRow }) {
             <Section title={t("gear.sticksTitle")} help={t("gear.sticksHelp")} sense="play">
                 <Rows>
                     {STICKS.flatMap(stickRows)}
-                    <SelectRow id="gm-mouse-speed" label={t("gear.mouseSpeed.label")} help={t("gear.mouseSpeed.help")} value={mouseSpeedOf(mapping)}
+                    <ChoiceRow id="gm-mouse-speed" label={t("gear.mouseSpeed.label")} help={t("gear.mouseSpeed.help")} value={mouseSpeedOf(mapping)}
                         onChange={(speed) => keep(withChoice(mapping, "mouse-speed", speed, "normal"))}
-                        options={Object.keys(MOUSE_SPEEDS).map((value) => ({ value, label: t(`gear.mouseSpeed.${value}`) }))} />
+                        options={Object.keys(MOUSE_SPEEDS).map((value) => [value, t(`gear.mouseSpeed.${value}`)])} />
                 </Rows>
             </Section>
             <DangerSection id="gm-reset" icon="bi-arrow-counterclockwise" label={t("gamepads.reset")} help={t("gear.padResetHelp")}
                 question={t("gear.padResetConfirm")} disabled={!Object.keys(mapping).length} onConfirm={() => keep({})} />
         </>
     );
+}
+
+// LA LIGNE COMPTE D'UN JEU FÉDÉRÉ (chantier 100, idée 5 ; le porteur : « juste entre Provenance et Statut, on verra le nom
+// de la personne et entre parenthèses, si possible, la date d'expiration du token. Si personne n'est connecté, alors on verra
+// un message comme "connexion requise" et en sous-titre le lien vers /u/pair du serveur fédéré » ; « et aussi un autre
+// lien qui ouvre le offcanvas pour se connecter ») : sous quel compte « Jouer » lancera, et jusqu'à quand sa connexion
+// vaut. Sans compte : « Connexion requise », en rouge, et le lien qui s'appaire (le formulaire, en panneau). Le lien vers
+// `/u/pair` est parti avec lui (chantier 106) : le code se tire du mode appairage du compte, chez le serveur, et le
+// formulaire dit où. Une autre raison de ne pas y être (il ne répond pas…) laisse un tiret : la section de son compte,
+// plus bas, la dit.
+//
+// AU CLIENT DE LA FÉDÉRATION (idée 8), dès qu'un compte y est connecté : le sélecteur des comptes connectés chez ce
+// serveur, chacun avec son échéance ; « Connexion requise » et le lien dessous quand le compte choisi est refusé.
+function accountFact(federation, server, t, language, onPair) {
+    const { session, code } = federation;
+    const required = (
+        <a href="#pair" role="button" data-nav data-key="gt-pair" onClick={(event) => {
+            event.preventDefault();
+            onPair();
+        }}>{t("game.accountPair")}</a>
+    );
+
+    if (CLIENT && server && clientAccounts(server.id).accounts.length) {
+        return {
+            choices: accountChoices(server, t, language, onPair),
+            help: needsFederatedSignIn(code) ? <><span className="text-danger">{t("game.accountRequired")}</span>{" • "}{required}</> : null,
+        };
+    }
+    if (session) {
+        const until = session.connectionExpiresAt ? t("game.accountUntil", { date: day(session.connectionExpiresAt, language) }) : t("game.accountUntilSignOut");
+
+        return { value: `${session.displayName || session.username} (${until})` };
+    }
+    if (server && (code === "noFederatedAccount" || code === "accountRefused")) {
+        return { value: t("game.accountRequired"), tone: "danger", help: required };
+    }
+
+    return { value: null };
 }
 
 export function GearPanel({ console, game, rom, metadata, facts, playable, states, sram, streamexSave, disc, discsLocked, onDisc, onChanged, onClose }) {
@@ -551,6 +761,14 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
     // Les ressources du serveur fédéré d'un jeu de console de bureau, lues à l'ouverture (serverInfo).
     const [peer, setPeer] = useState(null);
     const [presetForm, setPresetForm] = useState(undefined);
+    // LE SERVEUR FÉDÉRÉ DU JEU, ET MA SESSION CHEZ LUI, lus une fois : la ligne Compte de la fiche et la section de son compte.
+    const peerServer = rom?.peer ? (servers || []).map((entry) => ({ ...entry, name: entry.hostname || entry.link }))
+        .find((entry) => String(entry.id) === String(rom.peer)) || null : null;
+    const federation = useFederationSession(peerServer ? peerServer.id : null);
+    // Les vignettes des sauvegardes du compte choisi, chez son serveur, au client de la fédération (savesHost).
+    const thumbnailsHost = useMemo(() => savesHost(peerServer, federation.session),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [peerServer?.link, federation.session]);
 
     useEffect(() => {
         setPeer(null);
@@ -601,6 +819,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
     const gameFacts = {
         console: console.name,
         origin: originView(rom, servers, t),
+        account: rom.peer ? accountFact(federation, peerServer, t, i18n.language, () => setSub("pair")) : null,
         engine: rom.engine ? t(`gear.engines.${rom.engine}`, { defaultValue: rom.engine }) : "",
         status, statusNote, sizeBytes: rom.sizeBytes,
     };
@@ -619,26 +838,34 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
         setMarking(true);
         const answer = await setFavorite({ consoleId: console.id, reference: first.reference, serverId: first.peer ?? null, title: first.title }, !favorite);
         setMarking(false);
-        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name: splitTitle(first.title).main }) : answer.detail || t("favorites.failed"));
+        toast(answer.ok ? t(favorite ? "favorites.removed" : "favorites.added", { name: splitTitle(first.title).main }) : answer.detail || t("favorites.failed"), answer.ok ? "success" : "danger");
     };
-    // Un sous-panneau se referme : la lumière revient sur sa tuile.
+    // Un sous-panneau se referme : la lumière revient sur sa ligne.
     const closeSub = () => {
         const key = `gt-${sub}`;
         setSub(null);
         setTimeout(() => focusElement(document.querySelector(`.npanel [data-key="${CSS.escape(key)}"]`), true), 0);
     };
+    // S'APPAIRER A RÉUSSI : le panneau du code se referme de lui-même, la ligne Compte dit désormais sous quel nom on joue.
+    // Une NOUVELLE session, pas celle qu'on avait en l'ouvrant : au client de la fédération, on s'y authentifie aussi avec
+    // un compte de plus, un autre déjà connecté.
+    const pairedFrom = useRef(null);
+    useEffect(() => {
+        if (sub !== "pair") {
+            pairedFrom.current = federation.session?.token || null;
+        } else if (federation.session && federation.session.token !== pairedFrom.current) {
+            closeSub();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sub, federation.session]);
     // LE PRÉRÉGLAGE, CE QUE « JOUER » LANCERA : ses choix, ceux qui valent pour ce jeu — le disque d'un jeu de plusieurs
     // disques (grisé quand une autre partie tourne), l'émulateur, NOS BIOS pour une partie d'ici (chez un ami, ce sont
     // les siens).
     const pickDisc = game.discs.length > 1;
     const pickBios = !rom.peer && bios.names.length > 0;
     const discLabel = pickDisc ? t("library.discOf", { name: discName(game.discs[disc], disc), count: game.discs.length }) : "";
-    const tiles = [
-        // Sa tuile dit l'essentiel : l'émulateur, et le disque quand il y en a plusieurs.
-        { id: "gt-preset", icon: "bi-sliders", tone: "indigo", label: t("gear.preset"),
-            value: [fact(t("gear.emulator"), cores.labelOf(cores.selected) || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)], onClick: () => setSub("preset") },
-        { id: "gt-stream", icon: "bi-broadcast", tone: "sky", label: t("gear.streamTile"), value: streamSummaryOf(stream, t), onClick: () => setSub("stream") },
-    ];
+    // Sa ligne dit l'essentiel : l'émulateur, et le disque quand il y en a plusieurs.
+    const presetSummary = [fact(t("gear.emulator"), cores.labelOf(cores.selected) || t("gear.noEmulator")), fact(t("facts.disc"), discLabel)];
     const presetFirst = pickDisc ? "g-disc" : cores.names.length ? "g-core" : pickBios ? "g-bios" : "p-close";
     // LE PRÉRÉGLAGE DU JEU, lu quand son panneau s'ouvre, pour le cœur choisi (presetChoicesOf) : un jeu d'ici d'une
     // console de bureau. undefined en lecture, null quand le kernel n'en a pas (un émulateur que GameFlex ne règle pas).
@@ -678,15 +905,18 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
 
 
     // Un champ du préréglage : un interrupteur ou une liste, à la valeur choisie pour ce lancement, sinon à celle du jeu.
+    // Un champ réservé à l'administrateur (`admin` : l'internet d'un jeu PC, #933) est grisé pour un membre, qui le voit.
     const presetRow = (raw) => {
         const param = paramInLanguage(raw, language);
         const id = `gp-${param.id}`;
         const value = param.id in presetChosen.values ? presetChosen.values[param.id] : param.value;
+        const locked = Boolean(param.admin) && !isAdmin;
+        const note = locked ? t("gear.gamePresetAdminOnly") : null;
 
         return param.type === "switch"
-            ? <SwitchRow key={id} id={id} label={param.label} texts="enabled" help={param.description} checked={Boolean(value)}
-                onChange={(on) => choosePreset("values", param.id, on, param.value)} />
-            : <SelectRow key={id} id={id} label={param.label} help={param.description} value={String(value ?? "")}
+            ? <SwitchRow key={id} id={id} label={param.label} texts="enabled" help={param.description} note={note} checked={Boolean(value)}
+                disabled={locked} onChange={(on) => choosePreset("values", param.id, on, param.value)} />
+            : <SelectRow key={id} id={id} label={param.label} help={param.description} note={note} value={String(value ?? "")} disabled={locked}
                 onChange={(chosen) => choosePreset("values", param.id, chosen, String(param.value ?? ""))}
                 options={(param.options || []).map((option) => ({ value: String(option.value), label: option.label }))} />;
     };
@@ -704,7 +934,14 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                     </>
                 )}>
                 <GameBanner consoleId={console.id} reference={game.discs[0].reference} source={romSource(game.discs[0])} title={splitTitle(game.discs[0].title).main} />
-                <QuickTiles items={tiles} />
+                {/* LES RÉGLAGES DU LANCEMENT, UNE SECTION ET SES LIENS (`#889` ; le porteur, 2026-12-08 : « ne plus avoir des
+                    tuiles, au fait il faut qu'on refasse comme avant, les sections et liens ») : le préréglage, puis le flux. */}
+                <Section title={t("gear.settings")} help={t("gear.settingsHelp")} sense="modify">
+                    <Rows>
+                        <NavRow id="gt-preset" icon="bi-sliders" label={t("gear.preset")} value={presetSummary} onOpen={() => setSub("preset")} />
+                        <NavRow id="gt-stream" icon="bi-broadcast" label={t("gear.stream")} value={streamSummaryOf(stream, t)} onOpen={() => setSub("stream")} />
+                    </Rows>
+                </Section>
 
                 <Section title={t("gear.saves")} help={t(console.method === "retrogaming" ? "gear.savesHelp" : "gear.streamexSavesHelp")} sense="modify">
                     {console.method === "retrogaming" ? (
@@ -712,7 +949,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                             <Rows>
                                 {sram?.exists && <InfoRow icon="bi-sd-card" label={t("gear.sramLabel")} value={dateTime(sram.timestamp, i18n.language, "")} />}
                                 {states.map((state) => (
-                                    <InfoRow key={state.slot} lead={<StateThumbnail consoleId={console.id} reference={rom.reference} slot={state.slot} />}
+                                    <InfoRow key={state.slot} lead={<StateThumbnail consoleId={console.id} reference={rom.reference} slot={state.slot} host={thumbnailsHost} />}
                                         label={slotName(state.slot, t)} value={dateTime(state.timestamp, i18n.language, "")} />
                                 ))}
                             </Rows>
@@ -735,7 +972,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                     </Section>
                 )}
                 {/* Le compte chez le serveur fédéré du jeu : un renseignement et son lien, avant « Plus » (l'ordre d'une page). */}
-                {rom.peer && <PeerAccount serverId={rom.peer} />}
+                {rom.peer && <PeerAccount server={peerServer} federation={federation} onSignIn={() => setSub("pair")} />}
                 {/* Un geste orphelin, donc une ligne du groupe « Plus » (le porteur, 2026-11-13). */}
                 <Section title={t("more")} help={t("gear.moreHelp")} sense="optional">
                     <Rows>
@@ -762,7 +999,7 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                                     comme un émulateur absent d'ici. */}
                                 {cores.names.length > 0 && (
                                     <SelectRow id="g-core" label={t("gear.emulator")} help={t(cores.hasPorts ? "gear.emulatorPortsHelp" : "gear.emulatorHelp")} value={cores.selected}
-                                        onChange={(value) => change({ core: value })}
+                                        disabled={cores.locked} note={cores.locked ? t("gear.emulatorInstalled") : null} onChange={(value) => change({ core: value })}
                                         options={cores.names.map((name) => ({ value: name, label: cores.labelOf(name),
                                             attributes: { disabled: !cores.accepts(name) || (!rom.peer && !cores.installed(name)) } }))} />
                                 )}
@@ -803,6 +1040,11 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                             </Rows>
                         </Section>
                     )}
+                    {/* LA BASE DE CODES (chantier 102) : un jeu rétro d'ici ; un jeu d'un ami prend les codes de son serveur. */}
+                    {console.method === "retrogaming" && !rom.peer && (
+                        <CheatsSourceSection consoleId={console.id} reference={rom.reference} core={cores.selected} game={romSource(rom)}
+                            onMessage={(text, failed) => toast(text, failed ? "danger" : "success")} />
+                    )}
                     {mapsPad && (
                         <PadMappingSections consoleId={console.id} reference={rom.reference} layoutRow={layoutParam ? presetRow(layoutParam) : null}
                             layout={layoutParam ? String(presetChosen.values.controller ?? layoutParam.value) : "xbox"} />
@@ -810,10 +1052,16 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
                 </SidePanel>
             )}
             {sub === "stream" && (
-                <StreamPanel choiceKey={console.id} onClose={closeSub} onChanged={() => {
+                <StreamPanel choiceKey={console.id} serverId={rom?.peer ?? null} filters={console.method === "retrogaming"} onClose={closeSub} onChanged={() => {
                     redraw((value) => value + 1);
                     onChanged();
                 }} />
+            )}
+            {/* « S'APPAIRER », DEPUIS LA LIGNE COMPTE (chantier 100, idée 5) : le formulaire qui existe, sur le code. */}
+            {sub === "pair" && peerServer && (
+                <SidePanel label={t("gear.peerAccount")} onClose={closeSub}>
+                    <FederatedTokenForm server={peerServer} refused={federation.code === "accountRefused"} />
+                </SidePanel>
             )}
         </>
     );
@@ -822,7 +1070,8 @@ export function GearPanel({ console, game, rom, metadata, facts, playable, state
 // « CONTINUER » : l'état à reprendre — d'abord « Démarrer le jeu » (la carte mémoire
 // se charge d'elle-même), puis chaque état, comme la webapp les montre (son
 // emplacement, sa date, sa vignette).
-export function ContinuePanel({ console, rom, states, onChoose, onClose }) {
+// `host` : chez qui se lisent les vignettes (savesHost).
+export function ContinuePanel({ console, states, host = null, onChoose, onClose }) {
     const { t, i18n } = useTranslation();
 
     return (
@@ -838,7 +1087,7 @@ export function ContinuePanel({ console, rom, states, onChoose, onClose }) {
                 {states.map((state) => (
                     <NavRow key={state.slot} id={`cs-${state.slot}`} label={slotName(state.slot, t)} help={fact(t("facts.date"), dateTime(state.timestamp, i18n.language, ""))} opens="action"
                         onOpen={() => onChoose(state.slot)}
-                        lead={<StateThumbnail consoleId={console.id} reference={rom.reference} slot={state.slot} />} />
+                        lead={<StateThumbnail consoleId={console.id} reference={state.reference} slot={state.slot} host={host} />} />
                 ))}
             </Rows>
             </Section>

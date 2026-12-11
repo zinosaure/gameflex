@@ -645,7 +645,7 @@ func downloadCoreFor(ctx context.Context, url, target, platform string, verify f
 		}
 		// LE CONTRÔLE D'ABI EST ICI, et nulle part ailleurs : c'est le seul
 		// chemin par lequel un cœur du buildbot entre sur ce disque.
-		return extractCore(entry, target, verify)
+		return extractCore(entry, target, verify, nil)
 	}
 
 	return 0, errors.New("archive sans bibliothèque")
@@ -680,7 +680,9 @@ func fitsOnDisk(dir string, size uint64) error {
 // seul moment où l'on peut refuser sans avoir rien installé. `nil` quand il n'y
 // a rien à vérifier — les jeux et les BIOS passent par ici aussi (voir
 // `expandZipInto`), et un contrôle d'ABI n'aurait aucun sens sur une ROM.
-func extractCore(entry *zip.File, target string, verify func(string) error) (int64, error) {
+//
+// `progress` reçoit chaque morceau écrit, en octets (la décompression d'un jeu, `#867`) ; `nil` pour un cœur.
+func extractCore(entry *zip.File, target string, verify func(string) error, progress func(int64)) (int64, error) {
 	source, err := entry.Open()
 	if err != nil {
 		return 0, err
@@ -692,7 +694,11 @@ func extractCore(entry *zip.File, target string, verify func(string) error) (int
 	if err != nil {
 		return 0, fmt.Errorf("écriture impossible : %w", err)
 	}
-	written, err := io.Copy(out, source)
+	var reader io.Reader = source
+	if progress != nil {
+		reader = io.TeeReader(source, writtenCount(progress))
+	}
+	written, err := io.Copy(out, reader)
 	out.Close()
 	if err != nil {
 		os.Remove(partial)
@@ -715,6 +721,15 @@ func extractCore(entry *zip.File, target string, verify func(string) error) (int
 	storage.AdoptParentOwner(target)
 
 	return written, nil
+}
+
+// writtenCount — un io.Writer qui ne garde rien et compte ce qui passe (extractCore).
+type writtenCount func(int64)
+
+func (count writtenCount) Write(data []byte) (int, error) {
+	count(int64(len(data)))
+
+	return len(data), nil
 }
 
 // =========================================================================

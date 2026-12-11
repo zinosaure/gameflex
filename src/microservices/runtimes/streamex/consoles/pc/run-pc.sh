@@ -54,8 +54,9 @@
 #
 # LES RÉGLAGES DE LA FICHE « PC (Windows) » (emuparams, shipped/pc/wine.json)
 # arrivent en variables : GAMEFLEX_PC_FRAME_RATE (la cadence maximale, pour DXVK
-# et VKD3D-Proton), GAMEFLEX_PC_HUD (MangoHud par-dessus le jeu),
-# GAMEFLEX_PC_WINDOWS (la version de Windows que voit le jeu).
+# et VKD3D-Proton ; « auto », celle du flux), GAMEFLEX_PC_HUD (MangoHud par-dessus le jeu),
+# GAMEFLEX_PC_WINDOWS (la version de Windows que voit le jeu), GAMEFLEX_PC_INTERNET
+# (internet ouvert au jeu, que sandbox.sh lit).
 #
 # LE PRÉFIXE WINE (GAMEFLEX_PC_PREFIX) est le « disque C: » du jeu, à tous les
 # comptes : le registre, ce que l'installateur y a posé. Le kernel en monte un
@@ -105,6 +106,15 @@ installer=${GAMEFLEX_PC_INSTALLER:-0}
 [ -n "$exe" ] || installer=1
 game_root=${STREAMEX_GAME_PATH:-$(dirname "${exe:-/}")}
 [ -f "$game_root" ] && game_root=$(dirname "$game_root")
+
+# LA CADENCE MAXIMALE « SUIVRE LE FLUX » (auto, le défaut ; le porteur, 2026-12-09, comme la PS5) : celle du flux de
+# la partie (STREAMEX_FPS, que le bac à sable ne laisse pas passer : traduite ici). Un jeu plus rapide que le flux
+# occupe la carte pour des images que personne ne voit, et la capture de streamex passe derrière lui : 28 images
+# neuves par seconde sur 60 pour un jeu à 82 i/s, 60 une fois plafonné (#931, docs/reports/2026-12-09-proton-cadence).
+# « 0 » : aucune limite.
+if [ "${GAMEFLEX_PC_FRAME_RATE:-auto}" = auto ]; then
+    export GAMEFLEX_PC_FRAME_RATE=${STREAMEX_FPS:-0}
+fi
 
 # in_image <racine> <chemin> — le fichier `chemin` sous `racine`, sans tenir
 # compte de la casse (une ISO se lit en ISO 9660 ou en Joliet, en majuscules ou
@@ -354,8 +364,8 @@ export MESA_SHADER_CACHE_DIR="$shaders/mesa" MESA_SHADER_CACHE_MAX_SIZE=${MESA_S
 # Le dossier du jeu est en lecture seule : DXVK n'y écrit pas son journal.
 export DXVK_LOG_PATH=none
 
-case "${GAMEFLEX_PC_FRAME_RATE:-auto}" in
-    ''|auto|0) ;;
+case "${GAMEFLEX_PC_FRAME_RATE:-0}" in
+    ''|0) ;;
     *) export DXVK_FRAME_RATE="$GAMEFLEX_PC_FRAME_RATE" VKD3D_FRAME_RATE="$GAMEFLEX_PC_FRAME_RATE"
        echo "[pc] frame rate limit: $GAMEFLEX_PC_FRAME_RATE" ;;
 esac
@@ -380,8 +390,9 @@ resolution=${STREAMEX_RESOLUTION:-1280x720}
 # assez d'espace ? »). Z: est la racine du conteneur : le disque système du
 # serveur, et rien de ce qui s'y écrit ne survit à la partie. Il est retiré le
 # temps de l'installation, et l'installateur s'exécute depuis C:\GameFlex-Setup,
-# un lien vers son dossier : un installateur qui propose le disque d'où il est
-# lancé, ou le plus grand, propose C:. E: est le second disque, pour un
+# un dossier temporaire avec une copie de l'exécutable et des liens vers ses
+# fichiers voisins. Un installateur qui propose le disque d'où il est lancé,
+# ou le plus grand, propose C:. E: est le second disque, pour un
 # installateur qui ne veut pas du disque système.
 game_file="$WINEPREFIX/.gameflex-game"
 
@@ -395,25 +406,99 @@ launch() {
     exec wine "$@"
 }
 
+# installer_shortcut <marqueur> — le raccourci que l'installateur a créé depuis `marqueur` (le début de
+# l'installation) : le premier des bureaux, puis des menus Démarrer, hors désinstallation, aide et licence. Rend 1
+# sans lui. Le kernel suit la même règle (docker.ConfirmPCInstall) quand un administrateur dit qu'une installation
+# interrompue a réussi.
+installer_shortcut() {
+    local place shortcut
+    for place in "$WINEPREFIX"/drive_c/users/*/Desktop \
+        "$WINEPREFIX"/drive_c/ProgramData/Microsoft/Windows/"Start Menu" \
+        "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/Microsoft/Windows/"Start Menu"; do
+        shortcut=$(find -L "$place" -type f -iname '*.lnk' -newer "$1" 2>/dev/null \
+            | grep -viE 'unins|uninstall|désinstall|readme|manual|manuel|website|help|support|licen|eula' | sort | head -n 1)
+        if [ -n "$shortcut" ]; then
+            printf '%s\n' "$shortcut"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# windows_running <chemin Windows> — un programme Windows de ce chemin tourne-t-il ? Wine donne à chacun de ses
+# processus la ligne de commande Windows (« C:\Games\Jeu\jeu.exe -arg »), que ps lit.
+windows_running() {
+    # Le chemin passe par l'environnement : `awk -v` lirait ses barres obliques inverses comme des échappements.
+    ps -eo args= 2>/dev/null | WANTED=$1 awk '
+        BEGIN { wanted = tolower(ENVIRON["WANTED"]) }
+        { line = tolower($0); sub(/^"/, "", line); if (index(line, wanted) == 1) found = 1 }
+        END { exit !found }'
+}
+
+# installer_started_the_game <marqueur> <programme> — L'INSTALLATEUR A LANCÉ LE JEU (la case « Lancer le jeu » de sa
+# dernière page) : il s'est fermé, son raccourci existe, et ce que ce raccourci lance tourne. L'installation est
+# finie ; sans cela, elle attendrait la fin du jeu, et une partie fermée avant la laisserait inachevée (le porteur,
+# 2026-12-09 : « le jeu est lancé après l'installation mais il n'est pas dans la liste »).
+installer_started_the_game() {
+    local shortcut target
+    ! windows_running "C:\\GameFlex-Setup\\$2" || return 1
+    shortcut=$(installer_shortcut "$1") || return 1
+    target=$(python3 /opt/pc/lnk-target.py "$shortcut" 2>/dev/null | head -n 1)
+    [ -n "$target" ] && windows_running "$target"
+}
+
 install_game() {
-    local since="$WINEPREFIX/.gameflex-installing" shortcut="" place source="$WINEPREFIX/drive_c/GameFlex-Setup"
+    local since="$WINEPREFIX/.gameflex-installing" shortcut="" source="$WINEPREFIX/drive_c/GameFlex-Setup"
     touch "$since"
     local doing=installing
     [ -z "${GAMEFLEX_PC_UPDATE:-}" ] || doing=updating
     echo "[pc] $doing the game: $exe"
     rm -f "$WINEPREFIX/dosdevices/z:" "$source"
-    ln -s "$(dirname "$exe")" "$source"
-    (cd "$source" && wine explorer /desktop=GameFlex,"$resolution" "C:\\GameFlex-Setup\\$(basename "$exe")" "$@") 9>&-
-    wineserver --wait 9>&-
-    rm -f "$source"
+
+    local preparation_status=0
+    (
+        installer_folder=$(dirname -- "$exe")
+        program=$(basename -- "$exe")
+        staging=""
+        trap 'rm -f -- "$source"; if [ -n "$staging" ]; then rm -rf -- "$staging"; fi' EXIT
+        if [[ "$installer_folder" != "$iso_root" && "$installer_folder" != "$iso_root/"* ]]; then
+            # Certains installateurs échouent lorsqu'ils sont lancés depuis le
+            # montage de la bibliothèque. Les archives restent sur leur disque,
+            # accessibles par les liens voisins.
+            staging=$(mktemp -d "${TMPDIR:-/tmp}/gameflex-setup.XXXXXXXX") || exit 1
+            cp --reflink=auto -- "$exe" "$staging/$program" || exit 1
+            chmod u+rw -- "$staging/$program" || exit 1
+            shopt -s dotglob nullglob
+            for entry in "$installer_folder"/*; do
+                [ "$entry" = "$installer_folder/$program" ] && continue
+                ln -s -- "$entry" "$staging/${entry##*/}" || exit 1
+            done
+            installer_folder=$staging
+        fi
+        ln -s -- "$installer_folder" "$source" || exit 1
+        cd "$source" || exit 1
+        # La fin de l'installation : tout ce qu'elle a lancé s'est fermé, ou l'installateur a lancé le jeu — arrêté
+        # alors, pour que GameFlex le relance lui-même, avec son émulateur et ses réglages (plus bas).
+        wine explorer /desktop=GameFlex,"$resolution" "C:\\GameFlex-Setup\\$program" "$@" 9>&- &
+        desktop=$!
+        while kill -0 "$desktop" 2>/dev/null; do
+            sleep 2
+            if installer_started_the_game "$since" "$program"; then
+                echo "[pc] the installer started the game: the installation is over, GameFlex starts the game itself"
+                wineserver -k 9>&- || :
+                break
+            fi
+        done
+        wait "$desktop" 2>/dev/null || :
+        wineserver --wait 9>&- || :
+    ) || preparation_status=$?
     ln -s / "$WINEPREFIX/dosdevices/z:"
-    for place in "$WINEPREFIX"/drive_c/users/*/Desktop \
-        "$WINEPREFIX"/drive_c/ProgramData/Microsoft/Windows/"Start Menu" \
-        "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/Microsoft/Windows/"Start Menu"; do
-        shortcut=$(find -L "$place" -type f -iname '*.lnk' -newer "$since" 2>/dev/null \
-            | grep -viE 'unins|uninstall|désinstall|readme|manual|manuel|website|help|support|licen|eula' | sort | head -n 1)
-        [ -n "$shortcut" ] && break
-    done
+    if [ "$preparation_status" -ne 0 ]; then
+        rm -f "$since"
+        echo "[pc] ERROR: cannot prepare the installer source" >&2
+        exit 1
+    fi
+    shortcut=$(installer_shortcut "$since")
     rm -f "$since"
     if [ -z "$shortcut" ] && [ -f "$game_file" ]; then
         echo "[pc] the installer made no new shortcut: the installed game stays $(head -n 1 "$game_file")"

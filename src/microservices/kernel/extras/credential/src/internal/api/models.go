@@ -42,11 +42,15 @@ type userResponse struct {
 	// activée. La règle de tout le serveur n'est pas ici : GET /auth/mfa la dit à son titulaire.
 	MfaRequired bool `json:"mfa_required"`
 	MfaEnabled  bool `json:"mfa_enabled"`
+	// SuspendedAt — quand un administrateur l'a suspendu (`#852`) ; DeactivatedAt — quand son membre l'a désactivé
+	// (`#853`). Null, non (account_state.go).
+	SuspendedAt   any `json:"suspended_at"`
+	DeactivatedAt any `json:"deactivated_at"`
 }
 
 // userColumns — les colonnes d'un compte, dans l'ordre que scanUser lit.
 const userColumns = "id, username, display_name, role_level, created_at, created_by_id, consoles, password_set_at, last_login, " +
-	"mfa_required, EXISTS (SELECT 1 FROM user_mfa WHERE user_mfa.user_id = users.id AND user_mfa.enabled_at IS NOT NULL)"
+	"mfa_required, EXISTS (SELECT 1 FROM user_mfa WHERE user_mfa.user_id = users.id AND user_mfa.enabled_at IS NOT NULL), suspended_at, deactivated_at"
 
 type historyResponse struct {
 	ID          int64  `json:"id"`
@@ -138,9 +142,9 @@ func scanUser(rows interface{ Scan(...any) error }) (userResponse, error) {
 	var createdAt sql.NullString
 	var createdBy sql.NullInt64
 	var grants string
-	var passwordSetAt, lastLogin sql.NullString
+	var passwordSetAt, lastLogin, suspendedAt, deactivatedAt sql.NullString
 	err := rows.Scan(&user.ID, &user.Username, &user.DisplayName, &user.RoleLevel, &createdAt, &createdBy, &grants, &passwordSetAt, &lastLogin,
-		&user.MfaRequired, &user.MfaEnabled)
+		&user.MfaRequired, &user.MfaEnabled, &suspendedAt, &deactivatedAt)
 	if err != nil {
 		return user, err
 	}
@@ -148,6 +152,8 @@ func scanUser(rows interface{ Scan(...any) error }) (userResponse, error) {
 	user.CreatedAt = isoDatetime(createdAt)
 	user.PasswordSetAt = isoDatetime(passwordSetAt)
 	user.LastLogin = isoDatetime(lastLogin)
+	user.SuspendedAt = isoDatetime(suspendedAt)
+	user.DeactivatedAt = isoDatetime(deactivatedAt)
 	if createdBy.Valid {
 		user.CreatedByID = createdBy.Int64
 	}

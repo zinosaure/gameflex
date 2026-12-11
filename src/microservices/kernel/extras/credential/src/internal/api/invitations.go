@@ -85,6 +85,9 @@ type Redeemed struct {
 	Identity    string `json:"identity"`
 	Scopes      string `json:"scopes,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
+	// VPN — le tunnel livré avec l'accès (chantier 101, V3) : seulement si l'appareil a donné sa clé publique et que le
+	// VPN intégré de ce serveur est allumé, avec son adresse publique.
+	VPN *VPNTunnel `json:"vpn,omitempty"`
 }
 
 // purgeInvitations — une invitation échue disparaît de la liste.
@@ -270,12 +273,16 @@ func (server *Server) handleRedeemInvitation(w http.ResponseWriter, r *http.Requ
 		Kind    string `json:"kind"`
 		From    string `json:"from"`
 		Address string `json:"address"`
+		// Caller — ce qu'est celui qui échange (chantier 100, S2) : `server`, `phone` ou `client`.
+		Caller string `json:"caller"`
+		// VPNKey — la clé publique WireGuard de l'appareil, s'il veut un tunnel (chantier 101, V3).
+		VPNKey string `json:"vpn_key"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 
-	redeemed, err := server.RedeemInvitation(body.Code, body.Kind, body.From, body.Address)
+	redeemed, err := server.RedeemInvitation(body.Code, body.Kind, body.From, body.Address, body.Caller, body.VPNKey)
 	var throttled ThrottledError
 	switch {
 	case errors.As(err, &throttled):
@@ -300,12 +307,14 @@ func (server *Server) handleRedeemInvitation(w http.ResponseWriter, r *http.Requ
 // ligne, un seul la supprime, l'autre est refusé. Une invitation d'une autre
 // sorte, ou celle d'un compte dont le jeton est éteint, n'est PAS consommée.
 // Les échecs sont freinés par adresse, comme la connexion (#454). Exporté pour
-// le téléphone (embed).
+// le téléphone (embed). `caller` : ce qu'est celui qui échange (`server`, `phone`, `client`), gardé avec l'accès qu'il
+// reçoit. `vpnKey` : la clé publique WireGuard de l'appareil, ou rien ; avec elle, l'accès livre aussi son tunnel
+// (deliverVPN).
 //
 // SIX CHIFFRES, C'EST UN CODE D'APPAIRAGE (chantier 60, pairing.go) : il prend
 // son propre chemin, sous son mode et ses deux compteurs. Une invitation en
 // lien ne voit jamais une de ses lignes.
-func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeemed, error) {
+func (server *Server) RedeemInvitation(code, kind, from, address, caller, vpnKey string) (Redeemed, error) {
 	// SES DEUX SORTES SEULEMENT (chantier 55) : la sorte vient du serveur d'en
 	// face, et le lien d'un compte (join, reset) ne s'échange jamais contre un
 	// jeton — sans cette garde, un code `join` présenté sous sa propre sorte
@@ -315,7 +324,7 @@ func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeem
 	}
 	code = strings.TrimSpace(code)
 	if pairingCodeForm.MatchString(code) {
-		return server.redeemPairingCode(code, kind, from, address)
+		return server.redeemPairingCode(code, kind, from, address, caller, vpnKey)
 	}
 	limiterKey := "invitation\x00" + address
 	if wait := server.logins.wait(limiterKey, address); wait > 0 {
@@ -367,13 +376,14 @@ func (server *Server) RedeemInvitation(code, kind, from, address string) (Redeem
 	}
 	server.logins.succeed(limiterKey, address)
 
-	return server.deliverInvitation(kind, label, scopes, duration, rights, createdBy, userID.Int64, address)
+	return server.deliverInvitation(kind, label, scopes, duration, rights, createdBy, userID.Int64, from, address, caller, vpnKey)
 }
 
 // deliverInvitation — ce qu'une invitation consommée rend : une connexion neuve vers le compte qui l'a créée (chantier
 // 90), ou un jeton de catalogue né maintenant, sous le nom et les portées choisis à sa création. Commun au lien et au
-// code d'appairage.
-func (server *Server) deliverInvitation(kind, label, scopes, duration string, rights accessRights, createdBy sql.NullInt64, userID int64, address string) (Redeemed, error) {
+// code d'appairage. `caller` : la sorte de celui qui échange, gardée avec un jeton de catalogue (une connexion la prend à
+// chaque session). `vpnKey` : le tunnel de l'appareil, attaché à l'accès né ici — il part avec lui (deliverVPN).
+func (server *Server) deliverInvitation(kind, label, scopes, duration string, rights accessRights, createdBy sql.NullInt64, userID int64, from, address, caller, vpnKey string) (Redeemed, error) {
 	if kind == InvitationAccount {
 		var username, displayName string
 		if err := server.db.QueryRow(`SELECT username, display_name FROM users WHERE id = ?`, userID).Scan(&username, &displayName); err != nil {
@@ -385,20 +395,24 @@ func (server *Server) deliverInvitation(kind, label, scopes, duration string, ri
 		}
 		slog.Info("invitation redeemed", "kind", kind, "account", username, "connection", created.Label, "from", address)
 
-		return Redeemed{Kind: kind, Token: created.Token, Identity: username, DisplayName: displayName}, nil
+		return Redeemed{Kind: kind, Token: created.Token, Identity: username, DisplayName: displayName,
+			VPN: server.deliverVPN(vpnKey, vpnDeviceLabel(from, created.Label), vpnAccess{account: created.ID})}, nil
 	}
 
 	secret := config.RandomToken(32)
-	if _, err := server.db.Exec(
-		`INSERT INTO federation_tokens (label, scopes, remote_admin, relay_allowed, token_hash, prefix, created_at, created_by_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		label, scopes, rights.RemoteAdmin, rights.RelayAllowed, hashToken(secret), secret[:tokenPrefixLength], now(), createdBy,
-	); err != nil {
+	inserted, err := server.db.Exec(
+		`INSERT INTO federation_tokens (label, scopes, remote_admin, relay_allowed, token_hash, prefix, created_at, created_by_id, kind)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		label, scopes, rights.RemoteAdmin, rights.RelayAllowed, hashToken(secret), secret[:tokenPrefixLength], now(), createdBy, callerKind(caller),
+	)
+	if err != nil {
 		return Redeemed{}, fmt.Errorf("create the catalogue token: %w", err)
 	}
+	tokenID, _ := inserted.LastInsertId()
 	// Un accès de plus dans la copie des kernels (chantier 66) : ses consoles y sont avant sa première partie.
 	server.accountsChanged()
-	slog.Info("invitation redeemed", "kind", kind, "label", label, "from", address)
+	slog.Info("invitation redeemed", "kind", kind, "label", label, "caller", callerKind(caller), "from", address)
 
-	return Redeemed{Kind: kind, Token: secret, Identity: label, Scopes: scopes}, nil
+	return Redeemed{Kind: kind, Token: secret, Identity: label, Scopes: scopes,
+		VPN: server.deliverVPN(vpnKey, vpnDeviceLabel(from, label), vpnAccess{federation: tokenID})}, nil
 }

@@ -36,8 +36,8 @@ func TestTheMembersListFiltersOnAnEnabledToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Une connexion qui vaut pour l'administrateur et marc ; une échue pour lea (chantier 90).
-	newConnection(t, server, 1, "Gamebox", "1d")
-	newConnection(t, server, 2, "Gamebox", "1d")
+	newConnection(t, server, 1, "Gamebox", "24h")
+	newConnection(t, server, 2, "Gamebox", "24h")
 	if _, err := db.Exec(`INSERT INTO account_tokens (user_id, label, token, expires_at) VALUES (3, 'échue', 'echue-0123456789abcdef', ?)`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}

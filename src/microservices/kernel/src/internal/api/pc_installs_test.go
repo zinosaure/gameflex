@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
@@ -236,5 +238,72 @@ func TestAPCSourceSaysItsUpdatesAndUnfinishedInstallations(t *testing.T) {
 	}
 	if godot := byTitle["Godot"]; len(godot.InstalledOn) != 1 || len(godot.Updatable) != 0 || len(godot.Updates) != 0 {
 		t.Fatalf("Godot, sans installateur : rien à mettre à jour : %+v", godot)
+	}
+}
+
+// « SI C'EST BON ÇA PASSE EN INSTALLED » (le porteur, 2026-12-09) : une installation inachevée de Nuxbox, dite réussie
+// par l'administrateur, devient un jeu installé de Nuxbox — il est dans sa liste, plus parmi les inachevées. Sans
+// raccourci de son installateur, c'est refusé (422) et elle reste inachevée.
+func TestAnUnfinishedPCInstallationSaidGoodJoinsTheList(t *testing.T) {
+	storageRoot, nuxbox := t.TempDir(), t.TempDir()
+	freshListing(t)
+	server := &Server{storageRoot: storageRoot}
+	withDisk(server, nuxbox)
+	writeSized(t, server.retroRomsRoot()+"/pc/Test Game/setup.exe", 2)
+	writeSized(t, server.retroRomsRoot()+"/pc/Sans raccourci/setup.exe", 2)
+	pcInstallation(t, nuxbox, "Test Game", "Test Game", false)
+	pcInstallation(t, nuxbox, "Sans raccourci", "Sans raccourci", false)
+	shortcut, err := os.ReadFile(filepath.Join("..", "docker", "testdata", "test-game.lnk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().Add(-time.Hour)
+	for _, name := range []string{"Test Game", "Sans raccourci"} {
+		marker := installs.InstalledDir(nuxbox, "pc", name, docker.PCInstallingFile)
+		writeSized(t, marker, 0)
+		if err := os.Chtimes(marker, started, started); err != nil {
+			t.Fatal(err)
+		}
+	}
+	menu := installs.InstalledDir(nuxbox, "pc", "Test Game", "drive_c", "ProgramData", "Microsoft", "Windows", "Start Menu", "Programs", "Test Game.lnk")
+	if err := os.MkdirAll(filepath.Dir(menu), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(menu, shortcut, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	router := installsRouter(server)
+	confirm := func(body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/storage/installs/pc/confirm", strings.NewReader(body)))
+
+		return recorder
+	}
+	if recorder := confirm(`{"name":"Test Game","disk":"Nuxbox"}`); recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `TestGame\\game.exe`) {
+		t.Fatalf("dite réussie : %d %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder := confirm(`{"name":"Sans raccourci","disk":"Nuxbox"}`); recorder.Code != http.StatusUnprocessableEntity || !strings.Contains(recorder.Body.String(), "no_shortcut") {
+		t.Fatalf("sans raccourci : %d %s", recorder.Code, recorder.Body.String())
+	}
+	if code := confirm(`{"name":"Test Game","disk":"Nuxbox"}`).Code; code != http.StatusConflict {
+		t.Fatalf("une seconde fois : %d", code)
+	}
+	if code := confirm(`{"name":"Absent","disk":"Nuxbox"}`).Code; code != http.StatusNotFound {
+		t.Fatalf("une installation absente : %d", code)
+	}
+	if code := confirm(`{"name":"Test Game","disk":"Gamebox"}`).Code; code != http.StatusConflict {
+		t.Fatalf("un disque absent : %d", code)
+	}
+
+	byTitle := map[string]pendingInstall{}
+	for _, entry := range server.pendingInstalls(context.Background()) {
+		byTitle[entry.Title] = entry
+	}
+	if game := byTitle["Test Game"]; len(game.InstalledOn) != 1 || game.InstalledOn[0] != "Nuxbox" || len(game.Unfinished) != 0 {
+		t.Fatalf("Test Game, installé sur Nuxbox : %+v", game)
+	}
+	if bare := byTitle["Sans raccourci"]; len(bare.InstalledOn) != 0 || len(bare.Unfinished) != 1 {
+		t.Fatalf("Sans raccourci, toujours inachevé : %+v", bare)
 	}
 }

@@ -3,11 +3,14 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"gameflex/consoles"
 	"gameflex/emuparams"
 	"gameflex/kernel/internal/config"
+	"gameflex/storage"
 )
 
 // emulatorParamsEnv — LES PARAMÈTRES DE L'ÉMULATEUR d'une session streamex
@@ -35,10 +38,12 @@ import (
 // fiche de ce jeu (`patches/ps5/<titleId>/`), comme une partie de cette
 // console : la mémoire unique, les requêtes d'occlusion, le correctif de code
 // (`KYTY_GAME_PATCH`, que run-astrohybrid.sh applique au jeu relié).
-func emulatorParamsEnv(root string, patchDirs []string, consoleID, core, engine, game string, choices emuparams.Choices) (string, bool) {
+//
+// Rend aussi ces paramètres : ce que la partie a le droit de faire en dépend (l'internet d'un jeu PC, pcInternet).
+func emulatorParamsEnv(root string, patchDirs []string, consoleID, core, engine, game string, choices emuparams.Choices) (string, emuparams.Settings, bool) {
 	ref, ok := EmulatorParamsRef(consoleID, core)
 	if !ok {
-		return "", false
+		return "", emuparams.Settings{}, false
 	}
 	// Les choix ont été revalidés avant le lancement (CheckLaunchChoices) : une erreur ici ne peut venir que d'un
 	// fichier changé entre-temps, et la partie part avec la fiche seule, comme pour un correctif illisible.
@@ -48,7 +53,7 @@ func emulatorParamsEnv(root string, patchDirs []string, consoleID, core, engine,
 	}
 	encoded, err := json.Marshal(settings)
 	if err != nil {
-		return "", false
+		return "", settings, false
 	}
 	slog.Info("paramètres de l'émulateur transmis", "console", consoleID, "émulateur", ref.Emulator,
 		"état", settings.State, "valeurs", len(settings.Entries), "erreur", settings.Error,
@@ -56,7 +61,19 @@ func emulatorParamsEnv(root string, patchDirs []string, consoleID, core, engine,
 		"correctif du jeu", settings.Game, "erreur du jeu", settings.GameError,
 		"choix du lancement", len(choices.Values)+len(choices.Mods))
 
-	return "GAMEFLEX_EMULATOR_PARAMS=" + string(encoded), true
+	return "GAMEFLEX_EMULATOR_PARAMS=" + string(encoded), settings, true
+}
+
+// pcInternet — la partie PC a-t-elle internet (#933) : l'interrupteur Internet de sa fiche, que seul un administrateur
+// allume (emuparams, `admin`). Elle seule reçoit de quoi le faire (pcRights) ; son bac à sable n'ouvre qu'internet.
+func pcInternet(settings emuparams.Settings) bool {
+	for _, entry := range settings.Entries {
+		if entry.Config == "Environment > GAMEFLEX_PC_INTERNET" {
+			return entry.Value == "true"
+		}
+	}
+
+	return false
 }
 
 // EmulatorParamsRef — l'émulateur dont un lancement de ce cœur prend les paramètres : celui du cœur choisi, le premier
@@ -97,4 +114,68 @@ func (dockerClient *Client) CheckLaunchChoices(ctx context.Context, consoleID, c
 	_, err := emuparams.Store{Root: config.StorageDir, PatchDirs: dockerClient.patchDirs(ctx)}.SettingsWith(ref, engine, game, choices)
 
 	return err
+}
+
+// UN JEU PC SE JOUE AVEC L'ÉMULATEUR DE SON INSTALLATION (le porteur, 2026-12-09 : « si on a installé avec Proton alors
+// le jeu doit se lancer avec proton et les parametre de prereglage comme avec les parametre de l'installation », puis
+// « Verrouillé ») : son correctif, écrit à l'installation (WritePCInstallPatch), le désigne, et chaque lancement le
+// prend (PCInstalledCore). Passer de Proton à Wine retouchait le préfixe de l'installation à chaque fois (run-pc.sh) ;
+// changer d'émulateur, c'est réinstaller le jeu.
+
+// pcRefs — les émulateurs de la console PC qui livrent des paramètres, et le cœur de chacun.
+func pcRefs() ([]emuparams.Ref, map[emuparams.Ref]string) {
+	refs, cores := []emuparams.Ref{}, map[emuparams.Ref]string{}
+	for _, core := range StreamexCores("pc") {
+		if ref, ok := EmulatorParamsRef("pc", core); ok {
+			refs = append(refs, ref)
+			cores[ref] = core
+		}
+	}
+
+	return refs, cores
+}
+
+// PCInstalledCore — le cœur de l'installation du jeu PC `reference`, que désigne son correctif. false : il n'en a pas.
+func (dockerClient *Client) PCInstalledCore(ctx context.Context, reference string) (string, bool) {
+	core, ok := PCInstalledCores(config.StorageDir, dockerClient.patchDirs(ctx), []string{reference})[reference]
+
+	return core, ok
+}
+
+// PCInstalledCores — le cœur de l'installation de chaque jeu PC de `references` qui a un correctif (la bibliothèque
+// `root`, puis les dossiers de correctifs des disques) ; pour la liste des jeux aussi (RomEntry.InstalledWith), où la
+// fiche montre l'émulateur verrouillé.
+func PCInstalledCores(root string, patchDirs []string, references []string) map[string]string {
+	refs, cores := pcRefs()
+	store := emuparams.Store{Root: root, PatchDirs: patchDirs}
+	found := map[string]string{}
+	for _, reference := range references {
+		if ref, ok := store.PatchedEmulator(reference, refs); ok {
+			found[reference] = cores[ref]
+		}
+	}
+
+	return found
+}
+
+// WritePCInstallPatch — le correctif du jeu PC `reference` (`title`) à son installation, dans la bibliothèque :
+// l'émulateur de `core`, et son préréglage avec les choix de l'installation.
+func WritePCInstallPatch(core, engine, reference, title string, choices emuparams.Choices) error {
+	return writePCInstallPatch(emuparams.Store{Root: config.StorageDir, AfterWrite: storage.AdoptParentOwner}, core, engine,
+		reference, title, choices, time.Now())
+}
+
+func writePCInstallPatch(store emuparams.Store, core, engine, reference, title string, choices emuparams.Choices, at time.Time) error {
+	// Sans cœur demandé, la partie prend le premier de la console (streamexEmulatorFor) : le correctif aussi.
+	if cores := StreamexCores("pc"); core == "" && len(cores) > 0 {
+		core = cores[0]
+	}
+	ref, ok := EmulatorParamsRef("pc", core)
+	if !ok {
+		return fmt.Errorf("%s: this emulator has no settings", core)
+	}
+	description := fmt.Sprintf("Installed with %s on %s: every launch of this game uses this emulator and these settings; "+
+		"installing it again rewrites them.", core, at.Format("2006-01-02"))
+
+	return store.InstallPatch(ref, engine, reference, title, description, choices)
 }

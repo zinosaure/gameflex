@@ -72,7 +72,8 @@ export default function Console() {
                     {/* « UN INTERRUPTEUR POUR COUPER LA CONSOLE DIRECTEMENT » (le porteur, 2026-11-19, chantier 66) : pour tout le
                         serveur — ses joueurs, administrateur compris, et ceux de la fédération. Son bouton Jouer se grise
                         partout (« Console désactivée »). */}
-                    <SaveSection id={`cs-switch-${consoleId}`} title={t("consoles.switchTitle")} saved={{ enabled: !registered?.disabled }} disabled={!registered}
+                    <SaveSection id={`cs-switch-${consoleId}`} title={t("consoles.switchTitle")} help={t("consoles.switchSectionHelp")}
+                        saved={{ enabled: !registered?.disabled }} disabled={!registered}
                         onSave={switchConsole} success={({ enabled }) => t(enabled ? "consoles.switchedOn" : "consoles.switchedOff", { name: entry?.name || consoleId })}>
                         {(values, set) => (
                             <SwitchRow id={`cs-switch-${consoleId}-on`} label={t("consoles.switchLabel")} help={t("consoles.switchHelp")}

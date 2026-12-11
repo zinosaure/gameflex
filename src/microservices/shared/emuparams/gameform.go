@@ -54,6 +54,9 @@ type Mod struct {
 type Choices struct {
 	Values map[string]any  `json:"values,omitempty"`
 	Mods   map[string]bool `json:"mods,omitempty"`
+	// ByAdmin — le lancement vient d'un administrateur : lui seul change un paramètre `admin` (#933). Le kernel le pose
+	// d'après le compte, jamais la requête.
+	ByAdmin bool `json:"-"`
 }
 
 func (c Choices) empty() bool { return len(c.Values) == 0 && len(c.Mods) == 0 }
@@ -234,6 +237,12 @@ func chosenValues(definition file, values map[string]any, engine string, fiche *
 		accepted, err := p.accept(value)
 		if err != nil {
 			refused = append(refused, id+": "+err.Error())
+
+			continue
+		}
+		// Un membre peut renvoyer la valeur du jeu (la page envoie ce qu'elle montre), pas en changer.
+		if p.Admin && !choices.ByAdmin && accepted != values[id] {
+			refused = append(refused, id+": only an administrator changes it")
 
 			continue
 		}

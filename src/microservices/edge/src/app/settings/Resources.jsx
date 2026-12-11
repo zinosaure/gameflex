@@ -165,7 +165,7 @@ export function useDisks() {
     useEffect(() => {
         listDisks().then((answer) => {
             if (!answer.ok) {
-                toast(answer.errorMessage || t("resources.disks.loadFailed"));
+                toast(answer.errorMessage || t("resources.disks.loadFailed"), "danger");
             }
             setDisks(answer.ok ? answer.data || [] : []);
         });

@@ -1,5 +1,4 @@
 // Route : /settings/remote-play/<id>/background — son fond d'écran.
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerSection } from "../../bricks/DangerSection.jsx";
@@ -11,6 +10,7 @@ import SettingsPage, { useSettingsNavigation } from "../SettingsPage.jsx";
 import { ImageSearch } from "../server/consoles/ImageSearch.jsx";
 import { backgroundConsole, deviceName, forgetRemoteBackground, RemoteBackgroundImage, ROOT, useRemoteBackground } from "../RemotePlay.jsx";
 import { DevicePage } from "./Device.jsx";
+import { toast } from "../../shell/Shell.jsx";
 
 // /settings/remote-play/<id>/background : L'IMAGE DE FOND D'UNE CONSOLE — « L'image actuelle », puis la recherche chez
 // les fournisseurs (comme un emplacement de l'apparence d'une console : une image choisie, la fenêtre, puis le serveur la
@@ -19,7 +19,6 @@ import { DevicePage } from "./Device.jsx";
 // emplacement de l'apparence d'une console (Consoles.jsx, SlotPage ; #748).
 function BackgroundView({ device }) {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { back } = useSettingsNavigation();
     const consoleId = backgroundConsole(device);
     const [epoch, setEpoch] = useState(0);
@@ -31,12 +30,12 @@ function BackgroundView({ device }) {
         const answer = await resetConsoleBackgroundSlot(consoleId, 1);
 
         if (!answer.ok) {
-            feedback.failed(answer.errorMessage || t("settings.actionFailed"));
+            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
 
             return;
         }
         forgetRemoteBackground(consoleId);
-        feedback.success(t("rp.backgroundResetDone"));
+        toast(t("rp.backgroundResetDone"), "success");
         setEpoch((value) => value + 1);
     };
 
@@ -48,7 +47,7 @@ function BackgroundView({ device }) {
                 </Section>
             )}
             {name && background.server && (
-                <Section title={t("details")} sense="info">
+                <Section title={t("details")} help={t("appearance.slotDetailsHelp")} sense="info">
                     <Rows>
                         <InfoRow icon="bi-arrow-left-right" label={t("game.origin")} value={background.serverName} />
                     </Rows>

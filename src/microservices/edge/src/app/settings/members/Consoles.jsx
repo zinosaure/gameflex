@@ -10,9 +10,8 @@ import { ConsoleGrantsSections, MemberSubPage } from "../Members.jsx";
 // puis chaque console Remote Play, un interrupteur chacune ; « * » quand tout est coché (formToGrants), ce que lit le
 // kernel. Un administrateur a toutes les consoles : ses interrupteurs se montrent tous allumés, et grisés.
 //
-// UN BOUTON PAR SECTION (le porteur, 2026-11-25, à la place de l'enregistrement au changement du 2026-11-16) : chaque
-// section enregistre ses consoles (tous les droits du compte, `PATCH /auth/users/{id}`), la réponse en fenêtre
-// (ConsoleGrantsSections).
+// AU CHANGEMENT (`#845`, à la place du bouton par section du 2026-11-25) : chaque section enregistre ses consoles (tous
+// les droits du compte, `PATCH /auth/users/{id}`), la réponse dans un toast (ConsoleGrantsSections).
 function MemberConsoles({ member, locked }) {
     const { t } = useTranslation();
     const admin = isAdministrator(member.role_level);

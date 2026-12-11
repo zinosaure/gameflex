@@ -125,17 +125,19 @@ func TestPairingCodeAndTypedLink(t *testing.T) {
 }
 
 // UN SERVEUR HORS DU MODE DÉCOUVERTE RÉPOND 423 : c'est `pairingClosed`, que la
-// page traduit ; notre nom part avec le code.
+// page traduit ; notre nom part avec le code, et ce que nous sommes en en-tête.
 func TestRedeemSaysPairingClosed(t *testing.T) {
 	var sent map[string]string
+	var kind string
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&sent)
+		kind = r.Header.Get("X-GameFlex-Kind")
 		w.WriteHeader(http.StatusLocked)
 	}))
 	defer peer.Close()
 	distant, _ := New(peer.URL, "")
-	_, err := distant.Redeem("482913", InvitationFederation, "Gamebox")
-	if !errors.Is(err, ErrPairingClosed) || sent["from"] != "Gamebox" || sent["code"] != "482913" {
+	_, err := distant.Redeem("482913", InvitationFederation, Caller{Name: "Gamebox", Kind: "server"})
+	if !errors.Is(err, ErrPairingClosed) || sent["from"] != "Gamebox" || sent["code"] != "482913" || kind != "server" {
 		t.Fatalf("%v, envoyé %v", err, sent)
 	}
 	if status, code, ok := RefusalCode(err); !ok || code != "pairingClosed" || status != http.StatusBadRequest {

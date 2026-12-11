@@ -119,7 +119,7 @@ export function useDevices() {
                 setDevices(answer.data || []);
             } else {
                 setDevices((current) => current || false);
-                toast(answer.errorMessage || t("remoteplay.loadFailed"));
+                toast(answer.errorMessage || t("remoteplay.loadFailed"), "danger");
             }
         });
 
@@ -159,13 +159,13 @@ export default function RemotePlay() {
         <SettingsPage title={t("settings.items.remotePlay.label")}>
             {devices === false ? <Note>{t("remoteplay.loadFailed")}</Note> : (
                 <>
-                    <Section title={t("rp.devicesTitle")} sense="modify">
+                    <Section title={t("rp.devicesTitle")} help={t("rp.devicesHelp")} sense="modify">
                         <Listing items={found.found} loading={devices === null} found={t("consoles.found", { count: found.found.length })} empty={t("remoteplay.noDevicesFound")}
                             search={found.search} onSearch={(q) => { found.onSearch(q); update({ page: null }); }} placeholder={t("rp.searchDevices")} searchKey="rp-search"
                             page={read("page")} onPage={(page) => update({ page })}
                             render={(device) => <DeviceRow key={device.id} device={device} onOpen={() => open(`${ROOT}/${encodeURIComponent(device.id)}`, `rp-${device.id}`, { device })} />} />
                     </Section>
-                    <Section title={t("more")} sense="modify">
+                    <Section title={t("more")} help={t("rp.moreHelp")} sense="modify">
                         <Rows>
                             <NavRow id="rp-add" icon="bi-plus-lg" label={t("remoteplay.addDevice")} help={t("remoteplay.addDeviceDesc")} onOpen={() => open(`${ROOT}/new`, "rp-add")} />
                         </Rows>

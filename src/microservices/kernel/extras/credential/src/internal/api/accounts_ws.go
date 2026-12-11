@@ -30,10 +30,13 @@ import (
 )
 
 type accountEntry struct {
-	ID        int64    `json:"id"`
-	Username  string   `json:"username"`
-	RoleLevel int      `json:"role_level"`
-	Consoles  []string `json:"consoles"`
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	// DisplayName — son nom affiché (chantier 100, S5) : le kernel le donne avec le jeton que le membre présente chez un
+	// serveur fédéré, pour que le titulaire du compte voie qui s'en sert.
+	DisplayName string   `json:"display_name"`
+	RoleLevel   int      `json:"role_level"`
+	Consoles    []string `json:"consoles"`
 	// Tokens — ses connexions (chantier 90) : une session fédérée vaut tant que la sienne y est et n'est pas échue.
 	Tokens []accountTokenState `json:"tokens"`
 	// SessionGeneration — la génération des sessions du compte (chantier 55) :
@@ -44,6 +47,8 @@ type accountEntry struct {
 	// avance — une réinitialisation, « Déconnecter tous les appareils » —, le
 	// kernel finit ses parties en cours, comme celles d'un compte supprimé.
 	GamesGeneration int `json:"games_generation"`
+	// Blocked — le compte est suspendu ou désactivé (`#852`, `#853`) : le kernel refuse tout jeton de lui.
+	Blocked bool `json:"blocked"`
 }
 
 // deletedAccountsKept — combien de temps la liste nomme un compte supprimé : de
@@ -144,7 +149,8 @@ func (hub *accountsHub) publish(payload []byte) {
 // accountsSnapshot — la liste des comptes, telle que le kernel la reçoit, chacun avec ses connexions (chantier 90).
 func (server *Server) accountsSnapshot() ([]byte, error) {
 	rows, err := server.db.Query(
-		`SELECT id, username, role_level, consoles, session_generation, games_generation FROM users ORDER BY id`,
+		`SELECT id, username, display_name, role_level, consoles, session_generation, games_generation,
+			suspended_at IS NOT NULL OR deactivated_at IS NOT NULL FROM users ORDER BY id`,
 	)
 	if err != nil {
 		return nil, err
@@ -158,7 +164,7 @@ func (server *Server) accountsSnapshot() ([]byte, error) {
 			entry  accountEntry
 			stored string
 		)
-		if err := rows.Scan(&entry.ID, &entry.Username, &entry.RoleLevel, &stored, &entry.SessionGeneration, &entry.GamesGeneration); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.Username, &entry.DisplayName, &entry.RoleLevel, &stored, &entry.SessionGeneration, &entry.GamesGeneration, &entry.Blocked); err != nil {
 			return nil, err
 		}
 		entry.Consoles = effectiveGrants(entry.RoleLevel, stored)
@@ -217,6 +223,8 @@ func (server *Server) accountsSnapshot() ([]byte, error) {
 // accountsChanged — un compte ou son jeton vient de changer : la liste à jour
 // part à chaque kernel abonné.
 func (server *Server) accountsChanged() {
+	// Un accès retiré, un compte désactivé ou réactivé : les tunnels qui en dépendent suivent (chantier 101, V3).
+	server.refreshVPNPeers()
 	if server.accounts == nil {
 		return
 	}

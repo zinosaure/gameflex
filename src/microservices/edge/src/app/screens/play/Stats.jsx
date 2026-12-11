@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { can } from "../../libs/capabilities.js";
 import { streamHostOrigin } from "../../libs/server-base.js";
 import { describeResources } from "../../libs/host-resources.js";
+import { formatLatency, formatRate } from "../../libs/format.js";
 
 // LES PERFORMANCES D'UNE PARTIE — le panneau (toutes les mesures, en haut de l'écran sur un voile) et la
 // vue discrète (les chiffres principaux, en petit, sur deux lignes : l'émulateur, puis le flux). Le
@@ -13,11 +14,10 @@ import { describeResources } from "../../libs/host-resources.js";
 // se lit pareil aux deux endroits. Un chiffre absent est un tiret ; NaN et undefined aussi.
 
 const finite = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-// UN DÉBIT EN Mbps, DEUX DÉCIMALES (le porteur, 2026-11-25 : « le mieux c'est de commencer par mb. Au lieu qu'il affiche
-// 15100 KB, c'est mieux d'avoir 15.10 MB ») : 15100 kbps s'écrivent « 15.10 Mbps ».
-const rate = (kbps) => (finite(kbps) != null ? `${(kbps / 1000).toFixed(2)} Mbps` : "—");
+// Le débit (« 15.10 Mbps ») et la latence s'écrivent dans libs/format.js, communs avec la mesure du réseau.
+const rate = formatRate;
 const frameRate = (fps) => (finite(fps) != null ? Math.round(fps) : "—");
-const latency = (ms) => (finite(ms) != null ? `${Math.round(ms)} ms` : "—");
+const latency = formatLatency;
 const streamResolution = (resolution) => (finite(resolution?.width) != null && finite(resolution?.height) != null ? `${resolution.width}x${resolution.height}` : "—");
 
 // Mo sous le gigaoctet, Go au-dessus.

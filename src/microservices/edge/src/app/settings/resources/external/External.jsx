@@ -1,5 +1,4 @@
 // Route : /settings/resources/external/<id> — une ressource externe.
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
@@ -21,7 +20,6 @@ import { consolesOfResource, EXTERNAL_GUIDES, KIND_OF, resourceGamesPath, STATUS
 // une page profonde ») ; la retirer.
 export default function External() {
     const { t, i18n } = useTranslation();
-    const feedback = useFeedback();
     const { id } = useParams();
     const navigate = useNavigate();
     const { consoles } = useData();
@@ -72,7 +70,7 @@ export default function External() {
                         pending={Boolean(state.scanning)} opens="action" onOpen={async () => {
                             const answer = await rescanResource(resource.id);
                             if (!answer.ok) {
-                                toast(answer.errorMessage || t("fedService.failed"));
+                                toast(answer.errorMessage || t("fedService.failed"), "danger");
                             }
                         }} />
                 </Rows>
@@ -87,7 +85,7 @@ export default function External() {
                 question={t("fedService.connections.removeQuestion", { name: resource.name })}
                 onConfirm={async () => {
                     const answer = await removeResource(resource.id);
-                    feedback.result(answer.ok, t("fedService.connections.removed"), answer.errorMessage || t("fedService.failed"));
+                    toast(answer.ok ? t("fedService.connections.removed") : answer.errorMessage || t("fedService.failed"), answer.ok ? "success" : "danger");
                     if (answer.ok) {
                         navigate("/settings/resources/external", { replace: true });
                     }

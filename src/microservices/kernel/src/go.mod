@@ -7,6 +7,7 @@ require (
 	gameflex/consoles v0.0.0
 	gameflex/emuparams v0.0.0
 	gameflex/facade v0.0.0-00010101000000-000000000000
+	gameflex/libretro v0.0.0-00010101000000-000000000000
 	gameflex/logfile v0.0.0
 	gameflex/metadata v0.0.0
 	gameflex/resources v0.0.0
@@ -17,6 +18,7 @@ require (
 	github.com/go-chi/chi/v5 v5.3.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/gorilla/websocket v1.5.3
+	golang.org/x/text v0.21.0
 )
 
 require (
@@ -34,7 +36,6 @@ require (
 	github.com/stretchr/testify v1.9.0 // indirect
 	golang.org/x/crypto v0.31.0 // indirect
 	golang.org/x/net v0.29.0 // indirect
-	golang.org/x/text v0.21.0 // indirect
 	golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 // indirect
 )
 
@@ -80,6 +81,10 @@ replace gameflex/resources => /shared/resources
 
 // Les images et la fiche d'un jeu (chantier 57, P1) : le paquet du kernel, partagé avec le kernel du téléphone.
 replace gameflex/metadata => /shared/metadata
+
+// Les codes de triche d'un jeu (chantier 102) : leur dossier, lu par le kernel, le runtime rétro et le kernel du
+// téléphone. Le kernel ne prend que le paquet `cheats`, sans cgo.
+replace gameflex/libretro => /shared/libretro
 
 // Le centre de messages, partagé avec le kernel du téléphone : la page est la
 // même, le protocole doit l'être par construction.

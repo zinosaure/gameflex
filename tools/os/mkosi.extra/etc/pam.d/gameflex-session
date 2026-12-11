@@ -1,0 +1,5 @@
+# La session de GameFlex OS (gameflex-session.service) : aucun mot de passe demandé (systemd ne fait pas
+# l'authentification d'un service), une session logind (pam_systemd) pour l'écran, le son et les manettes.
+account  required  pam_unix.so
+session  required  pam_unix.so
+session  required  pam_systemd.so

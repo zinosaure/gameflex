@@ -257,3 +257,54 @@ func (server *Server) handlePCPortable(w http.ResponseWriter, r *http.Request) {
 	server.refreshConsoleRoms("pc")
 	writeJSON(w, http.StatusOK, map[string]any{"name": installation.Name, "reference": installation.Reference(), "disk": place.Disk})
 }
+
+// handlePCConfirmInstall — POST /api/v1/retrogaming/storage/installs/pc/confirm {name, disk} : UNE INSTALLATION
+// INACHEVÉE QUI A RÉUSSI (le porteur, 2026-12-09 : « On choisit si c'est bon ou pas. Si c'est pas bon on supprime les
+// inachevé et si c'est bon ça passe en installed ») — l'administrateur le dit, et le jeu que le raccourci de son
+// installateur lance devient le jeu installé (docker.ConfirmPCInstall). Refusé pendant une partie de ce jeu (409), sans
+// raccourci de l'installateur (422 `no_shortcut` : rien ne dit quel programme lancer).
+func (server *Server) handlePCConfirmInstall(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+		Disk string `json:"disk"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeErrorCode(w, http.StatusBadRequest, "bad_request", "name est requis")
+
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	place, ok := docker.PCPlaceNamed(server.pcPlaces(r.Context()), strings.TrimSpace(body.Disk))
+	if !ok {
+		writeErrorCode(w, http.StatusConflict, "installs_disk_absent", "ce disque n'est pas branché")
+
+		return
+	}
+	if server.installInUse("pc", pcInstallReference(installs.InstalledDir(place.Root, "pc", name))) {
+		writeErrorCode(w, http.StatusConflict, "game_running", "sa partie est en cours")
+
+		return
+	}
+	target, err := docker.ConfirmPCInstall(place, name, docker.PCProfiles(server.retroSavesRoot(), name))
+	switch {
+	case errors.Is(err, installs.ErrUnknown):
+		writeErrorCode(w, http.StatusNotFound, "not_found", "installation inconnue")
+
+		return
+	case errors.Is(err, docker.ErrPCAlreadyInstalled):
+		writeErrorCode(w, http.StatusConflict, "already_installed", "ce jeu est déjà installé à cet emplacement")
+
+		return
+	case errors.Is(err, docker.ErrPCNoShortcut):
+		writeErrorCode(w, http.StatusUnprocessableEntity, "no_shortcut", err.Error())
+
+		return
+	case err != nil:
+		writeErrorCode(w, http.StatusInternalServerError, "storage_failed", err.Error())
+
+		return
+	}
+	slog.Info("pc install confirmed", "game", name, "disk", place.Disk, "program", target, "by", auth.Username(r.Context()))
+	server.refreshConsoleRoms("pc")
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "disk": place.Disk, "program": target})
+}

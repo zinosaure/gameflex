@@ -56,7 +56,13 @@
         "backgroundResetConfirm": "L'image choisie part ; celle par défaut revient.",
         "backgroundResetAction": "Remettre",
         "backgroundResetDone": "L'image par défaut est revenue.",
-        "searchDevices": "Chercher un appareil…"
+        "searchDevices": "Chercher un appareil…",
+        "devicesHelp": "Les PlayStation enregistrées, à jouer depuis GameFlex.",
+        "moreHelp": "Enregistrer une autre PlayStation.",
+        "deviceMoreHelp": "Son image de fond, ou la dissocier de GameFlex.",
+        "consoleHelp": "Son modèle et son adresse sur votre réseau.",
+        "foundHelp": "Les PlayStation allumées sur votre réseau.",
+        "pairingHelp": "Ce que la console demande pour se lier à GameFlex."
     },
     "console": {
         "experimental": "Expérimental",
@@ -71,7 +77,6 @@
         "none": "Aucune partie en direct.",
         "mine": "Ma partie en cours",
         "others": "En direct",
-        "showcaseHelp": "Quelques jeux de la bibliothèque, en attendant une partie.",
         "openGame": "Voir le jeu",
         "slide": "Carte {{position}} sur {{count}}",
         "stop": "Arrêter la partie",
@@ -82,7 +87,9 @@
         "stopContinue": "Continuer",
         "stopOtherSureTitle": "Arrêter pour tout le monde ?",
         "stopOtherSureMessage": "« {{title}} » s'arrête tout de suite pour {{people}}. Ce que le jeu n'a pas sauvegardé est perdu.",
-        "catalog": "Ouvrir les Jeux"
+        "catalog": "Ouvrir les Jeux",
+        "mineHelp": "La partie que vous jouez en ce moment.",
+        "othersHelp": "Les parties en cours sur ce serveur, à regarder ; sans partie, quelques jeux de la bibliothèque."
     },
     "games": {
         "source": {
@@ -117,9 +124,47 @@
         "emulatorNotHere": "Cet appareil n'a pas l'émulateur de cette console : jouez-y chez un serveur fédéré.",
         "consoleDisabled": "Cette console est désactivée sur ce serveur."
     },
+    "clientUpdate": {
+        "thisAppHelp": "La version installée sur cet appareil.",
+        "requested": "Installation demandée : Android demande de confirmer."
+    },
+    "pin": {
+        "help": "Entrez le code PIN de cet appareil.",
+        "code": "Code PIN",
+        "unlock": "Déverrouiller",
+        "refused": "Ce n'est pas le bon code.",
+        "forgot": "Code oublié",
+        "forgotTitle": "Code oublié",
+        "forgotMessage": "Les comptes connectés sur cet appareil seront déconnectés, et le code retiré. Les serveurs rejoints restent.",
+        "forgotConfirm": "Déconnecter les comptes",
+        "setTitle": "Choisir un code",
+        "changeTitle": "Changer le code",
+        "offHelp": "Aucun code pour le moment : GameFlex s'ouvre sans rien demander. Un code de quatre chiffres garde les comptes de cet appareil de ceux qui passent devant.",
+        "onHelp": "Ce code est demandé à chaque ouverture de GameFlex sur cet appareil.",
+        "new": "Code PIN",
+        "newHelp": "Quatre chiffres.",
+        "confirm": "Confirmer le code",
+        "confirmHelp": "Les mêmes quatre chiffres.",
+        "fourDigits": "Le code a quatre chiffres.",
+        "mismatch": "Les deux codes ne sont pas les mêmes.",
+        "set": "Le code est enregistré : il sera demandé à la prochaine ouverture.",
+        "changed": "Le code est changé.",
+        "remove": "Retirer le code",
+        "removeHelp": "GameFlex s'ouvrira sans rien demander sur cet appareil.",
+        "removeConfirm": "Retirer le code PIN de cet appareil ?",
+        "removed": "Le code est retiré."
+    },
     "game": {
         "play": "Jouer",
+        "accountIs": "Compte : {{name}}",
+        "notSignedIn": "Pas encore authentifié",
+        "federated": "Fédération",
         "origin": "Provenance",
+        "account": "Compte",
+        "accountUntil": "jusqu'au {{date}}",
+        "accountUntilSignOut": "jusqu'à déconnexion",
+        "accountRequired": "Connexion requise",
+        "accountPair": "s'appairer",
         "originPeer": "Un serveur fédéré",
         "originLibrary": "Ce serveur",
         "size": "Taille",
@@ -134,7 +179,8 @@
         "consoleDisabled": "Console désactivée",
         "federationDisabled": "Fédération désactivée",
         "relayDisabled": "Relais désactivé",
-        "accessRestricted": "Accès restreint"
+        "accessRestricted": "Accès restreint",
+        "accountExpired": "échue"
     },
     "settings": {
         "logoutOthers": "Déconnecter les autres appareils",
@@ -158,14 +204,14 @@
         "showEmpty": "Afficher les consoles sans jeu",
         "licenceSoon": "À venir.",
         "orientations": {
-            "auto": "Suivre le téléphone",
-            "clockwise": "Paysage, sens horaire",
-            "anticlockwise": "Paysage, sens antihoraire",
-            "portraitHalf": "Portrait, demi-écran"
+            "auto": "Défaut",
+            "clockwise": "-90°",
+            "anticlockwise": "+90°",
+            "portraitHalf": "Half-mode"
         },
         "orientationHelp": {
-            "app": "Le sens de l'écran, pour toute l'application.",
-            "browser": "Le sens de l'écran ; un paysage passe la page en plein écran.",
+            "app": "Le sens de l'écran, pour toute l'application, jusqu'à ce que vous le changiez ici.",
+            "browser": "Le sens de l'écran, jusqu'à ce que vous le changiez ici ; un paysage passe la page en plein écran.",
             "portraitHalf": "Pour une manette clipsée sous le téléphone : l'interface occupe le haut de l'écran.",
             "browserCannot": "Ce navigateur ne sait pas tourner l'écran : seule l'image d'une partie tournera.",
             "noGamepad": "Branchez une manette, puis appuyez sur l'un de ses boutons, pour choisir le demi-écran.",
@@ -188,10 +234,21 @@
         "copy": "Copier",
         "copied": "Copié.",
         "copyFailed": "La copie a échoué.",
-        "downloadRelease": "Télécharger la dernière version",
-        "downloadApk": "Télécharger la version d'essai",
         "appHomeFailed": "L'application n'a pas répondu.",
+        "search": {
+            "placeholder": "Rechercher dans les Réglages",
+            "recent": "Recherches récentes",
+            "clear": "Tout effacer",
+            "suggestions": "Suggestions",
+            "remove": "Retirer « {{query}} »",
+            "keywords": {
+                "gamepads": "Manettes",
+                "federation": "Fédération",
+                "saves": "Sauvegardes"
+            }
+        },
         "groups": {
+            "search": "Rechercher",
             "account": "Mon compte",
             "server": "Serveur",
             "people": "Personnes",
@@ -237,6 +294,14 @@
                 "label": "Hauteur de l'interface (% de l'écran)",
                 "help": "Hauteur au-dessus de la manette, de {{min}} à {{max}} %."
             },
+            "pin": {
+                "label": "Code PIN",
+                "help": "Demandé à l'ouverture de GameFlex sur cet appareil."
+            },
+            "update": {
+                "label": "Mise à jour",
+                "help": "Chercher une version plus récente de GameFlex FE, et l'installer."
+            },
             "gamepads": {
                 "label": "Manettes",
                 "help": "Touches et manette à l'écran."
@@ -275,7 +340,7 @@
             },
             "serverConfig": {
                 "label": "Configuration du serveur",
-                "help": "Son nom, son GPU, et pour chaque console récente ses manettes et ses parties."
+                "help": "Son nom et les manettes de chaque console ; sur un serveur, son GPU et ses parties en même temps."
             },
             "logs": {
                 "label": "Journaux",
@@ -291,7 +356,8 @@
             },
             "federation": {
                 "label": "Fédération",
-                "help": "Partager avec vos appareils, vos amis et d'autres serveurs GameFlex."
+                "help": "Partager avec vos appareils, vos amis et d'autres serveurs GameFlex.",
+                "clientHelp": "Les serveurs GameFlex que cet appareil a rejoints."
             },
             "cast": {
                 "label": "Google Cast",
@@ -314,8 +380,8 @@
                 "help": "Les émulateurs, leurs auteurs et leurs licences."
             },
             "download": {
-                "label": "Application Android",
-                "help": "Télécharger l'application pour Android."
+                "label": "Téléchargements",
+                "help": "Les applications GameFlex et l'image de GameFlex OS."
             },
             "appHome": {
                 "label": "Accueil de l'application",
@@ -356,6 +422,14 @@
             "mfa": {
                 "label": "Double authentification",
                 "help": "Un code de votre application d'authentification, en plus du mot de passe."
+            },
+            "vpn": {
+                "label": "VPN",
+                "help": "Jouer hors de la maison, par un tunnel sûr vers ce serveur."
+            },
+            "vpnClient": {
+                "label": "VPN de cet appareil",
+                "help": "Joindre vos serveurs hors de la maison, par leur VPN."
             }
         },
         "cancel": "Annuler",
@@ -497,6 +571,7 @@
         "metadataIncluded": "Services inclus",
         "metadataIncludedHelp": "Ils servent tels quels, sans compte.",
         "groupsHelp": {
+            "search": "Trouver une page des Réglages par son nom.",
             "account": "Votre profil, vos sauvegardes, votre sécurité.",
             "device": "Ce qui ne vaut que pour cet appareil.",
             "here": "Les jeux de ce serveur, et y inviter quelqu'un.",
@@ -511,7 +586,7 @@
         "prefsTitle": "Préférences",
         "prefsHelp": "Ce qui ne vaut que pour cet appareil.",
         "soundsHelp": "Les sons de l'interface quand on navigue.",
-        "fullscreenHelp": "GameFlex occupe tout l'écran.",
+        "fullscreenHelp": "GameFlex occupe tout l'écran, à chaque ouverture, jusqu'à ce que vous l'éteigniez ici. Dans un navigateur, il revient au premier toucher.",
         "showEmptyHelp": "Les consoles qui n'ont encore aucun jeu restent dans la liste.",
         "pushBlocked": "Bloquées par ce navigateur : autorisez-les dans ses réglages.",
         "appearanceHelp": "La langue et l'orientation de l'écran.",
@@ -519,7 +594,7 @@
             "settings": "Réglages",
             "settingsHelp": "Les réglages du serveur, appliqués dès la prochaine partie.",
             "serverName": "Nom du serveur",
-            "serverNameHelp": "Le nom sous lequel ce serveur s'annonce aux autres et dans l'application d'authentification. Vide : son adresse.",
+            "serverNameHelp": "Le nom sous lequel il s'annonce aux autres et dans l'application d'authentification. Vide : l'adresse du serveur, ou le nom du téléphone ou du PC.",
             "consoleLimits": "Parties en même temps",
             "consoleLimitsHelp": "Combien de parties de chaque console récente tournent en même temps. Au-delà, un lancement attend qu'une partie se termine.",
             "gpu": "GPU des parties",
@@ -537,12 +612,25 @@
                 "serverName": "40 caractères au plus.",
                 "consoleLimits": "Entre 0 et 8 par console.",
                 "gpu": "Une adresse PCI, par exemple 0000:c4:00.0.",
-                "players": "Entre 1 et 8 par console."
+                "players": "Entre 1 et 8 pour une console récente, et pour une console rétro entre 1 et ses ports manette."
             },
             "noLimit": "Sans limite",
             "players": "Manettes par partie",
-            "playersHelp": "Combien de joueurs une partie de chaque console récente accueille."
-        }
+            "playersHelp": "Combien de joueurs une partie de chaque console accueille.",
+            "playersRecent": "Consoles récentes",
+            "playersRecentHelp": "Combien de joueurs une partie de chaque console récente accueille.",
+            "playersRetro": "Consoles rétro",
+            "playersRetroHelp": "Combien de joueurs une partie de chaque console rétro accueille : au plus autant que la console a de ports manette.",
+            "identity": "Identité",
+            "identityHelp": "Le nom sous lequel il s'annonce aux autres, et sur un serveur la carte qui fait tourner les parties.",
+            "firstGpu": "Première carte",
+            "byDefault": "Par défaut",
+            "perConsole": "{{name}} : {{count}}",
+            "playersSet": "{{count}} consoles réglées",
+            "limitsSet": "{{count}} consoles limitées"
+        },
+        "cacheEntriesHelp": "Les fichiers que les émulateurs ont préparés, et la place qu'ils prennent.",
+        "cacheEntryHelp": "Ce fichier, sa console et sa taille."
     },
     "profile": {
         "personal": "Informations personnelles",
@@ -552,7 +640,14 @@
         "games": "Jeux",
         "gamesHelp": "Vos parties et vos jeux préférés.",
         "security": "Sessions et sécurité",
-        "securityHelp": "Ce qui protège votre compte, et vos comptes chez d'autres serveurs."
+        "securityHelp": "Ce qui protège votre compte, et vos comptes chez d'autres serveurs.",
+        "deactivateTitle": "Désactiver mon compte",
+        "deactivateRowHelp": "Vos sessions et vos parties s'arrêtent ; vous le réactivez en vous reconnectant.",
+        "deactivateHelp": "Votre compte ne se connecte plus, ni ici ni depuis un autre serveur, et ne paraît plus dans la liste des membres qu'on invite. Rien n'est supprimé : reconnectez-vous pour le réactiver.",
+        "deactivatePasswordHelp": "Votre mot de passe actuel, pour confirmer que c'est bien vous.",
+        "deactivate": "Désactiver",
+        "deactivateConfirm": "Désactiver votre compte ? Toutes vos sessions, celle-ci comprise, et vos parties en cours s'arrêtent.",
+        "deactivated": "Votre compte est désactivé. Reconnectez-vous pour le réactiver."
     },
     "join": {
         "welcome": "Bienvenue, {{name}}",
@@ -587,7 +682,16 @@
         "password": "Mot de passe",
         "submit": "Se connecter",
         "refused": "Nom d'utilisateur ou mot de passe incorrect.",
-        "unreachable": "Le serveur ne répond pas. Réessayez dans un instant."
+        "unreachable": "Le serveur ne répond pas. Réessayez dans un instant.",
+        "reactivateTitle": "Votre compte est désactivé",
+        "reactivateHelp": "Vous l'avez désactivé. Réactivez-le pour entrer : vos sauvegardes, vos favoris et vos connexions vous attendent.",
+        "reactivate": "Réactiver mon compte",
+        "reactivateBack": "Revenir",
+        "withCode": "Se connecter avec le code",
+        "withPassword": "Se connecter avec le mot de passe",
+        "code": "Code de la double authentification",
+        "codeRefused": "Nom d'utilisateur ou code incorrect.",
+        "codeRestart": "Nom d'utilisateur ou code incorrect, trois fois : recommencez par votre nom d'utilisateur."
     },
     "platforms": {
         "none": "Aucune console active.",
@@ -612,6 +716,26 @@
         "gamesHelp": "Les jeux de cette console."
     },
     "gear": {
+        "cheats": {
+            "sourceTitle": "Télécharger",
+            "sourceHelp": "Les codes de triche de cette version du jeu, que chaque joueur active dans sa partie.",
+            "sourceHelpServers": "Les codes de triche de cette version du jeu, chez libretro ou un de vos serveurs fédérés ; chaque joueur les active dans sa partie.",
+            "libretro": "libretro",
+            "inBase_one": "{{count}} code dans la base",
+            "inBase_other": "{{count}} codes dans la base",
+            "inServer_one": "{{count}} code de ce serveur",
+            "inServer_other": "{{count}} codes de ce serveur",
+            "download": "Télécharger depuis {{name}}",
+            "downloadHelp": "Les codes de libretro-database pour cette version du jeu.",
+            "serverHelp": "Tous les codes de ce serveur fédéré pour ce jeu.",
+            "redownload": "Retélécharger depuis {{name}}",
+            "redownloadHelp": "remplacer les codes par leur dernière version",
+            "redownloadTitle": "Retélécharger depuis {{name}} ?",
+            "redownloadConfirm": "Les codes de {{name}} sont remplacés par leur dernière version. Les autres codes ne changent pas.",
+            "downloaded_one": "{{count}} code téléchargé.",
+            "downloaded_other": "{{count}} codes téléchargés.",
+            "downloadFailed": "Les codes n'ont pas pu être téléchargés."
+        },
         "title": "Informations et réglages",
         "engine": "Moteur",
         "engines": {
@@ -624,6 +748,7 @@
         "emulator": "Émulateur",
         "emulatorHelp": "L'émulateur qui lancera ce jeu.",
         "emulatorPortsHelp": "L'émulateur qui lancera ce jeu, ou son portage — grisé quand il n'accepte pas cette copie.",
+        "emulatorInstalled": "Le jeu a été installé avec cet émulateur. Pour en changer, réinstallez-le depuis Réglages › PC.",
         "noEmulator": "Aucun émulateur",
         "bios": "BIOS",
         "biosHelp": "Le BIOS que chargera l'émulateur.",
@@ -637,13 +762,23 @@
         "frameRateHelp": "60 images par seconde sont plus fluides ; 30 demandent deux fois moins au réseau.",
         "bitrate": "Débit",
         "bitrateHelp": "Le débit de l'image ; en automatique, il suit votre réseau.",
+        "filter": "Filtre de l'image",
+        "filterHelp": "Comment cet écran dessine les pixels d'un jeu rétro.",
+        "filters": {
+            "sharp": "Pixels nets",
+            "smooth": "Lissé",
+            "crt": "Écran cathodique"
+        },
         "saves": "Sauvegardes",
         "noSaves": "Aucune sauvegarde.",
         "slot": "Emplacement {{slot}}",
-        "quitSlot": "À la sortie",
+        "quitSlot": "Sauvegarde à la sortie",
         "autoDetect": "Détecter le réseau",
-        "autoDetectHelp": "Choisit la résolution et la fréquence d'images selon votre réseau.",
-        "probeApplied": "Réglé sur {{resolution}} à {{frameRate}} fps.",
+        "probeDone": "Réseau mesuré :",
+        "probeLatency": "Latence : {{latency}}",
+        "probeThroughput": "Débit : {{throughput}}",
+        "probeSet": "Réglé sur {{resolution}} à {{frameRate}} fps",
+        "probeAuto": "En Auto, le flux prendra {{bitrate}}",
         "probeUnreachable": "Le serveur ne répond pas : aucun réglage proposé.",
         "probeFailed": "La détection du réseau a échoué.",
         "peerAccount": "Votre compte là-bas",
@@ -651,7 +786,6 @@
         "peerAccountManageHelp": "Ajouter votre compte de ce serveur pour y jouer.",
         "disc": "Disque du jeu",
         "discHelp": "Le disque du jeu que lance « Jouer ».",
-        "streamTile": "Flux",
         "preset": "Préréglage",
         "savesHelp": "Vos sauvegardes de ce jeu.",
         "streamexSavesHelp": "Votre sauvegarde de ce jeu.",
@@ -683,6 +817,7 @@
         "gamePresetPatchedHelp": "Les réglages de l'émulateur que tous les jeux partagent, à la valeur que la fiche de ce jeu leur donne. Ce que vous changez ici vaut pour la prochaine partie, sans rien enregistrer.",
         "gamePresetBroken": "La fiche de ce jeu ne se lit pas : {{error}}",
         "gamePresetNone": "Aucun réglage à choisir pour ce jeu.",
+        "gamePresetAdminOnly": "Seul un administrateur le change.",
         "gameEngineHelp": "Les réglages propres aux jeux {{engine}}. Ce que vous changez ici vaut pour la prochaine partie, sans rien enregistrer.",
         "gameEngineTitleUnknown": "Moteur du jeu",
         "gameModsTitle": "Correctif du jeu",
@@ -748,7 +883,10 @@
             "slow": "Lente",
             "normal": "Normale",
             "fast": "Rapide"
-        }
+        },
+        "settings": "Réglages",
+        "settingsHelp": "Ce que « Jouer » lancera : l'émulateur et ses choix, et l'image que reçoit ce navigateur.",
+        "settingsRemoteHelp": "L'image que reçoit ce navigateur quand vous jouez sur cette console."
     },
     "continue": {
         "title": "Continuer",
@@ -757,52 +895,17 @@
         "whereTitle": "Reprendre",
         "whereHelp": "Reprendre où vous en étiez."
     },
-    "shortcuts": {
-        "title": "Raccourcis",
-        "global": "Partout",
-        "consoles": "Consoles",
-        "sheet": "Fiche d'un jeu",
-        "panels": "Panneau",
-        "tabs": "Parcourir l'en-tête : les onglets, les raccourcis, les réglages",
-        "home": "En direct",
-        "settings": "Ouvrir ou fermer les réglages",
-        "move": "Se déplacer",
-        "console": "Console précédente / suivante",
-        "library": "Ouvrir la bibliothèque",
-        "game": "En partie",
-        "play": "Jouer, Continuer ou Reprendre",
-        "gameSettings": "Réglages du jeu",
-        "search": "Recherche",
-        "back": "Revenir en arrière",
-        "select": "Changer la valeur d'un sélecteur",
-        "activate": "Activer",
-        "close": "Fermer",
-        "family": {
-            "playstation": "Manette PlayStation.",
-            "xbox": "Manette Xbox (ou inconnue).",
-            "nintendo": "Manette aux étiquettes Nintendo.",
-            "keyboard": "Clavier."
-        },
-        "gameMenu": "Ouvrir le menu de la partie",
-        "gameNext": "Jeu précédent / suivant",
-        "gameMenuRetro": "Ouvrir le menu d'une partie rétro",
-        "gameMenuOthers": "Ouvrir le menu des autres parties (tenir deux secondes)",
-        "keyboard": "Clavier à l'écran",
-        "keyboardType": "Ouvrir le clavier sur un champ, taper une touche",
-        "keyboardErase": "Effacer",
-        "keyboardSpace": "Espace",
-        "keyboardDone": "Valider"
-    },
     "credits": {
         "games": "Informations des jeux",
         "recent": "Émulateurs des consoles récentes",
         "recentHelp": "Les émulateurs des consoles récentes, leurs auteurs et leurs licences.",
         "libretro": "Émulateurs rétro",
         "libretroHelp": "Les cœurs libretro, leurs auteurs et leurs licences.",
-        "gamesHelp": "Les noms, les dates et les éditeurs des jeux.",
+        "gamesHelp": "Les noms, les dates et les éditeurs des jeux, et les codes de triche de chaque version.",
         "originOf": "À l'origine de {{work}}",
         "phone": "Consoles récentes sur le téléphone",
-        "searchCore": "Chercher un cœur…"
+        "searchCore": "Chercher un cœur…",
+        "gamesSectionHelp": "D'où viennent les informations des jeux et leurs codes de triche."
     },
     "saves": {
         "deleteFailed": "Ces sauvegardes n'ont pas pu être supprimées.",
@@ -827,7 +930,7 @@
         "notHere": "« {{title}} » n'est pas dans la bibliothèque d'ici : sa sauvegarde reste dans la copie.",
         "gameRunning": "Une partie de cette console tourne : arrêtez-la d'abord.",
         "wholeGame": "Tous les emplacements",
-        "wholeConsole": "Toute la {{name}}",
+        "wholeConsole": "Toute la console {{name}}",
         "consoleHelp": "Les sauvegardes de cette console, par jeu.",
         "xboxDisk": "Disque de la Xbox",
         "xboxDiskHelp": "tous les jeux Xbox, sur le disque unique de la console",
@@ -884,21 +987,22 @@
         "copiedAndServersHelp": "Vos backups, les copies venues des serveurs fédérés, et vos sauvegardes chez eux.",
         "searchPlace": "Chercher une copie ou un serveur…",
         "kindServer": "Serveur fédéré",
-        "kindCopy": "Copie"
+        "kindCopy": "Copie",
+        "filterKindsHelp": "Les consoles du rétro (Retrogaming) ou récentes (Streamex)."
     },
     "federation": {
         "tokenTitle": "Jouer chez {{server}}",
-        "tokenHelp": "Utilisez le code d'appairage, le QR code ou le jeton de votre compte chez {{server}} pour jouer sur ses consoles.",
+        "tokenHelp": "Sur le serveur « {{server}} », ouvrez Réglages › Profil › Fédération › Autoriser une connexion distante, puis activez le mode appairage et tapez ici le code à 6 chiffres qu'il montre. Sinon, un QR code ou un jeton, chacun à usage unique.",
         "tokenRefusedHelp": "{{server}} refuse le jeton que vous aviez collé : il a été désactivé, a expiré ou a été régénéré. Collez le nouveau.",
         "tokenLabel": "Jeton",
-        "tokenWhere": "Le jeton de votre compte, dans Réglages › Profil › Fédération chez {{server}}.",
+        "tokenWhere": "Le jeton de votre compte, délivré chez {{server}} dans Réglages › Profil › Fédération › Autoriser une connexion distante.",
         "tokenUse": "Utiliser ce jeton",
         "tokenForget": "Oublier mon jeton",
         "playingAtTitle": "Chez {{server}}",
         "playingAtHelp": "Vous jouez chez {{server}} avec votre compte « {{name}} ».",
         "refusedTitle": "Pas de partie chez {{server}}",
         "invitationLabel": "Lien d'invitation",
-        "invitationHelp": "Le lien ou le QR code créé chez {{server}}. Il sert une fois, pendant 12 heures.",
+        "invitationHelp": "Le lien ou le QR code délivré chez {{server}}, dans Réglages › Profil › Fédération › Autoriser une connexion distante. Il sert une fois, pendant 12 heures.",
         "invitationUse": "Utiliser cette invitation",
         "errors": {
             "peerUnreachable": "{{server}} ne répond pas. Vérifiez votre connexion, puis réessayez.",
@@ -915,10 +1019,19 @@
             "notPairingCode": "Un code d'appairage a 6 chiffres.",
             "invalidLink": "Cette adresse ne mène à aucun serveur. Vérifiez-la, puis réessayez."
         },
-        "tokenForgetConfirm": "Oublier votre jeton de {{server}} ? Il faudra le coller de nouveau pour y jouer.",
-        "methodHelp": "Ce que {{server}} vous a donné pour votre compte.",
-        "methodLabel": "S'authentifier par",
-        "signedIn": "Vous êtes connecté à {{server}}."
+        "tokenForgetConfirm": "Oublier votre jeton de {{server}} ? Il ne vaudra plus là-bas : il faudra vous reconnecter pour y jouer.",
+        "signedIn": "Vous êtes connecté à {{server}}.",
+        "clientNoAccount": "Aucun compte de {{server}} n'est connecté sur cet appareil. Connectez le vôtre pour y jouer.",
+        "clientAccountsHelp": "Les comptes de {{server}} connectés sur cet appareil : celui que vous choisissez joue.",
+        "clientAccountRefused": "{{server}} refuse la connexion de {{name}} : elle a été révoquée ou a expiré. Reconnectez ce compte avec un nouveau code.",
+        "clientSignIn": "S'authentifier",
+        "clientSignInHelp": "Connecter un compte de {{server}} sur cet appareil. Les comptes déjà connectés restent.",
+        "clientSignOut": "Déconnecter {{name}}",
+        "clientSignOutConfirm": "Déconnecter {{name}} de {{server}} ? Sa connexion y sera révoquée : pour revenir, il faudra un nouveau code.",
+        "clientSignedOut": "{{name}} est déconnecté de {{server}}.",
+        "clientSignedOutNotRevoked": "{{name}} a quitté cet appareil, mais {{server}} n'a pas répondu : la connexion y vaut encore. Supprimez-la depuis ce compte, chez {{server}}.",
+        "byQrHelp": "Scannez ou collez l'invitation délivrée chez {{server}}.",
+        "byTokenHelp": "Collez le jeton délivré chez {{server}}."
     },
     "logs": {
         "lastLines": "Les 100 dernières lignes",
@@ -977,7 +1090,9 @@
         "settingsRowHelp": "Ce qui s'écrit • les niveaux",
         "detailsHelp": "Où se trouve ce journal.",
         "lastLinesHelp": "Les dernières lignes du journal.",
-        "moreHelp": "Le fichier entier, à garder."
+        "moreHelp": "Le fichier entier, à garder.",
+        "filterDatesHelp": "Seulement les journaux écrits entre ces deux dates.",
+        "filterLevelHelp": "La gravité de chaque ligne. En éteindre une écarte ses lignes."
     },
     "push": {
         "permissionGranted": "Autorisées",
@@ -1005,6 +1120,7 @@
         "virtualControllerHelp": "La manette de la console que reçoivent vos commandes.",
         "noDevice": "Aucune manette : branchez-en une pour régler ses touches.",
         "listening": "Appuyez sur un ou plusieurs boutons…",
+        "menuKeyHelp": "Ouvre le menu de la partie. Cette touche ne va plus au jeu.",
         "reset": "Réinitialiser les touches",
         "resetDone": "Touches réinitialisées.",
         "resetConfirm": "Les touches de cette manette reviennent à celles par défaut. Continuer ?",
@@ -1045,6 +1161,33 @@
             "mappingHelp": "Ce que fait chacun de ses boutons.",
             "mapping": "Correspondance des touches",
             "mappingRowHelp": "Régler ses boutons pour chaque manette virtuelle."
+        },
+        "virtualControllerSectionHelp": "La manette que vos commandes imitent en partie.",
+        "layoutSectionHelp": "La manette dessinée à l'écran, à arranger.",
+        "buttons": {
+            "title": "Boutons de la manette",
+            "help": "Ce que font les boutons de la manette, dans les pages comme sur toutes les consoles.",
+            "swap": "Échanger A/B et X/Y",
+            "swapHelp": "Le bouton du bas et celui de droite échangent leur rôle, comme celui de gauche et celui du haut : pour valider et revenir dans les pages, comme en jeu.",
+            "home": "Home",
+            "homeHelp": "Le bouton central de la manette, et ce qu'il fait dans une partie.",
+            "m1": "M1",
+            "m1Help": "Un bouton en plus, au dos de certaines manettes, et ce qu'il fait dans une partie.",
+            "m2": "M2",
+            "m2Help": "Le second bouton en plus, au dos de certaines manettes, et ce qu'il fait dans une partie.",
+            "whereTitle": "Où sont Home, M1 et M2",
+            "whereHelp": "Le bouton de cette manette qui joue chaque rôle : A sur une ligne, puis le bouton.",
+            "listening": "Appuyez sur le bouton…",
+            "noHome": "Cette manette n'a pas de bouton Home.",
+            "noExtra": "Cette manette n'a pas de bouton en plus.",
+            "standard": "Ce bouton sert déjà aux touches : choisissez Home ou un bouton en plus.",
+            "taken": "Ce bouton est déjà celui de {{role}}.",
+            "actionsGroup": "GameFlex",
+            "menu": "Ouvrir le menu",
+            "goHome": "Revenir à l'accueil, la partie continue",
+            "save": "Sauvegarde rapide #{{slot}}",
+            "load": "Chargement rapide #{{slot}}",
+            "unavailable": "Cette action n'existe pas dans cette partie."
         }
     },
     "members": {
@@ -1073,6 +1216,18 @@
         "deleteConfirm": "Supprimer « {{name}} » ? Ses sauvegardes partent avec son compte et ses parties en cours s'arrêtent, sans retour.",
         "deleted": "« {{name}} » supprimé.",
         "deleteFailed": "Le membre n'a pas pu être supprimé.",
+        "suspendTitle": "Suspension",
+        "suspendSectionHelp": "Un compte suspendu ne se connecte plus, ni ici ni depuis un autre serveur. Rien n'est supprimé : la suspension levée, il retrouve tout.",
+        "suspended": "Compte suspendu",
+        "suspendedHelp": "Ses sessions et ses parties en cours s'arrêtent dès la suspension.",
+        "suspendedSince": "Suspendu depuis le {{at}}.",
+        "deactivatedNote": "Le membre a désactivé son compte le {{at}} : lui seul le réactive, en se reconnectant.",
+        "suspendConfirm": "Suspendre le compte de « {{name}} » ? Ses sessions et ses parties en cours s'arrêtent, et il ne se connecte plus jusqu'à la levée de la suspension.",
+        "suspendAction": "Suspendre",
+        "suspendedToast": "« {{name}} » est suspendu.",
+        "liftedToast": "La suspension de « {{name}} » est levée.",
+        "stateSuspended": "Suspendu",
+        "stateDeactivated": "Désactivé",
         "usernameMinChars": "Le nom d'utilisateur doit faire au moins {{min}} caractères.",
         "usernameChars": "Seulement des lettres sans accent, des chiffres, des points, des tirets et des tirets bas.",
         "usernameHelp": "3 à 20 caractères, sans espace ; il ne change plus ensuite.",
@@ -1087,15 +1242,18 @@
         "tokenLink": "Adresse du serveur",
         "tokenValue": "Jeton",
         "tokenDuration": "Durée",
-        "tokenDurationHelp": "À partir de maintenant, deux ans au plus.",
+        "tokenDurationHelp": "À partir de maintenant. « Jusqu'à déconnexion » vaut tant que l'appareil ne se déconnecte pas, ou que vous ne la supprimez pas.",
         "tokenDurations": {
-            "1d": "1 jour",
+            "2h": "2 h",
+            "6h": "6 h",
+            "24h": "24 h",
+            "72h": "72 h",
             "1w": "1 semaine",
             "1m": "1 mois",
             "3m": "3 mois",
             "6m": "6 mois",
             "1y": "1 an",
-            "2y": "2 ans"
+            "signout": "Jusqu'à déconnexion"
         },
         "tokenExtend": "Prolonger",
         "tokenRegenerate": "Régénérer le jeton",
@@ -1155,6 +1313,7 @@
         "usernameNoSpace": "Pas d'espace.",
         "usernameMaxChars": "{{max}} caractères au plus.",
         "byLink": "Par un lien d'invitation",
+        "byLinkHelp": "Comment il obtient son mot de passe.",
         "byLinkOnly": "Le membre choisit son mot de passe en ouvrant son lien.",
         "passwordHelp": "Celui qu'il donnera pour se connecter.",
         "accountHelp": "Son nom de connexion, le nom que les autres verront, et son rôle.",
@@ -1166,7 +1325,9 @@
         "createSectionHelp": "Créer un compte : il recevra un lien pour choisir son mot de passe.",
         "byLinkOff": "Vous donnez son mot de passe ; il pourra le changer ensuite.",
         "connectionsLabel": "Connexions actives",
-        "noConnectionShort": "aucune connexion"
+        "noConnectionShort": "aucune connexion",
+        "filterRolesHelp": "Les membres selon leur rôle sur ce serveur.",
+        "filterAccountHelp": "Où en est le compte de chaque membre."
     },
     "resources": {
         "typeLabel": "Type",
@@ -1184,7 +1345,9 @@
             "rescanFailed": "Le disque n'a pas pu être relu.",
             "loadFailed": "Les disques internes n'ont pas pu être lus.",
             "contentsTitle": "Ses jeux",
-            "rescanHelp": "Retrouver ce qui a été ajouté au disque à la main."
+            "rescanHelp": "Retrouver ce qui a été ajouté au disque à la main.",
+            "contentsHelp": "Les consoles dont ce disque porte des jeux.",
+            "moreHelp": "Relire le contenu de ce disque."
         },
         "filePath": "Chemin",
         "gpu": "Carte graphique {{gpu}}",
@@ -1239,10 +1402,6 @@
     },
     "fed": {
         "searchServer": "Chercher un serveur…",
-        "shareAs": "Partager par",
-        "shareAsHelp": "Un code à six chiffres à taper sur un appareil proche, une invitation à scanner ou à envoyer, ou un jeton et une adresse à copier, montrés une seule fois.",
-        "shareToken": "Jeton",
-        "shareQr": "QR code",
         "remoteRights": "Droits à distance",
         "serversSearch": "Rechercher un serveur…",
         "serversEmpty": "Aucun serveur rejoint.",
@@ -1271,8 +1430,6 @@
         "unreachable": "Serveur injoignable, ou jeton refusé.",
         "added": "Serveur ajouté.",
         "nameLabel": "Nom affiché",
-        "namePlaceholder": "Nom du serveur",
-        "nameHelp": "Son nom dans votre liste.",
         "urlLabel": "Adresse",
         "gameflexUrlHelp": "L'adresse de son serveur GameFlex.",
         "tokenLabel": "Jeton d'accès",
@@ -1289,15 +1446,13 @@
         "serverTitle": "Serveur",
         "removeHelp": "Ses jeux quittent votre catalogue ; ceux déjà copiés chez vous restent.",
         "lastUseLabel": "Dernière utilisation",
+        "callerKinds": {"server": "Serveur", "phone": "Téléphone", "client": "GameFlex FE"},
         "revokeTitle": "Révoquer cet accès",
         "revokeHelp": "Ce serveur ne voit plus rien d'ici, aussitôt.",
         "serversTitle": "Serveurs",
         "tokensTitle": "Accès",
         "join": "Rejoindre un serveur",
         "joinHelp": "Avec le code d'appairage, le QR code ou le jeton d'un ami.",
-        "joinMethodTitle": "Méthode",
-        "joinMethod": "Rejoindre par",
-        "joinMethodHelp": "Ce que votre ami vous a envoyé.",
         "createToken": "Créer le jeton",
         "serversHelp": "Les serveurs dont vous voyez et téléchargez les jeux.",
         "tokensHelp": "Chaque accès ouvre vos jeux à un serveur, jusqu'à ce que vous le révoquiez.",
@@ -1326,7 +1481,7 @@
         "joinedHelp": "Ce que d'autres serveurs partagent avec vous.",
         "pendingTitle": "Partages en attente",
         "pendingEmpty": "Aucune invitation en attente.",
-        "newAccess": "Créer un nouvel accès",
+        "newAccess": "Délivrer un nouvel accès au serveur",
         "newAccessHelp": "Inviter un ami à voir vos jeux.",
         "pendingHelp": "Les invitations pas encore utilisées.",
         "allowed": "Autorisé",
@@ -1390,11 +1545,21 @@
         "pendingMoreHelp": "Les partages créés ici qu'un ami n'a pas encore utilisés.",
         "forWhoSectionHelp": "Le serveur ou l'appareil à qui vous ouvrez cet accès.",
         "accessName": "Nom",
-        "shareMethodHelp": "Comment votre ami recevra cet accès.",
         "remoteUses": "Utilisations à distance",
         "remoteUsesHelp": "Ce que l'autre serveur peut utiliser chez vous.",
         "relayTitle": "Relayer des serveurs fédérés",
-        "vramLabel": "Mémoire vidéo"
+        "vramLabel": "Mémoire vidéo",
+        "newAccessQr": "Délivrer un accès par QR code",
+        "newAccessToken": "Délivrer un accès par jeton",
+        "byQrHelp": "Une invitation à scanner ou à envoyer à votre ami.",
+        "byTokenHelp": "Un jeton et l'adresse de ce serveur, à copier sur l'autre serveur.",
+        "joinQr": "Rejoindre par QR code",
+        "joinToken": "Rejoindre par jeton",
+        "joinByQrHelp": "Scannez ou collez l'invitation que l'autre serveur vous a donnée.",
+        "joinByTokenHelp": "Copiez le lien de l'autre serveur et le jeton qu'il vous a délivré.",
+        "nameSaved": "Nom enregistré.",
+        "serverNameHelp": "Le nom de ce serveur dans votre liste : celui qu'il se donnait quand vous l'avez rejoint. Vide, il reprend son adresse.",
+        "accessNameHelp": "Le nom de cet accès : celui du serveur qui a tapé le code d'appairage, ou celui que vous lui avez donné."
     },
     "invitations": {
         "create": "Créer l'invitation",
@@ -1409,7 +1574,6 @@
         "done": "Terminé",
         "fieldLabel": "Lien d'invitation",
         "serverFieldHelp": "Le lien reçu, ou celui de son QR code. Il sert une fois, pendant 12 heures.",
-        "nameHelp": "Facultatif : son nom dans votre liste.",
         "imageLabel": "Ou l'image du QR",
         "imageHelp": "Une capture ou une photo du QR code.",
         "imageReading": "Lecture du QR…",
@@ -1448,7 +1612,9 @@
         "shareHelp": "Par une application de cet appareil.",
         "doneHelp": "Fermer l'invitation.",
         "pageLink": "Lien de l'invitation",
-        "pageOpen": "Aller à GameFlex"
+        "pageOpen": "Aller à GameFlex",
+        "linkSectionHelp": "L'invitation sous forme de lien.",
+        "moreHelp": "Garder l'invitation, la partager ou terminer."
     },
     "consoles": {
         "paramsHelp": "Les réglages des émulateurs de cette console.",
@@ -1559,6 +1725,7 @@
         "sourceUnreachable": "Injoignable",
         "sourceDenied": "Refuse notre jeton",
         "sourceLacks": "Ne l'a pas",
+        "sourceNotForDevice": "Pas pour cet appareil",
         "removing": "Suppression de {{name}} en cours : sa progression est dans En direct › Notifications.",
         "receivedOf": "{{received}} sur {{total}}",
         "received": "{{received}} reçus",
@@ -1614,7 +1781,18 @@
         "mobileEmulatorsRowHelp": "Ceux que le téléphone fait tourner.",
         "biosRowHelp": "Les fichiers que ses émulateurs demandent.",
         "orphansSearch": "Rechercher un titre ou un identifiant…",
-        "paramsPresetNameOff": "Activez « Enregistrer comme préréglage » pour lui donner un nom."
+        "paramsPresetNameOff": "Activez « Enregistrer comme préréglage » pour lui donner un nom.",
+        "listHelp": "Les consoles de ce serveur, avec leurs jeux et leurs émulateurs.",
+        "switchSectionHelp": "Si cette console se lance sur ce serveur.",
+        "requiredDetailsHelp": "Son état sur ce serveur.",
+        "usageHelp": "Ce que les parties prennent par défaut.",
+        "statusNowHelp": "Comment cette console tourne aujourd'hui, et qui l'a dit.",
+        "paramsFileHelp": "L'émulateur et le fichier de réglages qu'il lit.",
+        "paramsPresetsHelp": "Un ensemble de réglages prêt à appliquer.",
+        "paramsListHelp": "Les réglages de l'émulateur pour cette console.",
+        "paramsSaveHelp": "Enregistrer ces réglages, ou les garder comme préréglage.",
+        "filterGamesHelp": "Les consoles qui n'ont encore aucun jeu dans la bibliothèque.",
+        "filterStatesHelp": "Les consoles activées et désactivées."
     },
     "gameAdmin": {
         "found_one": "{{count}} jeu",
@@ -1643,10 +1821,10 @@
         "meta": {
             "serverCopyBest": "Copier la fiche du même jeu",
             "serverHelp": "Les fiches de ce serveur qui correspondent à ce jeu.",
+            "servicesTitle": "Services",
             "peerDenied": "{{service}} refuse notre jeton.",
             "peerNotLending": "{{service}} ne prête pas encore les fiches de ses jeux.",
             "saved": "Fiche corrigée.",
-            "clear": "Effacer ce champ",
             "listHelp": "plusieurs : séparés par des virgules",
             "precision": "Précision de la sortie",
             "precisionHelp": "Beaucoup de jeux ne sont connus que par leur année.",
@@ -1711,14 +1889,14 @@
         "patchHelp": "Ses réglages pour ce jeu.",
         "appearanceHelp": "Ses informations et ses images.",
         "fixInfos": "Corriger les informations",
-        "fixInfosHelp": "Le titre, la sortie, l'éditeur, le statut…",
+        "fixInfosHelp": "Le titre, la sortie, l'éditeur, les genres…",
+        "statusPage": "Statut et historique",
         "wrongGame": "Ce n'est pas le bon jeu ?",
         "matchHelp": "Le désigner chez un service.",
         "cacheHelp": "Son cache, images comprises.",
         "removeHelp": "Le jeu part de la bibliothèque, ses sauvegardes restent.",
         "removeDiskHelp": "Le jeu part du disque {{name}}, ses sauvegardes restent.",
         "patchFolder": "Dossier",
-        "patchFetchHelp": "Choisissez une source pour télécharger ce correctif.",
         "patchConfirm": "Le correctif de {{name}} arrive sur ce serveur depuis {{source}}.",
         "patchConfirmSized": "Le correctif de {{name}} ({{size}}) arrive sur ce serveur depuis {{source}}.",
         "patchNoSource": "Aucune source : un disque interne ou un serveur rejoint en devient une.",
@@ -1781,7 +1959,7 @@
         "matchElsewhere": "Sa fiche vient de sa source : elle se corrige là-bas.",
         "sections": {
             "detailsHelp": "Ce que GameFlex sait de ce jeu.",
-            "appearance": "Correctifs, apparence et statut",
+            "appearance": "Correctifs et apparence",
             "appearanceHelp": "Ce qui change le jeu ou sa fiche.",
             "play": "Jouer maintenant ou plus tard",
             "playHelp": "Le lancer, ou le garder parmi vos favoris.",
@@ -1790,7 +1968,19 @@
             "moreHelp": "Ses sauvegardes, et corriger le jeu reconnu."
         },
         "searchSource": "Chercher une source…",
-        "serverKind": "Serveur fédéré"
+        "serverKind": "Serveur fédéré",
+        "patchDetailsHelp": "Le correctif de ce jeu et son état.",
+        "listHelp": "Les jeux qu'apporte cette source.",
+        "patchSourcesHelp": "Les sources d'où ce correctif se télécharge.",
+        "cheatsHelp": "Les codes de ce jeu, que chaque joueur active dans sa partie.",
+        "cheatsUnsupported": "Son émulateur n'applique pas de codes de triche.",
+        "cheatsListHelp": "Vos codes d'abord, puis ceux de la base et des autres comptes, que chaque joueur active dans sa partie.",
+        "cheatsSearch": "Chercher un code",
+        "cheatAdded": "Code « {{name}} » ajouté.",
+        "cheatRemoved": "Code « {{name}} » supprimé.",
+        "cheatDetailsHelp": "Un code que vous avez ajouté à ce jeu.",
+        "cheatYours": "Vous",
+        "cheatDeleteHelp": "Le retirer de ce jeu, pour tous les comptes."
     },
     "layout": {
         "editorTitle": "Position des boutons",
@@ -1827,7 +2017,8 @@
         "axisYHelp": "De 0 (haut) à 1 (bas).",
         "sizeHelp": "En pixels.",
         "slotTitle": "Disposition",
-        "deleteHelp": "Les positions placées sont perdues ; la manette revient à sa disposition d'origine."
+        "deleteHelp": "Les positions placées sont perdues ; la manette revient à sa disposition d'origine.",
+        "slotSectionHelp": "Les dispositions enregistrées de cette manette."
     },
     "play": {
         "cancel": "Annuler",
@@ -1842,6 +2033,8 @@
         "reportFailed": "Signalement impossible — réessayer",
         "conflict": "Vous jouez déjà à {{title}} ailleurs : une partie à la fois.",
         "conflictGo": "Y retourner",
+        "emulators": "Installer l'émulateur",
+        "emulatorsAskAdmin": "Un administrateur peut l'installer dans Réglages › Consoles.",
         "notFound": "Cette partie est introuvable : elle s'est peut-être terminée.",
         "afk": "Aucune action depuis un moment : touchez la manette, ou vous la perdrez dans {{seconds}} secondes.",
         "shaders": "Compilation des shaders : {{count}}",
@@ -1887,36 +2080,51 @@
             "giveTitle": "Donner ma place"
         },
         "info": {
-            "console": "Console",
-            "owner": "Lancée par",
             "duration": "Durée",
-            "server": "Serveur",
-            "watchOnly": "Vous regardez sans compte : la manette n’est pas disponible."
+            "watchOnly": "Vous regardez sans compte : la manette n’est pas disponible.",
+            "title": "Informations",
+            "help": "Ce que GameFlex sait de ce jeu.",
+            "helpConsole": "Ce que GameFlex sait de cette console."
+        },
+        "session": {
+            "state": "Temps de jeu",
+            "running": "En cours",
+            "runningFor": "En cours depuis {{time}}"
+        },
+        "buttons": {
+            "unfold": "Afficher les autres boutons",
+            "fold": "Replier les boutons"
         },
         "menu": {
             "open": "Menu de la partie",
-            "slide": "Faites glisser vers la gauche pour ouvrir le menu",
             "title": "Partie",
-            "hold": "Gardez L2 + R2 + Home enfoncés deux secondes pour ouvrir le menu",
-            "resume": "Reprendre",
             "quit": "Quitter la partie",
             "quitHelp": "Revenir à la bibliothèque, en choisissant ce que devient la partie.",
-            "game": "Partie",
             "controller": "Manette",
             "picture": "Vidéo",
             "sound": "Son",
-            "leave": "Sortir",
             "quitHelpWatching": "Arrêter de regarder et revenir à la bibliothèque.",
-            "together": "Invitation",
-            "resumeTile": "Revenir au jeu"
+            "together": "Invitations",
+            "session": "Session",
+            "mouse": "Souris",
+            "control": "Contrôle",
+            "screen": "Écran",
+            "game": "Jeu",
+            "console": "Console",
+            "timeTravel": "Voyage dans le temps",
+            "input": "Entrées",
+            "quitTile": "Revenir à la bibliothèque",
+            "quitTileWatching": "Arrêter de regarder",
+            "stream": "Réglages du flux"
         },
         "quit": {
-            "title": {
-                "leave": "Quitter cette partie ?",
-                "watch": "Arrêter de regarder ?",
-                "return": "Rendre la manette et quitter ?"
+            "section": "En partant",
+            "sectionHelp": "Ce que devient la partie quand vous la quittez.",
+            "switch": {
+                "kill": "Arrêter la partie en quittant",
+                "pause": "Mettre la partie en pause en quittant",
+                "standby": "Mettre la console en veille en quittant"
             },
-            "what": "Que faire de la partie ?",
             "choice": {
                 "kill": "Quitter et arrêter la partie",
                 "standby": "Mettre la console en veille et quitter",
@@ -1927,11 +2135,12 @@
                 "leave": "Vous partez, le jeu continue : vous le retrouverez là où il en est.",
                 "pause": "Le jeu se fige et vous attend ; revenir le reprend aussitôt.",
                 "kill": "La partie s'arrête pour tout le monde.",
-                "standby": "La console s'endort sous vos yeux ; la partie se termine dès qu'elle est éteinte."
+                "standby": "La console s'endort sous vos yeux ; la partie se termine dès qu'elle est éteinte.",
+                "watch": "Vous cessez de regarder ; la partie continue sans vous.",
+                "return": "La manette revient à qui vous l'a prêtée, et vous quittez la partie."
             },
             "save": "Sauvegarder l'état en partant",
             "saveHelp": "Pour reprendre plus tard exactement à ce moment.",
-            "submit": "Quitter",
             "confirm": {
                 "leave": "Quitter",
                 "watch": "Arrêter de regarder",
@@ -1958,7 +2167,9 @@
             "loadConfirm": "La partie reprend à cet état : ce qui n'a pas été sauvegardé depuis est perdu.",
             "delete": "Supprimer",
             "deleteConfirm": "Cet état est supprimé pour de bon.",
-            "tile": "Sauvegarder, charger"
+            "tile": "Sauvegarder, charger",
+            "slotHelp": "L'image de la partie au moment de la sauvegarde.",
+            "moreHelp": "Reprendre cette sauvegarde, ou l'écraser par la partie en cours."
         },
         "disk": {
             "title": "Disque du jeu",
@@ -1966,41 +2177,64 @@
             "number": "Disque {{number}}",
             "inserted": "Dans la console",
             "failed": "Le jeu a refusé le changement de disque.",
-            "listTitle": "Disques du jeu"
+            "listTitle": "Disques du jeu",
+            "listHelp": "Les disques de ce jeu, à changer en pleine partie."
         },
         "timeTravel": {
             "rewind": "Retour rapide",
-            "fastForward": "Avance rapide"
+            "fastForward": "Avance rapide",
+            "anyKey": "Appuyez sur une touche pour revenir à la normale",
+            "rewindHelp": "Le jeu remonte le temps.",
+            "fastForwardHelp": "Le jeu va plus vite."
         },
         "cheats": {
             "title": "Codes de triche",
-            "help": "Les codes de triche du jeu.",
+            "help": "Un code ajouté ici est proposé aux autres comptes, éteint.",
             "name": "Nom",
             "namePlaceholder": "Vies infinies",
             "code": "Code",
             "codePlaceholder": "Le code, tel qu'on le trouve",
-            "codeHelp": "Une ligne par partie d'un code en plusieurs parties.",
+            "codeHelp": "Les parties d'un code en plusieurs parties, une par ligne ou séparées par un +.",
+            "tooLong": "Au plus {{max}} caractères, parties comprises.",
             "add": "Ajouter",
             "update": "Modifier le code",
-            "list": "Vos codes pour ce jeu",
+            "list": "Les codes de ce jeu",
+            "origin": "Source",
+            "fromLibretro": "Base de codes libretro",
+            "fromServer": "{{name}}, serveur fédéré",
+            "fromAServer": "Un serveur fédéré",
             "apply": "Appliquer ce code",
             "applyHelp": "Activer ce code dans la partie.",
             "delete": "Supprimer",
+            "found_one": "{{count}} code",
+            "found_other": "{{count}} codes",
             "none": "Aucun code pour ce jeu.",
-            "deleteConfirm": "Ce code est retiré de vos codes pour ce jeu.",
+            "deleteConfirm": "Ce code est retiré pour tous les comptes.",
             "addTitle": "Ajouter un code",
-            "usageTitle": "Utilisation"
+            "usageTitle": "Utilisation",
+            "tile": "Ajouter, activer",
+            "listHelp": "Vos codes d'abord, puis ceux de la base et des autres comptes, à activer dans votre partie.",
+            "moreHelp": "Ajouter un code que vous connaissez.",
+            "usageHelp": "Ce code dans la partie en cours.",
+            "codeSectionHelp": "Le code, tel que l'émulateur le lit."
         },
         "reset": {
-            "title": "Remettre la console à zéro",
-            "help": "Comme le bouton Reset de la console : le jeu recommence.",
-            "confirmTitle": "Remettre la console à zéro ?",
+            "confirmTitle": "Redémarrer la console ?",
             "confirmMessage": "Le jeu recommence depuis le début ; ce qui n'est pas sauvegardé est perdu.",
-            "confirm": "Remettre à zéro"
+            "confirm": "Redémarrer",
+            "tileHelp": "Le jeu recommence",
+            "restart": {
+                "console": "Redémarrer la console",
+                "pc": "Redémarrer le PC"
+            }
         },
         "pad": {
             "label": "Manette à l'écran",
             "help": "Les boutons de la manette sur l'écran."
+        },
+        "touchpad": {
+            "label": "Pavé tactile",
+            "help": "Le pavé tactile de la manette, sur l'écran. Caché, il répond toujours au doigt."
         },
         "haptic": {
             "label": "Retours tactiles",
@@ -2008,11 +2242,12 @@
         },
         "dualShock": {
             "label": "Manette DualShock",
-            "help": "À la place de la manette PS1 d'origine."
+            "help": "À la place de la manette PS1 d'origine : ses deux sticks, pour les jeux qui la gèrent. Un jeu plus ancien ne lui répond pas ; avec la manette d'origine, le stick gauche y devient la croix."
         },
         "mouseMode": {
             "label": "Mode souris",
-            "help": "Le stick droit bouge la souris ; la gâchette droite fait le clic gauche, la gauche le clic droit."
+            "help": "Le stick droit bouge la souris ; R3 (le stick droit enfoncé) fait le clic gauche, L3 le clic droit.",
+            "pcOnly": "Pour un jeu PC seulement"
         },
         "rumble": {
             "label": "Vibrations",
@@ -2024,7 +2259,8 @@
             "text": "Texte",
             "textHelp": "Le texte à taper dans le jeu.",
             "send": "Taper dans le jeu",
-            "missing": "Pas tapés, absents du clavier de l'émulateur : {{characters}}"
+            "missing": "Pas tapés, absents du clavier de l'émulateur : {{characters}}",
+            "tile": "Taper dans le jeu"
         },
         "sound": {
             "label": "Son du jeu",
@@ -2063,7 +2299,8 @@
         },
         "fullscreen": {
             "label": "Plein écran",
-            "help": "La partie sur tout l'écran."
+            "help": "La partie sur tout l'écran.",
+            "already": "Déjà en plein écran"
         },
         "video": {
             "title": "Vidéo",
@@ -2077,7 +2314,12 @@
             "singleConsole": "L'image arrive déjà encodée par la console : un seul flux.",
             "singleKind": "Ce type de partie n'a qu'un flux.",
             "short": "Le flux que reçoit cet écran.",
-            "streamTitle": "Flux de cet écran"
+            "streamTitle": "Flux de cet écran",
+            "streamHelp": "La qualité de l'image que vous recevez.",
+            "probeStream": "Flux réglé sur {{stream}}",
+            "resizeHelp": "La taille maximale de l'image de la partie, pour tous ceux qui la regardent.",
+            "pictureTitle": "Image de cet écran",
+            "pictureHelp": "Le dessin des pixels du jeu, sur cet écran seulement."
         },
         "stats": {
             "panel": "Statistiques",
@@ -2139,6 +2381,7 @@
             "confirm": "Inviter {{name}} à cette partie ?",
             "send": "Inviter",
             "sent": "Invitation envoyée à {{name}}",
+            "sentPush": "{{name}} n'est pas connecté : l'invitation lui arrivera en notification",
             "failed": "L'invitation n'a pas pu partir.",
             "none": "Aucun autre membre."
         },
@@ -2186,30 +2429,50 @@
         "noPad": "Plus de manette disponible",
         "noPadTile": "Toutes les manettes sont prises",
         "menuHelp": {
-            "game": "Ce qui touche la partie : sauvegardes d'état, disque, codes.",
             "sound": "Le son du jeu, et la voix des joueurs.",
-            "picture": "L'image : sa qualité, le plein écran, l'orientation, les mesures.",
+            "picture": "L'image : sa qualité, l'envoi à la TV, les mesures.",
             "pad": "La manette de cet appareil.",
             "players": "Qui tient chaque manette de la console.",
             "together": "Faire venir quelqu'un dans la partie.",
-            "leave": "Ce qui met fin à la partie, ou la remet à zéro.",
-            "pads": "Les manettes de cet appareil, et la place de chacune."
+            "pads": "Les manettes de cet appareil, et la place de chacune.",
+            "stream": "La vidéo et le son de cette partie.",
+            "session": "La partie en cours : son état, la redémarrer, l'arrêter.",
+            "mouse": "La souris d'un jeu PC, menée par la manette.",
+            "control": "Jouer depuis cet appareil : la manette, et selon le jeu le clavier.",
+            "screen": "L'affichage de la partie sur cet appareil.",
+            "game": "Le jeu en cours : ses informations et, selon la console, ses sauvegardes, ses codes et ses disques.",
+            "console": "La console en cours : ses informations.",
+            "timeTravel": "Faire reculer ou accélérer le jeu.",
+            "input": "Les manettes de cet appareil."
         },
         "castUnavailable": "Ce navigateur ne sait pas envoyer l'image vers un téléviseur : ouvrez cette page dans Google Chrome.",
         "castNoReceiver": "Aucun récepteur Google Cast n'est réglé sur ce serveur.",
         "gamepadTipHome": "Menu de la partie : Home. Au clavier : Échap.",
-        "gamepadTipChord": "Menu de la partie : tenez L2 + R2 + Home deux secondes. Au clavier : Échap.",
+        "homeChoice": {
+            "ps": "PS",
+            "psHelp": "Appuyer le bouton PS de la console",
+            "menu": "Menu",
+            "menuHelp": "Ouvrir le menu de la partie"
+        },
         "pads": {
             "title": "Manettes connectées",
             "pad": "Pad {{number}}",
             "named": "{{name}} (Pad {{pad}})",
-            "none": "Aucune manette branchée sur cet appareil.",
+            "none": "Aucune manette pour l'instant. Appuyez sur un bouton de la manette pour qu'elle apparaisse.",
             "off": "Désactivée",
             "waiting": "En attente",
             "free": "Sans place",
             "releaseTitle": "{{label}} : rendre sa place ?",
             "releaseMessage": "Sa place va à la prochaine manette en attente, ou reste libre.",
-            "release": "Rendre sa place"
+            "release": "Rendre sa place",
+            "seatHelp": "Sa place dans cette partie : la rendre la laisse à la prochaine manette en attente.",
+            "mappingHelp": "Ce que fait chacun de ses boutons sur la manette {{controller}}, dans toutes les parties qui l'utilisent. Une touche réglée vaut aussitôt.",
+            "mappingHelpPc": "Ce que fait chacun de ses boutons sur la manette {{controller}} de la partie. Une touche réglée vaut aussitôt ; ce que fait chaque bouton dans le jeu se règle dans son préréglage."
+        },
+        "rotate": {
+            "left": "Pivoter à gauche",
+            "right": "Pivoter à droite",
+            "help": "L'écran tourné d'un quart de tour, pour cette partie."
         }
     },
     "form": {
@@ -2247,7 +2510,9 @@
         "consoles": "Nombre de consoles",
         "firstUse": "Première utilisation",
         "service": "Service",
-        "comeBack": "Temps pour revenir"
+        "comeBack": "Temps pour revenir",
+        "step": "Étape",
+        "progress": "Progression"
     },
     "units": {
         "games_one": "{{count}} jeu",
@@ -2283,7 +2548,9 @@
         "resources_one": "{{count}} ressource",
         "resources_other": "{{count}} ressources",
         "controllers_one": "{{count}} manette",
-        "controllers_other": "{{count}} manettes"
+        "controllers_other": "{{count}} manettes",
+        "codes_one": "{{count}} code",
+        "codes_other": "{{count}} codes"
     },
     "downloads": {
         "cancel": "Annuler",
@@ -2299,7 +2566,6 @@
         "dequeueHelp": "Le retirer de la file d'attente.",
         "queued": "{{name}} attend son tour (n° {{position}}).",
         "percent": "{{percent}} %",
-        "running": "Téléchargement en cours",
         "pending": "{{name}} est déjà en file d'attente ou en cours de téléchargement.",
         "phaseCopy": "Rangement dans vos copies",
         "state": {
@@ -2373,9 +2639,22 @@
         "setAction": "Choisir",
         "imageSet": "Nouvelle image : {{kind}}.",
         "replaceTitle": "Remplacer l'image",
-        "searchImage": "Chercher une image…"
+        "searchImage": "Chercher une image…",
+        "consoleHelp": "Ce que GameFlex sait de cette console.",
+        "currentHelp": "L'image en place aujourd'hui.",
+        "previewHelp": "L'image telle qu'elle s'affiche.",
+        "slotDetailsHelp": "D'où vient cette image.",
+        "slotMoreHelp": "Choisir une autre image.",
+        "kindDetailsHelp": "Le genre de cette image."
     },
     "kernelErrors": {
+        "steam_running": "Steam est ouvert : quittez sa partie, puis déconnectez-vous.",
+        "no_cheats": "libretro-database n'a pas de codes pour cette version du jeu.",
+        "peer_no_cheats": "Ce serveur fédéré n'a pas de codes pour ce jeu.",
+        "peer_cheats_not_lending": "Ce serveur fédéré ne prête pas encore ses codes de triche : sa version est plus ancienne.",
+        "cheats_unsupported": "L'émulateur de ce jeu n'applique pas de codes de triche.",
+        "source_unavailable": "libretro-database ne répond pas pour l'instant.",
+        "cheats_write": "Les codes n'ont pas pu être enregistrés.",
         "disk_read_only": "Le disque du jeu est en lecture seule : coupez « Garder les métadonnées sur le disque des jeux » dans Réglages › Fournisseur de métadonnées.",
         "games_not_ready": "La liste des jeux est encore en lecture : réessayez dans un instant.",
         "game_present": "Un jeu de cette console porte de nouveau ces métadonnées : elles sont gardées.",
@@ -2388,6 +2667,7 @@
         "account_no_access": "Ce compte n'a plus accès à ce serveur.",
         "admin_only": "Réservé aux administrateurs.",
         "already_installed": "Il est déjà ici : supprimez-le d'abord pour en reprendre une version.",
+        "no_shortcut": "L'installateur n'a créé aucun raccourci : GameFlex ne sait pas quel programme lance le jeu. Relancez l'installation.",
         "auth_required": "Votre session n'est plus valable : reconnectez-vous.",
         "bad_request": "Le serveur n'a pas compris la demande. Rechargez la page, puis réessayez.",
         "bios_missing": "Il manque le BIOS de cette console.",
@@ -2444,6 +2724,7 @@
         "share_failed": "Ce partage n'a pas pu donner ce fichier.",
         "status_failed": "Le statut n'a pas pu être enregistré.",
         "storage_failed": "Le serveur n'a pas pu lire ou écrire ses fichiers. Réessayez.",
+        "device_storage_failed": "Cet appareil n'a pas pu garder ce réglage : son stockage est plein ou bloqué.",
         "token_refused": "Ce serveur refuse ce jeton.",
         "too_many_sessions": "Trop de parties en cours sur ce serveur : réessayez quand l'une d'elles sera finie.",
         "unknown_game_id": "Ce jeu n'existe pas chez le service : rien n'a changé.",
@@ -2461,6 +2742,11 @@
         "password_wrong": "Le mot de passe actuel n'est pas le bon.",
         "own_account": "Pour votre propre compte, changez votre mot de passe.",
         "own_account_delete": "Vous ne pouvez pas supprimer votre propre compte.",
+        "account_suspended": "Ce compte est suspendu. Demandez à un administrateur de lever la suspension.",
+        "account_deactivated": "Ce compte est désactivé. Reconnectez-vous pour le réactiver.",
+        "own_account_suspend": "Vous ne pouvez pas suspendre votre propre compte : désactivez-le depuis votre profil.",
+        "last_admin": "Vous êtes le dernier administrateur actif : nommez-en un autre avant de désactiver votre compte.",
+        "device_owner": "Le compte du propriétaire de cet appareil ne se désactive pas.",
         "root_locked": "Le compte root ne se modifie pas ici.",
         "name_taken": "Ce nom est déjà pris.",
         "too_many_attempts": "Trop d'essais : réessayez dans quelques minutes.",
@@ -2479,15 +2765,33 @@
         "server_config_serverName": "40 caractères au plus.",
         "server_config_consoleLimits": "Entre 0 et 8 par console.",
         "server_config_gpu": "Une adresse PCI, par exemple 0000:c4:00.0.",
-        "server_config_players": "Entre 1 et 8 par console.",
+        "server_config_players": "Entre 1 et 8 pour une console récente, et pour une console rétro entre 1 et ses ports manette.",
         "not_installed": "Ce jeu n'est pas installé : un administrateur l'installe dans Réglages › PC.",
         "install_admin_only": "Seul un administrateur installe un jeu.",
         "installs_disk_absent": "Le disque de cette installation n'est pas branché.",
         "update_needs_install": "Ce jeu n'est pas installé ici par son installateur : la mise à jour n'a rien à mettre à jour.",
-        "update_not_found": "Cette mise à jour n'est plus dans le dossier « updates » du jeu."
+        "update_not_found": "Cette mise à jour n'est plus dans le dossier « updates » du jeu.",
+        "bad_cheat": "Ce code est vide ou trop long.",
+        "cheat_exists": "Ce code est déjà dans la liste du jeu.",
+        "not_your_cheat": "Seul le compte qui a ajouté ce code peut le retirer."
     },
     "download": {
-        "title": "Application"
+        "android": "Application Android",
+        "androidHelp": "GameFlex sur un téléphone ou une tablette Android : un serveur complet, ou l'accès à un autre serveur.",
+        "fe": "GameFlex FE",
+        "feHelp": "L'application qui rejoint un serveur GameFlex sans en être un, pour un téléviseur ou un boîtier Android.",
+        "appimage": "Application PC (AppImage)",
+        "appimageHelp": "GameFlex entier, sans Docker, sur un PC sous Linux ou un Raspberry Pi.",
+        "os": "GameFlex OS",
+        "osHelp": "Un système à écrire sur une clé USB ou une carte SD : l'appareil démarre directement sur GameFlex.",
+        "apk": "L'application (APK)",
+        "pc": "PC (x86-64)",
+        "pi": "Raspberry Pi (ARM 64 bits)",
+        "pcChecksum": "PC : somme de contrôle",
+        "piChecksum": "Raspberry Pi : somme de contrôle",
+        "staging": "Version d'essai de ce serveur",
+        "release": "Dernière version publiée",
+        "unpublished": "Pas encore publiée"
     },
     "project": {
         "help": "Le dépôt public de GameFlex, sur GitHub, en anglais.",
@@ -2507,6 +2811,12 @@
         "updateHelp": "Passer à une nouvelle version, et revenir en arrière s'il le faut.",
         "android": "GameFlex sur Android",
         "androidHelp": "L'application : votre GameFlex sur le téléphone, et un serveur pour ceux qui vous entourent.",
+        "appimage": "GameFlex sur un PC Linux",
+        "appimageHelp": "L'application du PC (AppImage) : votre GameFlex dans sa fenêtre, et un serveur pour ceux qui vous entourent.",
+        "fe": "GameFlex FE",
+        "feHelp": "Jouer aux jeux de vos serveurs sur une télé, un boîtier, un téléphone ou un ordinateur, sans serveur à lui.",
+        "os": "GameFlex OS",
+        "osHelp": "Un PC ou un Raspberry Pi qui démarre directement sur GameFlex, depuis une clé USB ou une carte SD.",
         "consoles": "Les consoles",
         "consolesHelp": "Pour chaque console : son dossier, ses formats de jeu, les fichiers qu'il lui faut.",
         "library": "Organiser votre bibliothèque",
@@ -2542,7 +2852,10 @@
         "security": "Signaler une faille",
         "securityHelp": "En privé, sans ouvrir de ticket public.",
         "licenceTextTitle": "Licence de GameFlex",
-        "licenceTextHelp": "Le fichier LICENSE du dépôt, en anglais."
+        "licenceTextHelp": "Le fichier LICENSE du dépôt, en anglais.",
+        "guidesSectionHelp": "Les guides de GameFlex, en anglais.",
+        "licencesSectionHelp": "Les licences de GameFlex et de ce qu'il emprunte.",
+        "contributeSectionHelp": "Aider à faire GameFlex, ou signaler une faille."
     },
     "common": {
         "error": "Erreur",
@@ -2689,7 +3002,10 @@
             "ip": "Adresse IP",
             "sessionActive": "Quelqu'un est connecté",
             "status": "Statut",
-            "type": "Type"
+            "type": "Type",
+            "systemVersion": "Logiciel système",
+            "paired": "Appairée le",
+            "lastSeen": "Dernière partie"
         }
     },
     "catalog": {
@@ -2702,7 +3018,9 @@
         "filters": {
             "favorites": "Favoris",
             "size": "Taille",
-            "consoles": "Consoles"
+            "consoles": "Consoles",
+            "favoritesHelp": "Les jeux que vous préférez.",
+            "consolesHelp": "Les jeux de chaque console. En éteindre une écarte ses jeux de la liste."
         },
         "onlyFavorites": "Seulement mes favoris",
         "onlyFavoritesHelp": "Seulement vos jeux favoris.",
@@ -2732,7 +3050,8 @@
         },
         "resourceHelp": "Une ressource externe de ce serveur ({{kind}})",
         "resourceSource": "Ressource externe",
-        "moreHelp": "Ses sauvegardes, chez sa source."
+        "moreHelp": "Ses sauvegardes, chez sa source.",
+        "gamesHelp": "Chaque jeu, sa console et d'où il vient."
     },
     "favorites": {
         "add": "Ajouter à mes favoris",
@@ -2759,17 +3078,18 @@
     "myFed": {
         "title": "Comptes",
         "help": "Jouer chez d'autres serveurs GameFlex avec votre compte de là-bas, et ici depuis un autre serveur ou un appareil.",
-        "servers": "Connexion auprès des serveurs fédérés",
+        "servers": "S'authentifier auprès d'un serveur fédéré",
         "serversHelp": "Vos comptes chez les serveurs fédérés de ce GameFlex, pour y jouer.",
         "serversTitle": "Serveurs fédérés",
         "serversListHelp": "Connectez-vous à l'un d'eux avec votre compte de là-bas pour y jouer.",
         "serversEmpty": "Aucun serveur fédéré.",
-        "connections": "Mon compte vers un serveur fédéré",
+        "connections": "Autoriser une connexion distante",
         "connectionsHelp": "Les serveurs et les appareils qui jouent ici avec votre compte.",
         "connectionsTitle": "Connexions",
         "connectionsListHelp": "Chaque connexion laisse un serveur ou un appareil jouer ici avec votre compte, jusqu'à son échéance.",
         "connectionsEmpty": "Aucune connexion vers votre compte.",
         "connectionUnnamed": "Sans nom",
+        "whoAt": "{{who}} chez {{where}}",
         "connectionNoAddress": "Adresse inconnue",
         "revoke": "Révoquer la connexion",
         "revokeHelp": "Le serveur ou l'appareil ne peut plus jouer ici avec votre compte. Les autres connexions ne changent pas.",
@@ -2785,12 +3105,13 @@
         "expired": "échue",
         "accountTitle": "Votre compte",
         "signOut": "Se déconnecter",
-        "signOutHelp": "Oublie votre jeton de {{server}} : pour y jouer de nouveau, il faudra vous reconnecter.",
+        "signOutHelp": "Votre connexion à {{server}} ne vaudra plus : pour y jouer de nouveau, il faudra vous reconnecter.",
         "signOutConfirm": "Vous déconnecter de {{server}} ? Il faudra vous reconnecter pour y jouer.",
         "signedOut": "Vous êtes déconnecté de {{server}}.",
+        "signedOutNotRevoked": "Vous êtes déconnecté ici, mais {{server}} n'a pas répondu : votre connexion y vaut encore. Supprimez-la depuis votre compte là-bas.",
         "startTitle": "Commencer la connexion",
         "startHelp": "Laisser un autre serveur ou un appareil jouer ici avec votre compte.",
-        "newConnection": "Créer une nouvelle connexion",
+        "newConnection": "Délivrer une nouvelle connexion fédérée",
         "newConnectionHelp": "Par code d'appairage, QR code ou jeton.",
         "pendingTitle": "Connexions en attente",
         "pendingHelp": "Les invitations pas encore utilisées.",
@@ -2798,7 +3119,6 @@
         "pendingListHelp": "Une invitation sert une seule fois, pendant 12 heures.",
         "pendingEmpty": "Aucune connexion en attente.",
         "pendingDetailHelp": "Pour qui, pour combien de temps une fois utilisée, et jusqu'à quand elle attend.",
-        "methodHelp": "Comment l'autre serveur ou l'appareil recevra cette connexion.",
         "forWhoSectionHelp": "Le serveur ou l'appareil qui jouera ici avec votre compte.",
         "forWhoHelp": "Le nom de cette connexion, pour la reconnaître dans votre liste.",
         "durationTitle": "Validité",
@@ -2815,7 +3135,12 @@
         "tokenSectionHelp": "Ce qu'il faut coller sur l'autre serveur ou l'appareil.",
         "regenerateHelp": "Un nouveau jeton remplace l'ancien, qui cesse aussitôt de valoir. Les autres connexions ne changent pas.",
         "regenerateConfirm": "Régénérer le jeton de « {{label}} » ? L'ancien cesse aussitôt de valoir.",
-        "shareAsHelp": "Un code à six chiffres à taper sur un appareil proche, une invitation à scanner ou à envoyer, ou un jeton et une adresse à copier."
+        "accountHelp": "Le compte avec lequel vous jouez sur ce serveur.",
+        "newConnectionQr": "Délivrer une connexion par QR code",
+        "newConnectionToken": "Délivrer une connexion par jeton",
+        "byQrHelp": "Une invitation à scanner depuis l'autre serveur ou l'appareil.",
+        "byTokenHelp": "Un jeton et l'adresse de ce serveur, à copier sur l'autre serveur ou l'appareil.",
+        "connectionNameHelp": "Le nom de cette connexion : celui du serveur ou de l'appareil qui a tapé le code d'appairage, ou celui que vous lui avez donné."
     },
     "invite": {
         "qrTitle": "À scanner",
@@ -2828,11 +3153,11 @@
         "networkTitle": "Réseau",
         "network": "Elle s'ouvre là où ce serveur est joignable, le plus souvent sur le même Wi-Fi.",
         "accountTitle": "Comptes",
-        "account": "Chacun s'y connecte avec son propre compte : ouvrir l'adresse n'en crée aucun."
+        "account": "Chacun s'y connecte avec son propre compte : ouvrir l'adresse n'en crée aucun.",
+        "goodToKnowHelp": "Ce qu'il faut savoir avant d'inviter quelqu'un."
     },
     "pairing": {
         "code": "Code d'appairage",
-        "create": "Créer le code",
         "validFor": "Valable une fois, encore {{left}}.",
         "leftMinutes": "{{minutes}} min {{seconds}} s",
         "leftSeconds": "{{seconds}} s",
@@ -2859,12 +3184,27 @@
         "accountCodeHelp": "Entrez le code affiché par {{server}}.",
         "codeUse": "Utiliser ce code",
         "errors": {
-            "pairingClosed": "Ce serveur n'attend aucun code. Créez un code d'appairage sur ce serveur, puis réessayez.",
-            "accountPairingClosed": "Votre compte n'attend aucun code sur {{server}}. Créez-y un code d'appairage, puis réessayez.",
-            "invitationRefused": "Code refusé : il a déjà servi, a expiré ou n'existe pas. Créez-en un autre.",
+            "pairingClosed": "Ce serveur n'est pas en mode appairage. Activez-le sur ce serveur, puis réessayez.",
+            "accountPairingClosed": "Votre compte n'est pas en mode appairage sur {{server}}. Activez-le là-bas, puis réessayez.",
+            "invitationRefused": "Code refusé : il a déjà servi, a expiré ou n'existe pas. Réactivez le mode appairage pour en avoir un autre.",
             "notPairingCode": "Un code d'appairage a 6 chiffres.",
             "invalidLink": "Cette adresse ne mène à aucun serveur. Vérifiez-la, puis réessayez."
-        }
+        },
+        "codeSectionHelp": "À taper sur l'appareil qui rejoint ce serveur.",
+        "serverHelp": "Le serveur que l'appareil va rejoindre.",
+        "moreHelp": "Annuler ce code avant qu'il expire.",
+        "activate": "Activer le mode appairage",
+        "activateTitle": "Activer le mode appairage ?",
+        "activateServer": "Ce serveur montrera un code à 6 chiffres, valable une fois pendant 5 minutes. Le serveur qui le tapera, avec l'adresse de celui-ci, recevra cet accès sous son propre nom.",
+        "activateAccount": "Votre compte montrera un code à 6 chiffres, valable une fois pendant 5 minutes. Le serveur ou l'appareil qui le tapera, avec l'adresse de ce serveur, se connectera à votre compte sous son propre nom.",
+        "alternatives": "Modes alternatifs",
+        "alternativesHelp": "Un QR code ou un jeton, chacun à usage unique.",
+        "byQr": "Par QR code",
+        "byToken": "Par jeton",
+        "byCode": "Par code d'appairage",
+        "byCodeHelp": "Le code à 6 chiffres du mode appairage, le plus simple.",
+        "modeTitle": "Mode appairage",
+        "joinHelp": "Sur l'autre serveur, ouvrez Réglages › Fédération › Délivrer un nouvel accès au serveur et activez le mode appairage : tapez ici son adresse et le code qu'il montre."
     },
     "fedService": {
         "failed": "L'opération a échoué.",
@@ -2979,7 +3319,13 @@
         "galleryHelp": "L'exemple de chaque composant, à la suite, avec son code.",
         "mockupsTitle": "Maquettes du chantier 81",
         "mockupsHelp": "Des pages d'exemple, dessinées avec les composants.",
-        "openSheet": "Fiche de {{code}}"
+        "openSheet": "Fiche de {{code}}",
+        "componentsHelp": "Les briques de l'interface, et ce que chacune fait.",
+        "moreHelp": "Voir tous les composants à la suite, ou les maquettes.",
+        "detailsHelp": "Ce composant, son fichier et son rôle.",
+        "argsHelp": "Ce qu'il reçoit, et sa valeur par défaut.",
+        "appliedHelp": "Les pages bâties sur ce gabarit.",
+        "usedByHelp": "Les gabarits où ce composant entre."
     },
     "mfa": {
         "title": "Double authentification",
@@ -3020,6 +3366,10 @@
         "disable": "Désactiver",
         "disableHelp": "Votre mot de passe et un code de votre application pour la désactiver.",
         "cannotDisable": "Imposée ({{by}}) : elle ne peut pas être désactivée.",
+        "manageTitle": "Gérer",
+        "manageHelp": "Refaire vos codes de secours, ou désactiver la double authentification.",
+        "disableTitle": "Désactiver la double authentification",
+        "notEnabled": "La double authentification n'est pas activée.",
         "memberTitle": "Double authentification",
         "requireMember": "Imposer la double authentification",
         "requireMemberHelp": "Le membre l'active à sa prochaine connexion, et ne peut plus la désactiver.",
@@ -3044,19 +3394,49 @@
         "serverHelp": "Ce qui vaut pour tous les comptes de ce serveur."
     },
     "desktop": {
-        "open": "Ouvrir",
-        "start": "Démarrer le serveur",
-        "stop": "Arrêter le serveur",
-        "running": "Le serveur est en marche.",
+        "gameflex": "GameFlex",
+        "os": "GameFlex OS",
+        "gameflexHelp": "Jouer sur cette machine, ou sur le GameFlex d'un ami.",
+        "gameflexHelpPhone": "Le premier compte de cette machine, créé depuis ce téléphone.",
+        "createAdmin": "Créer l'administrateur",
+        "openGameflex": "Ouvrir GameFlex",
+        "openHelp": "La bibliothèque, les parties et les réglages.",
+        "openFirst": "Créer l'administrateur et commencer à jouer",
+        "openFirstHelp": "GameFlex demande d'abord un nom d'utilisateur et un mot de passe pour le compte administrateur.",
+        "serverSwitch": "Serveur GameFlex",
+        "serverSwitchHelp": "GameFlex sur cette machine, pour les appareils qui s'y connectent.",
+        "serverState": "État",
+        "serverStarted": "Démarré",
+        "serverOff": "Arrêté",
+        "serverStart": "Démarrer le serveur",
+        "serverStartHelp": "Lance GameFlex sur cette machine, pour les appareils qui s'y connectent.",
+        "serverStartConfirm": "Démarrer le serveur GameFlex de cette machine ?",
+        "serverStop": "Arrêter le serveur",
+        "serverStopHelp": "Arrête GameFlex sur cette machine : plus aucun appareil ne peut s'y connecter.",
+        "serverStopConfirm": "Arrêter le serveur GameFlex de cette machine ? Plus aucun appareil ne pourra s'y connecter.",
+        "serverDetailsHelp": "L'état du serveur, et où le joindre.",
+        "serverOperations": "Opérations",
+        "serverOperationsHelp": "Démarrer, arrêter ou redémarrer le serveur, chacun après confirmation.",
+        "serverOperationsHelpOs": "Démarrer ou redémarrer le serveur, chacun après confirmation.",
+        "serverReport": "Signaler",
+        "serverReportHelp": "Un problème avec le serveur, à faire savoir aux auteurs de GameFlex.",
+        "serverReportIssue": "Signaler un problème",
+        "serverReportIssueHelp": "Un nouveau ticket sur GitHub, visible de tous.",
+        "restartConfirm": "Redémarrer le serveur GameFlex de cette machine ?",
+        "controllers": "Manettes",
+        "controllersHelp": "Les manettes Bluetooth de cette machine.",
         "stopped": "Le serveur est arrêté.",
-        "restart": "Redémarrer",
+        "restart": "Redémarrer le serveur",
         "restartHelp": "Arrête le serveur, puis le relance.",
         "invite": "Inviter à rejoindre",
-        "inviteHelp": "Le QR code et l'adresse de ce PC.",
+        "inviteHelp": "Le QR code et l'adresse de cette machine.",
         "join": "Rejoindre un serveur",
         "server": "Serveur",
         "port": "Port",
-        "portHelp": "Le port du serveur GameFlex sur ce PC. Le changer redémarre le serveur.",
+        "portHelp": "Le port du serveur GameFlex sur cette machine. Le changer redémarre le serveur.",
+        "vpnPort": "Port du VPN",
+        "vpnPortHelp": "Le port UDP du VPN intégré, à ouvrir sur votre box pour jouer hors de chez vous. Le changer redémarre le serveur.",
+        "portInvalid": "Un port entre 1024 et 65535.",
         "storage": "Stockage",
         "location": "Emplacement",
         "locationHelp": "Le dossier GameFlex : jeux, BIOS, émulateurs, sauvegardes et comptes. Le changer redémarre le serveur.",
@@ -3064,7 +3444,7 @@
         "rootPassword": "Mot de passe root",
         "adminsCount": "{{count}} administrateur(s)",
         "about": "À propos",
-        "machine": "Ce PC",
+        "machine": "Cette machine",
         "version": "Version",
         "accounts": "Comptes",
         "root": "Root",
@@ -3077,10 +3457,10 @@
         "resetRootConfirm": "L'ancien mot de passe de root ne vaudra plus rien.",
         "newPassword": "Nouveau mot de passe",
         "newPasswordHelp": "Copiez-le : il ne sera plus montré.",
-        "inviteTitle": "Adresse de ce PC",
+        "inviteTitle": "Adresse de cette machine",
         "address": "Adresse",
         "startFailed": "Le serveur ne démarre pas : {{detail}}",
-        "localOnly": "La console ne s'ouvre que sur ce PC.",
+        "localOnly": "La console ne s'ouvre que sur cette machine.",
         "joinHelp": "Ouvrir un autre GameFlex dans cette fenêtre.",
         "joinSection": "Adresse du serveur",
         "joinSectionHelp": "Ouvrir le GameFlex d'un ami, avec votre compte chez lui.",
@@ -3103,14 +3483,14 @@
         "disksCount": "{{count}} disque(s)",
         "disksNone": "Aucun disque.",
         "disksTitle": "Disques ajoutés",
-        "disksHelp": "D'autres dossiers de jeux de ce PC, sur un autre disque ou une clé USB.",
+        "disksHelp": "D'autres dossiers de jeux de cette machine, sur un autre disque ou une clé USB.",
         "diskAdd": "Ajouter un disque",
-        "diskAddHelp": "Un disque dur, une clé USB, ou un autre dossier de ce PC.",
+        "diskAddHelp": "Un disque dur, une clé USB, ou un autre dossier de cette machine.",
         "diskAddText": "Le dossier doit contenir au moins un des dossiers roms, bios, cores, params ou patches.",
         "diskName": "Nom",
         "diskNameHelp": "Son nom : des lettres, des chiffres, un point, un tiret ou un souligné.",
         "diskFolder": "Dossier",
-        "diskFolderHelp": "Son chemin complet sur ce PC, par exemple /media/jeux.",
+        "diskFolderHelp": "Son chemin complet sur cette machine, par exemple /media/jeux.",
         "diskAddConfirm": "Ajouter",
         "diskAdded": "Disque « {{name}} » ajouté.",
         "diskState": "État",
@@ -3141,7 +3521,7 @@
         "thisApp": "Cette application",
         "updateCheck": "Chercher une mise à jour",
         "updateSearching": "Recherche…",
-        "updateAvailable": "Disponible : la version {{version}} ({{size}})",
+        "updateAvailable": "Disponible : la version {{version}} du {{date}} ({{size}})",
         "updateLatest": "C'est la dernière version.",
         "updateInstall": "Installer la version {{version}}",
         "updateDownloading": "Téléchargement : {{received}}",
@@ -3150,22 +3530,23 @@
         "updateNotAppImage": "GameFlex ne tourne pas depuis une AppImage : il ne peut pas se mettre à jour lui-même.",
         "relaunch": "Redémarrer GameFlex",
         "relaunchHelp": "La version {{version}} est installée : GameFlex s'arrête, puis repart sur elle. Une partie en cours s'arrête aussi.",
-        "serverHelp": "Le port où ce PC sert GameFlex.",
+        "serverHelp": "Le serveur GameFlex de cette machine : le démarrer, l'arrêter, inviter à le rejoindre, ses ports.",
+        "serverHelpOs": "Le serveur GameFlex de cette machine, en marche tant qu'elle est allumée : le redémarrer, inviter à le rejoindre, ses ports.",
         "storageHelp": "Où sont les jeux : le dossier GameFlex et les disques en plus.",
         "rootAccountHelp": "Le compte de récupération : il ne se connecte que depuis cette machine ou son réseau, et ne fait que créer des comptes administrateurs.",
-        "aboutHelp": "La mise à jour de GameFlex, et ce PC.",
+        "aboutHelp": "La mise à jour de GameFlex, et cette machine.",
         "accountsHelp": "Les comptes de ce serveur.",
-        "joinedHelp": "Les serveurs que ce PC a déjà rejoints.",
+        "joinedHelp": "Les serveurs que cette machine a déjà rejoints.",
         "joinedServerHelp": "L'adresse de ce serveur.",
         "joinedMoreHelp": "Rouvrir ce serveur dans la fenêtre.",
-        "disksMoreHelp": "Ajouter un dossier de jeux de ce PC.",
+        "disksMoreHelp": "Ajouter un dossier de jeux de cette machine.",
         "diskDetailsHelp": "Son dossier, sa présence et sa place libre.",
-        "thisAppHelp": "La version installée sur ce PC.",
+        "thisAppHelp": "La version installée sur cette machine.",
         "updateSectionHelp": "Chercher une version plus récente, et l'installer.",
         "diskRemoved": "Le disque {{name}} est retiré.",
         "joinRemoved": "Ce serveur est retiré.",
         "system": "Système",
-        "systemHelp": "Le réseau, les manettes Bluetooth, éteindre ou redémarrer cette machine.",
+        "systemHelp": "Le réseau, éteindre ou redémarrer cette machine.",
         "network": "Réseau",
         "networkNone": "Non connecté",
         "bluetooth": "Manettes Bluetooth",
@@ -3207,28 +3588,56 @@
         "wifiForgetConfirm": "Oublier ce réseau ?",
         "wifiForgotten": "Réseau oublié.",
         "forget": "Oublier",
-        "btPaired": "Manettes appairées",
-        "btPairedHelp": "Elles se connectent d'elles-mêmes quand on les allume.",
-        "btNoPaired": "Aucune manette appairée.",
+        "btPaired": "Appareils appairés",
+        "btPairedHelp": "Ils se reconnectent d'eux-mêmes quand on les allume.",
+        "btNoPaired": "Aucun appareil appairé.",
         "btPair": "Appairer une manette",
         "btPairHelp": "Mettez la manette en mode appairage (sa lumière clignote), puis choisissez-la ici.",
         "btSearching": "Recherche des manettes…",
+        "btNotSearching": "Le Bluetooth ne cherche pas en ce moment : il reprend de lui-même.",
+        "btUnnamed": "Manette {{address}}",
         "btPairAction": "Appairer",
         "btPairing": "Appairage…",
         "btFailed": "L'appairage a échoué : remettez la manette en mode appairage, puis réessayez.",
         "btBusy": "Un appairage est déjà en cours.",
-        "btConnected": "Connectée",
-        "btDisconnected": "Non connectée",
+        "btConnected": "Connecté",
+        "btDisconnected": "Non connecté",
         "btAbsent": "Cette machine n'a pas de Bluetooth.",
-        "btDetailsHelp": "L'état de cette manette.",
+        "btDetailsHelp": "L'état de cet appareil.",
         "btState": "État",
-        "btGone": "Cette manette n'est plus appairée.",
-        "btForget": "Oublier cette manette",
+        "btName": "Nom",
+        "btNameHelp": "Le nom que cette machine donne à l'appareil, pour distinguer deux manettes. Vide, il reprend le sien.",
+        "btNameInvalid": "Un nom sur une ligne, de 40 caractères au plus.",
+        "btGone": "Cet appareil n'est plus appairé.",
+        "btForget": "Oublier cet appareil",
         "btForgetHelp": "Il faudra l'appairer à nouveau pour s'en servir.",
-        "btForgetConfirm": "Oublier cette manette ?",
-        "btForgotten": "Manette oubliée.",
+        "btForgetConfirm": "Oublier cet appareil ?",
+        "btForgotten": "Appareil oublié.",
         "diskPlugged": "Disques branchés",
-        "diskPluggedHelp": "Choisissez un disque branché : son nom et son dossier se remplissent."
+        "diskPluggedHelp": "Choisissez un disque branché : son nom et son dossier se remplissent.",
+        "pair": "Configurer depuis un téléphone",
+        "pairHelp": "Scannez ce code avec l'application GameFlex pour Android (GameFlex OS › Configurer GameFlex OS), puis tapez dans l'application le code que cet écran montrera.",
+        "pairClosed": "Le téléphone « {{name}} » est appairé depuis le démarrage de cette machine. Pour appairer un autre téléphone, redémarrez-la.",
+        "pairNoNetwork": "Cette machine n'est sur aucun réseau : branchez un câble, ou un clavier et une souris pour régler le Wi-Fi.",
+        "phones": "Téléphones appairés",
+        "phonesHelp": "Les téléphones qui configurent cette machine depuis l'application GameFlex pour Android.",
+        "phonesRowHelp": "Configurer cette machine depuis un téléphone, et les téléphones appairés.",
+        "phonesNone": "Aucun",
+        "phonesCount_one": "{{count}} téléphone",
+        "phonesCount_other": "{{count}} téléphones",
+        "phonesEmpty": "Aucun téléphone appairé.",
+        "phonePaired": "Appairé le {{date}}",
+        "phoneForget": "Oublier ce téléphone",
+        "phoneSelf": "Ce téléphone",
+        "phoneSelfHelp": "Appairé le {{date}}. Pour le retirer : « Oublier cette machine », dans l'application.",
+        "phoneForgetMessage": "« {{name}} » ne pourra plus configurer cette machine sans être appairé de nouveau.",
+        "phoneForgotten": "Téléphone oublié.",
+        "federation": "Serveurs fédérés",
+        "federationHelp": "Les serveurs dont cette machine montre les jeux : en rejoindre un, s'y authentifier.",
+        "federationServersHelp": "Les serveurs dont cette machine voit et télécharge les jeux.",
+        "federationJoinHelp": "Avec son adresse et le code de son mode appairage.",
+        "federationServerHelp": "Le nom qu'il se donne, et son adresse.",
+        "federationNeedsAdmin": "Créez d'abord l'administrateur de cette machine : c'est sous son compte qu'elle rejoint ses serveurs fédérés et s'y authentifie."
     },
     "switches": {
         "on": "Oui",
@@ -3244,14 +3653,16 @@
         "open": "Ouvert",
         "muted": "Coupé",
         "fullscreen": "Plein écran",
-        "normal": "Normal"
+        "normal": "Normal",
+        "started": "Démarré",
+        "stopped": "Arrêté"
     },
     "dangerHelp": "Ce qui ne se défait pas.",
-    "feedback": {
-        "ok": "OK"
-    },
     "filters": {
-        "all": "Tout"
+        "all": "Tout",
+        "statusesHelp": "Comment chaque jeu tourne ici. En éteindre un écarte ses jeux de la liste.",
+        "sizeHelp": "Écarter les petits jeux, ou voir les plus lourds d'abord.",
+        "sourcesHelp": "D'où viennent les jeux. En éteindre une écarte ses jeux de la liste."
     },
     "castPage": {
         "title": "Envoyer au téléviseur",
@@ -3264,7 +3675,7 @@
         "title": "Clavier",
         "space": "Espace",
         "done": "OK",
-        "symbols": "?123",
+        "symbols": "#+=",
         "letters": "ABC",
         "shift": "Majuscule",
         "erase": "Effacer",
@@ -3278,7 +3689,6 @@
         "password": "Mot de passe",
         "confirm": "Confirmez le mot de passe",
         "submit": "Créer le compte",
-        "signOut": "Quitter",
         "failed": "Le compte n'a pas été créé.",
         "signInFailed": "Le compte est créé : connectez-vous avec lui."
     },
@@ -3320,6 +3730,7 @@
         "reinstallHere": "Le jeu est déjà installé ici : son installateur repassera dans cette installation.",
         "reinstallConfirm": "{{name}} est déjà installé sur {{place}}. Relancer son installation au même endroit ?",
         "portableTaken": "Ce jeu est déjà installé sur le disque de sa source.",
+        "unfinishedStatus": "Inachevée",
         "unfinishedOn": "Installation inachevée",
         "updatesSection": "Mises à jour",
         "updatesSectionHelp": "Les mises à jour posées dans le dossier « updates » du jeu. Chacune s'installe dans une partie, sur le jeu installé : ses sauvegardes et ses réglages restent.",
@@ -3328,10 +3739,19 @@
         "updateTitle": "Installer la mise à jour",
         "updateConfirm": "Installer {{update}} sur {{name}} ({{place}}) ? Elle s'exécute dans une partie.",
         "updateGo": "Installer",
-        "removeUnfinished": "Supprimer l'installation inachevée ({{place}})",
-        "removeUnfinishedHelp": "Une installation interrompue avant la fin. Relancer l'installation au même endroit la reprend.",
-        "removeUnfinishedConfirm": "Supprimer l'installation inachevée de {{name}} sur {{place}} ?",
-        "unfinishedRemoved": "Installation inachevée supprimée ({{place}})."
+        "unfinishedSection": "Inachevée ?",
+        "unfinishedSectionHelp": "Quand une installation s'est arrêtée avant la fin : dites si le jeu est bien installé, ou supprimez ce qu'elle a laissé. Relancer l'installation au même endroit la reprend.",
+        "unfinishedDone": "Installation terminée ?",
+        "unfinishedDoneHelp": "Le jeu rejoint la liste des jeux installés de cet emplacement.",
+        "unfinishedDoneConfirm": "{{name}} est-il bien installé sur {{place}} ? Il rejoindra la liste des jeux installés.",
+        "unfinishedDoneGo": "Il est installé",
+        "unfinishedRemove": "Supprimer l'installation inachevée ?",
+        "unfinishedRemoveHelp": "Ce que l'installateur a posé sur cet emplacement est supprimé.",
+        "unfinishedRemoveConfirm": "Supprimer l'installation inachevée de {{name}} sur {{place}} ? Ce que l'installateur a posé est supprimé.",
+        "unfinishedRemoveGo": "Supprimer",
+        "unfinishedConfirmed": "{{name}} est installé sur {{place}}.",
+        "unfinishedRemoved": "Installation inachevée supprimée ({{place}}).",
+        "detailsHelp": "Ce jeu PC et où il est installé."
     },
     "installsPlace": {
         "disk": "Emplacement",
@@ -3357,12 +3777,280 @@
         "setupHelp": "Choisissez d'abord où garder Steam et ses jeux.",
         "setupPlaceHelp": "Où garder Steam et ses jeux. Continuer ouvre Steam pour que vous vous y connectiez ; l'emplacement se change ensuite dans Réglages › PC › Steam, sans rien réinstaller.",
         "setupDiskHelp": "Le disque où garder Steam et ses jeux.",
-        "setupGo": "Continuer"
+        "setupGo": "Continuer",
+        "signOut": "Se déconnecter",
+        "signOutHelp": "Steam oublie ce compte sur ce serveur : ses jeux restent installés, mais pour les lancer il faudra vous reconnecter.",
+        "signOutConfirm": "Déconnecter {{account}} de Steam ? Il faudra vous reconnecter dans Steam pour jouer à ses jeux.",
+        "signedOut": "Déconnecté de Steam."
     },
     "installs": {
         "uninstall": "Désinstaller",
         "uninstallHelp": "Retire le jeu installé. Les sauvegardes restent ; le réinstaller demande sa source.",
         "confirm": "Désinstaller {{name}} ?",
         "uninstalled": "{{name}} désinstallé."
+    },
+    "vpn": {
+        "loadFailed": "Impossible de lire l'état du VPN.",
+        "modeTitle": "VPN",
+        "modeHelp": "Un tunnel chiffré qui laisse vos appareils joindre ce serveur hors de la maison, comme s'ils étaient sur son réseau.",
+        "mode": "VPN à utiliser",
+        "modeRowHelp": "Celui qui mène vos appareils à ce serveur.",
+        "off": "Éteint",
+        "builtin": "VPN intégré",
+        "offHelp": "GameFlex ne lance pas son VPN. Sur le même réseau, aucun VPN n'est nécessaire ; depuis l'extérieur, vous pouvez passer par le VPN de votre choix.",
+        "builtinHelp": "GameFlex relie directement vos appareils et serveurs GameFlex par WireGuard, sans autre VPN à installer. Il faut ouvrir son port sur votre box.",
+        "turnedOn": "VPN intégré allumé",
+        "turnedOff": "VPN intégré éteint",
+        "outsideTitle": "Hors de la maison",
+        "outsideHelp": "Ce qu'il faut pour que vos appareils joignent ce serveur depuis l'extérieur.",
+        "state": "État",
+        "running": "En marche",
+        "waiting": "En attente de l'adresse publique",
+        "starting": "Démarrage…",
+        "stopped": "Éteint",
+        "problems": {
+            "vpn_port_busy": "Le port est déjà pris par un autre programme",
+            "vpn_no_address": "Ce serveur n'a pas d'adresse sur son réseau",
+            "vpn_failed": "Le VPN n'a pas pu démarrer"
+        },
+        "port": "Port à ouvrir sur la box",
+        "portHelpHome": "À rediriger vers cet appareil sur votre box. Il se change à l'accueil de l'application : Serveur › Port du VPN.",
+        "portHelpServer": "À rediriger vers ce serveur sur votre box. Il se change sur le serveur : GAMEFLEX_VPN_PORT dans son fichier .env, puis ./launch.sh.",
+        "endpoint": "Adresse publique",
+        "endpointHelp": "Celle que vos appareils joignent depuis l'extérieur. Pas une adresse proxifiée par Cloudflare ou un autre service.",
+        "endpointFormHelp": "L'adresse IP publique de votre connexion internet, ou un nom qui y mène directement, suivi du port s'il n'est pas {{port}}. Pas un nom proxifié par Cloudflare ou un autre service : le VPN ne passe pas par eux.",
+        "endpointSaved": "Adresse publique enregistrée",
+        "endpointRemoved": "Adresse publique retirée",
+        "endpointInvalid": "Ce n'est pas une adresse : un nom ou une adresse IP, et peut-être :port.",
+        "endpointFirst": "Donnez d'abord l'adresse publique.",
+        "devicesTitle": "Appareils",
+        "devicesHelp": "Les appareils qui peuvent se connecter par le VPN.",
+        "noDevice": "Aucun appareil.",
+        "newDevice": "Ajouter un appareil",
+        "newDeviceHelp": "Un téléphone ou un PC avec l'application WireGuard.",
+        "newDeviceTitle": "Pour quel appareil",
+        "newDeviceFormHelp": "Il recevra son QR et son fichier de configuration, à ouvrir dans l'application WireGuard.",
+        "deviceName": "Nom de l'appareil",
+        "deviceNameHelp": "Pour le reconnaître dans la liste.",
+        "deviceNamePlaceholder": "Mon téléphone",
+        "create": "Créer",
+        "createdTitle": "Configuration de {{label}}",
+        "createdHelp": "Scannez ce QR avec l'application WireGuard, ou ouvrez-y le fichier. Il ne sera montré qu'une seule fois.",
+        "qrAlt": "QR de la configuration WireGuard",
+        "config": "Configuration",
+        "configHelp": "Le texte du fichier, à coller dans l'application WireGuard.",
+        "download": "Télécharger le fichier",
+        "downloadHelp": "Le fichier .conf, à ouvrir dans l'application WireGuard.",
+        "done": "J'ai gardé la configuration",
+        "doneHelp": "Revenir aux appareils.",
+        "neverConnected": "Jamais connecté",
+        "deviceHelp": "Cet appareil et sa connexion.",
+        "lastSeen": "Dernière connexion",
+        "address": "Adresse dans le VPN",
+        "traffic": "Échangé",
+        "received": "Vers le serveur",
+        "sent": "Vers l'appareil",
+        "added": "Ajouté le",
+        "access": "Son accès",
+        "accessHelp": "Retirer cet accès retire aussi son tunnel.",
+        "accessServer": "Serveur fédéré",
+        "accessAccount": "Compte de {{account}}",
+        "manual": "Ajouté à la main",
+        "refusedTitle": "Refusé",
+        "refused": {
+            "account_suspended": "Compte suspendu",
+            "account_deactivated": "Compte désactivé",
+            "access_expired": "Accès échu"
+        },
+        "remove": "Retirer cet appareil",
+        "removeHelp": "Il ne pourra plus se connecter.",
+        "removeConfirm": "{{label}} ne pourra plus se connecter par le VPN.",
+        "removeAction": "Retirer",
+        "removed": "{{label}} retiré",
+        "moreHelp": "Donner le VPN à un appareil sans GameFlex.",
+        "createdMoreHelp": "Garder la configuration, puis revenir au VPN.",
+        "clientOnNote": "Le VPN des serveurs de cet appareil est activé : choisir le VPN intégré le désactivera. Cet appareil fait l'un ou l'autre."
+    },
+    "vpnClient": {
+        "loadFailed": "Impossible de lire l'état du VPN de cet appareil.",
+        "title": "VPN des serveurs",
+        "help": "Hors de la maison, cet appareil joint les serveurs que vous avez rejoints par leur VPN intégré. Chez vous, il les joint en direct.",
+        "use": "Passer par le VPN des serveurs",
+        "useHelp": "Chaque serveur est d'abord essayé en direct ; seuls ceux qui ne répondent pas passent par leur VPN.",
+        "turnedOn": "VPN des serveurs activé.",
+        "turnedOff": "VPN des serveurs désactivé.",
+        "serverOnNote": "Le VPN intégré de cet appareil est en marche : l'activer le mettra sur Éteint. Cet appareil fait l'un ou l'autre.",
+        "allow": "Autoriser le VPN",
+        "allowHelp": "La fenêtre d'Android qui permet à GameFlex d'ouvrir un VPN.",
+        "serversTitle": "Serveurs rejoints",
+        "serversHelp": "Comment cet appareil joint chacun de vos serveurs.",
+        "noServer": "Aucun serveur rejoint.",
+        "states": {
+            "off": "Pas de VPN",
+            "checking": "Essai en cours…",
+            "direct": "Direct",
+            "tunnel": "Par le VPN",
+            "unreachable": "Injoignable",
+            "noVPN": "Pas de VPN intégré",
+            "refused": "Refusé"
+        },
+        "problems": {
+            "unsupported": "Pas encore disponible sur cet appareil.",
+            "noNetworkManager": "Pas encore disponible sur ce système.",
+            "browser": "Pas encore disponible dans un navigateur. Si cet appareil a l'application WireGuard, elle peut joindre un serveur par son VPN : l'administrateur du serveur en crée l'accès dans Réglages › VPN › Ajouter un appareil (un QR ou un fichier .conf). Sur Android, l'application GameFlex FE le fait elle-même.",
+            "mountFailed": "Le système de cet appareil a refusé le VPN.",
+            "vpnPermission": "Android doit autoriser GameFlex à ouvrir un VPN. Il n'en garde qu'un à la fois : celui que vous utilisez déjà serait coupé.",
+            "noScreen": "Ouvrez GameFlex sur cet appareil pour l'autoriser."
+        }
+    },
+    "submit": {
+        "state": {
+            "unchanged": "Rien n'a changé.",
+            "changed": "Des changements à enregistrer.",
+            "broken": "Un champ est à compléter ou à corriger.",
+            "pending": "Envoi en cours…"
+        },
+        "code": {
+            "idle": "Aucun code saisi.",
+            "ready": "Prêt."
+        },
+        "mfaRenew": {
+            "idle": "Votre mot de passe et un code de l'application sont demandés.",
+            "ready": "Prêt : les anciens codes cesseront de marcher."
+        },
+        "mfaDisable": {
+            "idle": "Votre mot de passe et un code de l'application sont demandés.",
+            "ready": "Prêt : la double authentification sera désactivée.",
+            "required": "Ce serveur l'exige pour votre compte : elle reste active."
+        },
+        "mfaEnable": {
+            "idle": "Le code que montre l'application est demandé.",
+            "ready": "Prêt : la double authentification sera activée."
+        },
+        "mfaStart": {
+            "idle": "Votre mot de passe est demandé.",
+            "ready": "Prêt : la clé va s'afficher."
+        },
+        "myFedCreate": {
+            "idle": "Le nom de la connexion et sa durée sont demandés.",
+            "ready": "Prêt : la connexion sera délivrée."
+        },
+        "myFedExtend": {
+            "idle": "Une durée est demandée.",
+            "ready": "Prêt : la connexion sera prolongée."
+        },
+        "vpnCreate": {
+            "idle": "Le nom de l'appareil est demandé.",
+            "ready": "Prêt : l'appareil sera ajouté."
+        },
+        "rpRegister": {
+            "idle": "Les renseignements de la console sont demandés.",
+            "ready": "Prêt : la console sera ajoutée."
+        },
+        "cheatAdd": {
+            "idle": "Aucun code saisi.",
+            "ready": "Prêt : le code sera ajouté.",
+            "unsupported": "L'émulateur de ce jeu n'applique pas de codes."
+        },
+        "diskAdd": {
+            "idle": "Le nom du disque et son dossier sont demandés.",
+            "ready": "Prêt : le disque sera ajouté."
+        },
+        "desktopJoin": {
+            "idle": "L'adresse du serveur est demandée.",
+            "ready": "Prêt : l'adresse sera vérifiée."
+        },
+        "wifiConnect": {
+            "idle": "Le mot de passe du réseau est demandé.",
+            "ready": "Prêt : la machine va se connecter."
+        },
+        "accessCreate": {
+            "idle": "Le nom de l'accès est demandé.",
+            "ready": "Prêt : l'accès sera délivré."
+        },
+        "serverJoin": {
+            "idleCode": "L'adresse du serveur et son code à 6 chiffres sont demandés.",
+            "idleInvitation": "Une invitation est demandée.",
+            "idleToken": "Le lien du serveur et son jeton sont demandés.",
+            "ready": "Prêt : le serveur sera vérifié puis ajouté."
+        },
+        "steamSetup": {
+            "ready": "Prêt : Steam va s'ouvrir.",
+            "unavailable": "La console Steam n'est pas disponible sur ce serveur."
+        },
+        "memberCreate": {
+            "idle": "L'identifiant et le nom affiché du membre sont demandés.",
+            "ready": "Prêt : le compte sera créé."
+        },
+        "pcInstall": {
+            "ready": "Prêt : l'installation commencera à cet emplacement.",
+            "readyReinstall": "Prêt : le jeu sera réinstallé à cet emplacement.",
+            "readyPortable": "Prêt : le jeu sera gardé tel quel, sans installation.",
+            "done": "Ce jeu est déjà prêt à cet emplacement.",
+            "unavailable": "La console PC n'est pas disponible sur ce serveur."
+        },
+        "metaRefetch": {
+            "ready": "Prêt : la fiche de {{name}} sera relue."
+        },
+        "metaCopy": {
+            "ready": "Prêt : la fiche de {{name}} sera copiée."
+        },
+        "metaStatus": {
+            "none": "Aucun émulateur n'est installé pour ce jeu."
+        },
+        "metaForget": {
+            "idle": "Aucune source choisie.",
+            "ready": "Prêt : {{source}} sera oubliée, après confirmation."
+        },
+        "saveSend": {
+            "idle": "Aucun serveur choisi.",
+            "ready_one": "Prêt : la sauvegarde partira vers {{count}} serveur.",
+            "ready_other": "Prêt : la sauvegarde partira vers {{count}} serveurs."
+        },
+        "probe": {
+            "idle": "Rien n'a encore été mesuré.",
+            "measuring": "Mesure en cours…",
+            "measured": "Mesuré à {{at}} : {{latency}}, {{throughput}}."
+        },
+        "keyboardSend": {
+            "idle": "Aucun texte saisi.",
+            "ready": "Prêt."
+        },
+        "federatedSignIn": {
+            "idleCode": "Le code à 6 chiffres est demandé.",
+            "idleInvitation": "Une invitation est demandée.",
+            "idleToken": "Le jeton est demandé.",
+            "ready": "Prêt : la connexion à {{server}} sera vérifiée."
+        },
+        "login": {
+            "idle": "Votre nom d'utilisateur et votre mot de passe sont demandés.",
+            "ready": "Prêt."
+        },
+        "loginCode": {
+            "idle": "Votre nom d'utilisateur et le code de votre application d'authentification sont demandés.",
+            "ready": "Prêt."
+        },
+        "join": {
+            "idle": "Un mot de passe, puis sa confirmation, sont demandés.",
+            "ready": "Prêt."
+        },
+        "pinUnlock": {
+            "idle": "Les 4 chiffres du code sont demandés."
+        },
+        "reactivate": {
+            "ready": "Prêt : votre compte sera réactivé."
+        },
+        "rootSetup": {
+            "idle": "Un nom d'utilisateur et un mot de passe confirmé sont demandés.",
+            "ready": "Prêt : le compte sera créé, puis ouvert."
+        },
+        "recoveryCodes": {
+            "idle": "Pas encore copiés.",
+            "copied": "Copiés : rangez-les avant de continuer."
+        },
+        "pairingMode": {
+            "ready": "Prêt : un code à 6 chiffres s'affichera pendant 5 minutes.",
+            "idleDuration": "La durée de la connexion est demandée."
+        }
     }
 }

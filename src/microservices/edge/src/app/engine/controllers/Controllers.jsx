@@ -161,12 +161,11 @@ export const RETRO_BUTTON_INDEX = {
     OPTIONS: 3,
     SHARE: 2,
     TOUCHPAD: 2,
-    // LE BOUTON PS — pas un bit libretro (ils s'arrêtent à 15) : l'index du
-    // bouton « guide » de la Gamepad API, que key-mapping.js lui donne déjà
-    // (dualshock3, dualsense). Un cœur libretro ne le demande jamais ; le
-    // pont X du téléphone en fait la touche que le profil de RPCS3 lui
-    // attribue (GlibcGuest.RPCS3_KEYS). Sans lui, le PS de la DualShock 3
-    // dessinée ne partait nulle part.
+    // LE BOUTON PS DESSINÉ (la DualSense de la PS4/PS5 ; la PS3 n'en a plus,
+    // `#880`) — pas un bit libretro (ils s'arrêtent à 15) : l'index du bouton
+    // « guide » de la Gamepad API. Un cœur libretro ne le demande jamais ; le
+    // pont X du téléphone en fait la touche de son profil. Le guide d'une
+    // manette physique, lui, n'arrive plus jusqu'ici : il ouvre le menu.
     PS: 16,
 };
 

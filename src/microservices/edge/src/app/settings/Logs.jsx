@@ -8,7 +8,6 @@ import { deleteLog, fetchLogs } from "../libs/api.js";
 import { can, useData } from "../libs/data.jsx";
 import { fact, formatSize } from "../libs/format.js";
 import { toast } from "../shell/Shell.jsx";
-import { useFeedback } from "../bricks/use-feedback.jsx";
 import { Form, useCalendarDays } from "../ui/Forms.jsx";
 import SettingsPage, { useQueryState, useSettingsNavigation } from "./SettingsPage.jsx";
 import { BlockRow } from "../bricks/BlockRow.jsx";
@@ -67,7 +66,6 @@ function DateRangeRow({ from, to, onChange }) {
 
 export default function Logs() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { open } = useSettingsNavigation();
     const { capabilities } = useData();
     const [logs, setLogs] = useState([]);
@@ -80,7 +78,7 @@ export default function Logs() {
     useEffect(() => {
         fetchLogs().then((answer) => {
             if (!answer.ok) {
-                toast(answer.errorMessage || t("logs.loadFailed"));
+                toast(answer.errorMessage || t("logs.loadFailed"), "danger");
             }
             setLogs(answer.data?.logs || []);
             setLoading(false);
@@ -98,9 +96,9 @@ export default function Logs() {
         const deleted = results.filter((answer) => answer.ok).length;
         const failedCount = results.length - deleted;
         if (failedCount) {
-            feedback.warning(t("logs.deletedPartial", { deleted, failed: failedCount }));
+            toast(t("logs.deletedPartial", { deleted, failed: failedCount }), "warning");
         } else {
-            feedback.success(t("logs.deletedMany", { count: deleted }));
+            toast(t("logs.deletedMany", { count: deleted }), "success");
         }
         const gone = new Set(filtered.filter((_, index) => results[index].ok).map((log) => log.path));
         setLogs((current) => current.filter((log) => !gone.has(log.path)));
@@ -113,7 +111,8 @@ export default function Logs() {
                     page={Number(read("page")) || 1} onPage={(page) => update({ page })}
                     found={t("logs.logsFound", { count: filtered.length })} empty={t(logs.length ? "logs.noMatch" : "logs.noLogs")} noMatch={t("logs.noMatch")}
                     filterCount={from || to ? 1 : 0}
-                        filters={[{ key: "dates", title: t("logs.filterDates"), rows: <DateRangeRow from={from} to={to} onChange={(start, end) => update({ from: start, to: end, page: 1 })} /> }]}
+                    filters={[{ key: "dates", title: t("logs.filterDates"), help: t("logs.filterDatesHelp"),
+                        rows: <DateRangeRow from={from} to={to} onChange={(start, end) => update({ from: start, to: end, page: 1 })} /> }]}
                     render={(log) => (
                         <NavRow key={log.path} id={`lg-open-${log.path}`} icon="bi-journal-text" label={log.name} onOpen={() => open(logPath(log.path), `lg-open-${log.path}`, { log })}
                             help={[fact(t("facts.date"), [log.day, log.session].filter(Boolean).join(" ")), fact(t("game.size"), formatSize(log.sizeBytes))]} />

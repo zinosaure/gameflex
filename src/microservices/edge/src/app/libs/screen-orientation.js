@@ -27,12 +27,23 @@ import { hasPhysicalGamepad, onGamepadPresence } from "../engine/libs/gamepad-pr
 //   - « portrait-half », le demi-écran des manettes clipsées (plus bas).
 // Le portrait verrouillé n'en est plus : le verrou de rotation du téléphone
 // fait la même chose.
+//
+// GARDÉE, OU POUR LA PARTIE SEULEMENT (`#906` ; le porteur, 2026-12-08 :
+// « une rotation d'écran/fullscreen qui se fait dans une session/partie doit
+// être temporaire que pour la partie. Une fois quitter la partie on retourne
+// comme avant. Par contre, si on a changé le fullscreen et/ou la rotation dans
+// settings/application. Alors ça doit rester permanent jusqu'à changement. ») :
+//   - Réglages › Application la GARDE (`current`) ;
+//   - les tuiles de rotation d'une partie la posent POUR LA PARTIE (`forGame`),
+//     sans rien garder, et la partie quittée la rend (`endGameOrientation`).
+// L'écran suit `forGame` quand il y en a une, `current` sinon.
 const KEY = "gameflex_screen_orientation";
 const DEFAULT_ORIENTATION = "auto";
 
 export const SCREEN_ORIENTATIONS = ["auto", "landscape-reverse", "landscape", "portrait-half"];
 
 let current = read();
+let forGame = null;
 const listeners = new Set();
 
 function read() {
@@ -45,29 +56,55 @@ function read() {
     }
 }
 
+// Celle que l'écran doit montrer maintenant : celle de la partie, ou la gardée.
 export function getScreenOrientation() {
-    return current;
+    return forGame ?? current;
 }
 
-export function setScreenOrientation(mode) {
+// `forGame` : pour la partie seulement (les tuiles de son menu), rien n'est gardé. Revenue à la gardée — l'écran droit
+// compte pour le demi-écran, comme dans les tuiles —, la partie n'a plus d'orientation à elle.
+export function setScreenOrientation(mode, { forGame: onlyForGame = false } = {}) {
     if (!SCREEN_ORIENTATIONS.includes(mode)) {
         return Promise.resolve(false);
     }
-    try {
-        window.localStorage.setItem(KEY, mode);
-    } catch {
-        /* stockage indisponible — la valeur en mémoire vaut pour cette visite */
+    if (onlyForGame) {
+        forGame = mode === current || (mode === "auto" && current === "portrait-half") ? null : mode;
+    } else {
+        try {
+            window.localStorage.setItem(KEY, mode);
+        } catch {
+            /* stockage indisponible — la valeur en mémoire vaut pour cette visite */
+        }
+        current = mode;
+        forGame = null;
     }
-    current = mode;
-    listeners.forEach((listener) => listener());
-    watchHalfScreen();
+    changed();
 
     return applyScreenOrientation();
+}
+
+// LA PARTIE QUITTÉE (`#906`) : l'orientation gardée revient. Rendu : vrai si la partie en avait une à elle.
+export function endGameOrientation() {
+    if (forGame === null) {
+        return false;
+    }
+    forGame = null;
+    changed();
+    applyScreenOrientation();
+
+    return true;
+}
+
+function changed() {
+    listeners.forEach((listener) => listener());
+    watchHalfScreen();
 }
 
 // L'application pivote d'elle-même — c'est l'activité qui tourne, et elle
 // garde le réglage. Rendu : vrai si l'hôte l'a pris. Hors de l'application,
 // rien à demander : la page de jeu s'en charge pendant une partie.
+// `keep` : l'activité ne garde pas l'orientation d'une partie (`#906`) — tuée en
+// pleine partie, l'application repart dans la gardée.
 //
 // Vers NOTRE serveur (le chemin relatif), jamais vers l'hôte d'une partie fédérée
 // qu'une page de jeu aurait posé en surcharge : c'est ce téléphone qui tourne.
@@ -79,7 +116,7 @@ export function applyScreenOrientation() {
     return fetch(`/api/v1/device/orientation`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: current }),
+        body: JSON.stringify({ mode: getScreenOrientation(), keep: forGame === null }),
     }).then((response) => response.ok).catch(() => false);
 }
 
@@ -155,7 +192,7 @@ function applyHalfScreen() {
     const root = document.documentElement;
     const portrait = window.matchMedia?.("(orientation: portrait)").matches ?? true;
 
-    if (current === "portrait-half" && portrait && hasPhysicalGamepad()) {
+    if (getScreenOrientation() === "portrait-half" && portrait && hasPhysicalGamepad()) {
         // Debout, la hauteur de l'écran est son grand côté — quel que soit le
         // sens dans lequel le navigateur rapporte ses dimensions.
         const screenHeight = Math.max(window.screen.width, window.screen.height);
@@ -171,10 +208,12 @@ function applyHalfScreen() {
 // Les manettes ne se surveillent que dans ce mode : les autres n'en ont pas
 // besoin, et la surveillance sonde toutes les deux secondes.
 function watchHalfScreen() {
-    if (current === "portrait-half" && !unwatchGamepads) {
+    const half = getScreenOrientation() === "portrait-half";
+
+    if (half && !unwatchGamepads) {
         unwatchGamepads = onGamepadPresence(applyHalfScreen);
         window.addEventListener("resize", applyHalfScreen);
-    } else if (current !== "portrait-half" && unwatchGamepads) {
+    } else if (!half && unwatchGamepads) {
         unwatchGamepads();
         unwatchGamepads = null;
         window.removeEventListener("resize", applyHalfScreen);

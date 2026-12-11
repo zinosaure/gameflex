@@ -1,7 +1,7 @@
-import NintendoSwitchPad from "./NintendoSwitch.jsx";
-import PlayStation3Pad from "./PlayStation3.jsx";
-import PlayStation4Pad from "./PlayStation4.jsx";
-import XboxPad from "./Xbox.jsx";
+import NintendoSwitchPad, { BUTTON_TO_PROFILE_ID as SWITCH_NAMES } from "./NintendoSwitch.jsx";
+import PlayStation3Pad, { BUTTON_TO_PROFILE_ID as PS3_NAMES } from "./PlayStation3.jsx";
+import PlayStation4Pad, { BUTTON_TO_PROFILE_ID as PS4_NAMES } from "./PlayStation4.jsx";
+import XboxPad, { BUTTON_TO_PROFILE_ID as XBOX_NAMES } from "./Xbox.jsx";
 
 // The console → on-screen-pad lookup streamex's own Player.jsx used to
 // declare locally — moved here so stream/shared/controller-layout.js (the
@@ -77,17 +77,12 @@ export const CONSOLE_PAD_LABELS = {
 // both had to leave. Keyed by console so the hook can be mounted by the
 // session, not by the drawing.
 //
-// Index 16 is the standard layout's "guide" button (PS / Home / Xbox). It goes
-// only where the emulator does something with it — checked in a real session on
-// 2026-11-13 (chantier 52), by sending `gp:PS` on the input channel:
-//   - PS3/PS4/PS5 (`ps`) : the console's own PS button;
-//   - Xbox (xemu, `home` in xbox.json) : opens xemu's own menu (pause, snapshot,
-//     disc, settings, exit — xui/main.cc, "If the guide button is pressed, wake
-//     the ui");
-//   - Switch (Eden), Wii U (Cemu) : nothing — Eden shows no menu (no home applet
-//     outside its optional overlay), Cemu ignores the DSU home byte. Their tables
-//     stop at 15. Xbox 360 (Xenia) and the PC ports were not checked: they share
-//     xbox.json but keep the 15-entry table.
+// Index 16, the standard layout's "guide" button (PS / Home / Xbox), is in no
+// table: by default it is the controller's Home role, which opens the game
+// menu on every console (#880, #105, engine/libs/gamepad-preferences.js
+// PAD_ROLE_DEFAULTS) and never reaches the emulator. The PS button of the PS4/PS5 is
+// the one drawn on screen (PlayStation4.jsx); the PS3 has none (the owner,
+// 2026-12-07: "pour la PS3 ça devrait même être interdit").
 const STANDARD_FACE_TO_DPAD = ["dup", "ddown", "dleft", "dright"];
 
 // Les deux SEULS ordres qui existent, écrits une fois.
@@ -103,7 +98,6 @@ const DUALSHOCK_ORDER = [
 	"l1", "r1", "l2", "r2",
 	"select", "start", "l3", "r3",
 	...STANDARD_FACE_TO_DPAD,
-	"ps",
 ];
 
 // La Switch, la Wii U et la Xbox déclarent les mêmes identifiants (vérifié
@@ -115,13 +109,28 @@ const ABXY_ORDER = [
 	...STANDARD_FACE_TO_DPAD,
 ];
 
+// LES NOMS DU DESSIN VERS LE PROFIL, par console (`#922`) : la table de chaque manette dessinée, celle par laquelle la
+// correspondance d'une manette physique (des noms de la manette virtuelle : CROSS, LB, DPAD_UP) trouve les boutons du
+// profil (use-streamex-physical-input.js). Les mêmes consoles que CONSOLE_PADS, avec le même dessin.
+export const CONSOLE_PROFILE_NAMES = {
+	switch: SWITCH_NAMES,
+	switch2: SWITCH_NAMES,
+	ps3: PS3_NAMES,
+	ps4: PS4_NAMES,
+	ps5: PS4_NAMES,
+	xbox: XBOX_NAMES,
+	xbox360: XBOX_NAMES,
+	ports: XBOX_NAMES,
+	wiiu: SWITCH_NAMES,
+};
+
 export const CONSOLE_GAMEPAD_ORDER = {
 	switch: ABXY_ORDER,
 	switch2: ABXY_ORDER,
 	ps3: DUALSHOCK_ORDER,
 	ps4: DUALSHOCK_ORDER,
 	ps5: DUALSHOCK_ORDER,
-	xbox: [...ABXY_ORDER, "home"],
+	xbox: ABXY_ORDER,
 	xbox360: ABXY_ORDER,
 	ports: ABXY_ORDER,
 	wiiu: ABXY_ORDER,

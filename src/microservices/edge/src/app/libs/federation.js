@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { kernel } from "./api.js";
+import { kernel, onIdentityChanged } from "./api.js";
+import { chooseClientAccount, CLIENT, openClientSession, signInClientAccount, signOutClientAccount } from "./client.js";
 import { allows } from "./data.jsx";
 
 // NOTRE COMPTE CHEZ UN SERVEUR FÉDÉRÉ (chantier 20) : notre kernel garde le jeton qu'on a collé une fois et ouvre une
@@ -27,6 +28,13 @@ try {
 const MARGIN_MS = 60 * 60 * 1000;
 const held = new Map();
 const listeners = new Set();
+// UNE SESSION REFUSÉE DÈS SA NAISSANCE NE SE REDEMANDE PAS AUSSITÔT : son hôte la refuse alors qu'il vient de la
+// délivrer (deux portes qui ne s'accordent pas, chantier 100) — la redemander tournait sans fin, des dizaines de fois par
+// seconde. Ce serveur répond alors « refusée » une minute, ou jusqu'au prochain geste sur ses comptes.
+const QUARANTINE_MS = 60 * 1000;
+const received = new Map();
+const quarantined = new Map();
+const release = (serverId) => quarantined.delete(String(serverId));
 
 // Une session obtenue, collée, oubliée ou refusée : ceux qui en dépendent la redemandent. Un abonné qui échoue
 // n'empêche pas les autres d'être prévenus.
@@ -36,6 +44,17 @@ const announce = () => listeners.forEach((listener) => {
     } catch {
         // Rien : les autres abonnés passent quand même.
     }
+});
+
+// CES SESSIONS SONT CELLES DU COMPTE DE LA PAGE (le porteur, 2026-12-07, `#876` : « je suis connecté sur le lien du OS
+// avec mon autre compte Gixi et pourtant ca m'affiche resume ») : la fenêtre de GameFlex OS ne se recharge jamais, et
+// changer de compte gardait la session de l'ancien chez chaque serveur fédéré — Gixi y jouait sous le compte de gino.
+// Un autre compte, ou plus aucun : tout s'oublie, et chacun redemande la sienne.
+onIdentityChanged(() => {
+    held.clear();
+    received.clear();
+    quarantined.clear();
+    announce();
 });
 
 export function onFederationSessionChanged(listener) {
@@ -57,12 +76,17 @@ export async function federationSession(serverId) {
     if (kept && Date.parse(kept.expiresAt) - Date.now() > MARGIN_MS) {
         return { ok: true, session: kept };
     }
-    const answer = await kernel(`/servers/${encodeURIComponent(serverId)}/session`);
+    if ((quarantined.get(String(serverId)) || 0) > Date.now()) {
+        return { ok: false, code: "accountRefused" };
+    }
+    // Le client de la fédération l'ouvre lui-même, chez le serveur, avec le compte choisi (libs/client.js).
+    const answer = CLIENT ? await openClientSession(serverId) : await kernel(`/servers/${encodeURIComponent(serverId)}/session`);
 
     if (!answer.ok || !answer.data?.token) {
         return { ok: false, code: answer.errorCode || "serverUnreachable" };
     }
     held.set(String(serverId), answer.data);
+    received.set(String(serverId), Date.now());
 
     return { ok: true, session: answer.data };
 }
@@ -125,8 +149,9 @@ export const pasteFederationToken = (serverId, pasted) => sendFederationAccount(
 // Ou taper le code d'appairage de notre compte de là-bas (chantier 60) : notre kernel l'échange chez lui.
 export const typeFederationCode = (serverId, code) => sendFederationAccount(serverId, { code: code.trim() });
 
+// Le client de la fédération le fait lui-même, chez le serveur, et range le compte avec les autres (libs/client.js).
 async function sendFederationAccount(serverId, body) {
-    const answer = await kernel(`/servers/${encodeURIComponent(serverId)}/account`, {
+    const answer = CLIENT ? await signInClientAccount(serverId, body) : await kernel(`/servers/${encodeURIComponent(serverId)}/account`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -135,18 +160,33 @@ async function sendFederationAccount(serverId, body) {
     if (!answer.ok || !answer.data?.token) {
         return { ok: false, code: answer.errorCode || "serverUnreachable" };
     }
+    release(serverId);
     held.set(String(serverId), answer.data);
+    received.set(String(serverId), Date.now());
     announce();
 
     return { ok: true, session: answer.data };
 }
 
+// Se déconnecter d'un serveur fédéré : notre kernel révoque la connexion chez lui (chantier 100), puis oublie le jeton.
+// `revoked` faux : il n'a pas répondu, la connexion vaut encore là-bas — la page le dit. Au client de la fédération, c'est
+// le compte choisi qui se déconnecte ; le suivant joue (libs/client.js).
 export async function forgetFederationAccount(serverId) {
-    const answer = await kernel(`/servers/${encodeURIComponent(serverId)}/account`, { method: "DELETE" });
+    const answer = CLIENT ? await signOutClientAccount(serverId) : await kernel(`/servers/${encodeURIComponent(serverId)}/account`, { method: "DELETE" });
+    release(serverId);
     held.delete(String(serverId));
     announce();
 
-    return answer.ok || answer.status === 404;
+    return { ok: answer.ok || answer.status === 404, revoked: answer.data?.revoked !== false };
+}
+
+// CHOISIR LE COMPTE QUI JOUE chez un serveur, au client de la fédération (B3.4) : la session de l'ancien s'oublie, et
+// ceux qui en dépendent redemandent celle du nouveau.
+export function chooseFederationAccount(serverId, username) {
+    chooseClientAccount(serverId, username);
+    release(serverId);
+    held.delete(String(serverId));
+    announce();
 }
 
 // Oublier cette session, chez quelque serveur qu'elle ait été prise : son hôte vient de la refuser (kernelChannel le
@@ -158,6 +198,10 @@ export function forgetFederationToken(token) {
         if (session.token === token) {
             held.delete(serverId);
             forgotten = true;
+
+            if (Date.now() - (received.get(serverId) || 0) < QUARANTINE_MS) {
+                quarantined.set(serverId, Date.now() + QUARANTINE_MS);
+            }
         }
     }
 

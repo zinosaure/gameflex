@@ -23,6 +23,7 @@ import (
 
 	"gameflex/consoles"
 	"gameflex/emuparams"
+	"gameflex/libretro/cheats"
 	"gameflex/logfile"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -91,6 +92,9 @@ const (
 	// partie retrouvée après un redémarrage du kernel garde le dessin choisi au lancement.
 	labelPad  = "gameflex.pad"
 	labelBios = "gameflex.bios"
+	// labelPrivate — une partie privée (SpawnSpec.Private, `#838`) : retrouvée après un redémarrage du kernel, elle
+	// le reste.
+	labelPrivate = "gameflex.private"
 )
 
 // isRetroContainer — the compose.service label ("retro-<console>") has been
@@ -253,6 +257,9 @@ type SpawnSpec struct {
 	// InstallsOn — l'emplacement de l'installation d'un jeu PC (chantier 99, PCPlace.Disk) : vide, le dossier de ce
 	// serveur ; sinon le disque interne où elle est, ou où elle se fait.
 	InstallsOn string
+	// Private — une partie que seul son propriétaire voit (`#838`, manager.Session.Private), gardée sur le conteneur
+	// (labelPrivate).
+	Private bool
 }
 
 // gamesDir — le dossier de jeux monté sur /opt/game : celui du disque interne
@@ -308,6 +315,8 @@ type AdoptedSession struct {
 	// Pad — la manette choisie au lancement (labelPad) ; vide, celle que Core donne (consoles.PadOf).
 	Pad  string
 	Port int
+	// Private — une partie privée (labelPrivate, `#838`).
+	Private bool
 	// StartedAt — la création du conteneur, c'est-à-dire le lancement de la
 	// partie : une partie retrouvée après un redémarrage du kernel garde sa
 	// durée (« Live now » l'affiche) au lieu de repartir de zéro.
@@ -907,8 +916,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		environment = append(environment, "GAMEFLEX_EMULATOR_CHOSEN="+spec.EmulatorFile)
 	}
 	// Les paramètres de l'émulateur, s'il en a (emulator_params.go, #347), et les choix du préréglage de ce lancement.
-	if entry, ok := emulatorParamsEnv(config.StorageDir, dockerClient.patchDirs(ctx), spec.Console, spec.Core, spec.Engine, spec.GameID, spec.Choices); ok {
+	internet := false
+	if entry, settings, ok := emulatorParamsEnv(config.StorageDir, dockerClient.patchDirs(ctx), spec.Console, spec.Core, spec.Engine, spec.GameID, spec.Choices); ok {
 		environment = append(environment, entry)
+		internet = spec.Console == "pc" && pcInternet(settings)
 	}
 	pad := SessionPad(spec.Console, spec.Core, spec.Choices)
 
@@ -1283,6 +1294,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 				labelCore:      spec.Core,
 				labelReference: spec.Reference,
 				labelPad:       pad,
+				labelPrivate:   strconv.FormatBool(spec.Private),
 
 				// Explicit compose project/service labels: the streamex
 				// images carry their OWN compose project's labels (they are
@@ -1397,7 +1409,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 			hostConfig.SecurityOpt = []string{"seccomp=" + userfaultfdSeccomp}
 		}
 		if spec.Console == "pc" {
-			pcRights(spec, hostConfig)
+			pcRights(spec, hostConfig, internet)
 		}
 		if spec.Console == "steam" {
 			steamRights(hostConfig, apparmorRestrictsUserns(procUsernsRestriction))
@@ -1475,6 +1487,7 @@ func (dockerClient *Client) AdoptExisting(ctx context.Context) ([]AdoptedSession
 			Core:      labels[labelCore],
 			Pad:       labels[labelPad],
 			Port:      port,
+			Private:   labels[labelPrivate] == "true",
 			StartedAt: time.Unix(listed.Created, 0),
 		})
 	}
@@ -1517,6 +1530,19 @@ func isPortConflict(err error) bool {
 		strings.Contains(message, "address already in use")
 }
 
+// EnsureCheatsFolder — le dossier des codes d'un jeu, `cheats/<console>/<gameid>/`, créé s'il manque. Ses deux niveaux
+// prennent le propriétaire de leur parent (#146, storage.AdoptParentOwner) : à root, la personne ne pourrait plus y
+// poser un fichier de codes à la main.
+func EnsureCheatsFolder(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	storage.AdoptParentOwner(filepath.Dir(dir))
+	storage.AdoptParentOwner(dir)
+
+	return nil
+}
+
 // RetroSpawnSpec is the spawn recipe for one retrogaming session container:
 // the retrogaming image runs the SAME binary in standalone child mode
 // (GAMEFLEX_CHILD_PORT, see retrogaming/internal/retrogaming/child.go), with the
@@ -1527,10 +1553,18 @@ type RetroSpawnSpec struct {
 	SessionID string
 	ConsoleID string
 	Reference string
+	// GameKey — le <gameid> du jeu (metadata.GameKey) : son dossier de codes de
+	// triche, `cheats/<console>/<gameid>/` (chantier 102). Vide : la partie
+	// applique ses codes sans les garder.
+	GameKey   string
 	Core      string
 	Bios      string
 	Username  string
 	GameTitle string
+	// Seats — les places de la partie (manager.Seats, `#968`) : celles réglées
+	// dans « Manettes par partie », jamais plus que les prises du cœur. La
+	// partie les lit dans GAMEFLEX_MAX_PLAYERS ; 0, celles du registre.
+	Seats int
 	// Resolution — le canevas demandé, déjà en pixels (« 640x480 »), ou vide
 	// pour garder la géométrie d'époque de la console (#150).
 	Resolution string
@@ -1573,6 +1607,9 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 		"BIOS_PATH=" + section("bios"),
 		"SAVES_PATH=" + section("saves"),
 	}
+	if spec.Seats > 0 {
+		environment = append(environment, "GAMEFLEX_MAX_PLAYERS="+strconv.Itoa(spec.Seats))
+	}
 
 	// roms/cores/bios in read-only — they never change during a session.
 	// The kernel's own mount is writable (downloaded cores, games imported
@@ -1584,6 +1621,23 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 		Source: cfg.SavesHostDir(),
 		Target: config.SavesDir,
 	})
+	// LES CODES DE TRICHE DU JEU (chantier 102) : son seul dossier de
+	// `cheats/`, en écriture — la partie y range les codes que le joueur
+	// ajoute à la main (`<compte>.txt`, que tous les comptes voient). Créé
+	// ici : un montage exige que sa source existe ; un jeu sans codes garde un
+	// dossier vide, où l'on peut en poser.
+	if spec.GameKey != "" {
+		gameCheats := cheats.Folder(config.StorageDir, spec.ConsoleID, spec.GameKey)
+		if err := EnsureCheatsFolder(gameCheats); err != nil {
+			return 0, "", fmt.Errorf("cheats folder: %w", err)
+		}
+		mounts = append(mounts, mount.Mount{
+			Type:   mount.TypeBind,
+			Source: cheats.Folder(cfg.StorageHostDir, spec.ConsoleID, spec.GameKey),
+			Target: gameCheats,
+		})
+		environment = append(environment, "GAMEFLEX_CHEATS_DIR="+gameCheats, "GAMEFLEX_GAME_KEY="+spec.GameKey)
+	}
 	if spec.Disk != nil {
 		// LE JEU SUR UN DISQUE INTERNE (chantier 23) : ses jeux, en lecture
 		// seule comme ceux de la bibliothèque, au même chemin que dans le
@@ -2155,7 +2209,7 @@ func (dockerClient *Client) ContainerMemory(ctx context.Context, containerName s
 // Chaque jeu a les siens : deux jeux qui partageraient un préfixe se marcheraient dessus (leurs DLL, leurs réglages
 // de Wine).
 func pcGameDirs(savesRoot, storageRoot string, spec SpawnSpec) (prefix, profile, shaders string) {
-	game := pcGame(spec.GameRelPath)
+	game := installs.PCGame(spec.GameRelPath)
 
 	return installs.InstalledDir(storageRoot, "pc", game),
 		streamexSaveDir(savesRoot, spec.Username, "pc", "profiles", game),
@@ -2186,38 +2240,36 @@ func pcSource(relPath string) string {
 	return source
 }
 
-// pcGame — le nom d'un jeu PC pour ses dossiers : son dossier sous roms/pc (le premier segment de son chemin), ou son
-// exécutable ou son ISO sans l'extension quand il est posé seul. « jeu » pour un chemin vide ou qui remonterait.
-func pcGame(relPath string) string {
-	relPath = strings.Trim(filepath.ToSlash(relPath), "/")
-	game, _, folder := strings.Cut(relPath, "/")
-	if ext := strings.ToLower(filepath.Ext(game)); !folder && (ext == ".exe" || ext == ".iso") {
-		game = strings.TrimSuffix(game, filepath.Ext(game))
-	}
-	if game == "" || game == "." || game == ".." {
-		return "jeu"
-	}
-
-	return game
-}
-
 // pcRights — les droits d'une partie PC (chantier 97). SYS_ADMIN, pour le bac à sable de Wine (sandbox.sh) : un
 // utilisateur sans droits, dans un espace de noms réseau à lui, que le profil seccomp de Docker n'ouvre qu'avec ce droit ;
 // Wine ne l'a jamais. Une ISO demande en plus de quoi la monter (run-pc.sh, en lecture seule, sur un périphérique loop) :
 // /dev/loop-control, le droit de créer et d'ouvrir les périphériques loop (bloc 7), et AppArmor levé (le profil par
 // défaut de Docker interdit tout montage). Le périphérique se libère seul à l'arrêt (montage en autoclear).
-func pcRights(spec SpawnSpec, hostConfig *container.HostConfig) {
+//
+// INTERNET, QUAND UN ADMINISTRATEUR L'A OUVERT À CE JEU (#933, `internet`) : /dev/net/tun, par lequel slirp4netns donne
+// au réseau du bac à sable sa seule sortie, et AppArmor levé, pour que le jeu ait son propre /etc/resolv.conf (un
+// espace de noms de montage) — sandbox.sh. Une partie sans internet n'a ni l'un ni l'autre.
+func pcRights(spec SpawnSpec, hostConfig *container.HostConfig, internet bool) {
 	hostConfig.CapAdd = append(hostConfig.CapAdd, "SYS_ADMIN")
-	if !pcGameIsISO(spec) {
-		return
+	iso := pcGameIsISO(spec)
+	if iso {
+		hostConfig.Devices = append(hostConfig.Devices, container.DeviceMapping{
+			PathOnHost:        "/dev/loop-control",
+			PathInContainer:   "/dev/loop-control",
+			CgroupPermissions: "rwm",
+		})
+		hostConfig.DeviceCgroupRules = append(hostConfig.DeviceCgroupRules, "b 7:* rmw")
 	}
-	hostConfig.Devices = append(hostConfig.Devices, container.DeviceMapping{
-		PathOnHost:        "/dev/loop-control",
-		PathInContainer:   "/dev/loop-control",
-		CgroupPermissions: "rwm",
-	})
-	hostConfig.DeviceCgroupRules = append(hostConfig.DeviceCgroupRules, "b 7:* rmw")
-	hostConfig.SecurityOpt = append(hostConfig.SecurityOpt, "apparmor=unconfined")
+	if internet {
+		hostConfig.Devices = append(hostConfig.Devices, container.DeviceMapping{
+			PathOnHost:        "/dev/net/tun",
+			PathInContainer:   "/dev/net/tun",
+			CgroupPermissions: "rwm",
+		})
+	}
+	if iso || internet {
+		hostConfig.SecurityOpt = append(hostConfig.SecurityOpt, "apparmor=unconfined")
+	}
 }
 
 // steamContainerHome — le dossier de Steam dans le conteneur d'une partie Steam (GAMEFLEX_STEAM_HOME de l'image).

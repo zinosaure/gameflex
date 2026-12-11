@@ -1,5 +1,4 @@
 // Route : /settings/consoles/<console>/games/<source>/patch?ref= — son correctif.
-import { useFeedback } from "../../../bricks/use-feedback.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DangerRow } from "../../../bricks/DangerRow.jsx";
@@ -14,7 +13,7 @@ import { Rows } from "../../../bricks/Rows.jsx";
 import { Section } from "../../../bricks/Section.jsx";
 import { useConfirm } from "../../../bricks/use-confirm.jsx";
 import { deleteInstalled, gamePatch } from "../../../libs/api.js";
-import { downloadOutcome, runDownload, useDownloads } from "../../../libs/downloads.js";
+import { downloadOutcome, downloadTone, runDownload, useDownloads } from "../../../libs/downloads.js";
 import { fact, formatMegabytes } from "../../../libs/format.js";
 import { toast } from "../../../shell/Shell.jsx";
 import SettingsPage, { NotFound, useSettingsNavigation } from "../../SettingsPage.jsx";
@@ -48,7 +47,7 @@ function PatchSources({ consoleId, view, gameTitle, running }) {
             key: `patches/${consoleId}/${view.gameId}`, label: gameTitle || view.gameId, source: keyOf(source),
             command: { ...command, ...(source.sizeBytes ? { total: source.sizeBytes } : {}) }
         });
-        toast(downloadOutcome(answer, view.gameId, t));
+        toast(downloadOutcome(answer, view.gameId, t), downloadTone(answer));
     };
 
     const ask = (source) => {
@@ -80,7 +79,7 @@ function PatchSources({ consoleId, view, gameTitle, running }) {
     };
 
     return (
-        <Section title={t("consoles.fetchTitle")} help={view.sources.length ? t("gameAdmin.patchFetchHelp") : null} sense="modify">
+        <Section title={t("consoles.fetchTitle")} help={t("gameAdmin.patchSourcesHelp")} sense="modify">
             <Listing items={found.found} empty={t("gameAdmin.patchNoSource")} render={row}
                 search={found.search} onSearch={found.onSearch} placeholder={t("gameAdmin.searchSource")} searchKey="gp-source-search" />
         </Section>
@@ -94,7 +93,6 @@ function PatchSources({ consoleId, view, gameTitle, running }) {
 //   - absent : « Le récupérer » (PatchSources). Fini, la page se relit.
 export default function Patch() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const { consoleId, slug, source, reference, game } = useAddressedGame();
     const { back } = useSettingsNavigation();
     const title = useGameTitle(consoleId, source, game);
@@ -137,12 +135,12 @@ export default function Patch() {
 
     return (
         <SettingsPage title={t("gameAdmin.patch")} parent={parent} levels={levels} guides={[["consoles"], ["library", "browse-the-catalog-and-keep-favorites"]]}>
-            {view === undefined ? <Section title={t("details")} sense="info"><Loading /></Section>
-                : unserved ? <Section title={t("details")} sense="info"><Note className="mt-0">{unserved}</Note></Section>
+            {view === undefined ? <Section title={t("details")} help={t("gameAdmin.patchDetailsHelp")} sense="info"><Loading /></Section>
+                : unserved ? <Section title={t("details")} help={t("gameAdmin.patchDetailsHelp")} sense="info"><Note className="mt-0">{unserved}</Note></Section>
                     : view === null || game === null ? <NotFound />
-                        : !view.gameId ? <Section title={t("details")} sense="info"><Note className="mt-0">{t("gameAdmin.noGameId")}</Note></Section> : (
+                        : !view.gameId ? <Section title={t("details")} help={t("gameAdmin.patchDetailsHelp")} sense="info"><Note className="mt-0">{t("gameAdmin.noGameId")}</Note></Section> : (
                             <>
-                                <Section title={t("details")} sense="info">
+                                <Section title={t("details")} help={t("gameAdmin.patchDetailsHelp")} sense="info">
                                     <Rows>
                                         <InfoRow icon="bi-upc" label={t("gameAdmin.fields.gameId")} value={view.gameId} />
                                         <InfoRow icon={installed ? "bi-check2-circle" : "bi-x-circle"} label={t("games.status")}
@@ -159,7 +157,8 @@ export default function Patch() {
                                             question={t("gameAdmin.patchRemoveConfirm", { name: view.gameId })}
                                             onConfirm={async () => {
                                                 const answer = await deleteInstalled("patches", consoleId, view.gameId);
-                                                feedback.result(answer.ok, t("gameAdmin.patchRemoved", { name: view.gameId }), answer.errorMessage || t("settings.actionFailed"));
+                                                toast(answer.ok ? t("gameAdmin.patchRemoved", { name: view.gameId }) : answer.errorMessage || t("settings.actionFailed"),
+                                                    answer.ok ? "success" : "danger");
 
                                                 if (answer.ok) {
                                                     back(parent);

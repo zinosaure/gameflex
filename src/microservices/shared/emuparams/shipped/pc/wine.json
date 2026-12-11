@@ -52,25 +52,42 @@
         }
       }
     },
+    "internet": {
+      "type": "switch",
+      "label": "Internet",
+      "description": "Lets the game reach the internet: an online game, a launcher that signs in, a download. Your home network and the server stay closed to it.",
+      "config": "Environment > GAMEFLEX_PC_INTERNET",
+      "perGame": true,
+      "admin": true,
+      "value": false,
+      "translations": {
+        "fr": {
+          "label": "Internet",
+          "description": "Laisse le jeu joindre internet : un jeu en ligne, un lanceur qui se connecte, un téléchargement. Le réseau de la maison et le serveur lui restent fermés."
+        }
+      }
+    },
     "frameRate": {
       "type": "select",
       "label": "Frame rate limit",
-      "description": "Holds the game to at most this many images per second: steadier, and lighter on the graphics processor. Off: the game decides.",
+      "description": "The most images per second the game may show; “Follow the stream” keeps it at the stream's frame rate, so the motion stays even.",
       "config": "Environment > GAMEFLEX_PC_FRAME_RATE",
       "perGame": true,
       "value": "auto",
       "options": {
-        "auto": "Off",
+        "auto": "Follow the stream",
         "30": "30",
         "60": "60",
-        "120": "120"
+        "120": "120",
+        "0": "No limit"
       },
       "translations": {
         "fr": {
           "label": "Cadence maximale",
-          "description": "Tient le jeu à ce nombre d'images par seconde au plus : plus régulier, et moins de travail pour le processeur graphique. Désactivée : le jeu décide.",
+          "description": "Le plus d'images par seconde que le jeu peut montrer ; « Suivre le flux » le garde à la fréquence du flux, pour un mouvement régulier.",
           "options": {
-            "auto": "Désactivée"
+            "auto": "Suivre le flux",
+            "0": "Aucune limite"
           }
         }
       }

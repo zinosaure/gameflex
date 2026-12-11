@@ -55,9 +55,10 @@ func claimedAddress(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// handleFederationRedeem — POST /api/v1/federation/redeem {code, kind, from}.
+// handleFederationRedeem — POST /api/v1/federation/redeem {code, kind, from, vpnKey?}.
 // `from` est le nom du serveur qui échange : la fenêtre d'un code d'appairage
-// le montre (« Code utilisé par … »).
+// le montre (« Code utilisé par … »). `vpnKey` : la clé publique WireGuard de
+// l'appareil ; avec elle, la réponse porte aussi son tunnel (`vpn`, chantier 101).
 //
 // Un autre serveur échange une de nos invitations. Pas de jeton : le code en
 // tient lieu, une seule fois. Les refus du service d'identité passent tels
@@ -65,9 +66,10 @@ func claimedAddress(r *http.Request) string {
 // consommé), le jeton du compte éteint (403), trop d'échecs (429).
 func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Code string `json:"code"`
-		Kind string `json:"kind"`
-		From string `json:"from"`
+		Code   string `json:"code"`
+		Kind   string `json:"kind"`
+		From   string `json:"from"`
+		VPNKey string `json:"vpnKey"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.Code == "" {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "an invitation code is required")
@@ -81,6 +83,9 @@ func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Requ
 	}
 	response, err := server.identityPost("/internal/federation/redeem", map[string]string{
 		"code": body.Code, "kind": body.Kind, "from": strings.TrimSpace(body.From), "address": claimedAddress(r),
+		// Ce qu'est celui qui échange (chantier 100, S2), gardé avec l'accès : comme pour une session, il le dit.
+		"caller":  r.Header.Get("X-GameFlex-Kind"),
+		"vpn_key": body.VPNKey,
 	})
 	if err != nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot redeem: "+err.Error())
@@ -117,6 +122,13 @@ func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Requ
 			Identity    string `json:"identity"`
 			Scopes      string `json:"scopes"`
 			DisplayName string `json:"display_name"`
+			VPN         *struct {
+				ServerKey  string   `json:"server_key"`
+				Endpoint   string   `json:"endpoint"`
+				Address    string   `json:"address"`
+				AllowedIPs []string `json:"allowed_ips"`
+				Keepalive  int      `json:"keepalive"`
+			} `json:"vpn"`
 		} `json:"item"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
@@ -131,10 +143,15 @@ func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	writeJSON(w, http.StatusOK, remote.Redeemed{
+	redeemed := remote.Redeemed{
 		Kind: decoded.Item.Kind, Token: decoded.Item.Token, Identity: decoded.Item.Identity,
 		DisplayName: decoded.Item.DisplayName, Scopes: scopes, Hostname: server.federationHostname(),
-	})
+	}
+	if tunnel := decoded.Item.VPN; tunnel != nil {
+		redeemed.VPN = &remote.VPNTunnel{ServerKey: tunnel.ServerKey, Endpoint: tunnel.Endpoint, Address: tunnel.Address,
+			AllowedIPs: tunnel.AllowedIPs, Keepalive: tunnel.Keepalive}
+	}
+	writeJSON(w, http.StatusOK, redeemed)
 }
 
 // invitationRefusal — un échec d'échange dit à la page, par un code qu'elle
@@ -197,7 +214,7 @@ func (server *Server) handleRedeemServerInvitation(w http.ResponseWriter, r *htt
 
 		return
 	}
-	redeemed, err := distant.Redeem(code, remote.InvitationFederation, server.federationHostname())
+	redeemed, err := distant.Redeem(code, remote.InvitationFederation, remote.Caller{Name: server.federationHostname(), Kind: "server"})
 	if invitationRefusal(w, err) {
 		return
 	}

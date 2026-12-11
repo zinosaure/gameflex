@@ -12,15 +12,14 @@ import SettingsPage, { PROFILE, usePageText } from "../SettingsPage.jsx";
 import { GuideSection } from "../../bricks/GuideSection.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
-import { SubmitRow } from "../../bricks/SubmitRow.jsx";
+import { ButtonSection, saveState, useFormReply } from "../../bricks/ButtonSection.jsx";
 import { TextRow } from "../../bricks/TextRow.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 
 export default function Password() {
     const { t } = useTranslation();
     const page = usePageText("password");
-    const feedback = useFeedback();
     const [values, setValues] = useState({ current: "", next: "", confirm: "" });
+    const reply = useFormReply(values);
     const [pending, setPending] = useState(false);
     const form = formContext(values, setValues, {
         confirm: (data) => (data.confirm && data.confirm !== data.next ? Ruleset.isInvalid(t("settings.passwordMismatch")) : null),
@@ -30,15 +29,16 @@ export default function Password() {
     const isReplaced = Boolean(values.current || values.next || values.confirm);
 
     const save = async () => {
+        reply.clear();
         setPending(true);
         const result = await changePassword(values.current, values.next);
         setPending(false);
 
         if (result.ok) {
             setValues({ current: "", next: "", confirm: "" });
-            feedback.success(t("settings.passwordChanged"));
+            reply.success(t("settings.passwordChanged"));
         } else {
-            feedback.failed(refusalText(t, result) || t("settings.saveFailed"));
+            reply.failed(refusalText(t, result) || t("settings.saveFailed"));
         }
     };
 
@@ -59,11 +59,11 @@ export default function Password() {
                             props={{ autoComplete: "new-password", "data-key": "pw-next" }} />
                         <TextRow id="confirm" kind="password" label={t("settings.confirmPassword")} help={t("settings.confirmPasswordHelp")} context={form}
                             props={{ autoComplete: "new-password", "data-key": "pw-confirm" }} />
-                        <SubmitRow>
-                            <FormButton id="sc-password" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={!ready} />
-                        </SubmitRow>
                     </Rows>
                 </Section>
+                <ButtonSection state={saveState(t, { changed: isReplaced, broken: isReplaced && !ready, pending })} reply={reply.view}>
+                    <FormButton id="sc-password" label={t("settings.save")} isReplaced={isReplaced} pending={pending} disabled={!ready} />
+                </ButtonSection>
             </Form>
             <GuideSection guides={[["remoteAccess", "keep-it-safe"]]} />
         </SettingsPage>

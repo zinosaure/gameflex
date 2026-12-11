@@ -1,4 +1,4 @@
-import { GLYPHS } from "../../../libs/glyphs.js";
+import { GLYPHS, glyphsOf } from "../../../libs/glyphs.js";
 import { CONSOLE_GAMEPAD_ORDER } from "./controllers/index.js";
 
 // LE MAPPAGE DES BOUTONS D'UN JEU PC (chantier 97). Le porteur, 2026-12-05 : « il faut qu'on choisit la disposition qu'on
@@ -39,8 +39,13 @@ const PAD_FAMILIES = { xbox360: "xbox", switch2: "nintendo", ps5: "playstation" 
 // Les boutons qui se mappent, par PLACE (le vocabulaire de GLYPHS : `a` au sud, `b` à l'est, `x` à l'ouest, `y` au nord),
 // avec leur rang dans l'ordre standard d'une manette du navigateur. La croix aussi : un jeu PC se joue souvent aux
 // flèches.
-const PLACES = [["a", 0], ["b", 1], ["x", 2], ["y", 3], ["l1", 4], ["r1", 5], ["l2", 6], ["r2", 7], ["select", 8], ["start", 9], ["l3", 10], ["r3", 11],
-    ["up", 12], ["down", 13], ["left", 14], ["right", 15], ["home", 16]];
+//
+// LES MÊMES SEIZE SUR LES TROIS MANETTES (#879 ; le porteur, 2026-12-07 : « Le bouton PS de la PS5 ne sert à rien, il
+// fait office de home comme les autres manettes »). Le Guide, le Home ou le PS (le rang 16) ouvre le menu de la partie
+// par défaut (#880, #105) et n'est pas une touche du jeu : ni ligne à mapper, ni cible. Exportées pour ce que recopie un bouton Home, M1 ou M2
+// (#105, bricks/PadButtonsSection.jsx).
+export const PLACES = [["a", 0], ["b", 1], ["x", 2], ["y", 3], ["l1", 4], ["r1", 5], ["l2", 6], ["r2", 7], ["select", 8], ["start", 9], ["l3", 10], ["r3", 11],
+    ["up", 12], ["down", 13], ["left", 14], ["right", 15]];
 
 // Les directions de la croix et des sticks, dessinées.
 export const ARROWS = { up: "↑", down: "↓", left: "←", right: "→" };
@@ -48,18 +53,18 @@ export const DIRECTIONS = Object.keys(ARROWS);
 
 // Le bouton de la Xbox à chaque place : ce que le jeu reçoit.
 const XBOX_CODES = { a: "gp:A", b: "gp:B", x: "gp:X", y: "gp:Y", l1: "gp:L1", r1: "gp:R1", l2: "gp:L2", r2: "gp:R2", select: "gp:Select", start: "gp:Start",
-    l3: "gp:L3", r3: "gp:R3", up: "gp:Up", down: "gp:Down", left: "gp:Left", right: "gp:Right", home: "gp:PS" };
+    l3: "gp:L3", r3: "gp:R3", up: "gp:Up", down: "gp:Down", left: "gp:Left", right: "gp:Right" };
 
 // L'identifiant du profil à chaque place de la manette DESSINÉE. La DualSense et la Switch suivent la place de leurs
 // boutons ; la Switch dessine A à l'est et B au sud (NintendoSwitch.jsx), quand CONSOLE_GAMEPAD_ORDER, qui suit la place
 // d'un bouton physique, met `a` au sud. La Xbox dessinée (le gabarit `xbox` de presets.js, partagé par toutes les
 // Xbox) pose ses lettres aux places de la Switch : chaque bouton y est nommé par son identifiant, sa lettre, qui reste
-// juste. Ni la Xbox ni la Switch dessinées n'ont de bouton Guide ou Home.
+// juste.
 const DPAD = { up: "dup", down: "ddown", left: "dleft", right: "dright" };
 const DRAWN = {
     xbox360: { a: "a", b: "b", x: "x", y: "y", l1: "l", r1: "r", l2: "zl", r2: "zr", select: "minus", start: "plus", l3: "lstick", r3: "rstick", ...DPAD },
     switch2: { a: "b", b: "a", x: "y", y: "x", l1: "l", r1: "r", l2: "zl", r2: "zr", select: "minus", start: "plus", l3: "lstick", r3: "rstick", ...DPAD },
-    ps5: { a: "cross", b: "circle", x: "square", y: "triangle", l1: "l1", r1: "r1", l2: "l2", r2: "r2", select: "select", start: "start", l3: "l3", r3: "r3", ...DPAD, home: "ps" },
+    ps5: { a: "cross", b: "circle", x: "square", y: "triangle", l1: "l1", r1: "r1", l2: "l2", r2: "r2", select: "select", start: "start", l3: "l3", r3: "r3", ...DPAD },
 };
 
 // Ce que chaque identifiant envoie sans mappage (les profils du kernel, profiles/*.json) : sur la Xbox et la DualSense,
@@ -97,7 +102,7 @@ export const MOUSE_TARGETS = [{ code: "mouse:1", name: "left" }, { code: "mouse:
     { code: "wheel:up", name: "wheelUp" }, { code: "wheel:down", name: "wheelDown" }];
 
 // Les boutons à mapper d'une manette de partie, `[{id, label, fallback, dpad}]` : leur nom sur la manette qu'on tient —
-// la physique quand une est branchée (`family`, libs/glyphs.js `padFamily`), à la place où la page la lit ; sinon la
+// la physique quand une est branchée (`family`, son genre : libs/glyphs.js `padKind`), à la place où la page la lit ; sinon la
 // manette dessinée —, l'identifiant du profil, et le code qu'il envoie sans mappage.
 export function padButtonsOf(pad, family = null) {
     const order = CONSOLE_GAMEPAD_ORDER[pad] || [];
@@ -105,7 +110,7 @@ export function padButtonsOf(pad, family = null) {
     return PLACES.map(([place, index]) => {
         const id = family ? order[index] : DRAWN[pad]?.[place];
 
-        return id ? { id, label: GLYPHS[family || PAD_FAMILIES[pad]][place] || ARROWS[place], fallback: PROFILE_CODES[id], dpad: place in ARROWS } : null;
+        return id ? { id, label: glyphsOf(family || PAD_FAMILIES[pad])[place] || ARROWS[place], fallback: PROFILE_CODES[id], dpad: place in ARROWS } : null;
     }).filter(Boolean);
 }
 
@@ -166,6 +171,14 @@ export function withChoice(mapping, key, value, fallback) {
     return next;
 }
 
+// LA MANETTE DESSINÉE D'UN JEU PC OU STEAM, sans ce qui n'est pas une touche du jeu (#879) : ni le PS de la DualSense,
+// ni le Guide du profil de la Xbox 360 (`home`, que son gabarit ne dessine pas), retirés du profil que les manettes
+// reçoivent ; ni le pavé tactile de la DualSense (le porteur : « Le touchpad on retire car aucun jeu ne l'utilise »), que
+// la manette ne dessine pas (`touchpad`, PlayStation4.jsx). Les profils du kernel restent ceux des consoles : la PS5 et
+// la Xbox émulées gardent leurs boutons.
+const NOT_GAME_KEYS = new Set(["ps", "home"]);
+export const gameKeysOf = (buttons) => buttons.filter((button) => !NOT_GAME_KEYS.has(button.id));
+
 // LES CONSOLES DONT LE JEU LIT AUSSI UN CLAVIER ET UNE SOURIS : un jeu PC, et un jeu Steam. Défini ici une fois, pour
 // les deux choses qui en découlent :
 //   - le mode souris du menu de la partie (le porteur, 2026-12-06 : « Pour les jeux Steam il faut aussi le mode souris
@@ -176,13 +189,15 @@ export function withChoice(mapping, key, value, fallback) {
 //     dessine toujours la Xbox 360 (SessionPad, pc_controller.go du kernel).
 export const KEYBOARD_MOUSE_CONSOLES = new Set(["pc", "steam"]);
 
-// LE MODE SOURIS du menu de la partie (le porteur, 2026-12-05 : « le stick droit bouge la souris », les clics sur les
-// gâchettes, « RT gauche, LT droit ») : par-dessus le mappage du jeu, le temps qu'il est allumé. Les gâchettes ont le
-// même identifiant sur la manette dessinée et sur la physique (CONSOLE_GAMEPAD_ORDER).
+// LE MODE SOURIS du menu de la partie (le porteur, 2026-12-05 : « le stick droit bouge la souris ») : par-dessus le
+// mappage du jeu, le temps qu'il est allumé. Les clics sur les clics des sticks (le porteur, 2026-12-07, #878 : « R3 =
+// clique gauche, L3 = clique droite » ; « à retirer R2 et L2 qui font déjà les cliques de la souris ») : les gâchettes
+// gardent ce que le jeu en fait, L3 et R3 perdent leur clic de stick tant que le mode est allumé. Les clics des sticks
+// ont le même identifiant sur la manette dessinée et sur la physique (CONSOLE_GAMEPAD_ORDER).
 export function withMouseMode(mapping, pad) {
     const drawn = DRAWN[pad] || DRAWN.xbox360;
 
-    return { ...mapping, [drawn.r2]: "mouse:1", [drawn.l2]: "mouse:3", "stick-r": "mouse" };
+    return { ...mapping, [drawn.r3]: "mouse:1", [drawn.l3]: "mouse:3", "stick-r": "mouse" };
 }
 
 // Le profil que la page reçoit, chaque bouton mappé à son code ; une diagonale de la croix tient ses deux directions

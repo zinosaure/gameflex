@@ -9,12 +9,11 @@ import { Note } from "../../bricks/Note.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
-import { useFeedback } from "../../bricks/use-feedback.jsx";
 import { call, DesktopPage, useDesktopState } from "./Shared.jsx";
+import { toast } from "../../shell/Shell.jsx";
 
 export default function Account() {
     const { t } = useTranslation();
-    const feedback = useFeedback();
     const confirm = useConfirm();
     const { state } = useDesktopState();
     const [password, setPassword] = useState("");
@@ -40,7 +39,7 @@ export default function Account() {
                                 if (answer.ok) {
                                     setPassword(answer.password);
                                 } else {
-                                    feedback.failed(t("settings.actionFailed"));
+                                    toast(t("settings.actionFailed"), "danger");
                                 }
                             } })} />}
                 </Rows>

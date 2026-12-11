@@ -189,6 +189,10 @@ var (
 	ErrMissingToken = errors.New("missing bearer token")
 	ErrInvalidToken = errors.New("invalid token")
 	ErrUserGone     = errors.New("user no longer exists")
+	// ErrAccountSuspended, ErrAccountDeactivated — un administrateur a suspendu le compte (`#852`), ou son membre l'a
+	// désactivé (`#853`) : aucune de ses sessions ne vaut, d'où qu'elle vienne.
+	ErrAccountSuspended   = errors.New("account suspended")
+	ErrAccountDeactivated = errors.New("account deactivated")
 )
 
 func LoadUser(db *sql.DB, secret string, r *http.Request) (Principal, error) {
@@ -214,10 +218,12 @@ func LoadToken(db *sql.DB, secret string, token string) (Principal, error) {
 	}
 
 	var generation int
+	var suspended, deactivated bool
 	err = db.QueryRow(
-		`SELECT id, username, display_name, role_level, session_generation FROM users WHERE id = ?`,
+		`SELECT id, username, display_name, role_level, session_generation, suspended_at IS NOT NULL, deactivated_at IS NOT NULL
+		 FROM users WHERE id = ?`,
 		principal.ID,
-	).Scan(&principal.ID, &principal.Username, &principal.DisplayName, &principal.RoleLevel, &generation)
+	).Scan(&principal.ID, &principal.Username, &principal.DisplayName, &principal.RoleLevel, &generation, &suspended, &deactivated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Principal{}, ErrUserGone
 	}
@@ -232,6 +238,14 @@ func LoadToken(db *sql.DB, secret string, token string) (Principal, error) {
 	if claims.Gen != generation {
 		return Principal{}, ErrInvalidToken
 	}
+	// UN COMPTE SUSPENDU OU DÉSACTIVÉ N'A PLUS DE SESSION (`#852`, `#853`) : l'un et l'autre font déjà avancer sa
+	// génération, mais un jeton signé ensuite (une connexion depuis un autre serveur, un appareil) ne doit pas passer.
+	if suspended {
+		return Principal{}, ErrAccountSuspended
+	}
+	if deactivated {
+		return Principal{}, ErrAccountDeactivated
+	}
 	principal.Generation = generation
 	// UNE SESSION OUVERTE PAR JETON SUIT SON JETON (chantier 20) : révoqué,
 	// régénéré ou échu, il ne la porte plus — et elle n'est jamais
@@ -241,11 +255,12 @@ func LoadToken(db *sql.DB, secret string, token string) (Principal, error) {
 	// l'administration à distance rend alors à la session le rang du compte — lue à chaque requête, couper
 	// l'interrupteur la ramène tout de suite au rang de joueur.
 	// UNE SESSION SUIT SA CONNEXION (chantier 90) : celle dont le jeton commence par sa génération — révoquer ou
-	// régénérer une connexion ne coupe que les siennes.
+	// régénérer une connexion ne coupe que les siennes. Une connexion « jusqu'à déconnexion » (chantier 100) d'abord :
+	// son échéance est vide.
 	if claims.Fed != "" {
 		var expiresAt sql.NullString
-		err := db.QueryRow(`SELECT expires_at FROM account_tokens WHERE user_id = ? AND substr(token, 1, 8) = ? ORDER BY expires_at DESC LIMIT 1`,
-			principal.ID, claims.Fed).Scan(&expiresAt)
+		err := db.QueryRow(`SELECT expires_at FROM account_tokens WHERE user_id = ? AND substr(token, 1, 8) = ?
+			ORDER BY expires_at IS NULL DESC, expires_at DESC LIMIT 1`, principal.ID, claims.Fed).Scan(&expiresAt)
 		if err != nil || len(claims.Fed) != 8 || !stillValid(expiresAt) {
 			return Principal{}, ErrInvalidToken
 		}
@@ -266,10 +281,11 @@ func RemoteAdministration(db *sql.DB, access int64) bool {
 	return access != 0 && db.QueryRow(`SELECT remote_admin FROM federation_tokens WHERE id = ?`, access).Scan(&allowed) == nil && allowed == 1
 }
 
-// stillValid — l'échéance d'un jeton (UTC, RFC 3339) est-elle encore devant ?
+// stillValid — l'échéance d'une connexion (UTC, RFC 3339) est-elle encore devant ? Vide : une connexion « jusqu'à
+// déconnexion » (chantier 100), qui vaut tant qu'elle existe — révoquée, sa ligne n'est plus là.
 func stillValid(expiresAt sql.NullString) bool {
 	if !expiresAt.Valid {
-		return false
+		return true
 	}
 	until, err := time.Parse(time.RFC3339Nano, expiresAt.String)
 

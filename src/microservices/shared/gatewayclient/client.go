@@ -55,6 +55,12 @@ type MediaInfo struct {
 	Height  int `json:"height"`
 	FPS     int `json:"fps"`
 	Bitrate int `json:"bitrate"`
+	// Aspect — les proportions à l'écran d'un flux qui porte les pixels du jeu, 0 sinon ; Ceiling — la hauteur de la
+	// résolution choisie, un plafond (#908, gatewaystreams.StreamInfo).
+	Aspect  float64 `json:"aspect,omitempty"`
+	Ceiling int     `json:"ceiling,omitempty"`
+	// Scale — les pixels du flux par pixel du jeu (#929, gatewaystreams.StreamInfo), 0 inconnu.
+	Scale int `json:"scale,omitempty"`
 	// Tiers — LES PALIERS sous le flux de l'hôte, du plus grand au plus petit,
 	// à sa cadence (chantier 58, consoles.TierHeights) : la partie sait les
 	// encoder, et la passerelle les lui demande un par un. Vide : un seul flux.
@@ -91,10 +97,13 @@ type Handlers struct {
 }
 
 const (
-	kindVideo   = 0
-	kindAudio   = 1
+	kindVideo = 0
+	kindAudio = 1
 	// kindVideoTier — le premier palier ; le second est la trame suivante.
 	kindVideoTier = 2
+	// kindVideoAfter — une image qui porte l'écart depuis la précédente
+	// (gatewaystreams.FrameVideoAfter) : les paliers 2 et 3 restent avant lui.
+	kindVideoAfter = 4
 
 	childWSPath = "/internal/stream/ws"
 )
@@ -466,6 +475,15 @@ func (c *Client) PushVideo(nal []byte, duration time.Duration) error {
 	return c.push(kindVideo, nal, duration)
 }
 
+// PushVideoAfter sends one H264 Annex-B NAL stamped `gap` after the previous
+// image, not carrying its own duration (gatewaystreams.Stream.PushVideoAfter) :
+// pour une source qui sait QUAND l'image est sortie, pas combien de temps elle
+// restera — le rétro, dont le cœur ne rend une image que quand elle change. Un
+// NAL sans image (SPS, PPS) part avec un écart nul.
+func (c *Client) PushVideoAfter(nal []byte, gap time.Duration) error {
+	return c.push(kindVideoAfter, nal, gap)
+}
+
 // PushVideoTier sends one image of a tier, 1 or 2 (chantier 58).
 func (c *Client) PushVideoTier(index int, nal []byte, duration time.Duration) error {
 	if index < 1 || index > MaxTiers {
@@ -489,13 +507,17 @@ func (c *Client) SetTiers(tiers []Tier) error {
 }
 
 // SetStream — le flux de l'hôte, sa taille et sa cadence, une fois connus
-// (#759 : le rétro ne les sait qu'à la création de son encodeur). La
-// passerelle les montre aux pages ; une réinscription les redira.
-func (c *Client) SetStream(width, height, fps int) error {
+// (#759 : le rétro ne les sait qu'à la création de son encodeur), les
+// proportions de ses pixels et la hauteur choisie (#908, MediaInfo), les pixels
+// du flux par pixel du jeu (#929). La passerelle les montre aux pages ; une
+// réinscription les redira.
+func (c *Client) SetStream(width, height, fps int, aspect float64, ceiling, scale int) error {
 	c.mu.Lock()
 	c.media.Width, c.media.Height, c.media.FPS = width, height, fps
+	c.media.Aspect, c.media.Ceiling, c.media.Scale = aspect, ceiling, scale
 	c.mu.Unlock()
-	message, err := json.Marshal(map[string]any{"type": "media", "width": width, "height": height, "fps": fps})
+	message, err := json.Marshal(map[string]any{"type": "media", "width": width, "height": height, "fps": fps,
+		"aspect": aspect, "ceiling": ceiling, "scale": scale})
 	if err != nil {
 		return err
 	}

@@ -155,7 +155,7 @@ func (server *Server) saveLibrary(ctx context.Context) func(string) []metadata.L
 }
 
 // rememberLaunched — LE NOM DE LA SAUVEGARDE, RETENU DÈS LE LANCEMENT (chantier 76) : le jeu lancé tel que la liste des
-// sauvegardes le nommerait (saveLibrary : son titre, sa référence, son chemin), sous son identifiant de titre (GameKey)
+// sauvegardes le nommerait (saveLibrary : son titre, sa référence, son chemin), sous son identifiant de titre (SaveKey)
 // — la règle de metadata.NameSaves, et celle du téléphone (rememberLaunched). Elle garde ainsi son nom même si le jeu
 // quitte la bibliothèque avant qu'une liste l'ait nommée. Le catalogue du lancement, lui, nomme un jeu par son fichier
 // (« FINAL FANTASY II [01006B7014156000][USA][v0] ») : vu à l'épreuve du 2026-11-23.
@@ -171,7 +171,7 @@ func (server *Server) rememberLaunched(ctx context.Context, username, console, r
 		if game.Reference != reference {
 			continue
 		}
-		if err := saves.Remember(tree, saves.Named{Console: console, Save: metadata.GameKey(game.Path, game.Reference),
+		if err := saves.Remember(tree, saves.Named{Console: console, Save: metadata.SaveKey(console, game),
 			Game: saves.KnownGame{Title: game.Title, ID: game.Reference, Path: game.RelPath}}); err != nil {
 			slog.Warn("save title not kept", "console", console, "error", err)
 		}

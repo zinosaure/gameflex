@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -411,6 +412,74 @@ func TestLeListingSeSertAvecCeQueLeJetonOuvre(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &updated); err != nil ||
 		!updated.Data.UpdatedAt.Equal(served.Data.Header.UpdatedAt) || len(updated.Data.Scopes) != 2 {
 		t.Fatalf("date = %d %s", response.Code, response.Body.String())
+	}
+}
+
+// LES JEUX D'UNE CONSOLE, DÉJÀ MIS EN FORME POUR LE CLIENT DE LA FÉDÉRATION (chantier 100, S3) : sous les noms de
+// champs de la liste d'edge, statut compris, et filtrés par titre ; une console sans jeux rend une liste vide.
+func TestLesJeuxDUneConsoleSeServentMisEnForme(t *testing.T) {
+	server, _ := listingServer(t, "roms/nes/Metroid.nes", "roms/nes/Zelda.nes")
+	router := chi.NewRouter()
+	router.Get("/games/{consoleId}", server.handleFederationGames)
+	games := func(path string) []map[string]any {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request = request.WithContext(context.WithValue(request.Context(), tokenScopesKey{}, "catalog"))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		var served struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &served); err != nil || response.Code != http.StatusOK || served.Data == nil {
+			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
+		}
+
+		return served.Data
+	}
+
+	all := games("/games/nes")
+	if len(all) != 2 {
+		t.Fatalf("jeux de la NES = %+v", all)
+	}
+	for _, field := range []string{"reference", "title", "files", "sizeBytes", "status"} {
+		if _, ok := all[0][field]; !ok {
+			t.Fatalf("champ %q absent : %+v", field, all[0])
+		}
+	}
+	if found := games("/games/nes?q=metr"); len(found) != 1 || found[0]["title"] != "Metroid" {
+		t.Fatalf("la recherche = %+v", found)
+	}
+	if none := games("/games/snes"); len(none) != 0 {
+		t.Fatalf("une console sans jeux = %+v", none)
+	}
+}
+
+// L'EN-TÊTE DU LISTING SE SERT SANS SES JEUX (chantier 100, S7) : le nombre de jeux par console et ce que le jeton
+// ouvre, ce que le client de la fédération lit d'un serveur ; jamais la liste des jeux elle-même.
+func TestLEnTeteDuListingSeSertSansSesJeux(t *testing.T) {
+	server, _ := listingServer(t, "roms/nes/Metroid.nes", "roms/nes/Zelda.nes")
+	router := chi.NewRouter()
+	router.Get("/listing/header", server.handleFederationListingHeader)
+	request := httptest.NewRequest(http.MethodGet, "/listing/header", nil)
+	request = request.WithContext(context.WithValue(request.Context(), tokenScopesKey{}, "catalog"))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	var served struct {
+		Data listing.Header `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &served); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("/listing/header = %d %s", response.Code, response.Body.String())
+	}
+	header := served.Data
+	if got := header.Sections[listing.Roms].Consoles["nes"]; got != 2 {
+		t.Fatalf("jeux de la NES comptés = %d, attendu 2 : %s", got, response.Body.String())
+	}
+	if len(header.Scopes) != 1 || header.Scopes[0] != "catalog" {
+		t.Fatalf("portées = %v", header.Scopes)
+	}
+	if strings.Contains(response.Body.String(), "Metroid") {
+		t.Fatalf("l'en-tête porte les jeux : %s", response.Body.String())
 	}
 }
 

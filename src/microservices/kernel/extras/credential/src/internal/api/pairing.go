@@ -357,8 +357,10 @@ func randomPairingCode() (string, error) {
 
 // createPairingCode — un code de cette sorte, pour l'auteur. Son échéance est
 // la plus proche de deux dates : deux minutes, ou la fin de son mode. Il
-// remplace le code vivant de son auteur, dans la même transaction.
-func (server *Server) createPairingCode(kind, label, scopes, duration string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
+// remplace le code vivant de son auteur, dans la même transaction. SANS NOM
+// (chantier 106) : l'accès ou la connexion prend celui de qui l'échange
+// (redeemPairingCode).
+func (server *Server) createPairingCode(kind, scopes, duration string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
 	state := server.pairing
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -398,7 +400,7 @@ func (server *Server) createPairingCode(kind, label, scopes, duration string, ri
 		result, err := transaction.Exec(
 			`INSERT INTO invitations (kind, code_hash, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id, pairing)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			kind, hashToken(code), label, scopes, duration, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
+			kind, hashToken(code), "", scopes, duration, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
 		)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -427,7 +429,7 @@ func (server *Server) createPairingCode(kind, label, scopes, duration string, ri
 	slog.Info("pairing code created", "kind", kind, "author", principal.Username)
 	state.publishLocked()
 
-	return invitationResponse{ID: id, Kind: kind, Label: label, Scopes: scopes, ExpiresAt: pairingStamp(expiresAt), Code: code}, nil
+	return invitationResponse{ID: id, Kind: kind, Scopes: scopes, ExpiresAt: pairingStamp(expiresAt), Code: code}, nil
 }
 
 // pairingOpenFor — un mode de cette sorte est-il ouvert ? Pour `account` : au
@@ -506,7 +508,7 @@ func (state *pairing) closeCodeModeLocked(code *pairingCode, reason string) []in
 //     pour l'adresse ;
 //  5. le jeton d'un compte éteint : refusé sans consommer ni compter ;
 //  6. sinon le DELETE consomme, et l'échange rend ce qu'il rend aujourd'hui.
-func (server *Server) redeemPairingCode(code, kind, from, address string) (Redeemed, error) {
+func (server *Server) redeemPairingCode(code, kind, from, address, caller, vpnKey string) (Redeemed, error) {
 	if server.pairing == nil || !server.pairing.pairingOpenFor(kind) {
 		slog.Warn("pairing code refused", "kind", kind, "from", address, "reason", "closed")
 
@@ -526,15 +528,15 @@ func (server *Server) redeemPairingCode(code, kind, from, address string) (Redee
 	}
 
 	var (
-		id                                 int64
-		label, scopes, duration, expiresAt string
-		userID, createdBy                  sql.NullInt64
-		rights                             accessRights
+		id                          int64
+		scopes, duration, expiresAt string
+		userID, createdBy           sql.NullInt64
+		rights                      accessRights
 	)
 	err := server.db.QueryRow(
-		`SELECT id, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
+		`SELECT id, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
 		hashToken(code), kind,
-	).Scan(&id, &label, &scopes, &duration, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
+	).Scan(&id, &scopes, &duration, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refuse()
 	}
@@ -556,16 +558,27 @@ func (server *Server) redeemPairingCode(code, kind, from, address string) (Redee
 	server.logins.succeed(limiterKey, address)
 	server.usedPairingCode(id, from, address)
 
-	return server.deliverInvitation(kind, label, scopes, duration, rights, createdBy, userID.Int64, address)
+	return server.deliverInvitation(kind, pairedName(from, address), scopes, duration, rights, createdBy, userID.Int64, from, address, caller, vpnKey)
+}
+
+// pairedName — LE NOM DE CE QUE FAIT NAÎTRE UN CODE (chantier 106 ; le porteur, 2026-12-10 : « Si chaque serveur à un
+// nom (dans settings/serveur configuration) il n'y a plus besoin d'entrer le nom quand on fait l'appairage. On récupère
+// le nom directement mais on garde toujours la possibilité de le changer si on veut ») : celui de qui l'échange — son
+// nom de serveur, ou d'appareil —, sinon son adresse. Il se renomme ensuite, comme tout accès et toute connexion.
+func pairedName(from, address string) string {
+	if name := trimmedTo(from, accountTokenLabelMax); name != "" {
+		return name
+	}
+
+	return trimmedTo(address, accountTokenLabelMax)
 }
 
 // handleCreatePairingCode — POST /api/v1/token-invitations/pairing/codes
-// {kind, label, scopes, duration}. Les règles d'une invitation de sa sorte (handleCreateInvitation) ; il ouvre son
-// mode. Le code n'en sort qu'une fois.
+// {kind, scopes, duration}. Les règles d'une invitation de sa sorte (handleCreateInvitation), sans nom (pairedName) ; il
+// ouvre son mode. Le code n'en sort qu'une fois.
 func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
 		Kind         string   `json:"kind"`
-		Label        string   `json:"label"`
 		Scopes       []string `json:"scopes"`
 		Duration     string   `json:"duration"`
 		RemoteAdmin  bool     `json:"remote_admin"`
@@ -579,20 +592,13 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 	}
 
 	var (
-		label, scopes, duration string
-		userID                  any
+		scopes, duration string
+		userID           any
 	)
 	switch body.Kind {
 	case InvitationFederation:
 		if !principal.IsAdmin() {
 			respondErrorCode(w, http.StatusForbidden, "admin_only", "Admin access required.")
-
-			return
-		}
-		if label = strings.TrimSpace(body.Label); label == "" {
-			respondValidationError(w, []map[string]any{{
-				"loc": []string{"body", "label"}, "msg": "A name is required.", "type": "value_error.missing",
-			}})
 
 			return
 		}
@@ -606,10 +612,12 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 		}
 		scopes = parsed
 	case InvitationAccount:
-		if !validConnection(w, body.Label, body.Duration) {
+		if _, known := tokenDurations[body.Duration]; !known {
+			respondErrorCode(w, http.StatusBadRequest, "bad_request", durationsHelp)
+
 			return
 		}
-		label, duration, userID = trimmedTo(body.Label, accountTokenLabelMax), body.Duration, principal.ID
+		duration, userID = body.Duration, principal.ID
 	default:
 		respondErrorCode(w, http.StatusBadRequest, "bad_request", "kind must be federation or account")
 
@@ -624,7 +632,7 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 		scope = PairingScopeAccount
 	}
 	server.openMode(scope, principal)
-	created, err := server.createPairingCode(body.Kind, label, scopes, duration, accessRights{
+	created, err := server.createPairingCode(body.Kind, scopes, duration, accessRights{
 		RemoteAdmin:  body.RemoteAdmin && body.Kind == InvitationFederation,
 		RelayAllowed: body.RelayAllowed && body.Kind == InvitationFederation,
 	}, userID, principal)
