@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-11
+
+### Fixed
+
+- **No game picture in a Docker install of 0.24.0**: the published `docker-compose.yml` did not tell the video gateway
+  where the server is, and the gateway, which asks the server who may watch a game before giving its picture out,
+  refused every player. Games started, but their page stayed black. Replace your `docker-compose.yml` with this
+  version's (or add `- GAMEFLEX_KERNEL_URL=http://127.0.0.1:10201` to the `gameflex-gateway` service), then restart
+  GameFlex. The AppImages (PC and Raspberry Pi) and the Android app were not affected.
+
 ## [0.24.0] - 2026-12-11
 
 ### Added

@@ -110,6 +110,8 @@ services:
         environment:
             - HTTP_PORT=10202
             - GAMEFLEX_INTERNAL_SECRET=${GAMEFLEX_SECRET:?set GAMEFLEX_SECRET in .env}
+            # The kernel, asked before a game's picture is given out: without it, nobody sees any game.
+            - GAMEFLEX_KERNEL_URL=http://127.0.0.1:10201
             - GAMEFLEX_ICE_INTERFACE=${GAMEFLEX_ICE_INTERFACE:-}
             - GATEWAY_ICESERVERS_URL=http://127.0.0.1:10205/api/v1/remoteplay/streaming/webrtc/config
             - ICE_PORT_MIN=9201
