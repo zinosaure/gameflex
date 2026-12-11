@@ -34,6 +34,14 @@
 
 Each console also has its known limitations: see [Consoles](consoles.md#known-limitations-in-this-version).
 
+## A stream stutters away from home
+
+1. Play the same game on your home network and from the affected remote connection. Start with the same stream settings. If possible, use a wired connection for the home test.
+2. Use the same client and repeat the same scene if possible. Open **On-screen stats › Statistics** and record the frame rate, bitrate and machine load during smooth playback at home. Record the same values when the remote stream stutters.
+3. If the home test is smooth, repeat the remote test with a lower bitrate. Note whether the symptoms change during a household upload or backup. Check latency and packet loss on the affected network if you can. This [packet-loss walkthrough](https://www.ministryofgaming.com/blog/packet-loss-gaming-test) shows how to compare a local router with an external destination.
+
+Include both sets of observations in your report. A smooth home test points toward a difference in the remote path or client, but a single speed test cannot pinpoint the cause.
+
 ## Report a problem
 
 Issues are welcome on the [issues page](https://github.com/zinosaure/gameflex/issues/new/choose).
