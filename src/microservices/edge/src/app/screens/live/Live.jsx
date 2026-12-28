@@ -633,7 +633,7 @@ export default function Live() {
         }),
         ...invites.map((invite) => {
             const label = t("notifications.invite", { name: invite.from?.displayName || "?" });
-            const help = fact(t("facts.game"), invite.reference);
+            const help = invite.title ? fact(t("facts.game"), invite.title) : null;
 
             return {
                 key: `invite-${invite.id}`, changedAt: invite.endedAt || invite.at, endedAt: invite.endedAt || null,

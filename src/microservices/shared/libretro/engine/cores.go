@@ -18,6 +18,11 @@ var hwRenderConsoles = map[string]bool{
 	"wii": true, // le même cœur
 	// flycast rend en matériel comme les autres 3D de cette liste.
 	"dreamcast": true,
+	// Kronos : sans rendu matériel, il refuse tous les jeux (« Failed
+	// retrieving a glcore 4.3 context »). Proposé pour la Saturn, il ne
+	// démarrait donc jamais (2026-12-27). Les deux autres cœurs de la console
+	// ne le demandent pas. Au téléphone il reste refusé : pas éprouvé.
+	"saturn": runtime.GOOS != "android",
 }
 
 // hwRenderAndroidConsoles — accordées EN PLUS sur Android, où le contexte est
@@ -41,10 +46,25 @@ func HWRenderAllowed(consoleID string) bool {
 // latePortRegistrationCores — les cœurs qui SEGFAULT si on leur enregistre
 // les ports de manette avant retro_init, et à qui il faut donc parler après
 // retro_load_game. L'ordre inverse reste le défaut pour tous les autres.
+//
+// UN CŒUR PROPOSÉ S'ÉPROUVE : l'Amstrad CPC et la PC-FX plantaient au lancement
+// de n'importe quel jeu, et personne ne l'avait vu, faute d'un jeu pour elles
+// dans la bibliothèque (2026-12-27). `tools/recette/cores.sh` fait le tour.
 var latePortRegistrationCores = map[string]bool{
-	"pcsx2":   true, // LRPS2 v2.0.0 — trouvé le 2026-08-12
-	"dolphin": true, // dolphin-emu v2606 — trouvé le 2026-09-08, même trace
+	"pcsx2":         true, // LRPS2 v2.0.0 — trouvé le 2026-08-12
+	"dolphin":       true, // dolphin-emu v2606 — trouvé le 2026-09-08, même trace
+	"cap32":         true, // l'Amstrad CPC, 4.5.4 — trouvé le 2026-12-27, même trace
+	"mednafen_pcfx": true, // la PC-FX — trouvé le 2026-12-27, même trace
+	// flycast ne plante que depuis sa carte mémoire par jeu (forcedVariables) :
+	// il l'ouvre dès que ses manettes sont déclarées, et le jeu n'est pas là.
+	"flycast": true,
 }
+
+// declaredPorts — les prises qu'un cœur veut voir TOUTES déclarées, celles qui
+// restent vides comprises. flycast n'équipe ses manettes, de la carte mémoire
+// et de la vibration, qu'une fois ses quatre prises dites : une console réglée
+// à deux joueurs n'avait pas de carte (« Memory card not ready »).
+var declaredPorts = map[string]int{"flycast": 4}
 
 // LatePortRegistration — ce cœur veut-il ses ports après retro_load_game ?
 // `core` est le nom court du cœur (« pcsx2 », pas le fichier).

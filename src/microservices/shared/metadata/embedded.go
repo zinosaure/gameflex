@@ -100,7 +100,7 @@ func Embedded(metadataRoot, consoleID, gamePath, kind string, width int) (string
 	defer lock.Unlock()
 
 	for _, source := range sources {
-		if targetInfo, err := os.Stat(target); err == nil && !targetInfo.ModTime().Before(source.modified) {
+		if targetInfo, kept := written(target); kept && !targetInfo.ModTime().Before(source.modified) {
 			return target, nil
 		}
 		content, err := source.read()

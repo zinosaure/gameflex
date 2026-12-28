@@ -205,6 +205,14 @@ func (service *Service) TokenForOwner() (string, error) {
 	if err := service.DB.QueryRow(ownerAccount).Scan(&id, &name, &role); err != nil {
 		return "", fmt.Errorf("embed: no owner account: %w", err)
 	}
+	// UN PROPRIÉTAIRE DÉSACTIVÉ OU SUSPENDU N'A PAS DE JETON (`#978`) : la console qui le reprenait au démarrage voyait
+	// son jeton refusé, revenait à la connexion, le reprenait, et tournait en rond. Refusé ici, la page montre la
+	// connexion : son mot de passe le réactive (Login.jsx).
+	var off int
+	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE id = ? AND (deactivated_at IS NOT NULL OR suspended_at IS NOT NULL)`,
+		id).Scan(&off); err != nil || off > 0 {
+		return "", fmt.Errorf("embed: the owner account %s cannot sign in (deactivated, suspended or unreadable): %v", name, err)
+	}
 
 	// À la génération de ses sessions (chantier 55), comme tout jeton du service.
 	return service.api.SessionToken(id)

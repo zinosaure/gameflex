@@ -9,6 +9,7 @@ import { copyTextToClipboard, canShareLink, qrImage, shareLink } from "../../lib
 import { deleteSaveSlot, fetchStateScreenshot, listMembers, listSaveSlots, playedHost, romSource, sendInvite } from "../../libs/api.js";
 import { dateTime, fact, formatDuration, formatLatency, formatRate, statusOf, timeOf } from "../../libs/format.js";
 import { sourcesOf, useGameMetadata } from "../../libs/metadata.js";
+import { splitTitle } from "../../libs/visuals.js";
 import { focusElement, navigatingPadIndex, onNavigatingPad } from "../../libs/input.js";
 import { cheatCode, cheatOrigin, cheatRules } from "../../libs/cheats.js";
 import { chooseOrientation } from "../../libs/orientation.js";
@@ -1195,7 +1196,8 @@ function InvitePanel({ session, self, ask, context, onClose }) {
             message: t("play.invite.confirm", { name }),
             confirm: t("play.invite.send"),
             onConfirm: async () => {
-                const answer = await sendInvite({ username: member.username, platform: session.platform, consoleId: session.consoleId, reference: session.reference, sessionId: session.id });
+                const answer = await sendInvite({ username: member.username, platform: session.platform, consoleId: session.consoleId, reference: session.reference,
+                    title: splitTitle(session.title || "").main, sessionId: session.id });
                 // Le toast dit si l'invité l'a reçue tout de suite (`deliveredLive`) ou s'il la recevra en notification
                 // (#919 ; le porteur, 2026-12-09, réponse A).
                 const live = answer.item?.deliveredLive !== false;

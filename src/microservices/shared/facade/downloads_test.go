@@ -254,3 +254,30 @@ func TestTheListIsWokenOnEachChange(t *testing.T) {
 		t.Fatalf("un téléchargement fini reste dans la liste, fini et daté : %+v", list)
 	}
 }
+
+// UNE COPIE QUI DURE GARDE SA LIGNE (`#998`) : partie depuis sept heures, elle est là tant qu'elle avance ; muette depuis
+// autant, elle part.
+func TestALongDownloadKeepsItsLineWhileItMoves(t *testing.T) {
+	var downloads Downloads
+	job, started, release := blockingJob("claude", "roms/ps5/gros", true)
+	defer close(release)
+	id, _ := downloads.Start(job)
+	waitFor(t, started, "le geste")
+	age := func(sent time.Duration) {
+		downloads.mu.Lock()
+		defer downloads.mu.Unlock()
+		room := downloads.rooms[id]
+		room.startedAt, room.sentAt = time.Now().Add(-7*time.Hour), time.Now().Add(-sent)
+	}
+
+	age(time.Minute)
+	if _, _, stop, known := downloads.Subscribe(id, "claude"); !known {
+		t.Fatal("une copie qui avance depuis sept heures a perdu sa ligne")
+	} else {
+		stop()
+	}
+	age(7 * time.Hour)
+	if _, _, _, known := downloads.Subscribe(id, "claude"); known {
+		t.Fatal("une copie muette depuis sept heures garde sa ligne")
+	}
+}

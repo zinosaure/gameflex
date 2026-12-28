@@ -233,19 +233,7 @@ func Resolve(biosRoot, savesRoot, tempParent, consoleID, bios string) (dir strin
 		}
 	}
 
-	// LES COMPAGNONS D'ABORD MIS PAR L'ÉMULATEUR, RELUS ICI.
-	//
-	// Ils vivent dans un cache inscriptible parce que le volume des BIOS ne
-	// l'est pas (voir biosCompanionCache). Sans ce dépôt, une PS2 repartirait à
-	// chaque partie avec sa langue, son horloge et sa région d'usine — ce qui
-	// se voit tout de suite, et ce que le regroupement en dossiers cherchait
-	// justement à éviter.
-	//
-	// Ils ne remplacent JAMAIS un fichier du dump : c'est le BIOS qui fait foi,
-	// le cache ne fait que compléter.
-	overlayCachedCompanions(biosCompanionCache(savesRoot, consoleID, bios), tmp, mirror, staged)
-
-	// ET ON EN DÉSIGNE UN, parce que certains cœurs ne choisissent pas.
+	// ON DÉSIGNE UN BIOS, parce que certains cœurs ne choisissent pas.
 	//
 	// pcsx2 énumère les dumps qu'il voit (« Bios Found: Japan v02.20 ») puis
 	// refuse le jeu quand même : il attend qu'une option de cœur — `pcsx2_bios`
@@ -260,7 +248,37 @@ func Resolve(biosRoot, savesRoot, tempParent, consoleID, bios string) (dir strin
 		chosen = defaultStagedBios(staged)
 	}
 
+	// ET LES COMPAGNONS QUE L'ÉMULATEUR LUI AVAIT ÉCRITS, RELUS ICI.
+	//
+	// Ils vivent dans un cache inscriptible parce que le volume des BIOS ne
+	// l'est pas (voir biosCompanionCache), sous le nom du BIOS retenu : relu sous
+	// celui qu'on a demandé, il ne servait jamais à qui n'avait rien choisi. Sans
+	// ce dépôt, une PS2 repartirait à chaque partie avec sa langue, son horloge
+	// et sa région d'usine — ce qui se voit tout de suite, et ce que le
+	// regroupement en dossiers cherchait justement à éviter.
+	//
+	// Ils ne remplacent JAMAIS un fichier du dump : c'est le BIOS qui fait foi,
+	// le cache ne fait que compléter.
+	dumps, _ := biosDirFiles(srcDir)
+	overlayCachedCompanions(biosCompanionCache(savesRoot, consoleID, chosen), tmp, mirror, dumps)
+
 	return tmp, tmp, chosen, nil
+}
+
+// Variables — les options du cœur que décide le BIOS retenu (le `chosen` de
+// Resolve), pour engine.Game.Variables : au serveur comme sur un appareil.
+//
+// pcsx2 choisit le sien par une option. Sans réponse, il prend le premier dump
+// dans l'ordre du disque : sur l'AppImage et GameFlex OS, où personne ne la
+// donnait, un BIOS de développement chinois parmi soixante et onze (vu le
+// 2026-12-27), et le plus ancien peut laisser le jeu sur un écran noir (voir
+// defaultStagedBios).
+func Variables(consoleID, chosen string) map[string]string {
+	if consoleID != "ps2" || chosen == "" {
+		return nil
+	}
+
+	return map[string]string{"pcsx2_bios": chosen}
 }
 
 // defaultStagedBios désigne le dump à nommer quand l'utilisateur n'a rien
@@ -300,7 +318,12 @@ func defaultStagedBios(staged map[string]string) string {
 // overlayCachedCompanions dépose dans le dossier de session ce que l'émulateur
 // avait écrit lors d'une partie précédente. Silencieux de bout en bout : un
 // cache absent est le cas ORDINAIRE (première partie), pas une erreur.
-func overlayCachedCompanions(cacheDir, tmp, mirror string, staged map[string]string) {
+//
+// `dumps` : les BIOS de la console. Une version d'avant les copiait tous dans le
+// cache de celui qu'une partie sans choix avait retenu (PersistCompanions) ; choisi
+// à la main, il revenait avec eux, et le cœur prenait lequel il voulait. Une copie
+// s'efface, l'original est dans le dossier des BIOS.
+func overlayCachedCompanions(cacheDir, tmp, mirror string, dumps map[string]string) {
 	if cacheDir == "" {
 		return
 	}
@@ -313,7 +336,9 @@ func overlayCachedCompanions(cacheDir, tmp, mirror string, staged map[string]str
 		if entry.IsDir() || isHidden(name) {
 			continue
 		}
-		if _, fromDump := staged[name]; fromDump {
+		if _, copied := dumps[name]; copied {
+			_ = os.Remove(filepath.Join(cacheDir, name))
+
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(cacheDir, name))
@@ -374,8 +399,10 @@ const maxBiosCompanionBytes = 1 << 20
 //
 // ONLY files that don't already exist at the destination are written: a
 // companion is created once and then belongs to the user, so a later
-// session can never overwrite settings they've changed, and the BIOS dump
-// itself (always already there) is never rewritten. Best-effort throughout
+// session can never overwrite settings they've changed. The BIOS dumps
+// themselves are not companions, wherever the destination is: a read-only
+// BIOS volume sent them all to the cache (21 MB of PS1 BIOS on the dev
+// server, 2026-12-27). Best-effort throughout
 // — this runs on the teardown path, where failing a session over an
 // unwritable optional file would be absurd.
 //
@@ -432,6 +459,7 @@ func PersistCompanions(biosRoot, savesRoot, consoleID, bios, tempDir string) {
 	}
 	scan = append(scan, tempDir)
 
+	dumps, _ := biosDirFiles(srcDir)
 	seen := map[string]bool{}
 	for _, dir := range scan {
 		entries, err := os.ReadDir(dir)
@@ -440,7 +468,7 @@ func PersistCompanions(biosRoot, savesRoot, consoleID, bios, tempDir string) {
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if e.IsDir() || isHidden(name) || seen[name] {
+			if _, dump := dumps[name]; dump || e.IsDir() || isHidden(name) || seen[name] {
 				continue
 			}
 			seen[name] = true
@@ -471,8 +499,8 @@ func PersistCompanions(biosRoot, savesRoot, consoleID, bios, tempDir string) {
 // writable — peut-on écrire dans ce dossier ? Une question qu'on POSE au
 // système de fichiers plutôt que de la déduire des permissions affichées : un
 // montage en lecture seule rend des permissions parfaitement engageantes et
-// refuse quand même l'écriture.
-func writable(dir string) bool {
+// refuse quand même l'écriture. Remplaçable dans un test.
+var writable = func(dir string) bool {
 	probe, err := os.CreateTemp(dir, ".gameflex-write-probe-*")
 	if err != nil {
 		return false

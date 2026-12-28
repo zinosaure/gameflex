@@ -66,16 +66,25 @@ func (server *Server) handleUnsubscribe(w http.ResponseWriter, r *http.Request, 
 	respondItem(w, http.StatusOK, map[string]any{"success": true})
 }
 
+// inviteTitleMax — la longueur d'un titre de jeu dans une invitation, en caractères : une notification n'en montre pas plus.
+const inviteTitleMax = 120
+
 func (server *Server) handleInvite(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
 		ToUsername string `json:"to_username"`
 		Platform   string `json:"platform"`
 		ConsoleID  string `json:"console_id"`
 		Reference  string `json:"reference"`
-		SessionID  string `json:"session_id"`
+		// Title — le nom du jeu, tel que la page de qui invite le montre : l'invitation le dit. La référence n'est qu'un
+		// identifiant, que ce service ne sait pas traduire.
+		Title     string `json:"title"`
+		SessionID string `json:"session_id"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
+	}
+	if title := []rune(body.Title); len(title) > inviteTitleMax {
+		body.Title = string(title[:inviteTitleMax])
 	}
 
 	var recipientID int64
@@ -96,6 +105,7 @@ func (server *Server) handleInvite(w http.ResponseWriter, r *http.Request, princ
 		"platform":  body.Platform,
 		"consoleId": body.ConsoleID,
 		"reference": body.Reference,
+		"title":     body.Title,
 		"sessionId": body.SessionID,
 	}
 

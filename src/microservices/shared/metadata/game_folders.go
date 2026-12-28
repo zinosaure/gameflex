@@ -181,7 +181,7 @@ func describeGameFolder(dir, gameID string) GameFolder {
 			folder.Title = title
 		}
 		if folder.Cover == "" && cover != "" {
-			if _, err := os.Stat(cover); err == nil {
+			if _, kept := written(cover); kept {
 				folder.Cover = cover
 			}
 		}

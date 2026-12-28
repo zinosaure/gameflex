@@ -123,9 +123,12 @@ func (server *Server) handleDeactivateMe(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	// LE DERNIER ADMINISTRATEUR ACTIF, root NON COMPTÉ (`#978` ; le porteur, 2026-12-12 : « refuser quand c'est le seul
+	// compte qui reste ») : root ne fait que créer des administrateurs, il ne tient pas la machine. Le compter laissait
+	// le seul compte de l'AppImage se désactiver, et la fenêtre tournait en rond au démarrage.
 	if principal.RoleLevel <= auth.RoleAdmin {
 		var others int
-		if err := server.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role_level <= ? AND id != ? AND hashed_password != ''
+		if err := server.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role_level = ? AND id != ? AND hashed_password != ''
 			AND suspended_at IS NULL AND deactivated_at IS NULL`, auth.RoleAdmin, principal.ID).Scan(&others); err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 

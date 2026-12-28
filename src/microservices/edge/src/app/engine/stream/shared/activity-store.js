@@ -6,9 +6,20 @@
 // activity a human actually caused. No React subscription needed: the shell
 // reads it on a timer, nothing renders off it.
 let stampedAt = 0;
+// Qui attend le prochain geste : la question « Toujours là ? » (PlayShell.jsx), une à la fois.
+let waiting = null;
 
 export function markActivity() {
+    const answered = waiting;
+
     stampedAt = Date.now();
+    waiting = null;
+    answered?.();
+}
+
+// onNextActivity(callback) — le prochain vrai geste, une seule fois ; `null` n'attend plus rien.
+export function onNextActivity(callback) {
+    waiting = callback;
 }
 
 // takeActivityStamp returns the stamp since the last drain (0 = nothing)

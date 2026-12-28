@@ -278,8 +278,11 @@ func manualConsoleImage(directory string) string {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		path := filepath.Join(directory, sourceManual, name)
 		if _, known := consoleImageTypes[strings.ToLower(filepath.Ext(name))]; entry.Type().IsRegular() && known && !strings.HasPrefix(name, ".") {
-			return filepath.Join(directory, sourceManual, name)
+			if _, kept := written(path); kept {
+				return path
+			}
 		}
 	}
 
@@ -301,7 +304,7 @@ func reducedConsoleImage(original, sourceDir string, width int) (string, error) 
 	}
 	for _, extension := range []string{".png", ".jpg"} {
 		target := filepath.Join(sourceDir, "reduced", fmt.Sprintf("console-%d%s", width, extension))
-		if targetInfo, err := os.Stat(target); err == nil && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
+		if targetInfo, kept := written(target); kept && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
 			return target, nil
 		}
 	}
@@ -349,7 +352,7 @@ func kyleBingConsoleImage(ctx context.Context, directory, consoleID string) (str
 		switch {
 		case state.Result == "found" && state.Original != "":
 			path := filepath.Join(sourceDir, state.Original)
-			if _, err := os.Stat(path); err == nil {
+			if _, kept := written(path); kept {
 				return path, nil
 			}
 		case state.Result == "notFound" && state.FetchedAt != nil && timeNow().Sub(*state.FetchedAt) < libretroAbsentAge:

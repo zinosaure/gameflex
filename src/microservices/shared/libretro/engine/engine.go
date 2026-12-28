@@ -33,14 +33,18 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"gameflex/libretro"
+	"gameflex/libretro/archive"
 	"gameflex/libretro/cheats"
+	"gameflex/libretro/discs"
 	"gameflex/libretro/gl_context"
 )
 
@@ -113,13 +117,16 @@ func (e *LoadError) Unwrap() error { return e.Err }
 
 // Game — ce qu'on donne au cœur, et où il range ce qu'il écrit lui-même.
 // Prérempli depuis Config ; Config.Prepare peut le modifier une fois le cœur
-// chargé (le serveur y extrait une archive, refait une fiche .cue, choisit un
-// BIOS).
+// chargé (le serveur y choisit un BIOS).
 type Game struct {
 	Path      string
 	Data      []byte // nil : le cœur lira Path lui-même (need_fullpath)
 	SystemDir string // GET_SYSTEM_DIRECTORY : les BIOS
 	SaveDir   string // GET_SAVE_DIRECTORY : ce que le cœur écrit de lui-même
+	// ScratchDir — où préparer le jeu, pour cette partie seulement : sorti de
+	// son archive (archive.Stage), la liste de ses disques et leurs fiches
+	// refaites (discs.Stage).
+	ScratchDir string
 	// Variables — des réponses imposées à GET_VARIABLE, par l'appelant (le
 	// BIOS que pcsx2 doit prendre). Elles passent avant tout le reste.
 	Variables map[string]string
@@ -133,9 +140,8 @@ type Config struct {
 	Ports     int    // manettes branchées ; 1 si rien n'est dit
 	Game      Game
 
-	// Prepare est appelé une fois le cœur chargé — c'est seulement alors
-	// qu'on sait s'il veut un chemin ou un tampon (need_fullpath). Sans lui,
-	// le moteur lit Game.Path quand le cœur veut un tampon.
+	// Prepare est appelé une fois le cœur chargé, avant la lecture du jeu
+	// (readGame) : ce que seul l'appelant sait lui donner. Facultatif.
 	Prepare func(system libretro.SystemInfo, game *Game) error
 
 	// SaveRAM — la sauvegarde de cartouche à remettre en place après
@@ -165,9 +171,11 @@ type Config struct {
 	// Les rappels suivants tournent tous sur le fil du moteur : à garder
 	// courts, la cadence attend leur retour.
 
-	OnFrame         func(Frame)           // une image neuve, en BGRA
-	OnAudio         func(samples []int16) // ~10 ms de son stéréo entrelacé
-	OnRumble        func(port int, weak, strong uint16)
+	OnFrame func(Frame)           // une image neuve, en BGRA
+	OnAudio func(samples []int16) // ~10 ms de son stéréo entrelacé
+	// OnRumble — les deux moteurs d'une manette. `changed` faux : la vibration
+	// dure, redite pour ne pas s'éteindre (rumbleRefresh).
+	OnRumble        func(port int, weak, strong uint16, changed bool)
 	OnRewindSupport func(supported bool)        // tranché à la première capture
 	OnProgress      func(step, detail string)   // "game.loaded", "emulator.ready"
 	OnStall         func(stalled time.Duration) // le cœur ne rend plus d'image (rendu matériel)
@@ -213,6 +221,13 @@ type Engine struct {
 	// Le cœur est-il chargé ? Lu par unloadAfter, qui le décharge une fois le
 	// fil du moteur terminé.
 	coreLoaded bool
+	// gameDir — le dossier du jeu préparé quand il est rangé en archive
+	// (archive.Stage), staged, ses disques, refaits pour la partie quand il le
+	// fallait (discs.Stage), et oldCards, les cartes mémoire d'avant (cards.go) :
+	// jetés avec elle.
+	gameDir  string
+	staged   discs.Staged
+	oldCards []string
 
 	// Le fil du moteur seul — les callbacks du cœur y tournent tous.
 	pixelFormat int
@@ -270,7 +285,9 @@ type Engine struct {
 	fastForward bool
 	rewinding   bool
 	latestFPS   float64
-	rumble      [MaxPorts][2]uint16 // [port][0] faible, [port][1] fort
+	notice      string // ce que le cœur a dit au joueur (Notice)
+	messages    int    // combien de messages il a envoyés (noteMessage)
+	rumble      [MaxPorts]motors
 	alive       atomic.Int64
 	// announcedTiming — la dernière cadence que le cœur a annoncée, que la
 	// boucle n'a pas encore appliquée (timing.go).
@@ -440,6 +457,30 @@ func (e *Engine) FrameSize() string {
 	return strconv.FormatUint(size>>32, 10) + "x" + strconv.FormatUint(size&0xffffffff, 10)
 }
 
+// Notice — ce que le cœur a dit au joueur et qui change sa partie, par le nom
+// que la page sait dire dans sa langue (coreNotices) ; vide le plus souvent.
+func (e *Engine) Notice() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.notice
+}
+
+// noteMessage garde un message du cœur : pour la page quand elle sait le dire, et
+// au journal, les vingt premiers — certains comptent à l'écran, un par image.
+func (e *Engine) noteMessage(message string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.messages++; e.messages <= 20 {
+		log.Printf("[engine] message du cœur : %s", message)
+	}
+	for part, notice := range coreNotices {
+		if strings.Contains(message, part) {
+			e.notice = notice
+		}
+	}
+}
+
 // CheatsSupported — le cœur sait-il appliquer des codes ? Le symbole
 // retro_cheat_set ne suffit pas : certains l'ont et ne font rien
 // (cheats.Inert, `#884`).
@@ -602,11 +643,11 @@ func (e *Engine) Disks(index int) (DiskState, error) {
 	state := DiskState{Current: -1, OK: index < 0}
 	err := e.do(func() {
 		if index >= 0 {
-			state.OK = libretro.DiskSelect(index)
+			state.OK = libretro.DiskSelect(e.staged.Place(index))
 			log.Printf("[engine] disque %d demandé : %v", index, state.OK)
 		}
 		state.Count = libretro.DiskCount()
-		state.Current = libretro.DiskIndex()
+		state.Current = e.staged.Rank(libretro.DiskIndex())
 	})
 
 	return state, err
@@ -694,13 +735,14 @@ func (e *Engine) boot() error {
 		if err := e.config.Prepare(e.system, &game); err != nil {
 			return &LoadError{Stage: "prepare", Err: err}
 		}
-	} else if !e.system.NeedFullpath && game.Data == nil {
-		data, err := os.ReadFile(game.Path)
-		if err != nil {
-			return &LoadError{Stage: "prepare", Err: err}
-		}
-		game.Data = data
 	}
+	if err := e.readGame(&game); err != nil {
+		e.unstage()
+
+		return &LoadError{Stage: "prepare", Err: err}
+	}
+	e.stageDiscs(&game)
+	e.stageCards(game)
 	e.config.Game = game
 	log.Printf("[engine] cœur %s %s, console %s, jeu %s (%d octets en mémoire, need_fullpath=%v)",
 		e.system.LibraryName, e.system.LibraryVersion, e.config.ConsoleID,
@@ -731,6 +773,7 @@ func (e *Engine) boot() error {
 	// retro_unload_game quand retro_load_game a échoué.
 	if err := libretro.LoadGame(libretro.GameInfo{Path: game.Path, Data: game.Data}); err != nil {
 		libretro.Deinit()
+		e.unstage()
 		e.reportSignalStack("arrêt du cœur (jeu refusé)")
 
 		return &LoadError{Stage: "game", Err: err}
@@ -801,6 +844,7 @@ func (e *Engine) boot() error {
 		if err := e.openGL(); err != nil {
 			libretro.UnloadGame()
 			libretro.Deinit()
+			e.unstage()
 			e.reportSignalStack("arrêt du cœur (contexte graphique refusé)")
 
 			return &LoadError{Stage: "graphics", Err: err}
@@ -810,9 +854,79 @@ func (e *Engine) boot() error {
 	return nil
 }
 
+// readGame — LE JEU COMME LE CŒUR LE VEUT : préparé quand il est rangé en archive
+// (archive.Stage), puis lu en mémoire ou laissé sur le disque.
+//
+// `need_fullpath` EST UNE RÉPONSE, PAS UN DÉTAIL : le cœur déclare s'il veut un
+// CHEMIN (il ouvrira le fichier lui-même, à sa façon — un DVD se lit secteur par
+// secteur, pas d'un bloc) ou un TAMPON. On passait les deux, systématiquement ;
+// une PS2 a changé l'échelle : 4,1 Go lus en mémoire à chaque lancement, pour un
+// cœur qui les ignore. La spec libretro dit que `data` est alors nul.
+//
+// La distinction compte aussi pour qui attend (« rom.ready ») : une image DVD de
+// plusieurs gigaoctets ne passe pas par la mémoire, et l'étape est instantanée.
+func (e *Engine) readGame(game *Game) error {
+	path, dir, err := archive.Stage(game.Path, e.config.ConsoleID, game.SystemDir, game.ScratchDir, e.reads())
+	if err != nil {
+		return fmt.Errorf("Failed to extract zipped ROM: %s (%v)", game.Path, err)
+	}
+	if dir != "" {
+		log.Printf("[engine] %s préparé pour la partie : %s", filepath.Base(game.Path), path)
+	}
+	name := filepath.Base(game.Path)
+	game.Path, e.gameDir = path, dir
+	if e.system.NeedFullpath || game.Data != nil {
+		e.progress("rom.ready", name)
+
+		return nil
+	}
+	if game.Data, err = os.ReadFile(path); err != nil {
+		return fmt.Errorf("Failed to read ROM: %s (%v)", path, err)
+	}
+	e.progress("rom.ready", fmt.Sprintf("%s (%d)", name, len(game.Data)))
+
+	return nil
+}
+
+// reads — les extensions que le cœur dit lire, sans le point.
+func (e *Engine) reads() []string {
+	return strings.Split(strings.ToLower(e.system.ValidExtensions), "|")
+}
+
+// stageDiscs — un jeu sur disque reçoit tous ses disques, et des fiches dont les
+// pistes se trouvent (discs.Stage).
+func (e *Engine) stageDiscs(game *Game) {
+	if game.ScratchDir == "" || game.Data != nil {
+		return
+	}
+	staged, err := discs.Stage(game.Path, e.config.ConsoleID, game.ScratchDir, slices.Contains(e.reads(), "m3u"))
+	if err != nil {
+		log.Printf("[engine] disques de %s : %v — le jeu part tel quel", filepath.Base(game.Path), err)
+	} else if staged.Dir != "" {
+		log.Printf("[engine] disques de %s : %s refait pour la partie, dans %s", filepath.Base(game.Path), filepath.Base(staged.Path), staged.Dir)
+	}
+	e.staged = staged
+	game.Path = staged.Path
+}
+
+// unstage jette ce qui n'avait été préparé que pour la partie.
+func (e *Engine) unstage() {
+	for _, dir := range []string{e.gameDir, e.staged.Dir} {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	for _, card := range e.oldCards {
+		_ = os.Remove(card)
+	}
+}
+
 func (e *Engine) registerPorts(device uint32) {
 	for port := 0; port < e.config.Ports; port++ {
 		libretro.SetControllerPortDevice(uint32(port), device)
+	}
+	for port := e.config.Ports; port < declaredPorts[e.config.Core]; port++ {
+		libretro.SetControllerPortDevice(uint32(port), DeviceNone)
 	}
 }
 
@@ -1011,6 +1125,7 @@ func (e *Engine) shutdown() {
 	}
 	libretro.UnloadGame()
 	libretro.Deinit()
+	e.unstage()
 	e.reportSignalStack("arrêt du cœur")
 	if e.glContext != nil {
 		e.glContext.Destroy()
@@ -1276,24 +1391,49 @@ func (e *Engine) inputState(port, device, index, id uint32) int16 {
 	return e.inputs.state(port, device, index, id)
 }
 
+// motors — les moteurs de vibration d'une manette, et quand on les a dits.
+type motors struct {
+	weak, strong uint16
+	at           time.Time
+}
+
+// rumbleRefresh — la page joue chaque message 100 ms (libs/rumble.js) : une
+// vibration qui dure doit être redite avant la fin de la précédente.
+const rumbleRefresh = 50 * time.Millisecond
+
 // rumbleState — le cœur envoie les deux moteurs séparément ; on garde le
 // dernier état de chacun, par port, et on rend les deux ensemble.
+//
+// Un cœur redit l'état de ses moteurs à chaque image, même immobiles : cent
+// vingt messages par seconde vers la page, et autant de lignes au journal, pour
+// tout jeu Game Boy Advance. Partent : chaque changement, une vibration en cours
+// toutes les 50 ms, et jamais un silence répété.
 func (e *Engine) rumbleState(port uint32, effect int32, strength uint16) bool {
 	if int(port) >= MaxPorts || effect < 0 || effect > 1 {
 		return false
 	}
+	now := time.Now()
 	e.mu.Lock()
+	last := e.rumble[port]
+	state := last
 	// effect 0 = RETRO_RUMBLE_STRONG, 1 = RETRO_RUMBLE_WEAK.
 	if effect == 0 {
-		e.rumble[port][1] = strength
+		state.strong = strength
 	} else {
-		e.rumble[port][0] = strength
+		state.weak = strength
 	}
-	weak, strong := e.rumble[port][0], e.rumble[port][1]
+	changed := state != last
+	if !changed && (state.weak == 0 && state.strong == 0 || now.Sub(last.at) < rumbleRefresh) {
+		e.mu.Unlock()
+
+		return true
+	}
+	state.at = now
+	e.rumble[port] = state
 	e.mu.Unlock()
 
 	if e.config.OnRumble != nil {
-		e.config.OnRumble(int(port), weak, strong)
+		e.config.OnRumble(int(port), state.weak, state.strong, changed)
 	}
 
 	return true

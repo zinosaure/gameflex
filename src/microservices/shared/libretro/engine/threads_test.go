@@ -10,7 +10,8 @@ import (
 // avec la partie (2026-10-15). Go gare m0 au lieu de le terminer : une partie
 // dont la goroutine y tombait gardait son fil, et son cœur en mémoire.
 //
-// Le fil de ce test, verrouillé, joue le rôle de m0.
+// Le fil de ce test, verrouillé, joue le rôle de m0. Le vrai, que rien ne tient ici, peut prendre la goroutine : Go ne le termine
+// pas non plus, et le test échouait une fois sur quelques dizaines. On recommence alors : garé, il ne resservira pas.
 func TestTheEngineThreadIsNeverTheRuntimeMainThread(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -19,8 +20,11 @@ func TestTheEngineThreadIsNeverTheRuntimeMainThread(t *testing.T) {
 	defer func() { mainThread = saved }()
 
 	ran := make(chan int)
-	onOwnThread(func() { ran <- gettid() })
-	tid := <-ran
+	tid := saved
+	for tid == saved {
+		onOwnThread(func() { ran <- gettid() })
+		tid = <-ran
+	}
 	if tid == mainThread {
 		t.Fatal("le corps tourne sur le fil principal : Go ne le terminera pas")
 	}

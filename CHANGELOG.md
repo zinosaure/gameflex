@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-28
+
+### Fixed
+
+- **Covers, logos and console backgrounds are back.** The site the pictures of retro games came from (libretro's) went down in
+  mid-November 2026: a new install had none, and no game added since got its own. They now come from libretro's GitHub repositories, and
+  the games missed since are looked up again by themselves. A cover you scroll past before it arrives is no longer given up for an hour.
+- **The recent consoles can be set up on a new PC.** In the PC app and on GameFlex OS, the page of the PlayStation 3, 4 and 5, the Xbox, the
+  Xbox 360, the Wii U, the Switch and the Switch 2 said that they had no emulator, so none could be installed, and **Play** stayed greyed
+  out without a word. Their emulators are there now, and **Play** leads to the one that is missing.
+- **Large copies between two servers no longer stop after two minutes.** An emulator, a firmware or a game that needed longer, on a slow connection, was cut each time. A copy now lasts as long as something arrives, and a server that falls silent no longer blocks the download queue. One that takes more than six hours keeps its progress and its cancel button.
+- **Deleting a game stored as a folder deletes all of it on the Android app, the PC app and GameFlex OS.** Only the file that starts was removed: the others stayed, and the game with them, broken, in the library.
+- **The Neo Geo BIOS copied from a twinned server works on the Android app, the PC app and GameFlex OS.** `neogeo.zip` was unpacked on arrival, when the console expects it whole, and the download queue stayed blocked behind it.
+- **A page opened at the very first launch no longer keeps the power to create administrators.** Before the first administrator account exists, any page of your home network creates it without a password; those pages kept that right for a week. They now lose it as soon as the account exists.
+- **Titles are readable on devices whose web view is no longer updated.** On an older TV or phone, page and game titles showed dark on dark.
+- **A Remote Play console that cannot be reached says it is offline.** A console turned off, or in rest mode without its network, stayed in standby with a **Turn on** button that could not reach it. GameFlex now tells rest mode from off by the console's own answer on the network, and shows **Offline**.
+- **Retro emulators can be installed on the Android app again.** Their page greyed them out, saying the phone does not run them: **Install the emulator**, after a launch that lacked one, led nowhere.
+- **A game left alone stops again.** After 29 minutes without a press, GameFlex asks whether you are still there, then takes the controller back; but the open page sat down again by itself, and the game never ended. The controller now stays free: the page says why, **Take the controller** gives it back, and a game nobody plays stops after five minutes. The question also goes away as soon as you touch the controller.
+- **Someone watching a game without an account is told when it ends.** Their page waited for a picture that would not come back, then showed the sign-in page without a word.
+- **An invitation names the game.** It showed an internal identifier, on the page and in your device's notifications, which now also follow the language of your browser.
+- **Play says when a game of yours is already running.** The button of another game was greyed out without a word; it now reads **Already playing**.
+- **The invitation of a new member opens on its QR code.** On a phone, the page stayed scrolled to the bottom, below the code.
+- **What you save inside a PlayStation 2 or Dreamcast game is kept.** Their memory card was thrown away at the end of every session: a game never found its own saves again, and only GameFlex's save states survived. Each game now has its own memory card, kept with your account's saves. A new PlayStation 2 card is ready to use, with no need to format it. What the Dreamcast's old card still held goes to each game's new one.
+- **Amstrad CPC and PC-FX games start.** Both consoles crashed at launch, whatever the game. The Kronos emulator, for the Saturn, refused every game: it works on the server, the PC app and GameFlex OS.
+- **Games in a `.zip` archive start in the PC app and on GameFlex OS.** A Game Boy Advance or Nintendo DS game was refused, a
+  Super Nintendo, Mega Drive or Master System game stayed black: nothing opened the archive there.
+- **The Android app no longer unpacks your games inside your library.** Starting a game stored as a `.zip` replaced the archive
+  with its content: the game changed its name, and its saves stayed with the old one. The archive now stays as it is.
+- **A disc game in a `.zip` archive starts on a server.** Only the biggest of its files was given to the game; its `.cue`
+  sheet and all its tracks now are.
+- **Arcade games are given whole to their emulator.** The archive of a Neo Geo, CPS-1 or CPS-2 game was opened like a
+  cartridge's, and the server refused them all. The Neo Geo now finds `neogeo.zip` in its BIOS folder. See
+  [Consoles](docs/consoles.md#arcade-games).
+- **Every disc of a game, without a playlist.** A game on several discs, one folder or one file per disc, named alike but for the disc ("(Disc 1)", "(Disc 2)"), now gives them all to the game, whichever you start with: swap them from the game menu. The `.m3u` playlist still works, and is no longer needed. GameCube games can swap discs too.
+- **Changing discs works after a folder was renamed.** The `.m3u` list of a game on several discs names the folder of each disc: rename one, and the game still started, then refused the next disc hours later. GameFlex now finds the disc by its file name, on the server and in the Android app, and leaves your files as they are.
+- **Game Boy Advance games no longer fill the server's logs.** Their emulator repeats the state of the controller's vibration at
+  every frame, and a server wrote it down each time: more than 50 MB for an hour of play. Only what changes is written now. The
+  old logs can be deleted in **Settings › Logs › Show logs**.
+- **PlayStation 2 games use the same BIOS in the PC app and on GameFlex OS as on a server.** With several BIOS files and none
+  chosen, the emulator took the first it met on the disk, sometimes one that leaves a game on a black screen.
+- **Choosing the most recent BIOS of a console works on a server.** Once the console had been played without a choice, its
+  emulator saw all the other BIOS files next to that one, and could take another.
+- **The clock of a Game Boy cartridge keeps running between sessions.** Pokémon Gold, Silver and Crystal started again each time from the hour given at the very beginning.
+- **GameFlex OS finds Wi-Fi networks.** Its images lacked the program that searches for and joins a Wi-Fi network: **System › Network** showed the Wi-Fi switch, but never a network. The new images have it. Updating GameFlex does not bring it: write the new image on your USB key or SD card (see [GameFlex OS](docs/os.md#update)).
+- **GameFlex OS shows the local time.** It always showed the time in UTC. Once it reaches the Internet, it now sets its time zone from its Internet address, and again when its network changes: behind a VPN, that is the time zone of the VPN. Like the Wi-Fi fix, it comes with the new images (see [GameFlex OS](docs/os.md#first-start)).
+- **Writing a new GameFlex OS image on the key keeps your data.** It erased the whole library: the new image did not know the partition where your games, settings and accounts are, and made a new, empty one. On its first start, GameFlex OS now finds that partition and keeps it as it is, from a key written with any earlier version. Your Wi-Fi networks and paired controllers are now kept there too: a key written with an earlier version asks for them once more. Raspberry Pi Imager clears the last megabyte of the key: new keys leave it free; on an older key, write the image with `dd` or copy your saves first (see [GameFlex OS](docs/os.md#update)).
+- **Your only account can no longer lock you out.** The PC app and GameFlex OS no longer offer "Deactivate my account", and no server lets the last administrator deactivate their account (the recovery account `root` no longer counts as another administrator). A machine whose owner was deactivated shows the sign-in page instead of reopening forever.
+- **Federated servers no longer go silent behind some routers.** A connection to a federated server that the network dropped without a word (a 4G box, an address that changes) was kept and reused: the game page waited, then the library said the servers did not answer, for up to half an hour. Each connection is now checked, and a dead one is replaced within half a minute.
+
 ## [0.24.1] - 2026-12-11
 
 ### Fixed

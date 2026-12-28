@@ -1,0 +1,19 @@
+# GARDER LES DONNÉES QUAND UNE NOUVELLE IMAGE EST ÉCRITE SUR LA CLÉ (`#1004`) : avant que systemd-repart crée la
+# partition des données, la remettre dans la table si elle est déjà sur le disque (/usr/lib/gameflex/keep-data).
+# REQUISE par systemd-repart : si elle échoue, il ne tourne pas, et ne formate pas les données qu'elle n'a pas pu
+# remettre (vu dans la machine virtuelle, le 2026-12-26 : sfdisk refusé, puis les données formatées).
+[Unit]
+Description=Keep the data of the former GameFlex OS
+DefaultDependencies=no
+Before=systemd-repart.service
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gameflex/keep-data
+
+[Install]
+RequiredBy=systemd-repart.service

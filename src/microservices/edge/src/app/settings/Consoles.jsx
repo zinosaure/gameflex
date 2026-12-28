@@ -146,7 +146,9 @@ export function ItemsPage({ list }) {
     const [read, update] = useQueryState({ page: "1", q: "" });
     const onPhone = capabilities?.emulatorPackage === "phone";
     const streamex = entry?.method === "streamex";
-    const notHere = list === "cores" && onPhone ? t("consoles.emulatorsNotHere") : list === "mobile-cores" && !onPhone ? t("consoles.mobileEmulatorsNotHere") : null;
+    // Ceux d'une console rétro, le téléphone les fait tourner lui-même (ses cœurs Libretro) : il ne peut pas ceux d'une console
+    // récente, qui a pour lui ses émulateurs mobiles.
+    const notHere = list === "cores" && onPhone && streamex ? t("consoles.emulatorsNotHere") : list === "mobile-cores" && !onPhone ? t("consoles.mobileEmulatorsNotHere") : null;
     const help = notHere || (list === "bios" ? t("consoles.biosHelp") : list === "mobile-cores" ? t("consoles.mobileEmulatorsHelp")
         : t(streamex ? "consoles.emulatorsHelpStreamex" : "consoles.emulatorsHelp"));
 

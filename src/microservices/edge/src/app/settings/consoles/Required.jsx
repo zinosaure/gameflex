@@ -16,6 +16,7 @@ import { Section } from "../../bricks/Section.jsx";
 import { SwitchRow } from "../../bricks/SwitchRow.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
 import { consoleDefaults, deleteInstalled, fetchAvailability, fetchRequired, setConsoleDefaults } from "../../libs/api.js";
+import { useData } from "../../libs/data.jsx";
 import { downloadOutcome, downloadTone, runDownload, useDownloads } from "../../libs/downloads.js";
 import { fact, formatMegabytes } from "../../libs/format.js";
 import { toast } from "../../shell/Shell.jsx";
@@ -147,6 +148,7 @@ export function RequiredPage({ section }) {
     const { t } = useTranslation();
     const { consoleId, name } = useParams();
     const { back } = useSettingsNavigation();
+    const { capabilities } = useData();
     const entry = useEmulated().find((item) => item.id === consoleId);
     const running = useDownloads().some((download) => download.key === `${section}/${consoleId}/${name}`);
     const wasRunning = useRef(running);
@@ -211,7 +213,8 @@ export function RequiredPage({ section }) {
         item.tested === false ? t("consoles.untested") : null,
         item.installed && item.scoped === false ? t("consoles.unfiled") : null,
     ].filter(Boolean) : [];
-    const phone = item?.package === "phone";
+    // Un paquet du téléphone, ou un cœur du rétro sur le téléphone, qui le fait tourner lui-même.
+    const phone = item?.package === "phone" || (capabilities?.emulatorPackage === "phone" && entry?.method !== "streamex");
 
     return (
         <SettingsPage title={name} parent={parent} enter={usage ? "cs-default" : null} guides={[["consoles"], ["library", "3-get-the-emulators"]]}>

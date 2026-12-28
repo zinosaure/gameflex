@@ -95,6 +95,75 @@ func TestTheMarkerPreventsRefill(t *testing.T) {
 	}
 }
 
+// UNE COUPURE DE COURANT JUSTE APRÈS LE REMPLISSAGE laisse des images et un marqueur de zéro octet (`#1028`) : ils comptent
+// pour absents, et le fond se refait. Les pages de la console répondaient « 500 » à jamais.
+func TestAPowerCutRefillsTheBackground(t *testing.T) {
+	virtualBoyCovers(t, "")
+	for _, emptied := range [][]string{{"01.jpg", "05.jpg", backgroundMarker}, {"03.jpg"}} {
+		root := t.TempDir()
+		if _, err := ConsoleBackgrounds(root, nil, "vb", 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ConsoleBackground(root, "vb", emptied[0], 256); err != nil {
+			t.Fatal(err)
+		}
+		directory := ConsoleBackgroundDir(root, "vb")
+		for _, name := range emptied {
+			if err := os.Truncate(filepath.Join(directory, name), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		slots, err := ConsoleBackgrounds(root, nil, "vb", 10*time.Second)
+		if err != nil || len(filledSlots(slots)) != 8 || len(lostBackgrounds(directory)) != 0 {
+			t.Fatalf("après la coupure (%v) : %+v, %v, %v", emptied, slots, lostBackgrounds(directory), err)
+		}
+		if _, err := ConsoleBackground(root, "vb", emptied[0], 256); err != nil {
+			t.Fatalf("%s ne se sert pas : %v", emptied[0], err)
+		}
+	}
+}
+
+// UN JEU QUE LIBRETRO A RENOMMÉ garde son fond : son titre le retrouve dans la liste.
+func TestARenamedGameKeepsItsBackground(t *testing.T) {
+	names := append([]string{}, consoleBackgroundGames["vb"]...)
+	names[2] = "Red Alarm (USA, Canada)"
+	fakeLibretro(t, map[string][]string{"Nintendo - Virtual Boy/Named_Boxarts": names})
+	slots, err := ConsoleBackgrounds(t.TempDir(), nil, "vb", 10*time.Second)
+	if err != nil || len(filledSlots(slots)) != 8 {
+		t.Fatalf("fond : %+v (%v)", slots, err)
+	}
+}
+
+// UN JEU NOTÉ ABSENT QUAND LE SITE DE LIBRETRO NE RÉPONDAIT PLUS (`#1029`) reçoit son fond ; l'image effacée à la main ne
+// revient pas, et ce que libretro n'a vraiment pas ne se redemande plus.
+func TestAnAbsenceFromTheFallenSiteIsSeededAgain(t *testing.T) {
+	games := consoleBackgroundGames["vb"]
+	requests := fakeLibretro(t, map[string][]string{"Nintendo - Virtual Boy/Named_Boxarts": games[:7]})
+	root := t.TempDir()
+	directory := ConsoleBackgroundDir(root, "vb")
+	former := backgroundSeed{SeededAt: time.Now()}
+	for index, game := range games {
+		result := "notFound"
+		if index == 0 {
+			result = "found"
+		}
+		former.Games = append(former.Games, backgroundSeedGame{Name: game, Result: result})
+	}
+	content, _ := json.Marshal(former)
+	if err := writeAtomically(filepath.Join(directory, backgroundMarker), content); err != nil {
+		t.Fatal(err)
+	}
+
+	slots, err := ConsoleBackgrounds(root, nil, "vb", 10*time.Second)
+	if want := []string{"02.jpg", "03.jpg", "04.jpg", "05.jpg", "06.jpg", "07.jpg"}; err != nil || strings.Join(filledSlots(slots), " ") != strings.Join(want, " ") {
+		t.Fatalf("fond : %+v (%v), attendu %v", slots, err, want)
+	}
+	asked := requests.Load()
+	if _, err := ConsoleBackgrounds(root, nil, "vb", 10*time.Second); err != nil || requests.Load() != asked {
+		t.Fatalf("le huitième, vraiment absent, se redemande : %d requêtes de plus (%v)", requests.Load()-asked, err)
+	}
+}
+
 // LE FICHIER DU JOUEUR GAGNE : déposé avant le remplissage, son numéro
 // n'est pas téléchargé et lui n'est pas touché ; remplacé après, c'est lui
 // qui se sert.

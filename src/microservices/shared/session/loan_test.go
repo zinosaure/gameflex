@@ -369,14 +369,19 @@ func TestTheAFKQuestionDuringALoan(t *testing.T) {
 	clock = clock.Add(afkGrace + time.Second)
 	host.Beat("sock-G", false, clock)
 	closing, _ := host.Sweep(clock, beatTimeout, afkAfter, afkGrace)
-	if len(closing) != 1 || closing[0] != "sock-G" {
-		t.Fatalf("closing = %v — want the owner's place excluded", closing)
+	if len(closing) != 0 {
+		t.Fatalf("closing = %v — the absent lose their place, not their tab", closing)
 	}
 	if host.Session().Lent() || host.Session().PlayerOf("gino") != nil {
 		t.Fatal("the place is excluded, and the loan with it")
 	}
 	if you(t, rec, "sock-X")["controls"] != 0 {
 		t.Fatal("the borrower's keys must drive nothing once the loan has ended")
+	}
+	for _, socketID := range []string{"sock-G", "sock-X"} {
+		if lost := rec.last(socketID, "afk"); lost == nil || lost["lost"] != true {
+			t.Errorf("%s: afk = %+v — both were asked, both are told the pad is gone", socketID, lost)
+		}
 	}
 }
 

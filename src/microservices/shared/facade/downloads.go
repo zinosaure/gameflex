@@ -69,10 +69,12 @@ import (
 
 const (
 	downloadStepBuffer = 8
-	// downloadTTL — un téléchargement plus long, compté depuis son départ, est
-	// abandonné par le salon (pas par la copie, qui continue) : un jeu de
-	// plusieurs dizaines de Go chez un pair lent tient dans ce délai. Un jeu
-	// qui attend dans la file n'a pas encore commencé : il ne vieillit pas.
+	// downloadTTL — un téléchargement parti qui n'a plus rien dit depuis ce
+	// temps-là est abandonné par le salon. Compté depuis son DERNIER ÉTAT, pas
+	// depuis son départ : cent Go sur une liaison lente durent plus de six
+	// heures, et leur ligne disparaissait, avec son « Annuler », sous une copie
+	// qui continuait (`#998`). Un jeu qui attend dans la file n'a pas encore
+	// commencé : il ne vieillit pas.
 	downloadTTL = 6 * time.Hour
 	// downloadGrace — combien de temps un téléchargement fini reste lisible.
 	downloadGrace = 5 * time.Minute
@@ -201,7 +203,7 @@ func (downloads *Downloads) ready() {
 
 func (downloads *Downloads) sweep() {
 	for id, room := range downloads.rooms {
-		expired := !room.startedAt.IsZero() && room.finishedAt.IsZero() && time.Since(room.startedAt) > downloadTTL
+		expired := !room.startedAt.IsZero() && room.finishedAt.IsZero() && time.Since(room.sentAt) > downloadTTL
 		consumed := !room.finishedAt.IsZero() && time.Since(room.finishedAt) > downloadGrace
 		if expired || consumed {
 			for _, subscriber := range room.subscribers {

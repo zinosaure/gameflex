@@ -314,7 +314,7 @@ var manualImageExtensions = []string{".png", ".jpg", ".webp"}
 func manualImage(gameDir, kind string) string {
 	for _, extension := range manualImageExtensions {
 		path := filepath.Join(gameDir, sourceManual, kind+extension)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if _, kept := written(path); kept {
 			return path
 		}
 	}

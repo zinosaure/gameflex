@@ -174,7 +174,7 @@ func eachImageSource(ctx context.Context, roots Roots, accounts Accounts, consol
 			original, err = Remote(ctx, steamGridDBService{}, accounts, gameDir, consoleID, searchTitle(name), kind)
 		}
 		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
+			if !errors.Is(err, os.ErrNotExist) && ctx.Err() == nil {
 				slog.Warn("game image", "source", source, "console", consoleID, "game", name, "error", err)
 			}
 			continue
@@ -190,6 +190,14 @@ func eachImageSource(ctx context.Context, roots Roots, accounts Accounts, consol
 // IsImageKind — `kind` est une sorte d'image d'un jeu (cover, background, logo, title, screenshot, icon).
 func IsImageKind(kind string) bool {
 	return validImageKind(kind)
+}
+
+// written — ce fichier est là, et il a un contenu. Une coupure de courant juste après l'écriture d'une image laisse son nom et
+// zéro octet (`#1028`) : elle passait pour gardée, ne s'affichait plus, et ne se redemandait jamais.
+func written(path string) (os.FileInfo, bool) {
+	info, err := os.Stat(path)
+
+	return info, err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 // reducedCopy — l'image d'origine ramenée à la largeur demandée, gardée à côté
@@ -209,7 +217,7 @@ func reducedCopy(original, kind string, width int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if targetInfo, err := os.Stat(target); err == nil && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
+	if targetInfo, kept := written(target); kept && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
 		return target, nil
 	}
 	content, err := os.ReadFile(original)

@@ -571,8 +571,8 @@ export const saveButtonPositioning = (controllerName, slotIndex, layout, isDefau
 // Les membres à inviter dans une partie (le plus récemment connecté d'abord), et l'invitation : par le canal si le membre
 // est là, par une notification sinon (le service des comptes choisit).
 export const listMembers = () => credential("/users/members");
-export const sendInvite = ({ username, platform, consoleId, reference, sessionId }) => credential("/invites",
-    jsonBody("POST", { to_username: username, platform, console_id: consoleId, reference, session_id: sessionId }));
+export const sendInvite = ({ username, platform, consoleId, reference, title, sessionId }) => credential("/invites",
+    jsonBody("POST", { to_username: username, platform, console_id: consoleId, reference, title, session_id: sessionId }));
 
 export const listNotificationPreferences = () => credential("/notification-preferences");
 

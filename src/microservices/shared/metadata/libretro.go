@@ -5,11 +5,21 @@ package metadata
 // écrans-titres (`Named_Titles`) et des logos (`Named_Logos`), rangés par
 // console sous le nom canonique du jeu (celui de No-Intro et de Redump).
 //
-// Le nom se trouve dans la liste que le site publie pour chaque console et
-// chaque sorte d'image, gardée dans `cache/metadata/sources/libretro/` et
-// rafraîchie chaque semaine : exact quand le fichier porte déjà le nom
-// canonique (`match: "gameid"`), sinon par le titre sans ses mentions
-// (`match: "title+platform"`, « Banjo Kazooie » → « Banjo-Kazooie (USA) »).
+// DANS LES DÉPÔTS GITHUB DE LIBRETRO, depuis le 2026-12-27 (`#1029`) : un par
+// console, un dossier par sorte d'image. Leur site, une copie de ces dépôts
+// (thumbnails.libretro.com), est tombé vers le 18 novembre 2026, faute de
+// place et sans date de retour, et répondait « 404 » à tout. Cela se lisait
+// « ce jeu n'a pas d'image », noté pour un mois : chez le porteur, 783
+// jaquettes trouvées avant, aucune sur 639 depuis ; une installation neuve
+// n'en avait pas une.
+//
+// Le nom se trouve dans la liste de chaque dossier, gardée dans
+// `cache/metadata/sources/libretro/` et rafraîchie chaque semaine : exact
+// quand le fichier porte déjà le nom canonique (`match: "gameid"`), sinon par
+// le titre sans ses mentions (`match: "title+platform"`, « Banjo Kazooie » →
+// « Banjo-Kazooie (USA) »). Les listes viennent de l'API de GitHub, comptées
+// sans compte (60 par heure et par adresse) ; les images, non. Sans la liste,
+// celle d'avant sert encore, et le nom du fichier s'essaie tel quel.
 //
 // À la demande, une image à la fois, et le résultat est noté dans
 // `metadata/<console>/<gameid>/libretro/source.json` : une image absente ne se
@@ -21,11 +31,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -34,11 +45,15 @@ import (
 	"unicode"
 )
 
-// libretroBase — le site des vignettes ; remplaçable dans un test.
-var libretroBase = "https://thumbnails.libretro.com"
+// libretroLists, libretroFiles — les listes et les images des dépôts ;
+// remplaçables dans un test.
+var (
+	libretroLists = "https://api.github.com/repos/libretro-thumbnails"
+	libretroFiles = "https://raw.githubusercontent.com/libretro-thumbnails"
+)
 
-// libretroSystems — les dossiers du site pour chaque console du registre,
-// dans l'ordre où on les essaie.
+// libretroSystems — les dépôts de chaque console du registre, dans l'ordre où
+// on les essaie (libretroRepository).
 var libretroSystems = map[string][]string{
 	"nes":        {"Nintendo - Nintendo Entertainment System", "Nintendo - Family Computer Disk System"},
 	"snes":       {"Nintendo - Super Nintendo Entertainment System"},
@@ -82,7 +97,7 @@ var libretroSystems = map[string][]string{
 	"xbox360":    {"Microsoft - Xbox 360"},
 }
 
-// libretroFolders — la sorte d'image, et son dossier sur le site.
+// libretroFolders — la sorte d'image, et son dossier dans le dépôt.
 var libretroFolders = map[string]string{
 	KindCover:      "Named_Boxarts",
 	KindScreenshot: "Named_Snaps",
@@ -94,7 +109,14 @@ const (
 	libretroIndexAge  = 7 * 24 * time.Hour
 	libretroAbsentAge = 30 * 24 * time.Hour
 	libretroErrorAge  = time.Hour
+	// libretroRest — GitHub a refusé une liste (sa limite atteinte) ou ne répond pas : plus aucune demandée d'ici là.
+	// Chaque jeu d'une grille la redemandait.
+	libretroRest = 10 * time.Minute
 )
+
+// libretroFormat — la forme de `source.json`. 2 : les images viennent de GitHub ; une absence notée avant ne compte plus
+// (`#1029`).
+const libretroFormat = 2
 
 var libretroClient = &http.Client{Timeout: 30 * time.Second}
 
@@ -105,6 +127,7 @@ var libretroSlots = make(chan struct{}, 4)
 // libretroSource — ce que `source.json` garde de la source.
 type libretroSource struct {
 	Source string                   `json:"source"`
+	Format int                      `json:"format,omitempty"`
 	Images map[string]libretroImage `json:"images"`
 }
 
@@ -119,7 +142,7 @@ type libretroImage struct {
 
 // Libretro — le fichier d'origine de l'image `kind` du jeu, téléchargé au
 // premier appel dans `<gameDir>/libretro/`. os.ErrNotExist si la console n'a
-// pas de dossier sur le site ou le jeu pas cette image.
+// pas de dépôt ou le jeu pas cette image.
 func Libretro(ctx context.Context, cacheRoot, gameDir, consoleID, gameName, kind string) (string, error) {
 	folder, known := libretroFolders[kind]
 	systems := libretroSystems[consoleID]
@@ -137,7 +160,7 @@ func Libretro(ctx context.Context, cacheRoot, gameDir, consoleID, gameName, kind
 		switch {
 		case previous.Result == "found" && previous.File != "":
 			path := filepath.Join(sourceDir, previous.File)
-			if _, err := os.Stat(path); err == nil {
+			if _, kept := written(path); kept {
 				return path, nil
 			}
 		case previous.Result == "notFound" && timeNow().Sub(previous.FetchedAt) < libretroAbsentAge:
@@ -150,17 +173,23 @@ func Libretro(ctx context.Context, cacheRoot, gameDir, consoleID, gameName, kind
 	record := libretroImage{Result: "notFound", FetchedAt: timeNow().UTC()}
 	var fetchErr error
 	for _, system := range systems {
-		index, err := libretroIndex(ctx, cacheRoot, system, folder)
-		if err != nil {
-			fetchErr = err
-			continue
+		// SANS LA LISTE, LE NOM DU FICHIER TEL QUEL : un jeu qui porte le nom canonique a son image quand même. Absent,
+		// c'est la liste qui manque, pas l'image.
+		name, exact := libretroForbidden.Replace(gameName), true
+		index, listErr := libretroIndex(ctx, cacheRoot, system, folder)
+		if listErr == nil {
+			name, exact = index.match(gameName)
+		} else {
+			fetchErr = listErr
 		}
-		name, exact := index.match(gameName)
 		if name == "" {
 			continue
 		}
 		file := kind + ".png"
 		if err := libretroDownload(ctx, system, folder, name, filepath.Join(sourceDir, file)); err != nil {
+			if listErr != nil && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			fetchErr = err
 			break
 		}
@@ -169,6 +198,11 @@ func Libretro(ctx context.Context, cacheRoot, gameDir, consoleID, gameName, kind
 			record.Match = "gameid"
 		}
 		break
+	}
+	// PERSONNE NE L'ATTEND PLUS (une grille qu'on fait défiler vite) : rien n'est noté. Chaque jeu dépassé l'était en erreur, et
+	// restait une heure sans jaquette.
+	if record.Result != "found" && ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	if record.Result != "found" && fetchErr != nil {
 		record.Result = "error"
@@ -195,7 +229,14 @@ func readLibretroSource(sourceDir string) libretroSource {
 	if state.Images == nil {
 		state.Images = map[string]libretroImage{}
 	}
-	state.Source = "libretro"
+	if state.Format < libretroFormat {
+		for kind, image := range state.Images {
+			if image.Result == "notFound" {
+				delete(state.Images, kind)
+			}
+		}
+	}
+	state.Source, state.Format = "libretro", libretroFormat
 
 	return state
 }
@@ -236,130 +277,195 @@ func writeStreamAtomically(target string, content io.Reader) error {
 	return renameOwned(temporary.Name(), target)
 }
 
-// libretroURL — l'adresse d'un dossier ou d'une image du site.
-func libretroURL(parts ...string) string {
-	escaped := make([]string, len(parts))
-	for index, part := range parts {
-		escaped[index] = url.PathEscape(part)
-	}
-
-	return libretroBase + "/" + strings.Join(escaped, "/")
+// libretroRepository — le dépôt d'une console : « Nintendo - Game Boy » est
+// `Nintendo_-_Game_Boy`.
+func libretroRepository(system string) string {
+	return url.PathEscape(strings.ReplaceAll(system, " ", "_"))
 }
 
+// libretroURL — l'adresse de l'image `name` d'un dossier.
+func libretroURL(system, folder, name string) string {
+	return libretroFiles + "/" + libretroRepository(system) + "/HEAD/" + folder + "/" + url.PathEscape(name+".png")
+}
+
+// libretroGet — le contenu d'une adresse de libretro, `limit` octets au plus ;
+// os.ErrNotExist quand elle n'existe pas.
+func libretroGet(ctx context.Context, address string, limit int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", fetchUserAgent)
+	response, err := libretroClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusOK:
+		return io.ReadAll(io.LimitReader(response.Body, limit))
+	case http.StatusNotFound:
+		return nil, os.ErrNotExist
+	default:
+		return nil, errors.New(response.Status)
+	}
+}
+
+// libretroDownload — l'image `name` d'un dossier. UN ALIAS SE SUIT : une
+// édition qui a l'image d'une autre est, dans le dépôt, un lien vers elle, que
+// GitHub donne comme un texte, son nom.
 func libretroDownload(ctx context.Context, system, folder, name, target string) error {
 	libretroSlots <- struct{}{}
 	defer func() { <-libretroSlots }()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, libretroURL(system, folder, name+".png"), nil)
-	if err != nil {
-		return err
-	}
-	response, err := libretroClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", name, response.Status)
-	}
-	content, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
-	if err != nil {
-		return err
+	for range 3 {
+		content, err := libretroGet(ctx, libretroURL(system, folder, name), 16<<20)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if ImageExtension(content) != "" {
+			return writeAtomically(target, content)
+		}
+		other, alias := strings.CutSuffix(strings.TrimSpace(string(content)), ".png")
+		if !alias || len(other) > 255 {
+			break
+		}
+		name = path.Base(other)
 	}
 
-	return writeAtomically(target, content)
+	return fmt.Errorf("%s: not an image", name)
 }
 
-// ── La liste des noms d'un dossier du site ─────────────────────────────
+// ── La liste des noms d'un dossier ──────────────────────────────────────
 
 type libretroNames struct {
-	exact map[string]string   // nom tel quel → nom
-	loose map[string][]string // titre sans mentions → noms
+	exact   map[string]string   // nom tel quel → nom
+	loose   map[string][]string // titre sans mentions → noms
+	aliases map[string]bool     // les noms qui ont l'image d'un autre
+	until   time.Time           // à relire après cette heure
 }
 
 var (
 	indexesMutex sync.Mutex
 	indexes      = map[string]*libretroNames{}
-	indexLoaded  = map[string]time.Time{}
+	// indexesRest — aucune liste demandée avant cette heure (libretroRest).
+	indexesRest time.Time
 )
 
-// libretroHref — une image de la page d'index du site.
-var libretroHref = regexp.MustCompile(`<a href="([^"?/][^"]*)\.png">`)
+// libretroAlias — ce qui suit un alias, dans la liste gardée.
+const libretroAlias = "\t@"
 
-// libretroIndex — les noms d'un dossier du site : en mémoire, sinon le
-// fichier gardé s'il a moins d'une semaine, sinon la page du site.
+// libretroIndex — les noms d'un dossier : en mémoire, sinon le fichier gardé
+// s'il a moins d'une semaine, sinon l'API de GitHub. SANS RÉPONSE, LA LISTE
+// D'AVANT SERT ENCORE, une heure à la fois. Une liste vide ne se garde pas :
+// celles que le site tombé a laissées ne comptent plus (`#1029`).
 func libretroIndex(ctx context.Context, cacheRoot, system, folder string) (*libretroNames, error) {
 	key := system + "/" + folder
+	cached := filepath.Join(cacheRoot, "libretro", system, folder+".txt")
+	lock := lockFor(cached)
+	lock.Lock()
+	defer lock.Unlock()
+	now := timeNow()
 	indexesMutex.Lock()
-	defer indexesMutex.Unlock()
-	if names, found := indexes[key]; found && timeNow().Sub(indexLoaded[key]) < libretroIndexAge {
+	names, found := indexes[key]
+	indexesMutex.Unlock()
+	if found && now.Before(names.until) {
 		return names, nil
 	}
 
-	cached := filepath.Join(cacheRoot, "libretro", system, folder+".txt")
-	var list []string
-	if info, err := os.Stat(cached); err == nil && timeNow().Sub(info.ModTime()) < libretroIndexAge {
-		if content, err := os.ReadFile(cached); err == nil {
-			list = strings.Split(strings.TrimSpace(string(content)), "\n")
+	list, until := []string{}, now
+	if info, err := os.Stat(cached); err == nil {
+		content, _ := os.ReadFile(cached)
+		if text := strings.TrimSpace(string(content)); text != "" {
+			list, until = strings.Split(text, "\n"), info.ModTime().Add(libretroIndexAge)
 		}
 	}
-	if list == nil {
+	if !now.Before(until) {
 		fetched, err := fetchLibretroIndex(ctx, system, folder)
-		if err != nil {
+		switch {
+		case err == nil:
+			list, until = fetched, now.Add(libretroIndexAge)
+			if len(list) > 0 {
+				err = writeAtomically(cached, []byte(strings.Join(list, "\n")+"\n"))
+			}
+			if err != nil {
+				return nil, err
+			}
+		case len(list) == 0:
 			return nil, err
-		}
-		list = fetched
-		if err := writeAtomically(cached, []byte(strings.Join(list, "\n")+"\n")); err != nil {
-			return nil, err
+		default:
+			slog.Warn("libretro: the former list still serves", "system", system, "folder", folder, "error", err)
+			until = now.Add(libretroErrorAge)
 		}
 	}
 
-	names := newLibretroNames(list)
+	names = newLibretroNames(list)
+	names.until = until
+	indexesMutex.Lock()
 	indexes[key] = names
-	indexLoaded[key] = timeNow()
+	indexesMutex.Unlock()
 
 	return names, nil
 }
 
+// errLibretroRest — GitHub se repose (libretroRest).
+var errLibretroRest = errors.New("GitHub gives no list for now")
+
+// fetchLibretroIndex — les noms d'un dossier, par l'API de GitHub. Un dossier
+// que le dépôt n'a pas (une console sans logos) n'en a aucun. Lue jusqu'au
+// bout même si la jaquette qui la demandait n'est plus attendue : elle sert à
+// toute la console.
 func fetchLibretroIndex(ctx context.Context, system, folder string) ([]string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, libretroURL(system, folder)+"/", nil)
-	if err != nil {
-		return nil, err
+	indexesMutex.Lock()
+	rests := timeNow().Before(indexesRest)
+	indexesMutex.Unlock()
+	if rests {
+		return nil, errLibretroRest
 	}
-	response, err := libretroClient.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
+	content, err := libretroGet(context.WithoutCancel(ctx), libretroLists+"/"+libretroRepository(system)+"/git/trees/HEAD:"+folder, 64<<20)
+	if errors.Is(err, os.ErrNotExist) {
 		return []string{}, nil
 	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("index %s/%s: %s", system, folder, response.Status)
-	}
-	page, err := io.ReadAll(io.LimitReader(response.Body, 64<<20))
 	if err != nil {
-		return nil, err
+		indexesMutex.Lock()
+		indexesRest = timeNow().Add(libretroRest)
+		indexesMutex.Unlock()
+
+		return nil, fmt.Errorf("list %s/%s: %w", system, folder, err)
+	}
+	var listing struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Mode string `json:"mode"`
+		} `json:"tree"`
+	}
+	if err := json.Unmarshal(content, &listing); err != nil {
+		return nil, fmt.Errorf("list %s/%s: %w", system, folder, err)
 	}
 	list := []string{}
-	for _, found := range libretroHref.FindAllSubmatch(page, -1) {
-		// L'adresse est échappée deux fois : en HTML (« &amp; ») puis en URL.
-		if name, err := url.PathUnescape(html.UnescapeString(string(found[1]))); err == nil {
-			list = append(list, name)
+	for _, entry := range listing.Tree {
+		name, picture := strings.CutSuffix(entry.Path, ".png")
+		if !picture {
+			continue
 		}
-	}
-	if len(list) == 0 && len(page) > 0 && !strings.Contains(string(page), "Index of") {
-		return nil, errors.New("index " + system + "/" + folder + ": unexpected page")
+		if entry.Mode == "120000" {
+			name += libretroAlias
+		}
+		list = append(list, name)
 	}
 
 	return list, nil
 }
 
 func newLibretroNames(list []string) *libretroNames {
-	names := &libretroNames{exact: map[string]string{}, loose: map[string][]string{}}
+	names := &libretroNames{exact: map[string]string{}, loose: map[string][]string{}, aliases: map[string]bool{}}
 	for _, name := range list {
+		name, alias := strings.CutSuffix(name, libretroAlias)
 		if name == "" {
 			continue
+		}
+		if alias {
+			names.aliases[name] = true
 		}
 		names.exact[name] = name
 		loose := looseTitle(name)
@@ -369,11 +475,11 @@ func newLibretroNames(list []string) *libretroNames {
 	return names
 }
 
-// libretroForbidden — les caractères que le site remplace par « _ » dans ses
+// libretroForbidden — les caractères que libretro remplace par « _ » dans ses
 // noms de fichiers.
 var libretroForbidden = strings.NewReplacer("&", "_", "*", "_", "/", "_", ":", "_", "`", "_", "<", "_", ">", "_", "?", "_", `\`, "_", "|", "_")
 
-// match — le nom du site pour ce jeu, et s'il est exact.
+// match — le nom de libretro pour ce jeu, et s'il est exact.
 func (names *libretroNames) match(gameName string) (string, bool) {
 	for _, candidate := range []string{gameName, libretroForbidden.Replace(gameName)} {
 		if name, found := names.exact[candidate]; found {

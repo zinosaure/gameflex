@@ -270,6 +270,38 @@ func TestIdleOwnerAndGuestAreKickedAndTheGameGoesIdle(t *testing.T) {
 	}
 }
 
+// L'ABSENT PERD SA MANETTE, PAS SON ONGLET (2026-12-27) : fermé, son socket se rouvrait seul (#911) et redemandait le
+// siège, et la partie oubliée dans un onglet ouvert ne finissait jamais. Il regarde, on lui dit pourquoi, et il peut la
+// reprendre : la manette 1 est restée au propriétaire.
+func TestAnAbsentPlayerLosesThePadNotTheTab(t *testing.T) {
+	host, rec := newHost(t, 4)
+	host.Attach("sock-G", "gino")
+	host.Submit(Command{Kind: CmdJoin, Username: "gino", SocketID: "sock-G"}, now)
+
+	silent := now.Add(20 * time.Minute)
+	host.Beat("sock-G", false, silent)
+	host.Sweep(silent, time.Minute, 15*time.Minute, time.Minute)
+	deadline := silent.Add(2 * time.Minute)
+	host.Beat("sock-G", false, deadline)
+
+	closing, _ := host.Sweep(deadline, time.Minute, 15*time.Minute, time.Minute)
+	if len(closing) != 0 || !host.Session().hasParticipant("sock-G") {
+		t.Fatalf("closing = %v, participants = %+v — want the tab kept, watching", closing, host.Session().Participants)
+	}
+	if you(t, rec, "sock-G")["isPlaying"] == true || host.Session().IdleSince == nil {
+		t.Fatal("the absent must watch, and the idle clock run")
+	}
+	if lost := rec.last("sock-G", "afk"); lost == nil || lost["lost"] != true {
+		t.Fatalf("afk = %+v, want the tab told it lost the pad", lost)
+	}
+
+	// La personne revient avant l'arrêt : sa manette l'attendait.
+	host.Submit(Command{Kind: CmdJoin, Username: "gino", SocketID: "sock-G"}, deadline.Add(time.Minute))
+	if back := host.Session().PlayerOf("gino"); back == nil || back.SlotID != 1 || host.Session().IdleSince != nil {
+		t.Fatalf("players = %+v, want gino back on pad 1", host.Session().Players)
+	}
+}
+
 // LE PROPRIÉTAIRE PART, LES AUTRES CONTINUENT : sa manette lui reste réservée,
 // et la partie n'est pas inactive tant que quelqu'un joue.
 func TestAnIdleOwnerLeavesAndTheOthersPlayOn(t *testing.T) {

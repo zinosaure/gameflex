@@ -54,6 +54,24 @@ var forcedVariables = map[string]map[string]string{
 	"psp": {
 		"ppsspp_cheats": "enabled",
 	},
+	// UNE CARTE MÉMOIRE PAR JEU, DANS LE DOSSIER DES SAUVEGARDES DU COMPTE (GET_SAVE_DIRECTORY). D'origine, pcsx2 et flycast
+	// tiennent une seule carte pour tous les jeux, à côté du BIOS, dans le dossier système de la partie, jeté avec elle :
+	// une partie sauvegardée DANS le jeu, sur PS2 et sur Dreamcast, était perdue à chaque fois (trouvé le 2026-12-27, dans
+	// toutes les versions publiées). `<jeu>.ps2` pour l'une, `<identifiant du jeu>.A1.bin` pour l'autre.
+	"ps2": {
+		"pcsx2_shared_memory_cards": "disabled",
+	},
+	"dreamcast": {
+		"reicast_per_content_vmus": "All VMUs",
+	},
+}
+
+// coreNotices — CE QU'UN CŒUR DIT AU JOUEUR, quand sa partie en dépend : un morceau de son message (SET_MESSAGE), et le nom
+// sous lequel la page le dit dans sa langue. Le reste ne va qu'au journal.
+var coreNotices = map[string]string{
+	// pcsx_rearmed : un jeu protégé (LibCrypt) à qui il manque le fichier .sbi de son disque se fige de lui-même, dès le
+	// début ou des heures plus loin. *Final Fantasy IX* restait sur « Le jeu se charge », sans un mot (#196).
+	"missing SBI": "missing-sbi",
 }
 
 // retroLanguages — les langues de l'application dans l'énumération
@@ -92,6 +110,7 @@ func (e *Engine) environment(cmd uint32, data unsafe.Pointer) bool {
 		*(*bool)(data) = true
 		return true
 	case 6: // SET_MESSAGE
+		e.noteMessage(libretro.MessageAt(data))
 		return true
 	case 8: // SET_PERFORMANCE_LEVEL
 		return true
@@ -103,7 +122,10 @@ func (e *Engine) environment(cmd uint32, data unsafe.Pointer) bool {
 		return true
 	case 11: // SET_INPUT_DESCRIPTORS
 		return true
-	case 13: // SET_DISK_CONTROL_INTERFACE — les jeux en plusieurs disques
+	case 13, 58: // SET_DISK_CONTROL_INTERFACE — les jeux en plusieurs disques
+		// 58 (SET_DISK_CONTROL_EXT_INTERFACE) commence par les sept mêmes
+		// pointeurs. Dolphin n'enregistre que celle-là : sans elle, aucun jeu
+		// GameCube ne pouvait changer de disque (trouvé le 2026-12-27).
 		// On ne fait que GARDER l'interface : le comptage et le changement
 		// passent par Disks, sur le fil du moteur, jamais pendant un retro_run.
 		if libretro.HandleSetDiskControl(data) {

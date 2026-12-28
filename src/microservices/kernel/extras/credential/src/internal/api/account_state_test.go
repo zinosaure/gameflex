@@ -224,6 +224,15 @@ func TestTheLastAdministratorAndTheDeviceOwnerCannotDeactivate(t *testing.T) {
 		!strings.Contains(recorder.Body.String(), "last_admin") {
 		t.Fatalf("le dernier administrateur actif : %d %s, attendu 409 last_admin", recorder.Code, recorder.Body.String())
 	}
+	// root, avec son mot de passe, ne compte pas (`#978`) : le seul compte de l'AppImage ne se désactive pas.
+	if _, err := server.db.Exec(`INSERT INTO users (username, hashed_password, display_name, role_level) VALUES ('root', ?, 'root', ?)`,
+		mustHash(t, strongPassword), auth.RoleRoot); err != nil {
+		t.Fatal(err)
+	}
+	if recorder := asAdmin(server, server.handleDeactivateMe, admin, "", body); recorder.Code != http.StatusConflict ||
+		!strings.Contains(recorder.Body.String(), "last_admin") {
+		t.Fatalf("le dernier administrateur, root à côté : %d %s, attendu 409 last_admin", recorder.Code, recorder.Body.String())
+	}
 	// Sur un téléphone, son propriétaire (le premier administrateur) ne se désactive pas, même avec un autre actif.
 	if _, err := server.db.Exec(`UPDATE users SET deactivated_at = NULL WHERE id = ?`, lea.ID); err != nil {
 		t.Fatal(err)

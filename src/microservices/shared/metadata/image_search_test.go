@@ -120,9 +120,9 @@ func TestAGameImageSearchAsksEachProvider(t *testing.T) {
 		"steamgriddb " + base + "/cdn/grids/12-b.png " + base + "/cdn/grids/12-b.png Chrono Cross 0x0",
 		"steamgriddb " + base + "/cdn/grids/13-a.png " + base + "/cdn/thumb/13-a.jpg Chrono Trigger DS 600x900",
 		"steamgriddb " + base + "/cdn/grids/13-b.png " + base + "/cdn/grids/13-b.png Chrono Trigger DS 0x0",
-		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Chrono Trigger (Japan).png") + " = Chrono Trigger (Japan) 0x0",
-		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Chrono Trigger (USA).png") + " = Chrono Trigger (USA) 0x0",
-		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Radical Dreamers - Chrono Trigger (Japan).png") + " = Radical Dreamers - Chrono Trigger (Japan) 0x0",
+		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Chrono Trigger (Japan)") + " = Chrono Trigger (Japan) 0x0",
+		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Chrono Trigger (USA)") + " = Chrono Trigger (USA) 0x0",
+		"libretro " + libretroURL("Nintendo - Super Nintendo Entertainment System", "Named_Boxarts", "Radical Dreamers - Chrono Trigger (Japan)") + " = Radical Dreamers - Chrono Trigger (Japan) 0x0",
 	}
 	got := []string{}
 	for _, item := range found.Items {
@@ -203,10 +203,10 @@ func TestABandSearchAndItsRefusals(t *testing.T) {
 // ressemble, ni un autre schéma, ni des identifiants, ni une source inconnue.
 func TestTheImageHostAllowlist(t *testing.T) {
 	for address, source := range map[string]string{
-		"https://images.igdb.com/igdb/image/upload/t_1080p/ar1.jpg":                                          sourceIGDB,
-		"https://cdn2.steamgriddb.com/grid/abc.png":                                                          sourceSteamGridDB,
-		"https://cdn.steamgriddb.com/thumb/abc.jpg":                                                          sourceSteamGridDB,
-		"https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Crash%20Bandicoot%20(USA).png": sourceLibretro,
+		"https://images.igdb.com/igdb/image/upload/t_1080p/ar1.jpg":                 sourceIGDB,
+		"https://cdn2.steamgriddb.com/grid/abc.png":                                 sourceSteamGridDB,
+		"https://cdn.steamgriddb.com/thumb/abc.jpg":                                 sourceSteamGridDB,
+		libretroURL("Sony - PlayStation", "Named_Boxarts", "Crash Bandicoot (USA)"): sourceLibretro,
 	} {
 		if !allowedImage(source, address) {
 			t.Errorf("%s refusée chez %s", address, source)
@@ -219,7 +219,10 @@ func TestTheImageHostAllowlist(t *testing.T) {
 		{sourceIGDB, "https://cdn2.steamgriddb.com/grid/abc.png"},
 		{sourceSteamGridDB, "https://www.steamgriddb.com/api/v2/grids/game/1"},
 		{sourceLibretro, "file:///etc/passwd"},
-		{sourceLibretro, "https://thumbnails.libretro.com:8443/x.png"},
+		{sourceLibretro, "https://raw.githubusercontent.com:8443/libretro-thumbnails/x.png"},
+		{sourceLibretro, "https://raw.githubusercontent.com/quelqu-un/son-depot/HEAD/x.png"},
+		{sourceLibretro, "https://raw.githubusercontent.com/libretro-thumbnails/../quelqu-un/x.png"},
+		{sourceLibretro, "https://raw.githubusercontent.com/libretro-thumbnails/%2e%2e/quelqu-un/x.png"},
 		{"screenscraper", "https://images.igdb.com/x.jpg"},
 		{sourceManual, "https://images.igdb.com/x.jpg"},
 		{sourceIGDB, "http://127.0.0.1:8080/internal/x"},

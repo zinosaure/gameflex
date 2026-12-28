@@ -6,6 +6,9 @@
 GAMEFLEX_SHARE=<dossier> : ce dossier, lu seulement, monté dans la machine sur /media/essai (des jeux d'essai), par
 une unité donnée au démarrage (un identifiant de systemd par SMBIOS) : l'image n'en sait rien.
 GAMEFLEX_USB=<image> : une clé USB branchée (une image disque, qemu-xhci et usb-storage), comme une vraie clé.
+GAMEFLEX_WIFI=1 : deux cartes Wi-Fi simulées (mac80211_hwsim, un module du noyau de l'image), la seconde diffusant le
+réseau « GameFlex Essai » (WPA2, mot de passe gameflex-essai) ; la première, celle que la page Réseau prend, le
+trouve, et le journal série dit ce qu'elle voit (`#1003`). Par une unité donnée au démarrage, comme GAMEFLEX_SHARE.
 GAMEFLEX_GPU=1 : une carte graphique accélérée (virtio-gpu et virgl, par le GPU de l'hôte, /dev/dri/renderD128), comme
 une vraie machine ; sans elle, tout se dessine en logiciel.
 
@@ -19,7 +22,9 @@ Les étapes, dans l'ordre :
     pad:<bouton>      appuyer un bouton de la manette virtuelle (a, b, x, y, lb, rb, select, start, home, up, down,
                       left, right) ;
     unplug:<nom>      débrancher le clavier (keyboard) ou la souris (tablet), comme on retire un vrai périphérique ;
-    plug:<nom>        les rebrancher.
+    plug:<nom>        les rebrancher ;
+    link:<down|up>    débrancher ou rebrancher le câble réseau de la machine (NetworkManager le voit comme un vrai câble :
+                      le VPN et le fuseau horaire suivent ses changements). En première étape, la machine démarre sans.
 La machine n'a pas de clavier PS/2 (`i8042=off`) : ses seuls périphériques sont ceux que l'essai branche — GameFlex OS
 montre le QR de l'appairage quand il n'y en a plus aucun (#935).
 La manette virtuelle : une manette créée sur l'hôte (uinput, aux identifiants d'une manette Xbox 360) et donnée telle
@@ -184,6 +189,26 @@ def main():
         extra += " systemd.wants=media-essai.mount"
         shared = ["-virtfs", f"local,path={share},mount_tag=essai,security_model=none,readonly=on",
                   "-smbios", f"type=11,value=io.systemd.credential.binary:systemd.extra-unit.media-essai.mount={encoded}"]
+    if os.environ.get("GAMEFLEX_WIFI") == "1":
+        # wlan0 attend que NetworkManager la dise prête (« disconnected » : sans wpa_supplicant, elle reste
+        # « unavailable », et l'unité échoue en le disant). wlan1 sort de NetworkManager et diffuse par son propre
+        # wpa_supplicant, comme le point d'accès d'un voisin : un profil de NetworkManager du même nom ferait passer
+        # le réseau pour « enregistré ». wlan0 cherche ensuite ce qui l'entoure. Le « $$ » est le dollar d'une ligne
+        # de systemd, « %d » le dossier de ses identifiants (ImportCredential).
+        ready = "for i in $$(seq 60); do nmcli -t -f DEVICE,STATE device | grep -qx wlan0:disconnected && exit 0; sleep 1; done; nmcli device; exit 1"
+        access_point = ('network={\n  ssid="GameFlex Essai"\n  mode=2\n  frequency=2437\n  key_mgmt=WPA-PSK\n'
+                        '  proto=RSN\n  pairwise=CCMP\n  psk="gameflex-essai"\n}\n')
+        unit = ("[Unit]\nAfter=NetworkManager.service\nWants=NetworkManager.service\n"
+                "[Service]\nType=oneshot\nRemainAfterExit=yes\nStandardOutput=journal+console\n"
+                "ImportCredential=gameflex-essai-ap.conf\n"
+                f"ExecStartPre=/bin/sh -c '{ready}'\n"
+                "ExecStart=/usr/bin/nmcli device set wlan1 managed no\n"
+                "ExecStart=/usr/sbin/wpa_supplicant -B -s -i wlan1 -D nl80211 -c %d/gameflex-essai-ap.conf\n"
+                "ExecStart=/bin/sh -c 'sleep 10; nmcli -f SSID,SECURITY,SIGNAL device wifi list ifname wlan0 --rescan yes'\n")
+        extra += " modules_load=mac80211_hwsim systemd.wants=gameflex-essai-wifi.service"
+        for name, text in (("systemd.extra-unit.gameflex-essai-wifi.service", unit), ("gameflex-essai-ap.conf", access_point)):
+            encoded = base64.b64encode(text.encode()).decode()
+            shared += ["-smbios", f"type=11,value=io.systemd.credential.binary:{name}={encoded}"]
     qemu = subprocess.Popen([
         "qemu-system-x86_64", "-enable-kvm", "-machine", "q35,i8042=off", "-cpu", "host", "-smp", "4", "-m", "4096",
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
@@ -195,7 +220,8 @@ def main():
           ("-device", f"pcie-root-port,id=port-{name},chassis={list(PLUGGABLE).index(name) + 1}",
            "-device", f"{driver},id={name},bus=port-{name}")],
         # Le serveur sur 13300 ; la console de l'OS sur 13299, vue du réseau (l'appairage d'un téléphone, chantier 105).
-        "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:13300-:10200,hostfwd=tcp:127.0.0.1:13299-:10199",
+        "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:13300-:10200,hostfwd=tcp:127.0.0.1:13299-:10199",
+        "-device", "virtio-net-pci,netdev=net0,id=cable",
         "-smbios", f"type=11,value=io.systemd.stub.kernel-cmdline-extra={extra}",
         "-serial", f"file:{os.path.join(shots, 'serie.log')}",
         "-qmp", f"unix:{qmp},server=on,wait=off", *devices, *shared, *plugged,
@@ -222,6 +248,8 @@ def main():
                 monitor.call("device_del", id=value)
             elif kind == "plug":
                 monitor.call("device_add", driver=PLUGGABLE[value], id=value, bus=f"port-{value}")
+            elif kind == "link":
+                monitor.call("set_link", name="cable", up=value == "up")
             elif kind == "type":
                 for char in value:
                     monitor.keys(qcodes(char))

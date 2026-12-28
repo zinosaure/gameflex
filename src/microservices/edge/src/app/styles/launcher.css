@@ -248,7 +248,15 @@ body { overflow: hidden; }
 /* LA BIBLIOTHÈQUE : la ligne du haut (retour, nom de la console, recherche) posée sur l'image. */
 .lbar { position: absolute; z-index: 18; top: calc(var(--top) + var(--safe-y) + var(--lbar-gap)); left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); }
 /* Le nom de la console, en titre de la ligne : lisible sur toute image (le liseré de texte). */
-.ltitle { font-size: calc(var(--tab-fs) * 1.35); font-weight: 800; color: #fff; -webkit-text-stroke: .2em rgba(7, 8, 11, .8); paint-order: stroke fill; }
+.ltitle { font-size: calc(var(--tab-fs) * 1.35); font-weight: 800; color: #fff; }
+/* LE LISERÉ D'UN TITRE POSÉ SUR UNE IMAGE : un trait peint SOUS ses lettres
+   (`paint-order`). Avant Chrome 123 (la WebView d'une télévision ou d'un téléphone qui ne se met plus à jour), le trait
+   passe dessus et noircit le texte : une ombre à sa place. `paint-order` se dit reconnu depuis toujours, pour le SVG ;
+   `light-dark()` est arrivé dans la même version, c'est lui qu'on interroge. */
+.ltitle { text-shadow: 0 0 .15em #07080b, 0 0 .15em #07080b; }
+@supports (color: light-dark(#000, #fff)) {
+    .ltitle { text-shadow: none; -webkit-text-stroke: .2em rgba(7, 8, 11, .8); paint-order: stroke fill; }
+}
 .lstage { position: absolute; inset: 0; }
 /* La fiche tient entre la ligne du haut et la ligne du bas. Le texte, en bas à gauche, jamais coupé ;
    le logo (HeroArt.jsx) en tête en portrait (60 % de la largeur, 20 % de la hauteur au plus), à droite

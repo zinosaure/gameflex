@@ -605,7 +605,7 @@ func serverImage(gameDir, kind string) string {
 		return ""
 	}
 	path := filepath.Join(gameDir, sourceServer, file)
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+	if _, kept := written(path); !kept {
 		return ""
 	}
 

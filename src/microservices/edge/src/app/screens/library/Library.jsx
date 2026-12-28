@@ -319,8 +319,8 @@ export default function Library({ tab }) {
     const bare = (reference) => String(reference || "").replace(/^srv:?\d+:/, "");
     const running = game ? mine.find((session) => session.consoleId === consoleId && String(session.peer ?? "") === String(game.discs[0].peer ?? "")
         && game.discs.some((disc) => bare(disc.reference) === sessionOf(session))) : null;
-    // UNE PARTIE À LA FOIS : une autre des miennes en cours, ici ou chez un serveur fédéré, grise Jouer — chez le serveur,
-    // un second lancement remplacerait la première sans le dire.
+    // UNE PARTIE À LA FOIS : une autre des miennes en cours, ici ou chez un serveur fédéré, grise Jouer, qui le dit — chez le
+    // serveur, un second lancement remplacerait la première sans le dire.
     const busy = running ? null : mine[0] || null;
     // Les états d'un jeu fédéré portent la référence de son serveur, sans le préfixe `srv<id>:` d'ici (`#873`).
     const states = rom && saves ? saves.states.filter((state) => state.consoleId === consoleId && state.reference === bare(rom.reference)).sort((left, right) => left.slot - right.slot) : [];
@@ -378,7 +378,7 @@ export default function Library({ tab }) {
 
     // CE QUE DIT JOUER : jouer, reprendre, continuer, ou pourquoi il ne joue pas. SOUS QUEL COMPTE, la fiche le dit à côté
     // du statut (accountOf).
-    const playKey = running ? "game.resume" : block ? PLAY_BLOCK_LABELS[block] : hasSaves ? "game.continue" : "game.play";
+    const playKey = running ? "game.resume" : block ? PLAY_BLOCK_LABELS[block] : busy ? "game.busy" : hasSaves ? "game.continue" : "game.play";
     // LE COMPTE D'UN JEU EN FÉDÉRATION, une pastille de la fiche à côté du statut (le porteur, 2026-12-09 : « Ce pastille
     // sera affiché que quand le jeu est en fédération. Quand c'est le cas tu écris : "Compte: (display name)" si pas de
     // compte lié alors tu mets : "pas encore authentifié" »). Un jeu d'ici n'en a pas. Le compte de là-bas n'est connu

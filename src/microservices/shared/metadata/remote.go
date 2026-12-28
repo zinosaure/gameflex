@@ -119,7 +119,7 @@ func Remote(ctx context.Context, service remoteService, accounts Accounts, gameD
 		return "", os.ErrNotExist
 	}
 	if file := state.Images[kind]; file != "" {
-		if _, err := os.Stat(filepath.Join(sourceDir, file)); err == nil {
+		if _, kept := written(filepath.Join(sourceDir, file)); kept {
 			return filepath.Join(sourceDir, file), nil
 		}
 	}
@@ -218,6 +218,10 @@ func remoteRefresh(ctx context.Context, service remoteService, accounts Accounts
 		found, err = service.lookupByID(ctx, accounts, consoleID, pin)
 	} else {
 		found, err = service.lookup(ctx, accounts, consoleID, title)
+	}
+	// Personne ne l'attend plus : rien n'est noté (Libretro).
+	if err != nil && ctx.Err() != nil {
+		return remoteState{}, ctx.Err()
 	}
 
 	return remoteStore(service, sourceDir, title, pin, found, err)

@@ -74,7 +74,7 @@ import (
 )
 
 // consoleBackgroundGames — les grands jeux de chaque console, par leur nom
-// exact dans libretro-thumbnails (vérifiés le 2026-11-12 contre l'index
+// exact dans libretro-thumbnails (vérifiés le 2026-11-12 contre la liste
 // `Named_Boxarts` de chaque système, aucun deviné), sinon par le titre
 // qu'IGDB connaît pour les consoles que libretro n'a pas (PS5, Switch,
 // Switch 2, Xbox One).
@@ -542,6 +542,7 @@ var backgroundName = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9 _.,()'+-]{0,127}\.
 // fichier et d'où il vient (ou pourquoi il n'est pas là).
 type backgroundSeed struct {
 	SeededAt time.Time            `json:"seededAt"`
+	Format   int                  `json:"format,omitempty"` // celle de libretro (libretroFormat)
 	Games    []backgroundSeedGame `json:"games"`
 }
 
@@ -714,21 +715,31 @@ func ConsoleBackground(storageRoot, consoleID, name string, width int) (string, 
 		return "", os.ErrNotExist
 	}
 	original := filepath.Join(ConsoleBackgroundDir(storageRoot, consoleID), name)
-	if info, err := os.Lstat(original); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Lstat(original); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", os.ErrNotExist
 	}
 
 	return reducedBackground(original, backgroundCacheDir(storageRoot, consoleID), name, width)
 }
 
+// listBackgrounds — les images du dossier, dans l'ordre de leur nom.
 func listBackgrounds(directory string) []string {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return []string{}
-	}
+	return picturesOf(directory, true)
+}
+
+// lostBackgrounds — celles d'une coupure de courant : un nom, et zéro octet (written).
+func lostBackgrounds(directory string) []string {
+	return picturesOf(directory, false)
+}
+
+func picturesOf(directory string, withContent bool) []string {
 	names := []string{}
+	entries, _ := os.ReadDir(directory)
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && backgroundName.MatchString(entry.Name()) {
+		if !entry.Type().IsRegular() || !backgroundName.MatchString(entry.Name()) {
+			continue
+		}
+		if _, kept := written(filepath.Join(directory, entry.Name())); kept == withContent {
 			names = append(names, entry.Name())
 		}
 	}
@@ -750,7 +761,7 @@ func reducedBackground(original, cacheDir, name string, width int) (string, erro
 	}
 	for _, extension := range []string{".jpg", ".png"} {
 		target := filepath.Join(cacheDir, fmt.Sprintf("%s-%d%s", name, width, extension))
-		if targetInfo, err := os.Stat(target); err == nil && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
+		if targetInfo, kept := written(target); kept && !targetInfo.ModTime().Before(originalInfo.ModTime()) {
 			return target, nil
 		}
 	}
@@ -787,10 +798,7 @@ func reducedBackground(original, cacheDir, name string, width int) (string, erro
 // pas de liste, ou un échec du réseau il y a moins d'une heure).
 func startBackgroundSeed(storageRoot string, accounts Accounts, consoleID string) chan struct{} {
 	directory := ConsoleBackgroundDir(storageRoot, consoleID)
-	if _, err := os.Stat(filepath.Join(directory, backgroundMarker)); err == nil {
-		return nil
-	}
-	if len(backgroundGames(consoleID)) == 0 {
+	if _, wanted := backgroundsToSeed(directory, consoleID); len(wanted) == 0 {
 		return nil
 	}
 
@@ -823,6 +831,32 @@ func startBackgroundSeed(storageRoot string, accounts Accounts, consoleID string
 	return done
 }
 
+// backgroundsToSeed — les jeux de la liste dont le fond reste à prendre, par leur rang, et ce que le marqueur garde des
+// autres. Sans marqueur, tous. Avec lui, plus aucun : une image effacée à la main ne revient pas. SAUF CE QUI N'A JAMAIS EU SA
+// RÉPONSE : un marqueur ou une image qu'une coupure de courant a vidés (`#1028`), la console restait sans fond pour toujours ;
+// un jeu noté absent avant les dépôts de GitHub, quand le site de libretro ne répondait plus (`#1029`).
+func backgroundsToSeed(directory, consoleID string) (kept map[string]backgroundSeedGame, wanted map[int]bool) {
+	var seeded backgroundSeed
+	content, err := os.ReadFile(filepath.Join(directory, backgroundMarker))
+	marked := err == nil && json.Unmarshal(content, &seeded) == nil
+	kept, wanted = map[string]backgroundSeedGame{}, map[int]bool{}
+	for _, game := range seeded.Games {
+		kept[game.Name] = game
+	}
+	lost := map[string]bool{}
+	for _, name := range lostBackgrounds(directory) {
+		lost[strings.TrimSuffix(name, filepath.Ext(name))] = true
+	}
+	for index, game := range backgroundGames(consoleID) {
+		absent := kept[game].Result == "notFound" && seeded.Format < libretroFormat
+		if !marked || absent || lost[slotBase(index+1)] {
+			wanted[index] = true
+		}
+	}
+
+	return kept, wanted
+}
+
 // backgroundGames — les jeux du remplissage par défaut, un par emplacement :
 // huit au plus.
 func backgroundGames(consoleID string) []string {
@@ -846,25 +880,33 @@ func backgroundSourceConsole(consoleID string) string {
 }
 
 // seedBackgrounds — télécharge la jaquette de chaque jeu de la liste qui
-// n'a pas encore son fichier, puis pose `.seeded` quand chaque jeu a eu sa
-// réponse. Rend vrai après une erreur du réseau : le marqueur n'est pas
+// n'a pas encore eu sa réponse (backgroundsToSeed) ni son fichier, puis pose
+// `.seeded` quand tous l'ont eue. Rend vrai après une erreur du réseau : le marqueur n'est pas
 // posé, et le remplissage reprendra (sans refaire ce qui est arrivé).
 func seedBackgrounds(ctx context.Context, storageRoot string, accounts Accounts, consoleID string) bool {
 	directory := ConsoleBackgroundDir(storageRoot, consoleID)
 	sourceConsole := backgroundSourceConsole(consoleID)
 	cacheDir := filepath.Join(storageRoot, "cache", "metadata", "console-backgrounds", consoleID)
 	indexRoot := filepath.Join(storageRoot, "cache", "metadata", "sources")
+	kept, wanted := backgroundsToSeed(directory, consoleID)
+	for _, name := range lostBackgrounds(directory) {
+		_ = removeBackgroundFile(directory, cacheDir, name)
+	}
 	present := map[string]string{}
 	for _, name := range listBackgrounds(directory) {
 		present[strings.TrimSuffix(name, filepath.Ext(name))] = name
 	}
 
-	seed := backgroundSeed{Games: []backgroundSeedGame{}}
+	seed := backgroundSeed{Format: libretroFormat, Games: []backgroundSeedGame{}}
 	failed, complete := false, true
 	for index, game := range backgroundGames(consoleID) {
 		number := slotBase(index + 1)
 		record := backgroundSeedGame{Name: game}
-		if existing, found := present[number]; found {
+		if former, known := kept[game]; known && !wanted[index] {
+			seed.Games = append(seed.Games, former)
+			continue
+		}
+		if existing, found := present[number]; found || !wanted[index] {
 			record.File, record.Source, record.Result = existing, "kept", "kept"
 			seed.Games = append(seed.Games, record)
 			continue
@@ -924,27 +966,39 @@ func seedBackgrounds(ctx context.Context, storageRoot string, accounts Accounts,
 // Le remplissage se refera quand un compte le sera.
 var errBackgroundSkipped = errors.New("no source for this console")
 
-// fetchBackgroundCover — la jaquette du jeu : libretro par son nom exact,
+// fetchBackgroundCover — la jaquette du jeu : libretro par son nom exact, sans
+// lire sa liste (l'accueil d'une installation neuve demande toutes les
+// consoles à la fois, et GitHub compte les listes) ; renommé depuis, il se
+// retrouve par son titre dans la liste (quatorze sur 318, six semaines après) ;
 // sinon IGDB puis SteamGridDB par son titre. Rend la source et le fichier
 // téléchargé.
 func fetchBackgroundCover(ctx context.Context, indexRoot, downloadDir string, accounts Accounts, consoleID, game, number string) (string, string, error) {
-	systems := libretroSystems[consoleID]
-	var networkErr error
-	for _, system := range systems {
-		index, err := libretroIndex(ctx, indexRoot, system, libretroFolders[KindCover])
+	systems, folder := libretroSystems[consoleID], libretroFolders[KindCover]
+	target := filepath.Join(downloadDir, number+".png")
+	exact := func(string) (string, error) { return game, nil }
+	listed := func(system string) (string, error) {
+		index, err := libretroIndex(ctx, indexRoot, system, folder)
 		if err != nil {
-			networkErr = err
-			continue
+			return "", err
 		}
-		if _, found := index.exact[game]; !found {
-			continue
-		}
-		target := filepath.Join(downloadDir, number+".png")
-		if err := libretroDownload(ctx, system, libretroFolders[KindCover], game, target); err != nil {
-			return "", "", err
-		}
+		name, _ := index.match(game)
 
-		return sourceLibretro, target, nil
+		return name, nil
+	}
+	var networkErr error
+	for _, nameIn := range []func(string) (string, error){exact, listed} {
+		for _, system := range systems {
+			name, err := nameIn(system)
+			if err == nil && name != "" {
+				err = libretroDownload(ctx, system, folder, name, target)
+				if err == nil {
+					return sourceLibretro, target, nil
+				}
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				networkErr = err
+			}
+		}
 	}
 
 	attempted := len(systems) > 0

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"gameflex/storage"
@@ -160,6 +161,7 @@ type fakePeer struct {
 	provider    ProviderSheet
 	backgrounds BackgroundSlots
 	err         error
+	mutex       sync.Mutex // les images d'une fiche se demandent ensemble
 	asked       []string
 }
 
@@ -185,7 +187,9 @@ func (peer *fakePeer) GameMetadata(ctx context.Context, consoleID, reference str
 }
 
 func (peer *fakePeer) GameImage(ctx context.Context, consoleID, reference, kind string, width int, limit int64) ([]byte, error) {
+	peer.mutex.Lock()
 	peer.asked = append(peer.asked, fmt.Sprintf("image %s %s %d", reference, kind, width))
+	peer.mutex.Unlock()
 	if peer.err != nil {
 		return nil, peer.err
 	}

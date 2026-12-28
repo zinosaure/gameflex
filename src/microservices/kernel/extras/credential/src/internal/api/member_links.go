@@ -393,6 +393,7 @@ func (server *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server.logins.succeed("join\x00"+address, address)
+	server.closeFirstLaunch(link.UserID)
 
 	// Son compte attendait : la liste des kernels le dit rejoint.
 	server.accountsChanged()

@@ -32,6 +32,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/http2"
+
 	"gameflex/storage/listing"
 )
 
@@ -48,9 +50,6 @@ var (
 type Server struct {
 	link  string
 	token string
-	// client — les TRANSFERTS (Listing, OpenRom, OpenBios). Généreux : un jeu
-	// peut peser des gigaoctets.
-	client *http.Client
 	// lister — les LISTES (identité, consoles, date du listing).
 	//
 	// Court exprès. Elles ne rendent que quelques kilo-octets, et surtout
@@ -61,10 +60,13 @@ type Server struct {
 	// s'était déjà fabriqué son propre client à 20 s pour cette raison, en
 	// double de celui-ci — c'est cette asymétrie qui disparaît ici.
 	lister *http.Client
-	// relay — un jeu RELAYÉ tel quel à un navigateur qui le télécharge
-	// (`StreamRom`). Sans échéance : la durée d'un transfert de plusieurs
-	// gigaoctets ne se borne pas d'avance, et c'est le contexte de l'appelant
-	// — la requête du navigateur — qui l'arrête s'il abandonne.
+	// relay — ce qui pèse : un listing, un jeu, un BIOS, un émulateur, copié ici
+	// ou RELAYÉ tel quel à un navigateur qui le télécharge (`StreamRom`).
+	//
+	// SANS ÉCHÉANCE : la durée d'un transfert ne se borne pas d'avance. Deux
+	// minutes en tout coupaient en route toute copie plus longue. C'est le
+	// SILENCE qui l'arrête (`transfer`), ou le contexte de l'appelant : la
+	// requête du navigateur qui abandonne.
 	relay *http.Client
 	// source — la source demandée pour les fichiers (PreferSource) ; vide : celle que le serveur choisit.
 	source string
@@ -131,15 +133,30 @@ func New(link, token string) (*Server, error) {
 	return &Server{
 		link:  link,
 		token: strings.TrimSpace(token),
-		// Un listing de 23 000 jeux pèse quelques mégaoctets ; un jeu pèse
-		// bien plus. La limite est donc généreuse pour un TRANSFERT.
-		client: &http.Client{Timeout: 2 * time.Minute},
 		// Une liste, elle, arrive vite ou n'arrivera pas : cinq secondes
 		// suffisent, et un pair éteint ne retient plus l'affichage.
-		lister: &http.Client{Timeout: listTimeout},
-		relay:  &http.Client{},
+		lister: &http.Client{Timeout: listTimeout, Transport: peerTransport},
+		relay:  &http.Client{Transport: peerTransport},
 	}, nil
 }
+
+// peerTransport — UNE CONNEXION VERS UN PAIR SE VÉRIFIE (le porteur, 2026-12-14, derrière une box 4G à l'île Maurice :
+// GameFlex OS ne joignait plus ses serveurs fédérés pendant une demi-heure, quand le navigateur de la même machine les
+// joignait). Go garde UNE connexion HTTP/2 par serveur. Coupée en silence en chemin (une traduction d'adresse oubliée,
+// une adresse publique qui change), elle reste dans le pool : chaque requête y attend son délai — deux minutes pour
+// ouvrir une session, la page de jeu avec elle — et la suivante la reprend, jusqu'à ce que le système l'abandonne.
+// Un PING après 15 secondes sans rien recevoir, 10 pour y répondre : morte, elle se ferme en moins d'une demi-minute,
+// et la requête d'après en ouvre une neuve. Ce n'est pas un sondage : le PING ne demande rien, il vérifie le fil.
+// (`golang.org/x/net/http2` plutôt que `http.HTTP2Config` : le kernel du serveur est encore en Go 1.23.)
+var peerTransport = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if h2, err := http2.ConfigureTransports(transport); err == nil {
+		h2.ReadIdleTimeout = 15 * time.Second
+		h2.PingTimeout = 10 * time.Second
+	}
+
+	return transport
+}()
 
 // Link est l'adresse telle qu'elle a été saisie, normalisée.
 func (server *Server) Link() string { return server.link }
@@ -152,7 +169,63 @@ const listTimeout = 5 * time.Second
 // l'appelant lit le corps APRÈS le retour (OpenRom rend `response.Body`), et
 // un contexte expiré avorterait le téléchargement en pleine lecture.
 func (server *Server) get(path string) (*http.Response, error) {
-	return server.do(path, server.client)
+	return server.transfer(context.Background(), path)
+}
+
+// quiet — LE TEMPS SANS UN OCTET AU BOUT DUQUEL UN TRANSFERT EST ABANDONNÉ. Un
+// Wi-Fi perdu, un intermédiaire qui garde sa connexion devant un serveur
+// arrêté ne rendent aucune erreur : le téléchargement attendrait sans fin, avec
+// toute la file derrière lui.
+var quiet = time.Minute
+
+var errQuiet = errors.New("ce serveur ne répond plus")
+
+// transfer — une demande sans échéance, que le silence arrête.
+func (server *Server) transfer(ctx context.Context, path string) (*http.Response, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	silence := time.AfterFunc(quiet, func() { stop(errQuiet) })
+	response, err := server.doContext(ctx, path, server.relay)
+	silence.Stop()
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errQuiet) {
+			err = errQuiet
+		}
+		stop(nil)
+
+		return nil, err
+	}
+	response.Body = &heard{ReadCloser: response.Body, ctx: ctx, stop: stop, silence: silence}
+
+	return response, nil
+}
+
+// heard — le corps d'une réponse, dont chaque lecture a son silence permis.
+// Entre deux lectures, le temps que prend celui qui écrit sur son disque ne
+// compte pas.
+type heard struct {
+	io.ReadCloser
+	ctx     context.Context
+	stop    context.CancelCauseFunc
+	silence *time.Timer
+}
+
+func (body *heard) Read(into []byte) (int, error) {
+	body.silence.Reset(quiet)
+	read, err := body.ReadCloser.Read(into)
+	body.silence.Stop()
+	if err != nil && errors.Is(context.Cause(body.ctx), errQuiet) {
+		err = errQuiet
+	}
+
+	return read, err
+}
+
+func (body *heard) Close() error {
+	body.silence.Stop()
+	err := body.ReadCloser.Close()
+	body.stop(nil)
+
+	return err
 }
 
 // list — une LISTE, bornée court. Tout le reste du paquet passe par ici.

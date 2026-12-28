@@ -1,0 +1,64 @@
+#!/bin/sh
+# GARDER LES DONNÉES QUAND UNE NOUVELLE IMAGE EST ÉCRITE SUR LA CLÉ (`#1004`), à chaque démarrage, avant systemd-repart
+# (gameflex-keep-data.service).
+#
+# Une image écrite par-dessus GameFlex OS ne touche pas à la partition des données : celle-ci commence après le système
+# agrandi (6 Gio, usr/lib/repart.d/10-root.conf), et l'image fait moins de 3 Gio. Mais sa table de partitions ne la
+# connaît plus, et systemd-repart en créerait une nouvelle au même endroit, formatée (éprouvé le 2026-12-25, `#1003`).
+# Ce script regarde, juste après la place du système, s'il y a un système de fichiers ext4 nommé `gameflex`
+# (20-home.conf) ; s'il le trouve, il remet sa partition dans la table, et systemd-repart la garde telle quelle (il ne
+# formate que ce qu'il crée). Sinon, c'est une clé neuve : rien ne change. Trouvées et pas remises, les données arrêtent
+# systemd-repart (le script échoue, et l'unité est requise par lui) : rien n'est formaté.
+set -eu
+
+# Le type « home » des partitions GPT (la spécification des partitions découvrables), celui de 20-home.conf.
+home=933AC7E1-2EB4-4F13-B844-0E14E2AEF915
+
+# Le disque du système : celui de la partition montée sur /.
+root=$(readlink -f "$(findmnt --noheadings --output SOURCE /)")
+part=${root##*/}
+disk=/dev/$(basename "$(readlink -f "/sys/class/block/$part/..")")
+
+# withoutMargin — une clé installée avant la marge de 20-home.conf (PaddingMinBytes) a ses données jusqu'au bout du
+# disque : systemd-repart s'en passe pour elle (/run/repart.d prend le pas sur /usr/lib/repart.d), sinon il refuse tout
+# (« Can't fit requested partitions into available free space »), et le système ne serait plus agrandi.
+withoutMargin() {
+    line=$(sfdisk --dump "$disk" 2>/dev/null | grep -i "type=$home") || return 0
+    first=$(printf '%s\n' "$line" | sed -n 's/.*start= *\([0-9]*\).*/\1/p')
+    count=$(printf '%s\n' "$line" | sed -n 's/.*size= *\([0-9]*\).*/\1/p')
+    if [ $(($(cat "/sys/class/block/${disk##*/}/size") - first - count)) -lt 2048 ]; then
+        mkdir -p /run/repart.d
+        grep -v '^PaddingMinBytes=' /usr/lib/repart.d/20-home.conf > /run/repart.d/20-home.conf
+    fi
+}
+
+# Le cas de chaque démarrage, sauf le premier d'une image neuve : la table a déjà ses données.
+if sfdisk --dump "$disk" 2>/dev/null | grep -qi "type=$home"; then
+    withoutMargin
+    exit 0
+fi
+
+# Là où commençaient les données : le début du système, plus sa taille une fois agrandi (en secteurs de 512 octets,
+# ceux de /sys et de l'image, mkosi.conf SectorSize).
+start=$(cat "/sys/class/block/$part/start")
+system=$(numfmt --from=iec "$(sed -n 's/^SizeMaxBytes=//p' /usr/lib/repart.d/10-root.conf)")
+data=$((start + system / 512))
+
+found=$(blkid --probe --offset $((data * 512)) --output export "$disk" 2>/dev/null || true)
+printf '%s\n' "$found" | grep -qx 'TYPE=ext4' || exit 0
+printf '%s\n' "$found" | grep -qx 'LABEL=gameflex' || exit 0
+# Sa taille, celle de la partition d'origine (systemd-repart la formate tout entière). En secteurs, sans suffixe :
+# sfdisk ne l'arrondit pas ; la place libre, elle, il l'aurait arrêtée au Mio, plus court que le système de fichiers.
+size=$(($(printf '%s\n' "$found" | sed -n 's/^FSSIZE=//p') / 512))
+
+echo "gameflex-keep-data: the data of the former GameFlex OS found at sector $data"
+# La copie de secours de la table est au bout de l'image écrite, pas du disque : elle y retourne d'abord. Avant, la
+# table s'arrête à la fin de l'image, avant les données.
+sfdisk --relocate gpt-bak-std "$disk"
+# --no-reread : le disque est celui du système, monté ; sans lui, sfdisk refuse d'y toucher (« This disk is currently
+# in use », vu dans la machine virtuelle). partx dit ensuite la nouvelle partition au noyau : sfdisk ne le fait pas
+# (« The kernel still uses the old table »), systemd-repart non plus, et /home l'attendrait sans fin.
+echo "start=$data, size=$size, type=$home, name=gameflex" | sfdisk --no-reread --append "$disk"
+partx --update "$disk"
+withoutMargin
+echo "gameflex-keep-data: the data of the former GameFlex OS kept"

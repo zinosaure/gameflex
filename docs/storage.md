@@ -121,6 +121,10 @@ backup of the same save replaces the old one and its note.
 first. **Send to…** copies a save to a federated server, where it lands in a copy under your
 account: nothing there replaces your saves. A game only ever plays the saves of *This server*.
 
+**What you save inside a retro game**, on its memory card or its cartridge, is kept with your account
+too: the game finds it the next time you play. *My saves* does not list it. It is in
+`saves/<account>/sram/` and `saves/<account>/cores/`, so a copy of `saves/` keeps it.
+
 ## Cache
 
 The first launch of some games installs data, once for every account: an unpacked PlayStation 4

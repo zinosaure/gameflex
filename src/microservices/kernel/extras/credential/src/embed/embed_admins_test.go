@@ -100,7 +100,9 @@ func TestTheOwnerIsTheAdministratorRootCreates(t *testing.T) {
 	}
 
 	// Un second administrateur reste possible, comme sur un serveur ; le
-	// propriétaire reste le premier.
+	// propriétaire reste le premier. Le premier créé a fermé les sessions de
+	// root (closeFirstLaunch) : il rentre.
+	root = login(t, service, "root", "mot-de-passe-du-porteur")
 	if second := call(t, service, http.MethodPost, "/api/v1/users", root, map[string]any{
 		"username": "lea", "role_level": auth.RoleAdmin,
 	}); second.Code != http.StatusCreated {
@@ -141,5 +143,38 @@ func TestTheOwnerIsTheAdministratorRootCreates(t *testing.T) {
 		if level != auth.RoleAdmin {
 			t.Fatalf("%s est passé au rang %d à la réouverture, attendu %d", username, level, auth.RoleAdmin)
 		}
+	}
+}
+
+// UN PROPRIÉTAIRE DÉSACTIVÉ OU SUSPENDU N'A PAS DE JETON (`#978`) : la console qui le reprenait au démarrage tournait en
+// rond (son jeton refusé, la connexion, le jeton repris). Refusé, la page montre la connexion.
+func TestADeactivatedOrSuspendedOwnerGetsNoToken(t *testing.T) {
+	service, err := New(Options{
+		DBPath:       filepath.Join(t.TempDir(), "identity.db"),
+		JWTSecret:    "secret-de-test",
+		RootPassword: "mot-de-passe-du-porteur",
+	})
+	if err != nil {
+		t.Fatalf("ouverture : %v", err)
+	}
+	t.Cleanup(func() { service.DB.Close() })
+	administrator(t, service)
+
+	if _, err := service.TokenForOwner(); err != nil {
+		t.Fatalf("le jeton du propriétaire actif : %v", err)
+	}
+	for _, column := range []string{"deactivated_at", "suspended_at"} {
+		if _, err := service.DB.Exec(`UPDATE users SET ` + column + ` = CURRENT_TIMESTAMP WHERE username = 'gino'`); err != nil {
+			t.Fatal(err)
+		}
+		if token, err := service.TokenForOwner(); err == nil || token != "" {
+			t.Fatalf("un propriétaire marqué %s a reçu un jeton", column)
+		}
+		if _, err := service.DB.Exec(`UPDATE users SET ` + column + ` = NULL WHERE username = 'gino'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := service.TokenForOwner(); err != nil {
+		t.Fatalf("le jeton du propriétaire réactivé : %v", err)
 	}
 }

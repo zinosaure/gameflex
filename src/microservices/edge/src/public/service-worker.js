@@ -26,9 +26,11 @@ self.addEventListener('push', (event) => {
     if (payload.type !== 'invite') {
         return;
     }
-    const from = payload.from?.displayName || 'Someone';
-    event.waitUntil(self.registration.showNotification(`${from} vous invite`, {
-        body: payload.reference,
+    // Dans la langue du navigateur : celle de l'interface est dans la page, qui n'est pas ouverte.
+    const french = /^fr/i.test(self.navigator.language || '');
+    const from = payload.from?.displayName || (french ? 'Quelqu\'un' : 'Someone');
+    event.waitUntil(self.registration.showNotification(french ? `${from} vous invite à regarder sa partie` : `${from} invites you to watch their game`, {
+        body: payload.title || '',
         icon: '/images/icon-192.png',
         data: { url: `${self.location.origin}/play/${encodeURIComponent(payload.sessionId)}` },
     }));

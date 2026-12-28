@@ -92,7 +92,10 @@ open the emulator marked *Not installed*. Under **Get it**, choose a source:
 - **Recent consoles:** the official streamex package, the same one a server uses, or your GameFlex
   server.
 
-**Play** stays greyed out while a console's emulator is missing.
+When a console's emulator is missing, **Play** says so, and **Install the emulator** leads to it.
+
+**Play** stays greyed out on a console this machine has no emulator for: PC and Steam games, and every
+recent console on an ARM machine such as a Raspberry Pi. Play them on a federated server.
 
 ## Play on the PC
 
@@ -146,7 +149,7 @@ the choices of the home screen are kept in `~/.config/gameflex/desktop.json`.
 | **Open GameFlex** is greyed out | The server is stopped: **Server › GameFlex server › Start the server**. If it does not start, the home screen says why; if another program uses the port, change **Port**. |
 | Friends cannot open the address | They must be on the same network. Check that your firewall lets the port in (10200 at first). |
 | A disk shows *Missing* | It is unplugged, or the folder has none of `roms`, `bios`, `cores`, `params` or `patches`: choose the folder that contains them. |
-| **Play** is greyed out | The console's emulator is missing: see [Get the emulators](#get-the-emulators). |
+| **Play** is greyed out | No emulator of this console runs on this machine: see [Get the emulators](#get-the-emulators). |
 
 The other guides' tables still apply: [Troubleshooting](troubleshooting.md).
 

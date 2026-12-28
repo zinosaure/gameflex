@@ -1429,6 +1429,16 @@ func DiskSelect(index int) bool {
 	return C.disk_select(C.unsigned(index)) != 0
 }
 
+// MessageAt lit ce qu'un cœur dit au joueur par SET_MESSAGE
+// (`const struct retro_message *` : le texte d'abord, puis sa durée).
+func MessageAt(data unsafe.Pointer) string {
+	if data == nil || *(**C.char)(data) == nil {
+		return ""
+	}
+
+	return C.GoString(*(**C.char)(data))
+}
+
 // CoreVariable mirrors one entry of the classic struct retro_variable list a
 // core hands to RETRO_ENVIRONMENT_SET_VARIABLES — Value here is the core's
 // OWN "description; possible|values" string (libretro's packed format for
@@ -1509,6 +1519,12 @@ var (
 // SaveRAM rend une COPIE de la mémoire de sauvegarde du jeu — la pile d'une
 // cartouche, la memory card d'une PS1 — ou nil si ce cœur n'en a pas.
 //
+// PUIS SON HORLOGE, quand la cartouche en a une (RETRO_MEMORY_RTC) : Pokémon
+// Or, Argent et Cristal comptent les heures et les jours, console éteinte. Sans
+// elle, l'heure du jeu repartait à chaque partie de celle donnée au tout début
+// (trouvé le 2026-12-27). À la suite, dans le même fichier : une version qui
+// n'en sait rien lit la mémoire et laisse le reste.
+//
 // Une copie, et pas la tranche elle-même : le tampon appartient au cœur, qui
 // écrit dedans à chaque image. Le rendre tel quel donnerait à l'appelant une
 // vue qui bouge sous lui pendant qu'il l'écrit sur le disque.
@@ -1526,7 +1542,23 @@ func SaveRAM() []byte {
 		return nil
 	}
 
-	return C.GoBytes(ptr, C.int(size))
+	memory := C.GoBytes(ptr, C.int(size))
+	if clock, length := cartridgeClock(); clock != nil {
+		memory = append(memory, C.GoBytes(clock, C.int(length))...)
+	}
+
+	return memory
+}
+
+// cartridgeClock — l'horloge de la cartouche, dans la mémoire du cœur ; nil
+// quand elle n'en a pas.
+func cartridgeClock() (unsafe.Pointer, int) {
+	size := C.wrap_retro_get_memory_size(C.RETRO_MEMORY_RTC)
+	if size == 0 {
+		return nil, 0
+	}
+
+	return C.wrap_retro_get_memory_data(C.RETRO_MEMORY_RTC), int(size)
 }
 
 // RestoreSaveRAM recopie une sauvegarde relue du disque DANS la mémoire du
@@ -1555,6 +1587,9 @@ func RestoreSaveRAM(data []byte) error {
 		n = int(size)
 	}
 	C.memcpy(ptr, unsafe.Pointer(&data[0]), C.size_t(n))
+	if clock, length := cartridgeClock(); clock != nil && len(data) == int(size)+length {
+		C.memcpy(clock, unsafe.Pointer(&data[n]), C.size_t(length))
+	}
 
 	return nil
 }

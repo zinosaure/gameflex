@@ -180,7 +180,8 @@
         "federationDisabled": "Fédération désactivée",
         "relayDisabled": "Relais désactivé",
         "accessRestricted": "Accès restreint",
-        "accountExpired": "échue"
+        "accountExpired": "échue",
+        "busy": "Déjà en partie"
     },
     "settings": {
         "logoutOthers": "Déconnecter les autres appareils",
@@ -2039,6 +2040,7 @@
         "afk": "Aucune action depuis un moment : touchez la manette, ou vous la perdrez dans {{seconds}} secondes.",
         "shaders": "Compilation des shaders : {{count}}",
         "afkHere": "Je suis là",
+        "afkLost": "Vous n'avez plus la manette : aucune action depuis un moment.",
         "watching": "Vous regardez cette partie.",
         "watchIdle": "Personne ne joue encore : prenez la manette pour démarrer la partie.",
         "join": "Prendre la manette",

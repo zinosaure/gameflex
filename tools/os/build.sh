@@ -65,4 +65,12 @@ docker run --rm --privileged -v "$PWD/tools/os:/os:ro" -v "$PWD/$out:/out" -v ga
         --workspace-directory /var/tmp --extra-tree /out/staging:/ --force build \
         && chown $(id -u):$(id -g) /out/$output*"
 rm -rf "${staging:?}"
+# CE QUE L'IMAGE NE PEUT PAS PERDRE SANS QUE PERSONNE NE LE VOIE (`#1003`) : des paquets que Debian ne fait que
+# recommander. Sans wpa_supplicant, la page Réseau montrait la carte Wi-Fi et jamais un réseau (les images de la 0.24.1) ;
+# sans tzdata, l'image x86_64 restait en UTC (`#984`) ; sans fdisk (sfdisk), une nouvelle image écrite sur la clé en
+# effacerait les données (`#1004`).
+for package in wpasupplicant wireless-regdb tzdata fdisk; do
+    python3 -I -c 'import json, sys; sys.exit(sys.argv[2] not in {p.get("name") for p in json.load(open(sys.argv[1])).get("packages", [])})' \
+        "$out/$output.manifest" "$package" || fail "l'image n'a pas $package ($out/$output.manifest)"
+done
 ls -l "$out/$output.raw"

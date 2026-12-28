@@ -1,7 +1,10 @@
 # Les services de GameFlex OS : la session en plein écran, le réseau (NetworkManager seul : pas systemd-networkd), le
-# Bluetooth, l'heure, les partitions du premier démarrage. Pas d'invite de connexion : le premier écran est à la
-# session, et personne ne se connecte à la console (root est verrouillé).
+# Bluetooth, l'heure, les partitions du premier démarrage, et les données qu'une nouvelle image retrouve (`#1004`). Pas
+# d'invite de connexion : le premier écran est à la session, et personne ne se connecte à la console (root est
+# verrouillé).
 enable gameflex-session.service
+enable gameflex-keep-data.service
+enable gameflex-system-data.service
 enable NetworkManager.service
 enable bluetooth.service
 enable systemd-resolved.service

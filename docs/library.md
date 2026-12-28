@@ -46,13 +46,17 @@ A game can be **a single file** or **a folder**:
   roms/ps1/Final Fantasy VII/
   ├── Final Fantasy VII (Disc 1).cue
   ├── Final Fantasy VII (Disc 1).bin
-  ├── …
-  └── Final Fantasy VII.m3u
+  ├── Final Fantasy VII (Disc 2).cue
+  └── …
   ```
 
-- **A game on several discs** goes in one folder with a `.m3u` playlist that lists the discs, one
-  file name per line. You can then change discs from the game menu.
-- **A `.zip` archive** works when it contains a single game file.
+- **A game on several discs** needs one thing: names that differ only by the disc, such as
+  `Final Fantasy VII (Disc 1)` and `Final Fantasy VII (Disc 2)`. Put all its discs in one folder, or
+  give each disc its own folder or file. It is one game in your library, and **Disc**, in the
+  game menu, swaps them. A `.m3u` playlist that lists the discs, one file name per line, works too.
+- **A `.zip` archive** works when it contains one game: a single file, or a disc image with its files (`.cue` and `.bin`). It is
+  unpacked each time you play, away from your library: a large one takes a while to start. For an arcade game, the archive
+  is the game: see [Arcade games](consoles.md#arcade-games).
 
 Only one level of folder is read: don't put a game folder inside another folder.
 

@@ -718,8 +718,9 @@ func ExtensionsFor(id string) []string {
 
 // archives — des CONTENEURS, pas des formats de console.
 //
-// C'est ainsi que les sets de ROMs circulent, et les cores libretro les lisent
-// tels quels. Découvert en passant le scanner sur une vraie bibliothèque le
+// C'est ainsi que les sets de ROMs circulent. LES CŒURS NE LES LISENT PAS : le
+// moteur déplie le jeu avant de le leur donner (gameflex/libretro/archive).
+// Découvert en passant le scanner sur une vraie bibliothèque le
 // 2026-08-26 : 11 640 jeux sur 23 000 étaient dans des .zip, et la règle
 // d'extension les rejetait tous — gba, snes, nds, sms et megadrive avaient
 // entièrement disparu.

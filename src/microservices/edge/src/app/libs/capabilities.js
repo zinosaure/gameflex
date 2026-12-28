@@ -90,6 +90,9 @@ export const WEB_DEFAULTS = {
     fullscreen: true,
     // Diffuser vers un téléviseur.
     castToTv: true,
+    // « Désactiver mon compte » dans Réglages › Profil : partout, sauf sur le PC et GameFlex OS, que leur hôte le dit
+    // faux (`#978`) — la machine s'ouvre sur son compte.
+    deactivateSelf: true,
     // Par les fenêtres de l'application plutôt que par le SDK Cast de Chrome, qu'elles n'ont pas (#124) : la page leur
     // parle par le lien réservé `gameflex://cast` (cast.js) — la WebView du téléphone caste par Android, la fenêtre du
     // PC ouvre Chrome. Déclaré par requête, chez elles comme chez un serveur rejoint — comme `appHomeLink`.

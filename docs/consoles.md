@@ -13,7 +13,8 @@ In every table, the BIOS and firmware files go in `bios/<ID>/`, **with exactly t
 
 Retro consoles run on libretro cores, which GameFlex downloads for you from the
 [libretro buildbot](https://buildbot.libretro.com/), in **Settings › Consoles**. Every console
-below also accepts a `.zip` archive that contains a single game file.
+below also accepts a `.zip` archive that contains one game. For the Neo Geo, CPS-1 and CPS-2, the `.zip` is the
+game itself: see [Arcade games](#arcade-games).
 
 You can find the BIOS files below on [RetroBIOS](https://abdess.github.io/retrobios/). Rename them if needed: GameFlex
 looks for the exact names in this table.
@@ -67,6 +68,18 @@ in `bios/`:
   `assets` folder of PPSSPP. Without them, games run but their system dialogs have no text.
 - **GameCube and Wii** read `bios/dolphin-emu/Sys/`: copy the whole `Sys` folder of Dolphin there
   (about 15 MB). The Wii shows nothing without it.
+
+### Arcade games
+
+For the Neo Geo, CPS-1 and CPS-2, a game is a set: a `.zip` archive that holds the chips of its machine. GameFlex gives it
+whole to the emulator:
+
+- **Keep the name of the file**, such as `mslug.zip` or `ffight.zip`. It is how the emulator recognizes the game.
+- **Use a set made for FB Alpha 2012.** In a set made for another emulator, a chip can be missing, and the game does not
+  start.
+- **A variant of a game**, for another region for example, can need the archive of the original game: put both in the same
+  folder.
+- **The Neo Geo** also needs `neogeo.zip`, in `bios/neogeo/`.
 
 ## Recent consoles
 
@@ -147,7 +160,8 @@ own games: nothing goes in your library.
 - **PSP, GameCube and Wii:** the latest cores on the official libretro server may not start
   (PPSSPP stops when a game loads; Dolphin needs a newer system library). Take these cores from
   a friend's server, or an older build from the libretro buildbot, instead.
-- **Neo Geo, CPS-1 and CPS-2:** arcade game sets (`.zip`) do not start yet.
+- **Neo Geo, CPS-1 and CPS-2:** arcade games only start since this version, and we have only tried a test game of our own. On
+  the Android app, a Neo Geo variant does not find the archive of the original game.
 - **PlayStation 3:** extracted game folders (`PS3_GAME/…`) are not supported. Use an `.iso` or a
   `.pkg`.
 - **Switch:** GameFlex does not install the console's firmware, and does not install updates or

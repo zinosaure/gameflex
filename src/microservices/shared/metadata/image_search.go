@@ -322,11 +322,11 @@ func searchSteamGridDBImages(ctx context.Context, accounts Accounts, query, list
 
 // ── libretro-thumbnails ─────────────────────────────────────────────────
 
-// searchLibretroImages — les noms de l'index du dossier, pour chaque dossier
-// de la console sur le site, dont le titre sans mentions contient celui
-// cherché : le même titre d'abord, puis par ordre alphabétique. Le site n'a
-// pas de vignettes : l'image est sa propre vignette (une jaquette y pèse
-// quelques centaines de Ko).
+// searchLibretroImages — les noms de la liste du dossier, pour chaque dépôt de
+// la console, dont le titre sans mentions contient celui cherché : le même
+// titre d'abord, puis par ordre alphabétique ; pas les alias, l'image d'une
+// autre édition qui y est aussi. Pas de vignettes chez libretro : l'image est
+// la sienne (une jaquette pèse quelques centaines de Ko).
 func searchLibretroImages(ctx context.Context, cacheRoot, consoleID, query, folder string) ([]ImageResult, string, error) {
 	systems := libretroSystems[consoleID]
 	wanted := looseTitle(query)
@@ -346,8 +346,13 @@ func searchLibretroImages(ctx context.Context, cacheRoot, consoleID, query, fold
 		}
 		names := []string{}
 		for loose, candidates := range index.loose {
-			if strings.Contains(loose, wanted) {
-				names = append(names, candidates...)
+			if !strings.Contains(loose, wanted) {
+				continue
+			}
+			for _, name := range candidates {
+				if !index.aliases[name] {
+					names = append(names, name)
+				}
 			}
 		}
 		sort.Slice(names, func(left, right int) bool {
@@ -362,7 +367,7 @@ func searchLibretroImages(ctx context.Context, cacheRoot, consoleID, query, fold
 			if len(found) == imageSearchPerSource {
 				break
 			}
-			address := libretroURL(system, folder, name+".png")
+			address := libretroURL(system, folder, name)
 			found = append(found, ImageResult{Source: sourceLibretro, Game: name, URL: address, ThumbURL: address})
 		}
 	}
@@ -393,7 +398,7 @@ var steamGridDBImageOrigins = []string{"https://cdn2.steamgriddb.com", "https://
 
 // imageOrigins — LA LISTE DES HÔTES PERMIS, par source : le schéma, l'hôte et
 // le port des images d'IGDB (igdbImages), de SteamGridDB, de libretro
-// (libretroBase). Rien d'autre ne se récupère.
+// (libretroFiles). Rien d'autre ne se récupère.
 func imageOrigins(source string) []string {
 	switch source {
 	case sourceIGDB:
@@ -401,7 +406,7 @@ func imageOrigins(source string) []string {
 	case sourceSteamGridDB:
 		return steamGridDBImageOrigins
 	case sourceLibretro:
-		return []string{originOf(libretroBase)}
+		return []string{originOf(libretroFiles)}
 	}
 
 	return nil
@@ -422,6 +427,10 @@ func originOf(address string) string {
 func allowedImage(source, address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.User != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return false
+	}
+	// CHEZ GITHUB, TOUT LE MONDE A LA MÊME ORIGINE : de libretro, ses dépôts seulement.
+	if source == sourceLibretro && (!strings.HasPrefix(address, libretroFiles+"/") || strings.Contains(parsed.Path, "..")) {
 		return false
 	}
 	origin := originOf(address)

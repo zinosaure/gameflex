@@ -1,13 +1,77 @@
 package engine
 
-import "testing"
+import (
+	"archive/zip"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// LE JEU COMME LE CŒUR LE VEUT : zippé dans la bibliothèque, il lui arrive déplié, sous son nom, par son chemin ou en
+// mémoire selon ce que le cœur demande, et rien n'en reste après la partie. Une archive illisible le dit, sans rien laisser.
+func TestAZippedGameReachesTheCore(t *testing.T) {
+	root := t.TempDir()
+	scratch := filepath.Join(root, "cache", "roms")
+	zipped := filepath.Join(root, "Jeu.zip")
+	file, err := os.Create(zipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	if entry, err := writer.Create("Jeu (Europe).nds"); err != nil {
+		t.Fatal(err)
+	} else if _, err := entry.Write([]byte("cartouche")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	broken := filepath.Join(root, "Autre.zip")
+	if err := os.WriteFile(broken, []byte("PK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cas := range []struct {
+		needPath     bool
+		memory, step string
+	}{
+		{true, "", "rom.ready Jeu.zip"},
+		{false, "cartouche", "rom.ready Jeu.zip (9)"},
+	} {
+		said := ""
+		e := &Engine{config: Config{ConsoleID: "nds", OnProgress: func(step, detail string) { said = step + " " + detail }}}
+		e.system.NeedFullpath = cas.needPath
+		game := Game{Path: zipped, ScratchDir: scratch}
+		if err := e.readGame(&game); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(game.Path)
+		if err != nil || filepath.Base(game.Path) != "Jeu (Europe).nds" || string(content) != "cartouche" || string(game.Data) != cas.memory || said != cas.step {
+			t.Errorf("chemin voulu %v : %q contient %q (%v), en mémoire %q, étape %q", cas.needPath, game.Path, content, err, game.Data, said)
+		}
+		e.unstage()
+
+		game = Game{Path: broken, ScratchDir: scratch}
+		if err := e.readGame(&game); err == nil || !strings.Contains(err.Error(), "Autre.zip") {
+			t.Errorf("une archive illisible : %v ; want une erreur qui la nomme", err)
+		}
+		if left, _ := os.ReadDir(scratch); len(left) != 0 {
+			t.Errorf("il reste %v après la partie", left)
+		}
+	}
+}
 
 // Les deux moteurs de vibration arrivent séparément ; le second appel rend les
 // deux ensemble, pas seulement celui qui vient de changer (repris du serveur).
 func TestRumbleCombinesBothMotors(t *testing.T) {
 	var gotPort int
 	var gotWeak, gotStrong uint16
-	e := &Engine{config: Config{OnRumble: func(port int, weak, strong uint16) {
+	e := &Engine{config: Config{OnRumble: func(port int, weak, strong uint16, _ bool) {
 		gotPort, gotWeak, gotStrong = port, weak, strong
 	}}}
 
@@ -23,6 +87,29 @@ func TestRumbleCombinesBothMotors(t *testing.T) {
 	}
 	if gotStrong != 5000 || gotWeak != 3000 {
 		t.Fatalf("après WEAK : faible %d fort %d, attendu 3000 et 5000", gotWeak, gotStrong)
+	}
+}
+
+// Un cœur redit ses moteurs à chaque image. Rien ne part tant qu'ils sont immobiles ; un changement part tout de suite, la
+// vibration qui dure se redit toutes les 50 ms, et son arrêt une seule fois.
+func TestRumbleIsNotSaidAtEachFrame(t *testing.T) {
+	var said []string
+	e := &Engine{config: Config{OnRumble: func(_ int, weak, strong uint16, changed bool) {
+		said = append(said, fmt.Sprint(weak, strong, changed))
+	}}}
+	for frame := 0; frame < 3; frame++ {
+		e.rumbleState(0, 0, 0)
+		e.rumbleState(0, 1, 0)
+	}
+	e.rumbleState(0, 0, 5000)
+	e.rumbleState(0, 0, 5000)
+	time.Sleep(rumbleRefresh)
+	e.rumbleState(0, 0, 5000)
+	e.rumbleState(0, 0, 0)
+	e.rumbleState(0, 0, 0)
+
+	if want := []string{"0 5000 true", "0 5000 false", "0 0 true"}; !slices.Equal(said, want) {
+		t.Errorf("la page a reçu %v ; want %v", said, want)
 	}
 }
 

@@ -3,6 +3,7 @@ package biosdir
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gameflex/consoles"
@@ -354,6 +355,56 @@ func TestBiosCompanionsSurviveAReadOnlyBiosVolume(t *testing.T) {
 	}
 }
 
+// LES BIOS NE SONT PAS DES COMPAGNONS. Sur un volume en lecture seule, une partie sans choix montre tous les BIOS de la console,
+// et ils passaient tous au cache ; à la partie d'après, ils revenaient à côté du seul que le joueur avait choisi, et le cœur
+// prenait lequel il voulait. Un cache déjà rempli ainsi se nettoie.
+func TestTheChosenBiosStaysAloneAfterASessionWithAll(t *testing.T) {
+	root, saves := t.TempDir(), t.TempDir()
+	ps1 := filepath.Join(root, "ps1")
+	if err := os.MkdirAll(ps1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"scph1001.bin", "scph5501.bin", "scph7502.bin"} {
+		if err := os.WriteFile(filepath.Join(ps1, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canWrite := writable
+	writable = func(dir string) bool { return !strings.HasPrefix(dir, root) }
+	t.Cleanup(func() { writable = canWrite })
+
+	_, tempDir, chosen, err := Resolve(root, saves, "", "ps1", "")
+	if err != nil || chosen != "scph7502.bin" {
+		t.Fatalf("Resolve sans choix = %q, %v", chosen, err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "memoire.cfg"), []byte("du cœur"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	PersistCompanions(root, saves, "ps1", chosen, tempDir)
+	_ = os.RemoveAll(tempDir)
+	cache := biosCompanionCache(saves, "ps1", chosen)
+	if kept, _ := os.ReadDir(cache); len(kept) != 1 || kept[0].Name() != "memoire.cfg" {
+		t.Errorf("le cache garde %v, attendu le seul fichier écrit par le cœur", kept)
+	}
+
+	// Le cache d'une version d'avant.
+	if err := os.WriteFile(filepath.Join(cache, "scph1001.bin"), []byte("copie"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, tempDir, _, err := Resolve(root, saves, "", "ps1", chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+	shown, _ := os.ReadDir(dir)
+	if len(shown) != 2 || shown[0].Name() != "memoire.cfg" || shown[1].Name() != "scph7502.bin" {
+		t.Errorf("le cœur voit %v, attendu le BIOS choisi et son compagnon", shown)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "scph1001.bin")); err == nil {
+		t.Error("la copie d'un BIOS est restée dans le cache")
+	}
+}
+
 // SANS CHOIX EXPLICITE, LA PS2 DOIT QUAND MÊME AVOIR SON MIROIR.
 //
 // C'est la panne relevée sur une vraie session le 2026-09-08 : LRPS2 ne lit
@@ -518,6 +569,19 @@ func TestResolveBiosDirNamesABiosWhenNothingWasChosen(t *testing.T) {
 	// faux.
 	if chosen != "ps2-0230j.bin" {
 		t.Errorf("Resolve a désigné %q, want le plus récent (ps2-0230j.bin)", chosen)
+	}
+}
+
+// LE BIOS RETENU SE DIT À PCSX2 par son option, la même au serveur et sur un appareil ; les autres cœurs le trouvent dans leur
+// dossier.
+func TestTheChosenBiosIsNamedToThePS2(t *testing.T) {
+	if named := Variables("ps2", "ps2-0230j.bin"); len(named) != 1 || named["pcsx2_bios"] != "ps2-0230j.bin" {
+		t.Errorf("ps2 : %v ; want pcsx2_bios", named)
+	}
+	for _, none := range [][2]string{{"ps2", ""}, {"ps1", "scph5501.bin"}} {
+		if named := Variables(none[0], none[1]); named != nil {
+			t.Errorf("%v : %v ; want aucune option", none, named)
+		}
 	}
 }
 

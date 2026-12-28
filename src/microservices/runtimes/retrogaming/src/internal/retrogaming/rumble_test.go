@@ -49,7 +49,7 @@ func TestOnRumbleSendsBothMotorsToTheOwner(t *testing.T) {
 	var got streamMessage
 	s.registerBroadcastTarget("owner", "", func(m streamMessage) { got = m })
 
-	s.onRumble(0, 3000, 5000)
+	s.onRumble(0, 3000, 5000, true)
 	if got.Type != "rumble" || got.RumbleWeak != 3000 || got.RumbleStrong != 5000 {
 		t.Errorf("owner target received %+v, want rumble weak=3000 strong=5000", got)
 	}

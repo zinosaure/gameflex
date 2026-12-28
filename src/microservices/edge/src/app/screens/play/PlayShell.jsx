@@ -11,7 +11,7 @@ import { rotationFallback, usePortraitViewport, rotationSurfaceStyle } from "../
 import { useFadingButtons, useIdleVisibility } from "../../engine/stream/shared/hooks/use-streaming-menu.js";
 import { useAdaptiveQuality } from "../../engine/stream/shared/hooks/use-adaptive-quality.js";
 import { useChildSessionWs, CHILD_BEAT_INTERVAL_MS } from "../../engine/stream/shared/hooks/use-child-session-ws.js";
-import { markActivity, takeActivityStamp } from "../../engine/stream/shared/activity-store.js";
+import { markActivity, onNextActivity, takeActivityStamp } from "../../engine/stream/shared/activity-store.js";
 import { createSwitchesStore } from "../../engine/stream/shared/switches-store.js";
 import { castErrorKey, castSender } from "../../engine/stream/onscreen/cast.js";
 import { TouchpadOnlyContext, PAD_COLUMN_WIDTH, PadLookContext } from "../../engine/stream/onscreen/Controllers.jsx";
@@ -29,7 +29,7 @@ import { standbyConsole, stopSession, usePadActions } from "../../libs/play.js";
 import { can, offersTouchControls } from "../../libs/capabilities.js";
 import { kernelTarget, useKernelChannel } from "../../libs/kernel-channel.js";
 import { wakeSockets } from "../../libs/open-socket.js";
-import { fetchCastSettings, playedHost, tokenUsername } from "../../libs/api.js";
+import { fetchCastSettings, getPublicSession, playedHost, tokenUsername } from "../../libs/api.js";
 import { focusElement, suspendNavigation, useScreenInput } from "../../libs/input.js";
 import PlayLaunch from "./Launch.jsx";
 import { Bell, useSessionNotifications } from "./Bell.jsx";
@@ -462,19 +462,39 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     }, [onWatchingChange, user?.username, notify, t]);
 
     // « TOUJOURS LÀ ? » — la question du child à qui n'a rien touché depuis vingt-neuf minutes.
-    // Toucher n'importe quoi y répond (le battement suivant porte `hadInput`) ; le bouton est pour qui
-    // a les mains ailleurs.
+    // Toucher n'importe quoi y répond : la question s'en va, et le battement part tout de suite ; le bouton est pour qui
+    // a les mains ailleurs. SANS RÉPONSE (`lost`), l'onglet regarde : l'avis dit pourquoi à qui revient, et rend la
+    // manette d'un appui, tant que la partie n'est pas finie (cinq minutes sans joueur).
+    const afkNoticeRef = useRef(null);
+    const closeAfkNotice = useCallback(() => {
+        onNextActivity(null);
+        context.toast.close(afkNoticeRef.current);
+        afkNoticeRef.current = null;
+    }, [context]);
     const handleChildAfk = useCallback((message) => {
+        closeAfkNotice();
+        if (message.lost) {
+            afkNoticeRef.current = context.toast.open(t("play.afkLost"), {
+                variant: "confirm", confirmLabel: t("play.join"), onConfirm: () => childSocketRef.current?.intent("join"),
+            });
+
+            return;
+        }
         const seconds = Math.max(Math.round((message.graceMs || 60000) / 1000), 1);
-        context.toast.open(t("play.afk", { seconds }), {
-            variant: "confirm",
-            confirmLabel: t("play.afkHere"),
-            onConfirm: () => {
-                markActivity();
-                beatRef.current?.(true);
-            },
+        afkNoticeRef.current = context.toast.open(t("play.afk", { seconds }), { variant: "confirm", confirmLabel: t("play.afkHere"), onConfirm: markActivity });
+        onNextActivity(() => {
+            closeAfkNotice();
+            beatRef.current?.(true);
         });
-    }, [context, t]);
+    }, [closeAfkNotice, context, t]);
+    // La manette revenue par un autre chemin (le menu, le bouton sous l'image) : l'avis n'a plus d'objet. La page quittée non plus.
+    useEffect(() => {
+        if (childSlot != null) {
+            closeAfkNotice();
+        }
+
+        return () => onNextActivity(null);
+    }, [childSlot, closeAfkNotice]);
 
     // LA COMPILATION DES SHADERS (chantier 50) : la rafale en cours, poussée par la partie ; la roue en haut à gauche.
     const [shaders, setShaders] = useState({ compiling: false, count: 0 });
@@ -1016,6 +1036,20 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             wakeSockets();
         }
     }, [videoSilent]);
+    // SANS COMPTE, PERSONNE NE LUI DIT LA FIN (il n'a pas le canal de la partie) : son image se tait, et la page demande, une
+    // fois, si la partie existe encore. Elle attendait 25 secondes une image qui ne reviendrait pas, puis montrait la page de
+    // connexion sans un mot (vu le 2026-12-27).
+    useEffect(() => {
+        if (!watchOnly || !videoSilent) {
+            return undefined;
+        }
+        let cancelled = false;
+        getPublicSession(session.id).then((answer) => !cancelled && answer.status === 404 && setSessionEnded(true));
+
+        return () => {
+            cancelled = true;
+        };
+    }, [watchOnly, videoSilent, session.id]);
     useEffect(() => {
         if (!videoSilent || !(facadeOpen || watchOnly) || !networkUp) {
             return undefined;

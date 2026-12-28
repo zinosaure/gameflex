@@ -8,119 +8,148 @@
 > especially on the consoles marked *experimental*. It is a personal project, provided as is, with
 > no warranty. Please read the [disclaimer](DISCLAIMER.md) before you install it.
 
-GameFlex turns your own computer into a cloud gaming service. It runs the emulators at home and
-streams the game, picture and sound, to whatever screen you have at hand: a phone, a tablet, a
-laptop, a TV, a friend's computer. Your controller presses travel back the other way. There is
-nothing to install to play: a web browser is enough, and an Android app is there if you prefer.
+<p align="center"><img src="docs/images/demo-fc27-switch.gif" alt="EA Sports FC 27 on the Switch: four players in the same match, each in their own browser window" width="800"></p>
 
-## Why GameFlex
+**EA Sports FC 27 on the Switch, four players in one match.** Bob, Alice, Jane and John play together from four
+browser windows, two in Chrome and two in Brave, all on one GameFlex server.
 
-Free and open source, with no subscription and no account with us: your games, on your server, shared with the
-people you choose.
+<p align="center"><img src="docs/images/demo-several-consoles.gif" alt="Four games on four different consoles, played at the same time from four browser windows" width="800"></p>
+
+**Several consoles at once.** Four people, four games on four different consoles, four browser windows: one server
+runs them all, and every game has its own stream.
+
+<p align="center"><img src="docs/images/demo-remote-play.gif" alt="A PlayStation 5 played with Remote Play, its controller handed to another player during the game" width="800"></p>
+
+**Remote Play: lend your controller.** A real PlayStation 5 played through GameFlex, watched by friends, and the
+controller handed to another player in the middle of the game.
+
+*The three clips are sped up.*
+
+## What GameFlex is
+
+GameFlex turns your own hardware into a cloud gaming service. It runs the emulators at home and streams each game,
+picture and sound, to whatever screen you have at hand: a phone, a tablet, a laptop, a TV, a friend's computer. Your
+controller presses travel back the other way. There is nothing to install to play: a web browser is enough.
+
+It comes in several forms, and they all work together. A **server** runs it on a PC with Docker Compose. The
+**Android app** (for phones, tablets and Android TV) and the **Linux PC app** (AppImage) are each a whole GameFlex in
+one install: they play on the device itself and serve the friends around you. **GameFlex OS** starts a PC or a
+Raspberry Pi straight into GameFlex, from a USB stick or an SD card, and makes it a console under the TV. And
+**GameFlex FE** is a light app for a TV, a TV stick, a phone or a computer, which plays your servers' games without
+being a server itself.
+
+## What makes it different
+
+Your games run at home, on your own hardware, not in someone else's data center. GameFlex is free and open source,
+with no subscription and no account with us. Your library is a folder on your own disk, shared with the people you
+choose: no online catalog, and nothing that disappears when a service closes.
+
+Fifty years of consoles live behind one address and one interface, from the Atari 2600 to the PlayStation 5 and the
+Nintendo Switch 2, with your Windows games and your Steam library next to them. The emulators are built in and set up
+for you, with the same accounts and the same saves on every console.
+
+GameFlex streams each game, not your computer's desktop. One server runs several games at once, as far as its
+processor, graphics card and memory allow: several people play different games, on different consoles, at the same
+moment, each with their own picture and sound.
+
+And everything is linked. Two GameFlex pair with a six-digit code, or a QR code, and each of you sees the other's
+games and consoles. Your servers, your devices and your friends' servers become one place, where your games, your
+account and your saves follow you.
+
+## What you can do with it
 
 ### Play together, even far apart
 
-- **Share your games and consoles in six digits.** Pair two GameFlex with a six-digit code, or a QR code, and each
-  of you sees the other's games and consoles ([federation](docs/federation.md)).
-- **Play on a friend's server, from home.** Their machine runs the game and streams it to you: you play their
-  consoles without owning them.
-- **Every game has its own stream.** GameFlex streams each console, not your computer's desktop: one server runs
-  several games at once, as far as its processor, graphics card and memory allow. Several people play different
-  games, on different consoles, on the same server at the same moment, each with their own picture and sound.
-- **Talk while you play.** Voice chat in the game menu, for the players and, if the owner allows it, for the people
-  watching.
-- **Pass the controller.** Lend yours to a friend who is watching and take it back, or give them your place for
-  good; someone watching can ask for it. Up to four controllers in the same game (eight on the Switch), each
-  player on their own device: a Super Nintendo party game becomes an online game.
-- **On the couch and online, in the same game.** Several controllers on one phone, PC or TV each take their own
-  place, next to the friends who join from their own homes: the players in your living room and a friend across the
-  country share one game.
-- **Join or watch any game.** **Live** shows the games being played right now, ready to join or watch. Send a link:
-  friends watch in their browser, even without an account. Members you invite get a notification.
-- **Made for speedruns.** Runners race on the same server, each on their own stream, while friends watch every run
-  from a link; on the retro consoles, save states and rewind help practice a segment.
-- **Your server opens the way.** It relays a friend's server to your own devices — your phone sees your friend's games
-  without joining their server — and a server of your local network plays from your public address: your server
-  relays it, so nothing on your network has to be reachable from outside.
+Invite anyone with a link. Friends and family join from their browser, on the same network or over the Internet,
+through the built-in VPN or behind an HTTPS proxy, and they can watch without an account; the members you invite get
+a notification. **Live** shows every game being played right now, ready to join or watch.
+
+Up to four controllers share a game (eight on the Switch), each player on their own device: a Super Nintendo party
+game becomes an online game. Several controllers on one phone, PC or TV each take their own place too, so the
+players in your living room and a friend across the country share the same game. Lend your controller to a friend
+who is watching and take it back, or give them your place for good; someone watching can also ask for it. And you
+talk while you play: voice chat is in the game menu, for the players and, if the owner allows it, for the people
+watching.
+
+With [federation](docs/federation.md), you play on a friend's server from home: their machine runs the game and
+streams it to you, so you play their consoles without owning them. Your own server opens the way for your devices: it
+relays a friend's server to them, so your phone sees your friend's games without joining their server, and a server
+of your local network plays from your public address, with nothing on your network reachable from outside.
+
+It is made for speedruns as well. Runners race on the same server, each on their own stream, while friends watch
+every run from a link, and on the retro consoles save states and rewind help practice a segment.
 
 ### Your consoles, anywhere, on any screen
 
-- **Fifty years of consoles in one place,** from the Atari 2600 to the PlayStation 5, behind one address, with the
-  same accounts and the same saves.
-- **Your Windows games and your Steam library** (experimental). A PC console plays Windows games under Wine or
-  Proton, installed once for everyone; a Steam console plays the games of your Steam account, and your friends play
-  them from your server ([Consoles](docs/consoles.md)). Each Windows game's **Preset** chooses the controller drawn on
-  screen (Xbox, Nintendo Switch 2 or PlayStation) and what each of its buttons sends.
-- **Your real PS4 or PS5, from anywhere.** Remote Play goes through your GameFlex: no port to open on your router,
-  and the picture comes straight from your server, with no Sony server in between. **Turn on** wakes the console from
-  rest mode, and the controller rumbles.
-- **Register your PlayStation once.** It is registered on the server, not on each device: every member you allow
-  plays it from any browser or the app, and federation brings it to your friends' servers with nothing to register
-  again. While someone plays it, others can watch the game live ([Remote Play](docs/remote-play.md)).
-- **Start on one screen, finish on another.** Quit a game and leave it paused or running: it waits for you in
-  **Live**, under **My game in progress**, on your phone, your PC or your TV.
-- **Nothing to install to play.** A web browser is enough: Windows, macOS, Linux, Android, iOS, a smart TV. The
-  screen in your hands only shows a video, so a modest phone plays a PlayStation 3 game.
-- **On an Android TV.** The Android app installs on the TV box: it runs the retro consoles itself, and the heavy
-  ones play from your server, or a friend's, through federation. Several controllers on the same device each take
-  their own place, for a couch full of players.
-- **Low latency.** The picture travels by WebRTC, straight from your server to your screen; at home, it takes a few
-  milliseconds. Up to 1440p and 120 frames per second, and the picture adapts when the network weakens.
-- **On the TV.** Send a game to a Chromecast, from Chrome, the Android app or the PC.
-- **Away from home, without opening your server to the Internet.** GameFlex has its own VPN (WireGuard), off until
-  you turn it on: GameFlex OS and the GameFlex apps connect to it by themselves, any other device with the WireGuard
-  app ([Play away from home](docs/remote-access.md)).
+Play from any web browser, on Windows, macOS, Linux, Android, iOS or a smart TV, with nothing to install. The screen
+in your hands only shows a video, so a modest phone plays a PlayStation 3 game. The picture travels by WebRTC,
+straight from your server to your screen: at home it takes a few milliseconds, up to 1440p and 120 frames per
+second, and it adapts when the network weakens. You can also send a game to a Chromecast, from Chrome, the Android
+app or the PC.
+
+Start a game on one screen and finish it on another. Quit it and leave it paused or running: it waits for you in
+**Live**, under **My game in progress**, on your phone, your PC or your TV.
+
+The Android app also installs on an Android TV box. It runs the retro consoles itself, and the heavy ones play from
+your server, or a friend's, through federation; several controllers on the same device each take their own place,
+for a couch full of players. On a phone, the app becomes the server, and no Internet is needed: friends nearby open
+its address in their browser and play with you, and on a train or a plane it shares its own hotspot.
+
+Your real PS4 or PS5 joins in with Remote Play, through your GameFlex: there is no port to open on your router, and
+the picture comes straight from your server, with no Sony server in between. **Turn on** wakes the console from rest
+mode, and the controller rumbles. The console is registered once, on the server, not on each device: every member you
+allow plays it from any browser or the app, federation brings it to your friends' servers with nothing to register
+again, and while someone plays it, others can watch the game live ([Remote Play](docs/remote-play.md)).
+
+Your Windows games and your Steam library are consoles too (experimental). The PC console plays Windows games under
+Wine or Proton, installed once for everyone; the Steam console plays the games of your Steam account, and your
+friends play them from your server ([Consoles](docs/consoles.md)). Each Windows game's **Preset** chooses the
+controller drawn on screen (Xbox, Nintendo Switch 2 or PlayStation) and what each of its buttons sends.
+
+Away from home, you don't have to open your server to the Internet. GameFlex has its own VPN (WireGuard), off until
+you turn it on: GameFlex OS and the GameFlex apps connect to it by themselves, and any other device with the
+WireGuard app ([Play away from home](docs/remote-access.md)).
 
 ### You stay in control
 
-- **Who plays what.** Choose the consoles each member can start, and what each friend's server may do with yours;
-  switch a console off for everyone in one move.
-- **Run all your servers from one.** With **Remote administration** on the access you give your other GameFlex — a
-  second home, a mini PC, the phone — you manage its consoles, federation and Remote Play from your own Settings,
-  without opening its address. One place for all of them, and nothing more to expose.
-- **An account for each person.** Give a member their password, or send them an invitation link where they choose
-  it. Two-step verification (an authenticator app) can be required for a member or for everyone.
-- **A connection for each device.** Every server or device that plays with your account has its own connection, made
-  with a six-digit code, a QR code or a token, for the time you choose; extend, regenerate or revoke one without
-  touching the others.
-- **Saves follow you, even across servers.** Your saves belong to your account, on every device. Back them up, send
-  them to a friend's server and fetch them back from there.
-- **Your games stay yours.** Your library is a folder on your own disk: no online catalog, nothing that disappears
-  when a service closes.
+Every person has their own account. Give a member their password, or send them an invitation link where they choose
+it, and require two-step verification (an authenticator app) for a member or for everyone. You choose the consoles
+each member can start and what each friend's server may do with yours, and you switch a console off for everyone in
+one move.
+
+Every server or device that plays with your account has its own connection, made with a six-digit code, a QR code or
+a token, for the time you choose: extend, regenerate or revoke one without touching the others. With **Remote
+administration** on the access you give your other GameFlex (a second home, a mini PC, the phone), you manage its
+consoles, federation and Remote Play from your own Settings, without opening its address: one place for all of them,
+and nothing more to expose.
+
+Your saves belong to your account and follow you on every device, even across servers. Back them up, send them to a
+friend's server and fetch them back from there.
 
 ### Easy to run, your way
 
-- **An app, or a full server.** The [Android app](#the-android-app) (APK) or the Linux PC app (AppImage) run a whole
-  GameFlex in one install; a server runs it with Docker Compose.
-- **A console under the TV.** [GameFlex OS](docs/os.md) starts a PC or a Raspberry Pi straight into GameFlex, from a
-  USB stick or an SD card, and is set up from the Android app. [GameFlex FE](docs/fe.md) plays your servers' games on an
-  Android TV, a TV stick, a phone or a computer, without being a server itself.
-- **No Internet needed with the phone.** The phone is the server: friends nearby open its address in their browser
-  and play with you. On a train or a plane, it shares its own hotspot.
-- **Your games, wherever they are.** Add a disk of games in one click on the PC and the phone, and read the games of
-  your Samba, WebDAV, FTP, SFTP and kDrive shares
-  ([external resources](docs/federation.md#share-your-network-shares-external-resources)); more sources are coming.
-  Each account can hide the disks it does not want to see.
-- **Emulators patched for GameFlex.** The recent consoles run emulators carrying our own fixes, for more games that
-  start and play. Each console has its settings and presets, which friends can share
-  ([emulator settings](docs/emulator-settings.md)).
-- **In your language.** The interface speaks English and French, and the consoles start in the app's language.
-- **Make it yours.** Each release ships its web interface as `gameflex-interface.zip`: change it and load it back in
-  the Android app.
-- **The little things that matter.** Save states, rewind and fast forward, and cheat codes on the retro consoles;
-  covers and game sheets fetched for you; an on-screen controller whose buttons you place yourself, and a half-screen
-  mode for a controller clipped under the phone; a small wheel, the same for every recent console, while it compiles
-  its shaders.
-- **Know what plays.** Each game shows whether it plays on each emulator, from what the players report; a fix or a
-  setting that makes a game work travels to your friends with it. **Report the error** writes a failed launch to
-  the server's logs, for the administrator.
+Pick the form that suits you. The [Android app](#the-android-app) and the Linux PC app run a whole GameFlex in one
+install, a server runs it with Docker Compose, [GameFlex OS](docs/os.md) turns a PC or a Raspberry Pi into a console
+and is set up from the Android app, and [GameFlex FE](docs/fe.md) plays your servers' games on a TV.
 
-### Coming soon
+Your games can stay where they are. Add a disk of games in one click on the PC and the phone, and read the games of
+your Samba, WebDAV, FTP, SFTP and kDrive shares
+([external resources](docs/federation.md#share-your-network-shares-external-resources)); more sources are coming.
+Each account can hide the disks it does not want to see.
 
-- **Plugins**, in their own space.
-- **Watching sessions and data** from the administration.
+The recent consoles run emulators carrying our own fixes, for more games that start and play. Each console has its
+settings and presets, which friends can share ([emulator settings](docs/emulator-settings.md)). Each game shows
+whether it plays on each emulator, from what the players report; a fix or a setting that makes a game work travels to
+your friends with it, and **Report the error** writes a failed launch to the server's logs, for the administrator.
 
-### How it compares
+And the little things that matter: save states, rewind, fast forward and cheat codes on the retro consoles; covers
+and game sheets fetched for you; any controller, with its buttons set the way you like, or an on-screen controller
+whose buttons you place yourself, with a half-screen mode for a controller clipped under the phone; and a small
+wheel, the same for every recent console, while it compiles its shaders. The interface speaks English and French,
+and the consoles start in the app's language. Each release also ships its web interface as `gameflex-interface.zip`:
+change it and load it back in the Android app.
+
+## How it compares
 
 | | Subscription cloud gaming (Xbox Cloud Gaming, GeForce NOW) | Desktop streaming (Moonlight with Sunshine) | GameFlex |
 |---|---|---|---|
@@ -132,6 +161,8 @@ people you choose.
 | Play together | Depends on the game | — | Watch, join, pass the controller, talk; the couch and online in one game |
 | Several games at once | One game per account | One desktop, one game at a time | Each game its own stream: several players, games and consoles on one server |
 | A phone as the server | — | — | Yes, even without Internet |
+
+## In pictures
 
 | | |
 |---|---|
@@ -186,13 +217,13 @@ runs it faster.
 | | Consoles |
 |---|---|
 | **Retro** | NES, Super Nintendo, Game Boy and Game Boy Color, Game Boy Advance, Virtual Boy, Nintendo 64, Nintendo DS, GameCube, Wii, Master System, Mega Drive / Genesis, Saturn, Dreamcast, PlayStation, PlayStation 2, PSP, Neo Geo, Neo Geo Pocket, Capcom CPS-1 and CPS-2, PC Engine, PC-FX, Atari 2600, 7800, Lynx and Jaguar, WonderSwan, ColecoVision, Vectrex, Commodore 64, Amstrad CPC, ZX Spectrum, Doom |
-| **Recent, with Streamex** | PlayStation 3, Xbox, and, still experimental, PlayStation 4, PlayStation 5, Nintendo Switch, Wii U, Xbox 360, Windows games (PC) and Steam |
+| **Recent, with Streamex** | PlayStation 3, Xbox, and, still experimental, PlayStation 4, PlayStation 5, Nintendo Switch, Nintendo Switch 2, Wii U, Xbox 360, Windows games (PC) and Steam |
 | **Remote Play** | your own PlayStation 4 or PlayStation 5 |
 
 The full list, with the files each console needs, is in [Consoles](docs/consoles.md).
 
 Retro consoles run on [libretro](https://www.libretro.com) cores. Recent consoles run on their own
-Linux emulators: RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Cemu and Xenia Canary; Windows games run under Wine
+Linux emulators: RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Lichii, Cemu and Xenia Canary; Windows games run under Wine
 or Proton, and Steam is Valve's own Linux client.
 
 **Streamex** is what plays them: GameFlex's own engine for the recent consoles, the same skeleton in
@@ -200,23 +231,6 @@ every console's image. It starts the console's emulator, captures its picture an
 video on your graphics card and streams it all to the players' browsers. Their controllers come
 back as virtual controllers that the emulator takes for its own. A new console is a new emulator in
 the same skeleton.
-
-## Good to know before you start
-
-- **GameFlex ships no game, no BIOS and no firmware.** It plays the files you put in your library. The recent
-  consoles' emulators come inside streamex packages, which GameFlex installs from **Settings › Consoles**,
-  on each console's page (**Emulators**, then **Get it**).
-- **A server needs Docker,** with Compose, on an x86-64 computer; a recent graphics card is recommended
-  for the recent consoles ([Install GameFlex](docs/install.md)). Without Docker, the Android app or the
-  [Linux PC app (AppImage)](docs/appimage.md) run GameFlex on their own.
-- **It is made for your home network.** To play away from home, turn on its built-in VPN, or put
-  GameFlex behind an HTTPS proxy ([Play away from home](docs/remote-access.md)). Without the VPN,
-  some networks block the video: GameFlex does not include a relay (TURN) server.
-- **You create your administrator account the first time you open GameFlex,** from your home
-  network. The recovery password of `root` stays in `.env`: GameFlex refuses to start without it,
-  and the setup script can make one up and shows it to you once.
-- **It is still in development, a personal project with no warranty.** Read the
-  [disclaimer](DISCLAIMER.md).
 
 ## What has been tested
 
@@ -251,6 +265,8 @@ should work, but has not been tried.
   not been tried: we have none.
 - **A friend's server (federation):** Final Fantasy VII Remake in 720p, played smoothly from a phone
   on mobile data.
+- **Playing together from far apart:** Tekken 8, the Windows version on the PC console, one player in France and
+  the other in Mauritius, in the same game.
 - **The built-in VPN:** a retro game played through it from the Android app and GameFlex FE, in an
   Android emulator with the direct way cut off, and from a WireGuard client on the same computer. Not
   yet from a phone on mobile data.
@@ -271,9 +287,9 @@ should work, but has not been tried.
   window opens the cast page in the browser.
 - **Android TV:** the Android app on a friend's TV box, the heavy consoles played through federation. Several
   controllers on one device: tried with simulated controllers in a browser, not yet with real ones on a TV.
-- **GameFlex OS:** on a PC with AMD graphics and on a Raspberry Pi 4, with Bluetooth controllers, set up from the
-  Android app. On the Raspberry Pi 4, games from a server through federation play in 720p; in 1080p at 60 frames per
-  second the picture can skip frames. Not tried yet on a Raspberry Pi 5.
+- **GameFlex OS:** on a PC with AMD graphics, on a Raspberry Pi 4 and on a Raspberry Pi 5, with Bluetooth
+  controllers, set up from the Android app. A game from a server through federation plays in 1080p at 60 frames per
+  second on the Pi 5, in 720p on the Pi 4; see [the right stream on a Raspberry Pi](docs/os.md#on-a-raspberry-pi-the-right-stream).
 - **GameFlex FE:** in the Android emulator (a phone and an Android TV) and in Chrome on a PC, a NES game played in
   720p at 60 frames per second. Not tried yet on a real TV or TV stick.
 - **Not tried yet:** playing with friends over the phone's own hotspot, without Internet.
@@ -294,6 +310,23 @@ details, and the way to do it by hand, are in [Install GameFlex](docs/install.md
 
 **Installing with an AI agent?** Point it to [AGENTS.md](AGENTS.md): it explains how to install,
 check, troubleshoot and report an issue on your behalf, and what to ask you first.
+
+## Good to know before you start
+
+- **GameFlex ships no game, no BIOS and no firmware.** It plays the files you put in your library. The recent
+  consoles' emulators come inside streamex packages, which GameFlex installs from **Settings › Consoles**,
+  on each console's page (**Emulators**, then **Get it**).
+- **A server needs Docker,** with Compose, on an x86-64 computer; a recent graphics card is recommended
+  for the recent consoles ([Install GameFlex](docs/install.md)). Without Docker, the Android app or the
+  [Linux PC app (AppImage)](docs/appimage.md) run GameFlex on their own.
+- **It is made for your home network.** To play away from home, turn on its built-in VPN, or put
+  GameFlex behind an HTTPS proxy ([Play away from home](docs/remote-access.md)). Without the VPN,
+  some networks block the video: GameFlex does not include a relay (TURN) server.
+- **You create your administrator account the first time you open GameFlex,** from your home
+  network. The recovery password of `root` stays in `.env`: GameFlex refuses to start without it,
+  and the setup script can make one up and shows it to you once.
+- **It is still in development, a personal project with no warranty.** Read the
+  [disclaimer](DISCLAIMER.md).
 
 ## Guides
 
@@ -395,6 +428,11 @@ and what you download from them is your responsibility.
   [gameflex-streamex](https://github.com/zinosaure/gameflex-streamex/releases) packages. Each
   emulator's website is linked from [Consoles](docs/consoles.md).
 
+## Coming soon
+
+- **Plugins**, in their own space.
+- **Watching sessions and data** from the administration.
+
 ## Thanks
 
 GameFlex stands on the work of the emulation community. It runs these emulators, each under its own
@@ -410,6 +448,7 @@ license; none of these projects is associated with GameFlex.
 - [KytyPS5](https://github.com/KytyPS5/KytyPS5), for the PlayStation 5.
 - [Eden](https://eden-emu.dev) and [Citron](https://github.com/citron-neo/emulator), for the
   Nintendo Switch.
+- [Lichii](https://github.com/zortos293/Lichii), for the Nintendo Switch 2.
 - [Cemu](https://github.com/cemu-project/Cemu), for the Wii U.
 - [xemu](https://github.com/xemu-project/xemu), for the Xbox.
 - [Xenia Canary](https://github.com/xenia-canary/xenia-canary), for the Xbox 360.

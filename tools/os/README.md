@@ -16,10 +16,10 @@ Rien ne s'installe sur l'hôte : mkosi (l'outil d'images de systemd) et QEMU tou
 
 | Pièce | Où | Ce qu'elle fait |
 |---|---|---|
-| Le système | `mkosi.conf` | Debian 13 minimal : le noyau, systemd, NetworkManager, BlueZ, PipeWire (et RTKit), Mesa, cage, les firmwares des cartes graphiques, Wi-Fi et Bluetooth (`non-free-firmware`), ce qu'Electron prend au système |
+| Le système | `mkosi.conf` | Debian 13 minimal : le noyau, systemd, NetworkManager et wpa_supplicant (que Debian ne fait que recommander : sans lui, aucun réseau Wi-Fi, `#1003` ; `build.sh` refuse une image qui ne l'a pas), les fuseaux horaires (`tzdata`, `#984` : la console y pose celui de l'adresse de la machine, `timezone.go`), BlueZ, PipeWire (et RTKit), Mesa, cage, les firmwares des cartes graphiques, Wi-Fi et Bluetooth (`non-free-firmware`), ce qu'Electron prend au système |
 | Le démarrage | `mkosi.conf` | UEFI, systemd-boot, une image unifiée du noyau ; aucune question au premier démarrage (`systemd.firstboot=no`) |
-| Les partitions | `mkosi.repart/`, `mkosi.extra/etc/repart.d/` | dans l'image : la partition de démarrage et le système, à leur taille ; au premier démarrage (`systemd-repart`), le système passe à 6 Gio et **les données** (`gameflex`, ext4) prennent tout le reste de la clé |
-| Les données | `mkosi.extra/etc/fstab` | la partition `gameflex` montée sur `/home` : le dossier de l'utilisateur `gameflex` — la bibliothèque (`~/GameFlex`, le choix par défaut de l'accueil), les réglages, l'AppImage qui se met à jour. Une nouvelle image du système ne la touche pas |
+| Les partitions | `mkosi.repart/`, `mkosi.extra/usr/lib/repart.d/` | dans l'image : la partition de démarrage et le système, à leur taille ; au premier démarrage (`systemd-repart`), le système passe à 6 Gio et **les données** (`gameflex`, ext4) prennent le reste de la clé, moins le dernier Mio (que Raspberry Pi Imager remet à zéro avant d'écrire, `#1004`) |
+| Les données | `mkosi.extra/etc/fstab` | la partition `gameflex` montée sur `/home` : le dossier de l'utilisateur `gameflex` — la bibliothèque (`~/GameFlex`, le choix par défaut de l'accueil), les réglages, l'AppImage qui se met à jour ; et, dans `/home/.gameflex-os`, les réseaux Wi-Fi et les appairages Bluetooth du système, montés à leur place (`usr/lib/gameflex/system-data`). **Une nouvelle image écrite sur la clé la garde** (`#1004`) : sa table de partitions ne l'a plus, et `gameflex-keep-data.service` (`usr/lib/gameflex/keep-data`) l'y remet avant `systemd-repart`, qui sinon la recréerait formatée (éprouvé le 2026-12-25, `#1003`). Une clé installée avant la marge du dernier Mio garde ses données jusqu'au bout : `keep-data` dit alors à `systemd-repart` de s'en passer (`/run/repart.d`) |
 | L'utilisateur | `mkosi.extra/usr/lib/sysusers.d/` | `gameflex`, identifiant fixe (1000) : ses fichiers restent les siens d'une image à l'autre ; root est verrouillé |
 | La session | `mkosi.extra/usr/lib/systemd/system/gameflex-session.service` | `gameflex` connecté seul sur le premier écran (une session logind : l'écran, le son, les manettes passent à lui), cage, et GameFlex dedans ; relancée sans fin |
 | GameFlex | `mkosi.extra/usr/lib/gameflex/session` | l'AppImage livrée (`/usr/lib/gameflex`) copiée une fois sur les données, écrite sur le disque avant d'être mise à sa place et refaite si elle n'est pas entière ; lancée avec `GAMEFLEX_KIOSK=1` (la fenêtre sans cadre, plein écran : `window/main.js`) |
@@ -75,6 +75,7 @@ UEFI (OVMF), et joue des étapes (`vm.py`) :
 | `click:<x>:<y>`, `scroll:<n>` | la souris (écran de 1280 × 720) |
 | `key:<touche>`, `type:<texte>` | le clavier (noms de touches de QEMU) |
 | `pad:<bouton>` | une manette (a, b, x, y, lb, rb, select, start, home, up, down, left, right) : créée sur l'hôte par uinput, aux identifiants d'une manette Xbox 360, et donnée telle quelle à la machine (virtio-input-host) |
+| `link:<down\|up>` | le câble réseau de la machine, débranché ou rebranché (en première étape, elle démarre sans) : NetworkManager le voit comme un vrai câble |
 
 Le journal du système va sur le port série (`dist/os/test/serie.log`), par un complément de la ligne de commande du
 noyau donné par SMBIOS : l'image n'en sait rien. Le serveur GameFlex de la machine répond sur `127.0.0.1:13300`.
@@ -82,8 +83,10 @@ noyau donné par SMBIOS : l'image n'en sait rien. Le serveur GameFlex de la mach
 | Variable | Effet |
 |---|---|
 | `KEEP=1` | redémarrer sur la copie de l'essai précédent : un deuxième démarrage, ce que le premier a créé y est encore |
+| `REWRITE=1` | écrire l'image par-dessus la copie de l'essai précédent (`dd`, sans toucher au reste du disque), comme une nouvelle image sur une vraie clé, puis démarrer : les données du démarrage d'avant doivent y être encore, et le journal série dit `gameflex-keep-data: … kept` (`#1004`) |
 | `SHARE=<dossier>` | ce dossier de l'hôte, lu seulement, monté dans la machine sur `/media/essai` (des jeux d'essai), par une unité donnée au démarrage (un identifiant de systemd par SMBIOS) |
 | `USB=<image>` | une copie de cette image disque branchée comme une clé USB (qemu-xhci, usb-storage) : la règle de montage s'éprouve ainsi |
+| `WIFI=1` | deux cartes Wi-Fi simulées (`mac80211_hwsim`, un module du noyau de l'image) : la seconde diffuse « GameFlex Essai » (WPA2, mot de passe `gameflex-essai`) par son propre wpa_supplicant, comme le point d'accès d'un voisin ; la première, celle de la page Réseau, le trouve, et le journal série dit ce qu'elle voit. Le réseau n'a pas de DHCP : une connexion s'y associe (le mot de passe juste est accepté, un faux refusé), puis échoue faute d'adresse au bout de 45 s |
 | `GPU=1` | une carte graphique accélérée (virgl, par le GPU de l'hôte) — jamais pendant la partie d'un joueur |
 
 **La machine virtuelle ne dit rien du rendu.** Sans vrai GPU, Electron dessine en logiciel, et l'écran ne se redessine

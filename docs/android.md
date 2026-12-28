@@ -94,7 +94,7 @@ In GameFlex, open **Settings › Consoles**, then the console, and open the emul
 - **Recent consoles:** your GameFlex server. It gives the version for phones of the same emulator
   your server uses.
 
-**Play** stays greyed out while a console's emulator is missing.
+When a console's emulator is missing, **Play** says so, and **Install the emulator** leads to it.
 
 ## Play on the phone
 

@@ -1,0 +1,23 @@
+#!/bin/sh
+# LES RÉSEAUX WI-FI ET LES APPAIRAGES BLUETOOTH SUR LA PARTITION DES DONNÉES (`#1004`), avant NetworkManager et BlueZ
+# (gameflex-system-data.service).
+#
+# NetworkManager garde ses réseaux dans /etc/NetworkManager/system-connections, BlueZ ses appairages dans
+# /var/lib/bluetooth : sur le système, qu'une nouvelle image remplace. Leurs dossiers vivent donc sur les données, dans
+# /home/.gameflex-os (root seul), montés à leur place à chaque démarrage. Le premier démarrage y recopie ce que le
+# système avait (rien, sur une image neuve).
+set -eu
+saved=/home/.gameflex-os
+install -d -m 0700 "$saved"
+for dir in /etc/NetworkManager/system-connections /var/lib/bluetooth; do
+    kept=$saved/${dir##*/}
+    if [ ! -d "$kept" ]; then
+        install -d -m 0700 "$kept.new"
+        if [ -d "$dir" ]; then
+            cp -a "$dir/." "$kept.new/"
+        fi
+        mv "$kept.new" "$kept"
+    fi
+    install -d -m 0700 "$dir"
+    mountpoint -q "$dir" || mount --bind "$kept" "$dir"
+done

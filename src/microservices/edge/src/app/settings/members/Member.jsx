@@ -228,9 +228,11 @@ export function MemberForm({ member: given, locked = null }) {
         }
     };
 
+    // LE LIEN EST UNE AUTRE PAGE (`key`) : elle s'ouvre en haut, sur le code QR. Le bouton qui le crée est au bas de la sienne,
+    // et la même page gardait son défilement : le titre et le code QR restaient au-dessus de l'écran.
     if (revealed) {
         return (
-            <SettingsPage title={memberName(member)} parent={MEMBERS} guides={MEMBERS_GUIDES}>
+            <SettingsPage key="invitation" title={memberName(member)} parent={MEMBERS} guides={MEMBERS_GUIDES}>
                 <InvitationReveal link={memberLink(revealed.code)} expiresAt={revealed.expires_at} title={t("members.invitationTitle", { name: memberName(member) })} canShare={false}
                     help={t(revealed.kind === "reset" ? "members.invitationResetHelp" : "members.invitationHelp")} validity="members.invitationValidUntil" onDone={done} />
             </SettingsPage>

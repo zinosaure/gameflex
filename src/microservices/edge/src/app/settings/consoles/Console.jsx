@@ -86,7 +86,8 @@ export default function Console() {
                     <Section title={t("consoles.sections.emulators")} help={t("consoles.sections.emulatorsHelp")} sense="modify">
                         <Rows>
                             <NavRow id="cs-cores" icon="bi-cpu" label={t("consoles.emulators")} value={serverCores ? counted(t, "emulators", serverCores.length) : null}
-                                help={onPhone ? t("consoles.emulatorsNotHere") : t("consoles.emulatorsRowHelp")} onOpen={() => open(`${consolePath(consoleId)}/cores`, "cs-cores")} />
+                                help={t(!onPhone ? "consoles.emulatorsRowHelp" : streamex ? "consoles.emulatorsNotHere" : "consoles.mobileEmulatorsRowHelp")}
+                                onOpen={() => open(`${consolePath(consoleId)}/cores`, "cs-cores")} />
                             {streamex && <NavRow id="cs-mobile-cores" icon="bi-phone" label={t("consoles.mobileEmulators")} value={phoneCores ? counted(t, "emulators", phoneCores.length) : null}
                                 help={!onPhone ? t("consoles.mobileEmulatorsNotHere") : t("consoles.mobileEmulatorsRowHelp")}
                                     onOpen={() => open(`${consolePath(consoleId)}/mobile-cores`, "cs-mobile-cores")} />}

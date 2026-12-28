@@ -62,6 +62,11 @@ of your GameFlex, each with its checksum (`.sha256`) and the list of its package
    back to the machine's home. When none is left, a game included, the screen shows the QR code again (or names the
    phone paired since the machine started).
 
+**The time zone** comes from the machine's Internet address: as soon as it reaches the Internet, and again each time its
+network changes, GameFlex OS asks [ipinfo.io](https://ipinfo.io) (or [GeoJS](https://www.geojs.io) when it does not
+answer) which time zone the address is in. They see the machine's address, nothing else. Behind a VPN, the clock shows
+the VPN's time zone; without a network, it keeps the last one (UTC on a new image).
+
 ## The home screen
 
 The same home screen as the PC app, under the same top bar ([The home screen](appimage.md#the-home-screen)), with what
@@ -76,7 +81,7 @@ a console needs on top. In the app, the same pages, under a back button to the a
 | **System › Paired phones** | The phones that configure this machine: on the machine's screen, **Configure from a phone** pairs another one (one per start: once a phone is paired, restart the machine to pair another), and a phone's page forgets it. A phone does not forget itself there: **Forget this machine**, in its app. |
 | **System › Restart the machine**, **Turn the machine off** | Each after a confirmation; running games stop. |
 | **Server** | This machine's GameFlex server, as in the app: **GameFlex server** (its state, address, ports and version; **Restart the server**; **Report a problem**), **Invite to join** (its address and QR code), **Federated servers**, its ports. It runs while the machine is on: it does not stop. |
-| **Server › Federated servers** | The GameFlex servers this machine joined, from the app too: **Join another GameFlex server** with the address and the code of its pairing mode, then, on its page, sign in to it under the machine's administrator account (its code, a QR code or a token), or remove it. The administrator has to exist first. |
+| **Server › Federated servers** | The GameFlex servers this machine joined, from the app too: **Join another GameFlex server** with the address and the code of its pairing mode — on the other server, **Settings › Federation › Deliver a new access to this server** (not **Allow a remote connection**, under the profile: that one signs in an account, the next step) — then, on its page, sign in to it under the machine's administrator account (its code, a QR code or a token), or remove it. The administrator has to exist first. |
 | **Storage** | The GameFlex folder, and **Disks › Add a disk**: a USB key, a USB disk or an SD card plugged in shows by itself in **Plugged-in disks**. |
 | **About › Update** | Looks for a newer version of GameFlex, and installs it. |
 
@@ -91,16 +96,31 @@ hand, refresh the library: **Settings › Rescan everything**.
 
 - **GameFlex** updates itself, like the PC app: **About › Update › Check for an update**, then **Install version …**
   and **Restart GameFlex**.
-- **The system** comes with each new image. Writing a new image on the key **erases it, your library included**:
-  copy your games and saves elsewhere first.
+- **The system** comes with each new image: write it on the key as the first time ([Write the image](#write-the-image)).
+  **Your library, your settings and your accounts stay**: on its first start, GameFlex OS finds them on the key. Your
+  Wi-Fi networks and paired controllers stay too, from this version on: a key first written with an earlier version
+  asks for them once more.
+- **To start over with an empty key**, erase it first (format it), then write the image.
+- **Raspberry Pi Imager clears the last megabyte of the key** before writing. GameFlex OS now leaves that megabyte
+  free, but on a key first written with an earlier version, your library reaches the very end of the key, and a file
+  stored there could be damaged: on such a key, write the new image with `dd`, or copy your games and saves elsewhere
+  first.
+
+## On a Raspberry Pi: the right stream
+
+On a Raspberry Pi, GameFlex encodes and decodes the picture with the processor: choose the size and rate in the
+game's **Stream settings**.
+
+| | Pi 4 | Pi 5 |
+|---|---|---|
+| **A game from another server** (federation) | **720p · 60**. In 1080p, the picture skips frames, even at 30 frames per second or with a lower bitrate. | **1080p · 60** plays smoothly. |
+| **A game run by the Pi itself** (its own emulators, PlayStation for instance) | **540p · 30** at most; above, the PlayStation lags. Even there the buttons answer a little later: fine for turn-based or slower games, not for games that ask for quick reflexes. | **720p · 60** or lower. 1080p · 60 lags; 1080p · 30 plays, but looks no sharper than 720p · 60 and is less smooth. |
 
 ## Known limitations
 
-- **Tried** on a PC with AMD graphics, in a virtual machine, and on a Raspberry Pi 4. Not tried yet on a Raspberry
-  Pi 5, nor with NVIDIA graphics.
+- **Tried** on a PC with AMD graphics, in a virtual machine, on a Raspberry Pi 4 and on a Raspberry Pi 5. Not tried
+  yet with NVIDIA graphics.
 - **The sound** opens at full volume at every start and every time the TV is plugged in: set the volume on the TV.
 - **On a Raspberry Pi,** the screen is set to 1080p at most, to keep the pages smooth; on an ultra-wide screen, that
   is a 16:9 picture.
-- **On a Raspberry Pi 4,** a game from another server streamed in 1080p at 60 frames per second can skip frames. In
-  720p it plays smoothly; set it in the game's **Stream settings**.
 - **Secure Boot** has to stay off on a PC.

@@ -332,7 +332,9 @@ func (host *Host) Refuse(command Command, err error) {
 //   - a player whose tab stopped beating is gone (catches the FROZEN tab,
 //     whose socket stays open while its JS no longer runs — the socket alone
 //     cannot tell);
-//   - a player with no real input past afkAfter is asked, then kicked.
+//   - a player with no real input past afkAfter is asked, then LOSES THEIR PAD — not their tab, which watches. It used to
+//     be closed too; since the page reopens its socket by itself and asks for its seat back (#911, a cut network), the
+//     absent sat down again a second later, and a game left in an open tab never ended (seen on 2026-12-27).
 //
 // THE OWNER IS KICKED LIKE ANYBODY ELSE, AND THE GAME GOES ON. It used to end
 // the session — but the others may be playing very well, and an owner who
@@ -347,6 +349,8 @@ func (host *Host) Sweep(now time.Time, beatTimeout, afkAfter, afkGrace time.Dura
 	host.mu.Lock()
 
 	closing := []string{}
+	absent := []string{}
+	told := []string{}
 	reasons := []ClosedPlayer{}
 	warnings := []AFKWarning{}
 
@@ -372,7 +376,12 @@ func (host *Host) Sweep(now time.Time, beatTimeout, afkAfter, afkGrace time.Dura
 		// Le compte à rebours est écoulé sans un geste — c'est seulement
 		// MAINTENANT qu'on exclut.
 		case !player.AFKWarnedAt.IsZero() && now.Sub(player.AFKWarnedAt) > afkGrace:
-			closing = append(closing, player.SocketID)
+			absent = append(absent, player.SocketID)
+			told = append(told, player.SocketID)
+			// Le prêt part avec la place : l'emprunteur, à qui la question était posée aussi, l'apprend de même.
+			if player.LentTo != "" {
+				told = append(told, player.LentToSocket)
+			}
 			reasons = append(reasons, ClosedPlayer{
 				SocketID: player.SocketID, Username: player.Username,
 				Why:   "sans réponse à « toujours là ? » après " + afkGrace.String(),
@@ -407,7 +416,14 @@ func (host *Host) Sweep(now time.Time, beatTimeout, afkAfter, afkGrace time.Dura
 	for _, socketID := range closing {
 		host.session.DropSocket(socketID, now)
 	}
+	for _, socketID := range absent {
+		host.session.releaseSeats(socketID, now)
+	}
 	messages := host.stateMessages()
+	// L'état dit à l'onglet qu'il regarde ; ce message-ci dit pourquoi, à la personne qui revient.
+	for _, socketID := range told {
+		messages = append(messages, addressed{socketID: socketID, message: map[string]any{"type": "afk", "lost": true}})
+	}
 
 	host.mu.Unlock()
 	host.deliver(messages)
@@ -418,7 +434,7 @@ func (host *Host) Sweep(now time.Time, beatTimeout, afkAfter, afkGrace time.Dura
 	return closing, warnings
 }
 
-// ClosedPlayer — qui a été fermé, et POURQUOI.
+// ClosedPlayer — qui a perdu sa place, et POURQUOI : un onglet fermé (gelé), ou une manette rendue (l'absent).
 //
 // Le balayage ne rendait que des identifiants de socket : les journaux
 // disaient « fermé », jamais « gelé » ou « parti sans répondre ». Sur un défaut

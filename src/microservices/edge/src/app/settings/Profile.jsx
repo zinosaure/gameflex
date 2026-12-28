@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deactivateMe } from "../libs/api.js";
-import { useAuth } from "../libs/data.jsx";
+import { can, useAuth, useData } from "../libs/data.jsx";
 import SettingsPage, { PROFILE, useSettingsNavigation } from "./SettingsPage.jsx";
 import { atUsername } from "../globals/accounts.js";
 import { AccountName } from "../bricks/AccountName.jsx";
@@ -48,6 +48,7 @@ export default function Profile() {
     const { t } = useTranslation();
     const { open } = useSettingsNavigation();
     const { user, isAdmin, logout } = useAuth();
+    const { capabilities } = useData();
     const password = useRef("");
     // DÉSACTIVÉ, toutes mes sessions sont tombées, celle-ci comprise : la page revient à la connexion, et la fenêtre le
     // dit. Je le réactive en me reconnectant (Login.jsx). Refusé (le mot de passe, le dernier administrateur actif, le
@@ -84,8 +85,10 @@ export default function Profile() {
             <Section title={t("profile.security")} help={t("profile.securityHelp")} sense="modify">
                 <Rows>{rows(SECURITY)}</Rows>
             </Section>
-            <DangerSection id="pr-deactivate" icon="bi-person-x" label={t("profile.deactivateTitle")} help={t("profile.deactivateRowHelp")}
-                body={<DeactivateConfirm holder={password} />} confirmLabel={t("profile.deactivate")} onConfirm={deactivate} />
+            {can(capabilities, "deactivateSelf") && (
+                <DangerSection id="pr-deactivate" icon="bi-person-x" label={t("profile.deactivateTitle")} help={t("profile.deactivateRowHelp")}
+                    body={<DeactivateConfirm holder={password} />} confirmLabel={t("profile.deactivate")} onConfirm={deactivate} />
+            )}
             <GuideSection guides={[["library", "browse-the-catalog-and-keep-favorites"], ["remoteAccess", "keep-it-safe"]]} />
         </SettingsPage>
     );

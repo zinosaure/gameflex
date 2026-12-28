@@ -149,6 +149,19 @@ func (server *Server) handleFirstLaunch(w http.ResponseWriter, r *http.Request) 
 	server.grantSession(w, r, id, username, "first launch", nil)
 }
 
+// closeFirstLaunch — LE PREMIER LANCEMENT SE FERME POUR TOUTES LES PAGES. Chacune de celles qui l'ont ouvert, sur la
+// machine ou le réseau, tient une session de root prise sans mot de passe : le premier administrateur (`adminID`) là,
+// elles s'arrêtent. Elles duraient jusqu'à leur échéance : une autre page du réseau créait encore des administrateurs, et
+// elle restait sur « Créez le compte administrateur » au lieu de demander le compte. Root rentre avec son mot de passe.
+func (server *Server) closeFirstLaunch(adminID int64) {
+	if _, err := server.db.Exec(`UPDATE users SET session_generation = session_generation + 1 WHERE role_level = ?
+		AND EXISTS (SELECT 1 FROM users WHERE id = ? AND role_level = ?)
+		AND NOT EXISTS (SELECT 1 FROM users WHERE id != ? AND role_level = ? AND hashed_password != '')`,
+		auth.RoleRoot, adminID, auth.RoleAdmin, adminID, auth.RoleAdmin); err != nil {
+		slog.Error("the sessions of the first launch stay open", "error", err)
+	}
+}
+
 func (server *Server) handleMe(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	user := server.fetchUserResponse(principal.ID)
 	// LE RANG DE CETTE SESSION, pas celui du compte (chantier 73) : ouverte depuis un serveur fédéré, elle n'est
@@ -528,6 +541,7 @@ func (server *Server) createUserWithPassword(w http.ResponseWriter, principal au
 		return
 	}
 	userID, _ := result.LastInsertId()
+	server.closeFirstLaunch(userID)
 	server.accountsChanged()
 	slog.Info("member created with a password", "username", username, "by", principal.Username)
 	respondItem(w, http.StatusCreated, server.memberResponse(userID))

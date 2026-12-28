@@ -1,0 +1,15 @@
+# LES RÉSEAUX WI-FI ET LES APPAIRAGES BLUETOOTH SUR LA PARTITION DES DONNÉES (`#1004`), montés à leur place avant
+# NetworkManager et BlueZ (/usr/lib/gameflex/system-data). Sans les données, les deux démarrent quand même, sur le
+# système.
+[Unit]
+Description=Wi-Fi networks and Bluetooth pairings on the GameFlex OS data
+RequiresMountsFor=/home
+Before=NetworkManager.service bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gameflex/system-data
+
+[Install]
+WantedBy=NetworkManager.service bluetooth.service

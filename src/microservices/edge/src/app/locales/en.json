@@ -180,7 +180,8 @@
         "federationDisabled": "Federation disabled",
         "relayDisabled": "Relay disabled",
         "accessRestricted": "Restricted access",
-        "accountExpired": "expired"
+        "accountExpired": "expired",
+        "busy": "Already playing"
     },
     "settings": {
         "logoutOthers": "Log out other devices",
@@ -2039,6 +2040,7 @@
         "afk": "No input for a while: touch the controller, or you lose it in {{seconds}} seconds.",
         "shaders": "Compiling shaders: {{count}}",
         "afkHere": "I'm here",
+        "afkLost": "You no longer have the controller: no input for a while.",
         "watching": "You are watching this game.",
         "watchIdle": "Nobody is playing yet: take the controller to start the game.",
         "join": "Take the controller",

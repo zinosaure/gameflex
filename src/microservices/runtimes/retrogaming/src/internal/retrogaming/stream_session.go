@@ -18,8 +18,6 @@
 package retrogaming
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +31,6 @@ import (
 	sharedsession "gameflex/session"
 	"image"
 	"image/png"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -132,83 +129,9 @@ func resolveCoreFile(coresRoot, consoleID, coreName string) (string, error) {
 	return "", fmt.Errorf("cherché dans %s puis %s", scoped, flat)
 }
 
-// resolveRomForCore transparently decompresses a .zip ROM before handing it
-// to a core. Some cores (confirmed working: genesis_plus_gx, snes9x) have
-// their own built-in zip support and load a raw .zip fine; others (confirmed
-// failing: mgba/GBA — retro_load_game returns false, no crash, just a clean
-// rejection) expect already-decompressed ROM data and don't unzip anything
-// themselves. Rather than depending on each core's own inconsistent support,
-// every core is always handed the same thing: a plain, already-decompressed
-// ROM — both as an in-memory blob AND as a real extracted file on disk
-// (mirrors LoadGame's own "always pass both path and data, some cores only
-// use one or the other" approach — confirmed necessary: desmume/NDS still
-// rejected an in-memory-only decompression, since it needs an actual file
-// per GetSystemInfo().NeedFullpath). Picks the largest entry in the archive
-// as the ROM itself if it contains more than one file (in practice, any
-// incidental extras in a single-game zip — a .txt/.nfo — are far smaller).
-// The returned path is a real temp file the caller must remove once the
-// session using it ends (see emulationSession.tempRomPath).
-func resolveRomForCore(romPath string, raw []byte) (loadPath string, data []byte, err error) {
-	if !strings.EqualFold(filepath.Ext(romPath), ".zip") {
-		return romPath, raw, nil
-	}
-	r, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		return "", nil, fmt.Errorf("invalid zip: %w", err)
-	}
-	var best *zip.File
-	for _, f := range r.File {
-		if f.FileInfo().IsDir() || isHidden(f.Name) {
-			continue
-		}
-		if best == nil || f.UncompressedSize64 > best.UncompressedSize64 {
-			best = f
-		}
-	}
-	if best == nil {
-		return "", nil, fmt.Errorf("no files found inside zip")
-	}
-	rc, err := best.Open()
-	if err != nil {
-		return "", nil, fmt.Errorf("failed to open zip entry %q: %w", best.Name, err)
-	}
-	defer rc.Close()
-	data, err = io.ReadAll(rc)
-	if err != nil {
-		return "", nil, fmt.Errorf("failed to read zip entry %q: %w", best.Name, err)
-	}
-
-	// Scoped by this OS process's PID — necessary now that each emulation
-	// session runs in its OWN container (see child.go):
-	// two concurrent sessions extracting a same-named zip entry (the same
-	// game played twice at once, or just a coincidental basename collision)
-	// used to share one unscoped directory and could clobber/delete each
-	// other's file. PID is unique per process and trivially available
-	// without threading a sessionID through this whole call chain.
-	tmpDir := filepath.Join(os.TempDir(), "retrogaming-extracted", fmt.Sprintf("%d", os.Getpid()))
-	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
-		return "", nil, fmt.Errorf("failed to create temp dir: %w", err)
-	}
-	tmpPath := filepath.Join(tmpDir, filepath.Base(best.Name))
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return "", nil, fmt.Errorf("failed to write extracted ROM: %w", err)
-	}
-	return tmpPath, data, nil
-}
-
 // =========================================================================
 // WebSocket signaling messages
 // =========================================================================
-
-// pcsx2RendererExperiment forces pcsx2's "Video > Renderer" option — see
-// the GET_VARIABLE case that reads it. "" (the value to keep) leaves the
-// core on its own default. Kept as a named knob rather than deleted
-// because it answered a real question on 2026-08-12 and will be the first
-// thing to re-try on the next PS2 attempt: forcing "Software (SW)" changes
-// nothing about the first-retro_run segfault, which rules the GL/headless
-// context out as its cause. Other values: OpenGL, Vulkan, paraLLEl-GS,
-// Software (HW).
-const pcsx2RendererExperiment = ""
 
 // Les cœurs qui veulent leurs ports après retro_load_game, et les consoles à
 // qui le rendu matériel est accordé, vivent dans le moteur partagé
@@ -240,8 +163,8 @@ type streamMessage struct {
 	// Code — un refus que la page dit dans sa langue : « state-refused », le
 	// cœur ne relit pas cette sauvegarde (#396), avec celui qui l'avait écrite
 	// quand elle le dit (StateCore). `Core` sert alors DANS L'AUTRE SENS : le
-	// cœur installé, qui refuse. Les mêmes champs qu'au téléphone
-	// (relayMessage).
+	// cœur installé, qui refuse. Sur « started », ce que le cœur a dit au
+	// joueur (engine.Notice). Les mêmes champs qu'au téléphone (relayMessage).
 	Code      string `json:"code,omitempty"`
 	StateCore string `json:"stateCore,omitempty"`
 	// Step / Detail — LA PROGRESSION DU DÉMARRAGE (#191).
@@ -453,12 +376,6 @@ type emulationSession struct {
 	// manettes (gameflex/libretro/engine). Posé par handleStart une fois le
 	// jeu chargé, gardé sous mu ; nil avant et après.
 	engine *engine.Engine
-
-	// tempRomPath is set by resolveRomForCore when the ROM was a .zip that
-	// needed extracting to a real file on disk — removed once the session
-	// ends (both the normal path in shutdown() and the early-failure defer
-	// in handleStart), since it's a scratch copy, not the real ROM.
-	tempRomPath string
 
 	// consoleID/reference identify the running game for save-state file
 	// naming (see saveStatePath) — set once in handleStart, read-only after.
@@ -981,10 +898,6 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 			eng.Stop()
 		}
 
-		if s.tempRomPath != "" {
-			os.Remove(s.tempRomPath)
-			s.tempRomPath = ""
-		}
 		if s.biosTempDir != "" {
 			biosdir.PersistCompanions(s.biosRoot, s.savesRoot, s.consoleID, s.biosFile, s.biosTempDir)
 			os.RemoveAll(s.biosTempDir)
@@ -1056,7 +969,9 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 		Core:      coreName,
 		ConsoleID: consoleID,
 		Ports:     maxPlayers,
-		Game:      engine.Game{Path: romPath},
+		// Le jeu se prépare (déplié, ses disques refaits) dans le dossier
+		// temporaire du conteneur, qui disparaît avec la partie.
+		Game: engine.Game{Path: romPath, ScratchDir: os.TempDir()},
 		// La cadence choisie dans le panneau des réglages de flux (#332) : le
 		// moteur ne rend alors qu'une partie des images du cœur.
 		StreamFPS: float64(launchSetting("GAMEFLEX_FPS")),
@@ -1068,7 +983,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 		// kernel : le moteur la répond aux cœurs.
 		Language: consoles.Language(os.Getenv("GAMEFLEX_LANGUAGE")),
 		Prepare: func(system libretro.SystemInfo, game *engine.Game) error {
-			return s.prepareGame(system, game, romPath, savesRoot, biosRoot, consoleID, coreName, bios, username)
+			return s.prepareGame(system, game, savesRoot, biosRoot, consoleID, coreName, bios, username)
 		},
 		SaveRAM:         readSaveRAM(savesRoot, username, consoleID, reference),
 		OnSaveRAM:       s.writeSaveRAM,
@@ -1147,78 +1062,12 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 }
 
 // prepareGame — entre le chargement du cœur et celui du jeu, ce que seul le
-// serveur sait faire : lire le jeu (ou le laisser sur le disque), déplier une
-// archive, refaire une fiche .cue, choisir un BIOS. Appelé par le moteur, sur
-// son fil, une fois le cœur chargé : c'est LUI qui dit comment on lui donne le
-// jeu (need_fullpath).
+// serveur sait faire : choisir un BIOS, dire où le cœur range ce qu'il écrit.
+// Appelé par le moteur, sur son fil, une fois le cœur chargé ; le jeu, c'est le
+// moteur qui le lit (engine.readGame), ici comme au téléphone.
 //
 // Rend des erreurs déjà rédigées pour la page — voir loadErrorMessage.
-func (s *emulationSession) prepareGame(system libretro.SystemInfo, game *engine.Game, romPath, savesRoot, biosRoot, consoleID, coreName, bios, username string) error {
-	isArchive := strings.EqualFold(filepath.Ext(romPath), ".zip")
-
-	// `need_fullpath` EST UNE RÉPONSE, PAS UN DÉTAIL.
-	//
-	// Le cœur déclare s'il veut un CHEMIN (il ouvrira le fichier lui-même, à sa
-	// façon — un DVD se lit secteur par secteur, pas d'un bloc) ou un TAMPON.
-	// On passait les deux, systématiquement, avec ce raisonnement écrit dans le
-	// code : « certains cœurs n'utilisent que l'un ou l'autre ». Vrai, et sans
-	// conséquence tant que les jeux tiennent en quelques mégaoctets.
-	//
-	// Une PS2 change l'échelle : 4,1 Go lus dans la mémoire du conteneur, à
-	// chaque lancement, pour un cœur qui les ignore. La spec libretro dit
-	// l'inverse de ce qu'on faisait — quand `need_fullpath` est vrai, `data`
-	// doit être nul.
-	//
-	// Une archive fait exception dans les deux sens : il FAUT la lire pour
-	// l'ouvrir, et un cœur qui veut un chemin a besoin d'un vrai fichier —
-	// resolveRomForCore en écrit un.
-	loadPath := romPath
-	var romData []byte
-	if system.NeedFullpath && !isArchive {
-		log.Printf("[retrogaming-stream] %s veut un chemin (need_fullpath) : le jeu n'est pas lu en mémoire",
-			coreName)
-	} else {
-		raw, readErr := os.ReadFile(romPath)
-		if readErr != nil {
-			return fmt.Errorf("Failed to read ROM: %s (%v)", romPath, readErr)
-		}
-		var err error
-		loadPath, romData, err = resolveRomForCore(romPath, raw)
-		if err != nil {
-			return fmt.Errorf("Failed to extract zipped ROM: %s (%v)", romPath, err)
-		}
-	}
-	// UNE FICHE .CUE DONT LES PISTES N'EXISTENT QU'À LA CASSE PRÈS — un dump
-	// Windows sur un disque Linux. Le cœur la lit refaite dans le dossier
-	// temporaire du conteneur, à côté de liens aux noms exacts ; voir
-	// cueWithExactNames. Une erreur ici n'arrête rien : la fiche part telle
-	// quelle, et le cœur dira ce qui manque.
-	if strings.EqualFold(filepath.Ext(loadPath), ".cue") {
-		staged, cueErr := cueWithExactNames(loadPath, os.TempDir())
-		if cueErr != nil {
-			log.Printf("[retrogaming-stream] fiche %s : %v — passée telle quelle", loadPath, cueErr)
-		} else if staged != loadPath {
-			log.Printf("[retrogaming-stream] fiche %s : pistes à la casse près, refaite dans %s", filepath.Base(loadPath), filepath.Dir(staged))
-			loadPath = staged
-		}
-	}
-	if loadPath != romPath {
-		s.tempRomPath = loadPath
-	}
-
-	log.Printf("[retrogaming-stream] console=%s core=%s rom=%s (%d octets en mémoire, need_fullpath=%v)",
-		consoleID, coreName, romPath, len(romData), system.NeedFullpath)
-
-	// Le jeu est PRÊT à être donné au cœur — lu en mémoire, ou laissé sur le
-	// disque parce que le cœur veut un chemin. La distinction compte pour qui
-	// attend : une image DVD de plusieurs gigaoctets ne passe pas par la RAM,
-	// et l'étape est alors instantanée là où elle durerait sinon.
-	if romData == nil {
-		s.sendProgress("rom.ready", filepath.Base(romPath))
-	} else {
-		s.sendProgress("rom.ready", fmt.Sprintf("%s (%d)", filepath.Base(romPath), len(romData)))
-	}
-
+func (s *emulationSession) prepareGame(system libretro.SystemInfo, game *engine.Game, savesRoot, biosRoot, consoleID, coreName, bios, username string) error {
 	log.Printf("[retrogaming-stream] core loaded: %s v%s", system.LibraryName, system.LibraryVersion)
 	s.sendProgress("core.loaded", fmt.Sprintf("%s %s", system.LibraryName, system.LibraryVersion))
 
@@ -1246,37 +1095,13 @@ func (s *emulationSession) prepareGame(system libretro.SystemInfo, game *engine.
 	s.biosFile = biosChoice
 	s.mu.Unlock()
 
-	game.Path = loadPath
-	game.Data = romData
 	game.SystemDir = biosDir
 	// Scoped per-user — GET_SAVE_DIRECTORY fires during retro_init/
 	// retro_load_game, and the username is only known once "start" arrives.
 	game.SaveDir = coreSaveDir(savesRoot, username, coreName)
-	game.Variables = serverVariables(consoleID, biosChoice)
+	game.Variables = biosdir.Variables(consoleID, biosChoice)
 
 	return nil
-}
-
-// serverVariables — ce que ce serveur impose à GET_VARIABLE, par console.
-//
-// pcsx2 choisit son BIOS par une option, pas en balayant le dossier : sans
-// réponse, il énumère les dumps à retro_init (« Bios Found: Europe v02.20 »)
-// et refuse quand même le jeu à retro_load_game, faute d'en avoir désigné un
-// (voir biosFile). Le rendu forcé reste un bouton d'expérience, vide par
-// défaut — voir pcsx2RendererExperiment.
-func serverVariables(consoleID, biosFile string) map[string]string {
-	if consoleID != "ps2" {
-		return nil
-	}
-	variables := map[string]string{}
-	if biosFile != "" {
-		variables["pcsx2_bios"] = biosFile
-	}
-	if pcsx2RendererExperiment != "" {
-		variables["pcsx2_renderer"] = pcsx2RendererExperiment
-	}
-
-	return variables
 }
 
 // loadErrorMessage rédige pour la page ce qui a empêché la partie de
@@ -1778,22 +1603,23 @@ func (s *emulationSession) onAudio(chunk []int16) {
 }
 
 // onRumble — les deux moteurs d'une manette, déjà combinés par le moteur
-// (Config.OnRumble), envoyés à la connexion qui tient ce port.
-func (s *emulationSession) onRumble(port int, weak, strong uint16) {
+// (Config.OnRumble), envoyés à la connexion qui tient ce port. Au journal, les
+// changements seuls (`changed`) : une vibration qui dure se redit à la page.
+func (s *emulationSession) onRumble(port int, weak, strong uint16, changed bool) {
 	// LE PORT VOYAGE AVEC LA VIBRATION (chantier 84) : un appareil qui tient plusieurs sièges fait vibrer la manette
 	// de celui-ci, et pas une autre.
 	rumble := streamMessage{Type: "rumble", RumbleWeak: weak, RumbleStrong: strong, Port: port}
 	// AUX MAINS QUI TIENNENT CE SIÈGE, par leur compte : l'emprunteur pendant un prêt (#274), et l'appareil qui tient
 	// ce siège parmi d'autres (chantier 84), que les cibles par port ne connaissent pas.
-	if holder := v4ControllerName(port + 1); holder != "" {
-		sent := s.sendToUsername(holder, rumble)
-		log.Printf("[retrogaming-stream] rumble: port=%d to %q weak=%d strong=%d sent=%v", port, holder, weak, strong, sent)
-
-		return
+	holder, sent := v4ControllerName(port+1), false
+	if holder != "" {
+		sent = s.sendToUsername(holder, rumble)
+	} else {
+		sent = s.sendToPort(uint32(port), rumble)
 	}
-
-	sent := s.sendToPort(uint32(port), rumble)
-	log.Printf("[retrogaming-stream] rumble: port=%d weak=%d strong=%d sent=%v", port, weak, strong, sent)
+	if changed {
+		log.Printf("[retrogaming-stream] rumble: port=%d to %q weak=%d strong=%d sent=%v", port, holder, weak, strong, sent)
+	}
 }
 
 // onStall — le cœur ne rend plus d'image depuis quinze secondes (moteur,
@@ -2168,8 +1994,11 @@ func (s *emulationSession) sendGatewayStarted() {
 	list := s.cheats
 	eng := s.engine
 	s.mu.Unlock()
-	rewindSupported := eng != nil && eng.RewindSupported()
-	s.sendMessage(streamMessage{Type: "started", SessionID: childSessionID, CheatsSupported: eng != nil && eng.CheatsSupported(), Cheats: list, RewindSupported: rewindSupported, FastForwardSupported: true, ResizeSupported: true})
+	started := streamMessage{Type: "started", SessionID: childSessionID, Cheats: list, FastForwardSupported: true, ResizeSupported: true}
+	if eng != nil {
+		started.CheatsSupported, started.RewindSupported, started.Code = eng.CheatsSupported(), eng.RewindSupported(), eng.Notice()
+	}
+	s.sendMessage(started)
 }
 
 // handleGatewayInput routes one gateway DataChannel input message to the
@@ -2743,10 +2572,6 @@ func (s *emulationSession) shutdown() {
 		s.audioEnc.Stop()
 	}
 
-	if s.tempRomPath != "" {
-		os.Remove(s.tempRomPath)
-		s.tempRomPath = ""
-	}
 	if s.biosTempDir != "" {
 		// Before the temp dir goes away — this is where a core's freshly
 		// created .NVM/.MEC still lives (see biosdir.PersistCompanions).

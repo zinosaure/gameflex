@@ -640,7 +640,13 @@ func (session *Session) DropSocket(socketID string, now time.Time) (string, bool
 	if loan := session.loan(); loan != nil && loan.LentToSocket == socketID {
 		loan.LentTo, loan.LentToSocket, loan.LentToPad = "", "", 0
 	}
-	// TOUTES LES MANETTES DE L'APPAREIL PARTENT AVEC LUI (chantier 84), celles qui attendaient comprises.
+
+	return session.releaseSeats(socketID, now)
+}
+
+// releaseSeats — TOUTES LES MANETTES DE L'APPAREIL PARTENT AVEC LUI (chantier 84), celles qui attendaient comprises : son
+// socket est mort (DropSocket), ou personne n'a répondu à « toujours là ? » (Host.Sweep) — l'onglet regarde alors.
+func (session *Session) releaseSeats(socketID string, now time.Time) (string, bool) {
 	session.dropWaitersOf(socketID)
 
 	username := ""

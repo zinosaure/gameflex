@@ -120,6 +120,24 @@ func TestFirstLaunchOpensRootLocallyUntilAnAdminExists(t *testing.T) {
 	if state := decoded[map[string]bool](t, call(server, http.MethodGet, "/api/v1/auth/first", "192.168.1.20:41000", "", "")); state.Item["open"] {
 		t.Fatal("the first launch stays open once an admin exists")
 	}
+	second := `{"username":"intrus","password":"` + strongPassword + `","role_level":1}`
+	if answer := call(server, http.MethodPost, "/api/v1/users", "192.168.1.20:41000", second, token); answer.Code != http.StatusUnauthorized {
+		t.Fatalf("a session of the first launch still creates admins = %d, want 401", answer.Code)
+	}
+
+	// ROOT AVEC SON MOT DE PASSE, POUR RÉCUPÉRER : il rentre, et créer un administrateur de plus ne ferme pas sa session.
+	if _, err := server.db.Exec(`UPDATE users SET hashed_password = ? WHERE role_level = 0`, mustHash(t, strongPassword)); err != nil {
+		t.Fatal(err)
+	}
+	recovery := decoded[struct {
+		AccessToken string `json:"access_token"`
+	}](t, call(server, http.MethodPost, "/api/v1/auth/login", "192.168.1.20:41000", `{"username":"root","password":"`+strongPassword+`"}`, "")).Item.AccessToken
+	if answer := call(server, http.MethodPost, "/api/v1/users", "192.168.1.20:41000", second, recovery); answer.Code != http.StatusCreated {
+		t.Fatalf("root creates another admin = %d %s", answer.Code, answer.Body.String())
+	}
+	if answer := call(server, http.MethodGet, "/api/v1/auth/me", "192.168.1.20:41000", "", recovery); answer.Code != http.StatusOK {
+		t.Fatalf("root's own session after another admin = %d", answer.Code)
+	}
 }
 
 // TestRootSignsInFromHereOnly — root, avec son mot de passe : de la machine ou du réseau local, oui ; d'Internet, refusé
