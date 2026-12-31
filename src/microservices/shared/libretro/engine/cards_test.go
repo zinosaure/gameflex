@@ -89,3 +89,20 @@ func TestACoreMessageBecomesANotice(t *testing.T) {
 		t.Fatalf("avis = %q", e.Notice())
 	}
 }
+
+// UNE CARTE DE ZÉRO OCTET N'EST PAS UNE CARTE (une coupure de courant juste après l'avoir posée) : elle se refait, et celle
+// d'avant se propose de nouveau.
+func TestAnEmptyCardIsMadeAgain(t *testing.T) {
+	system, saves := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(saves, "Tekken 5.ps2"), "")
+	(&Engine{config: Config{Core: "pcsx2"}}).stageCards(Game{Path: "/roms/ps2/Tekken 5.iso", SaveDir: saves})
+	if info, err := os.Stat(filepath.Join(saves, "Tekken 5.ps2")); err != nil || info.Size() != 8650752 {
+		t.Errorf("la carte PS2 vide est restée (%v)", err)
+	}
+	put(t, filepath.Join(system, "dc", "vmu_save_A1.bin"), "la carte d'avant")
+	put(t, filepath.Join(saves, "Sonic.A1.bin"), "")
+	(&Engine{config: Config{Core: "flycast"}}).stageCards(Game{Path: "/roms/dreamcast/Sonic.chd", SystemDir: system, SaveDir: saves})
+	if card, _ := os.ReadFile(filepath.Join(saves, "Sonic.A1.bin")); string(card) != "la carte d'avant" {
+		t.Errorf("la carte Dreamcast = %q", card)
+	}
+}

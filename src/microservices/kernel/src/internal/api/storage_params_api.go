@@ -21,11 +21,10 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"gameflex/federation"
 	"gameflex/resources"
 	"log/slog"
 	"net/http"
-
-	"github.com/go-chi/chi/v5"
 
 	"gameflex/consoles"
 	"gameflex/emuparams"
@@ -74,7 +73,7 @@ func (server *Server) handleStorageParams(w http.ResponseWriter, r *http.Request
 // formulaire, et, avec `preset`, les mêmes valeurs gardées en préréglage sous ce
 // nom ; avec `engines`, le préréglage que chaque moteur de jeu pose (chantier 36).
 func (server *Server) handleStorageParamsWrite(w http.ResponseWriter, r *http.Request) {
-	ref := emuparams.Ref{ConsoleID: chi.URLParam(r, "consoleId"), Emulator: chi.URLParam(r, "emulator")}
+	ref := emuparams.Ref{ConsoleID: r.PathValue("consoleId"), Emulator: r.PathValue("emulator")}
 	if !emuparams.IsShipped(ref) {
 		writeErrorCode(w, http.StatusNotFound, "not_found", "pas de paramètres pour "+ref.ConsoleID+"/"+ref.Emulator)
 
@@ -109,13 +108,13 @@ func (server *Server) handleStorageParamsWrite(w http.ResponseWriter, r *http.Re
 // /api/v1/retrogaming/storage/params/{consoleId}/{emulator}/presets/{preset} :
 // supprimer un préréglage de l'admin. Ceux que GameFlex livre sont refusés.
 func (server *Server) handleStorageParamsPresetDelete(w http.ResponseWriter, r *http.Request) {
-	ref := emuparams.Ref{ConsoleID: chi.URLParam(r, "consoleId"), Emulator: chi.URLParam(r, "emulator")}
+	ref := emuparams.Ref{ConsoleID: r.PathValue("consoleId"), Emulator: r.PathValue("emulator")}
 	if !emuparams.IsShipped(ref) {
 		writeErrorCode(w, http.StatusNotFound, "not_found", "pas de paramètres pour "+ref.ConsoleID+"/"+ref.Emulator)
 
 		return
 	}
-	preset := chi.URLParam(r, "preset")
+	preset := r.PathValue("preset")
 	described, err := paramsStore().DeletePreset(ref, consoleNames()[ref.ConsoleID], preset)
 	var refused *emuparams.RefusedError
 	switch {
@@ -136,7 +135,7 @@ func (server *Server) handleStorageParamsPresetDelete(w http.ResponseWriter, r *
 // ses valeurs choisies, ou un de ses préréglages perso. Rien d'autre : un
 // préréglage de GameFlex est le même chez lui.
 func (server *Server) handleFederationParams(w http.ResponseWriter, r *http.Request) {
-	ref := emuparams.Ref{ConsoleID: chi.URLParam(r, "consoleId"), Emulator: chi.URLParam(r, "emulator")}
+	ref := emuparams.Ref{ConsoleID: r.PathValue("consoleId"), Emulator: r.PathValue("emulator")}
 	if !emuparams.IsShipped(ref) {
 		writeErrorCode(w, http.StatusNotFound, "not_found", "pas de paramètres pour "+ref.ConsoleID+"/"+ref.Emulator)
 
@@ -146,14 +145,14 @@ func (server *Server) handleFederationParams(w http.ResponseWriter, r *http.Requ
 	var lent emuparams.Lent
 	err := emuparams.ErrNoPreset
 	for _, roots := range server.libraryRootsInOrder(r.Context()) {
-		if lent, err = (emuparams.Store{Root: roots.Params}).Lend(ref, chi.URLParam(r, "preset")); err == nil {
+		if lent, err = (emuparams.Store{Root: roots.Params}).Lend(ref, r.PathValue("preset")); err == nil {
 			break
 		}
 	}
 	if err != nil {
 		// Les paramètres qu'une ressource externe prête (`#808`).
 		if _, catalog, openErr := server.externalResources(); openErr == nil {
-			lent, err = catalog.LendParams(ref, chi.URLParam(r, "preset"), resources.PreferredSource(r))
+			lent, err = catalog.LendParams(ref, r.PathValue("preset"), resources.PreferredSource(r))
 		}
 	}
 	if err != nil {
@@ -239,7 +238,7 @@ func lentSections(items map[string][]listing.Item, lend func(ref emuparams.Ref, 
 // la P7) : le formulaire prend ses valeurs, et « Enregistrer » les écrit dans
 // le fichier d'ici — ou en préréglage d'ici, sous le nom qu'on lui donne.
 func (server *Server) handleRemoteStorageParams(w http.ResponseWriter, r *http.Request) {
-	server.serveRemoteStorage(w, r, listing.Params, func(entry registeredServer, items map[string][]listing.Item) any {
+	server.serveRemoteStorage(w, r, listing.Params, func(entry federation.Entry, items map[string][]listing.Item) any {
 		client, err := remote.New(entry.Link, entry.Token)
 		failed := ""
 		if err != nil {

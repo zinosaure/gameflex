@@ -26,8 +26,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"gameflex/metadata"
 )
 
@@ -47,7 +45,7 @@ func (server *Server) handleGameImage(w http.ResponseWriter, r *http.Request) {
 // serveGameImage — l'image `{kind}` de l'adresse, à la largeur `?w=`, d'un jeu trouvé : d'ici (handleGameImage), ou
 // d'ici pour un pair (handleFederationGameImage).
 func (server *Server) serveGameImage(w http.ResponseWriter, r *http.Request, roots metadata.Roots, consoleID, gamePath, reference string) {
-	kind := chi.URLParam(r, "kind")
+	kind := r.PathValue("kind")
 	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
 
 	path, err := metadata.Image(r.Context(), roots, server.metadataAccounts(), consoleID, gamePath, reference, kind, width)

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FormButton, FormButtons } from "../ui/Forms.jsx";
+import { useButton } from "../libs/ui.js";
 import { EmptyRow } from "./EmptyRow.jsx";
 import { RowText } from "./RowText.jsx";
 import { Rows } from "./Rows.jsx";
@@ -15,7 +15,7 @@ import { Rows } from "./Rows.jsx";
 //     leur interaction ») — une minuterie jusqu'à la prochaine échéance, aucune cadence ;
 //   - au-delà de la limite (`limit`), ce sont toujours les dernières changées qui restent : ni pagination, ni recherche.
 // `notices` : `[{ key, changedAt, endedAt, row }]` — `changedAt`, la dernière modification (ms) ; `endedAt`, la fin de
-// son interaction (ms ; `null` tant qu'elle est en cours) ; `row`, sa ligne (InfoRow, DownloadRow, RequestRow).
+// son interaction (ms ; `null` tant qu'elle est en cours) ; `row`, sa ligne (ItemRow, DownloadRow, RequestRow).
 export const NOTICE_LINGER_MS = 90 * 1000;
 
 export function RecentNotices({ notices, limit, empty = null }) {
@@ -44,19 +44,21 @@ export function RecentNotices({ notices, limit, empty = null }) {
     );
 }
 
-// UNE DEMANDE, RÉPONDUE SUR PLACE (le porteur, 2026-11-25 : « Titre / Sous-titres / -- / [Ignorer (25%)] [D'accord (75%)].
-// Les boutons seront affichés directement dans la notification et juste au-dessus un hr. Comme les FormButton ») : son
-// titre, son sous-titre, puis les deux boutons côte à côte (FormButtons, 25/75) — ignorer d'abord, accepter ensuite.
-export function RequestRow({ id, label, help = null, acceptLabel, ignoreLabel = null, onAccept, onIgnore }) {
+// UNE DEMANDE, RÉPONDUE SUR PLACE (le porteur, 2026-11-25 : « Les boutons seront affichés directement dans la
+// notification ») : son titre, son sous-titre, puis ses deux boutons côte à côte — ignorer d'abord, accepter ensuite —, à sa
+// droite, ou dessous quand la place manque.
+export function RequestRow({ id, lead = null, label, help = null, acceptLabel, ignoreLabel = null, onAccept, onIgnore }) {
     const { t } = useTranslation();
+    const button = useButton();
 
     return (
-        <div className="list-group-item gf-row gf-row-stack">
+        <div className="gf-row gf-request">
+            {lead}
             <RowText label={label} help={help} />
-            <FormButtons split="25/75">
-                <FormButton bare id={`${id}-ignore`} type="button" kind="other" label={ignoreLabel || t("notifications.ignore")} isReplaced onClick={onIgnore} />
-                <FormButton bare id={`${id}-accept`} type="button" label={acceptLabel} isReplaced onClick={onAccept} />
-            </FormButtons>
+            <span className="gf-row-actions">
+                <button type="button" className={button("other")} data-nav data-key={`${id}-ignore`} onClick={onIgnore}>{ignoreLabel || t("notifications.ignore")}</button>
+                <button type="button" className={button("main")} data-nav data-key={`${id}-accept`} onClick={onAccept}>{acceptLabel}</button>
+            </span>
         </div>
     );
 }

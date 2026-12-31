@@ -3,9 +3,9 @@
 // l'APK de dev se télécharge sur la même origine (/downloads/gameflex.apk). Il n'y a plus de « page de la webapp » à
 // viser sur un autre port : edge EST l'interface (chantier 56, P5).
 
-// LE DÉPÔT PUBLIC DE GAMEFLEX, sur GitHub — jamais le dépôt privé : la page « GameFlex » des Réglages (ses documents,
-// settings/about/Project.jsx, ProjectPage), la dernière version publiée de l'application (Application Android) et le pied des
-// Réglages (Settings.jsx).
+// LE DÉPÔT PUBLIC DE GAMEFLEX, sur GitHub — jamais le dépôt privé : la page « GameFlex » d'À propos (ses documents,
+// about/Gameflex.jsx), la dernière version publiée de l'application (about/Downloads.jsx) et le pied de page
+// (bricks/Footer.jsx).
 export const REPOSITORY_URL = "https://github.com/zinosaure/gameflex";
 
 // UN NOUVEAU TICKET SUR LE DÉPÔT PUBLIC, au choix de ses formulaires (`.github/ISSUE_TEMPLATE/`) : la section « Signaler » de

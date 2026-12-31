@@ -1,0 +1,336 @@
+/* LES BANDES (chantier 114, `#1066` ; la direction choisie par le porteur le 2026-12-29) : la barre du haut, les menus des
+   réglages — un mur de bandes sur un écran large ou couché, une pile sur un téléphone debout —, et la page qui s'ouvre d'une
+   bande, qui la garde à sa gauche. La pente vient de l'apparence (`--slope`, `--tan` : appearance.css) : à 0°, tout est droit.
+
+   UNE BANDE PENCHE, SON TEXTE NON : ce qu'elle porte est dans une boîte penchée comme elle (`.gf-band-in`), et chaque
+   morceau de texte s'y redresse. Une ligne plus basse se décale donc d'elle-même, le long de la pente. */
+:root {
+    /* Ce que la barre du haut prend, et ce qu'elle laisse à son bouton. */
+    --bar-h: 4.7rem;
+    --bar-btn: 2.5rem;
+    /* Ce que la caméra d'un téléphone debout prend en plus, l'interface en plein écran : la barre descend, et tout ce qui est sous elle avec. */
+    --camera: 0px;
+    /* De combien le mur déborde de l'écran de chaque côté, pour que ses coins penchés tombent dehors. */
+    --over: calc(var(--gameflex-visible-height) * var(--tan) / 2);
+}
+:root.short { --bar-h: 3.3rem; --bar-btn: 2.15rem; }
+:root.portrait { --camera: max(0px, env(safe-area-inset-top, 0px) - .75rem); --bar-h: calc(5.6rem + var(--camera)); }
+/* Une bibliothèque, sur un téléphone debout : une ligne, son retour à la place et à la taille de celui d'une page (`.gf-bar`). */
+:root.portrait .gf-one-line { --bar-h: calc(4.65rem + var(--camera)); --bar-btn: 2.9rem; }
+:root.tv { --bar-h: calc(var(--safe-y) + 3.2rem); }
+
+/* ── LA BARRE DU HAUT ── le nom (En direct, et combien de parties), les onglets, l'heure, la recherche, l'engrenage. Posée sur
+   l'image ou sur les bandes, transparente, son voile la garde lisible ; ce qui défile passe dessous. */
+.topbar { position: absolute; z-index: 30; left: 0; right: 0; top: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .3rem .75rem;
+    min-height: var(--bar-h);
+    padding: .6rem max(var(--safe-x), env(safe-area-inset-right)) .6rem max(var(--safe-x), env(safe-area-inset-left)); pointer-events: none;
+    background: linear-gradient(180deg, rgba(5, 6, 9, .88), rgba(5, 6, 9, .55) 70%, rgba(5, 6, 9, 0)); }
+.topbar > * { pointer-events: auto; }
+.topbar .btn-icon { width: var(--bar-btn); height: var(--bar-btn); font-size: 1.05rem; }
+/* Sur deux lignes, il tient dans la hauteur des boutons : la barre ne grandit pas. */
+.brand { min-width: 0; display: grid; justify-items: start; padding: .15rem .35rem; margin: -.2rem 0 -.2rem -.35rem; border: 0; border-radius: 8px; background: none; color: #fff;
+    font-size: 1.15rem; line-height: 1.15; text-align: left; cursor: pointer; }
+.gf-name { max-width: 100%; display: flex; align-items: center; gap: .5rem; }
+.gf-name > span, .gf-place > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-back { min-width: 0; display: flex; align-items: center; gap: .8rem; }
+.gf-back > div { min-width: 0; }
+.gf-back b { display: block; overflow: hidden; font-family: var(--font-title), var(--font), sans-serif; font-weight: var(--title-weight); font-style: var(--title-style); letter-spacing: var(--title-spacing);
+    font-size: 1.15rem; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
+/* Le serveur où l'on est, sous le nom : sa marque reste entière quand son nom se coupe. */
+.gf-place { max-width: 100%; display: flex; align-items: center; color: var(--text-2); font-family: var(--font), sans-serif; font-size: .82rem; font-weight: 600; font-style: normal; line-height: 1.2;
+    letter-spacing: 0; }
+.gf-place > .gf-mark { flex: none; margin-left: .35rem; }
+.brand .gf-count-badge { flex: none; min-width: 1.15rem; height: 1.15rem; padding: 0 .28rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 9px;
+    background: var(--danger); color: #fff;
+    font-family: var(--font), sans-serif; font-size: .7rem; font-weight: 700; font-style: normal; letter-spacing: 0; }
+.brand .gf-staging { flex: none; padding: .15rem .4rem; border-radius: 6px; background: var(--alert); color: var(--ink); font-family: var(--font), sans-serif; font-size: .62rem; font-weight: 700;
+    letter-spacing: .02em; text-transform: uppercase; }
+.clock { font-size: .92rem; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tabs { min-width: 0; display: flex; gap: 1.25rem; margin-left: .75rem; overflow-x: auto; scrollbar-width: none; font-size: .95rem; font-weight: 600; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { position: relative; flex: none; padding: .38rem 0 .5rem; border: 0; background: none; color: var(--text-2); font: inherit; line-height: 1.3; white-space: nowrap; cursor: pointer; }
+.tab:disabled { color: var(--text-3); opacity: .7; cursor: default; }
+.tab[aria-current] { color: #fff; }
+.tab[aria-current]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 1px; background: #fff; transform: skewX(calc(var(--slope) * -2.9)); }
+.gf-bar-end { display: flex; align-items: center; gap: .55rem; }
+:root.portrait .topbar { grid-template-columns: minmax(0, 1fr) auto auto; padding-top: max(.75rem, env(safe-area-inset-top)); padding-bottom: .5rem; }
+:root.portrait .gf-one-line > .topbar { padding-top: max(.85rem, env(safe-area-inset-top)); padding-bottom: .9rem; }
+/* Le nom d'une console tient sur deux lignes, et passe avant la batterie. */
+:root.portrait .gf-back b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 1.05rem; white-space: normal; text-wrap: balance; }
+:root.portrait .gf-one-line .clock > span { display: none; }
+:root.portrait .tabs { grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
+:root.portrait .gf-bar-gap { display: none; }
+/* Sur un petit écran, le nom de GameFlex passe avant la batterie ; sur un téléphone, le mot du banc d'essai aussi. */
+@media (max-width: 345px) { :root.portrait .clock > span { display: none; } }
+@media (max-width: 430px) {
+    :root.portrait .topbar:has(.gf-staging) .clock > span { display: none; }
+    :root.portrait .gf-name:has(.gf-staging) { gap: .35rem; }
+    :root.portrait .brand .gf-staging { padding-inline: .3rem; }
+}
+:root.short .topbar { padding-block: .5rem; }
+:root.tv .topbar { padding-top: var(--safe-y); }
+:root:not(.pointing) :is(.brand, .tab).is-focus { box-shadow: none; background: var(--light); color: var(--ink); }
+:root:not(.pointing) .brand.is-focus { --text-2: var(--ink-2); }
+:root:not(.pointing) .tab.is-focus { box-shadow: 0 0 0 .3rem var(--light); border-radius: 2px; }
+:root:not(.pointing) .tab.is-focus::after { background: var(--choose); }
+
+/* ── L'ART D'UNE BANDE ── sa couleur, son dégradé, et son icône en grand, coupée par les bords. */
+.gf-band-art { position: absolute; inset: 0; overflow: hidden;
+    background: linear-gradient(200deg, color-mix(in srgb, var(--tone) 92%, #fff), color-mix(in srgb, var(--tone) 62%, var(--bg)) 55%, color-mix(in srgb, var(--tone) 26%, var(--bg))); }
+.gf-band-art > .bi { position: absolute; line-height: 1; color: #fff; opacity: .2; }
+.gf-band-art > img, .gf-band-art > .gf-art-image { position: absolute; inset: 0 calc(-1 * var(--over)); width: calc(100% + 2 * var(--over)); height: 100%; object-fit: cover;
+    background-size: cover; background-position: center; transform: skewX(var(--slope)); }
+.gf-band-name { font-size: calc(1.32rem * var(--title-scale)); line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
+.gf-band-facts { display: block; color: rgba(255, 255, 255, .92); font-size: .86rem; font-weight: 550; line-height: 1.35; }
+.gf-band-facts > span:not(:last-child)::after { content: "·"; margin: 0 .5em; color: var(--text-3); }
+.gf-band-facts.gf-ghost { position: relative; width: 8rem; max-width: 60%; height: 1.35em; }
+.gf-band-facts.gf-ghost > u { margin-top: .32em; background: rgba(255, 255, 255, .2); }
+
+/* ── LE MUR ── (un écran large, un téléphone couché) : la bande ouverte prend la place, les autres gardent leur titre. */
+.gf-settings { background: var(--bg); }
+.gf-wall { position: absolute; z-index: 1; top: 0; bottom: 0; left: calc(-1 * var(--over)); right: calc(-1 * var(--over)); display: flex; gap: .56rem;
+    /* Le haut des titres : à mi-hauteur, plus haut quand la bande la plus longue a besoin de la place (`--rows`). */
+    --names: min(52%, calc(100% - var(--rows) * var(--row) - 8rem)); --rows-top: 5.2rem; }
+.gf-band { position: relative; flex: 1 1 0; min-width: 0; transition: flex-grow .34s var(--ease); }
+.gf-band.open { flex-grow: 4.4; }
+/* Les bandes du bord ont en plus ce que leur pente cache hors de l'écran : leur texte y tiendrait mal. Pas dans une pile, où toutes sont égales. */
+:root:not(.portrait) .gf-wall .gf-band:not(.open):is(:first-child, :last-child) { flex-basis: var(--over); }
+:root:not(.portrait) .gf-wall .gf-band:last-child:not(.open) .gf-band-head { right: calc(var(--over) + .4rem); }
+.gf-band-art, .gf-band-in { transform: skewX(var(--lean)); }
+.gf-wall .gf-band-art > .bi { left: 50%; top: 5%; font-size: calc(var(--gameflex-visible-height) * .5); transform: translateX(-50%) skewX(var(--slope)); }
+.gf-wall .gf-band-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 8, 11, .1) 20%, rgba(7, 8, 11, .72) 58%, rgba(7, 8, 11, .96) 88%); }
+.gf-wall .open .gf-band-art::after { background: linear-gradient(180deg, rgba(7, 8, 11, .15) 12%, rgba(7, 8, 11, .86) 50%, var(--bg) 82%); }
+.gf-band-in { position: absolute; inset: 0; }
+.gf-band-in > * { transform: skewX(var(--slope)); }
+.gf-band-head { position: absolute; left: 1.4rem; right: .4rem; top: var(--names); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.gf-band-head > .bi { display: none; }
+.gf-band-head .gf-band-name { display: block; transition: font-size .25s; }
+.gf-band:not(.open) .gf-band-facts > span { display: block; }
+.gf-band:not(.open) .gf-band-facts > span::after { content: none; }
+.gf-band-head .gf-band-facts { margin-top: .3rem; }
+.gf-band.open .gf-band-head { left: 1.65rem; cursor: default; }
+.gf-band.open .gf-band-name { font-size: calc(2.9rem * var(--title-scale)); }
+.gf-band.open .gf-band-facts { font-size: 1rem; }
+/* TOUTE LA BANDE FERMÉE S'OUVRE, au doigt comme à la souris. */
+.gf-band:not(.open) .gf-band-head::after { content: ""; position: absolute; inset: calc(-1 * var(--gameflex-visible-height)) -3rem; }
+.gf-band-rows { position: absolute; left: .75rem; top: calc(var(--names) + var(--rows-top)); bottom: 0; width: min(35rem, 100% - 1.5rem); padding: 0 var(--row-x) 1rem; overflow: hidden auto;
+    scrollbar-width: none; opacity: 0; transition: opacity .12s; }
+.gf-band-rows::-webkit-scrollbar { display: none; }
+.gf-band-in > .gf-band-rows { transform: none; }
+.gf-band-rows .gf-row { transform: skewX(var(--slope)); }
+.gf-band.open .gf-band-rows { opacity: 1; transition: opacity .22s .14s; }
+/* La première bande n'a pas de bord penché à sa gauche, c'est l'écran : son texte reste droit, à la marge. */
+.gf-band:first-child > .gf-band-in { left: var(--over); transform: none; }
+.gf-band:first-child > .gf-band-in > *, .gf-band:first-child .gf-band-rows .gf-row { transform: none; }
+/* LES BANDES FERMÉES SUR LA TRANCHE, leur titre écrit le long d'elles : sur un téléphone couché, quand un titre ne tient pas, ou
+   par choix. */
+.gf-wall.gf-edges .gf-band:not(.open) { flex: 0 0 4.9rem; }
+.gf-wall.gf-edges .gf-band.open { flex: 1 1 0; }
+.gf-wall.gf-edges .gf-band:not(.open):is(:first-child, :last-child) { flex-basis: calc(4.9rem + 1.5 * var(--over)); }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-facts { display: none; }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-head { left: 50%; right: auto; top: 92%; width: 0; height: 0; }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-head::after { inset: calc(-1 * var(--gameflex-visible-height)) -2.4rem -4rem; }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-name { position: absolute; left: 0; top: 0; font-size: calc(1.9rem * var(--title-scale)); line-height: 1; white-space: nowrap; transform-origin: 0 0;
+    transform: rotate(calc(var(--slope) - 90deg)) translateY(-50%); transition: none; }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-art > .bi { top: 16%; font-size: 3.2rem; opacity: .55; }
+.gf-wall.gf-edges .gf-band:not(.open) .gf-band-art::after { background: linear-gradient(180deg, rgba(7, 8, 11, 0) 30%, rgba(7, 8, 11, .5) 100%); }
+:root.short .gf-wall { gap: .5rem; --names: min(34%, calc(100% - var(--rows) * var(--row) * .8 - 3.6rem)); --rows-top: 3.1rem; }
+:root.short .gf-band.open .gf-band-name { font-size: calc(1.75rem * var(--title-scale)); }
+:root.short .gf-band-facts { font-size: .78rem; margin-top: .15rem; }
+:root.short .gf-band-rows { width: min(27rem, 100% - 1.5rem); }
+:root.short .gf-band-rows .gf-row { min-height: calc(var(--row) * .8); }
+:root.short .gf-wall.gf-edges .gf-band:not(.open) { flex-basis: 3.15rem; }
+:root.short .gf-wall.gf-edges .gf-band:not(.open):is(:first-child, :last-child) { flex-basis: calc(3.15rem + 1.5 * var(--over)); }
+:root.short .gf-wall.gf-edges .gf-band:not(.open) .gf-band-name { font-size: calc(1.4rem * var(--title-scale)); }
+:root.short .gf-wall.gf-edges .gf-band:not(.open) .gf-band-art > .bi { font-size: 2.3rem; }
+:root.short .gf-wall.gf-edges .gf-band:not(.open) .gf-band-head { top: 90%; }
+
+/* ── LA PILE ── (un téléphone debout) : la bande ouverte montre ses lignes, les autres se partagent le reste. */
+:root.portrait .gf-wall { left: -.75rem; right: -.75rem; top: var(--bar-h); flex-direction: column; gap: 4px; padding-bottom: .75rem; overflow-y: auto; scrollbar-width: none; }
+:root.portrait .gf-wall::-webkit-scrollbar { display: none; }
+:root.portrait .gf-band { flex: 1 1 4.4rem; min-height: 4.4rem; max-height: 12.5rem; transition: none; }
+:root.portrait .gf-band.open { flex: 0 0 auto; max-height: none; }
+:root.portrait .gf-band-art { transform: skewY(var(--lean-flat)); box-shadow: 0 -.4rem 1.1rem rgba(0, 0, 0, .35);
+    background: linear-gradient(98deg, var(--tone) 0%, color-mix(in srgb, var(--tone) 74%, var(--bg)) 26%, var(--deep) 66%, var(--deeper) 100%); }
+:root.portrait .gf-wall .gf-band-art::after { content: none; }
+:root.portrait .gf-wall .gf-band-art > .bi { left: auto; right: 4%; top: 50%; font-size: 10.6rem; transform: translateY(-50%) skewY(calc(var(--lean-flat) * -1)); opacity: .15; }
+:root.portrait .gf-wall .open .gf-band-art { background: linear-gradient(170deg, color-mix(in srgb, var(--tone) 72%, var(--bg)) 0%, var(--deep) 34%, var(--deeper) 100%); }
+:root.portrait .gf-wall .open .gf-band-art > .bi { top: 1rem; right: 7%; font-size: 6.5rem; opacity: .13; transform: skewY(calc(var(--lean-flat) * -1)); }
+:root.portrait .gf-band-in, :root.portrait .gf-band:first-child > .gf-band-in { position: relative; inset: auto; left: auto; min-height: 100%; display: flex; flex-direction: column;
+    justify-content: center; transform: none; }
+:root.portrait .gf-band.open .gf-band-in { justify-content: flex-start; }
+:root.portrait .gf-band-in > *, :root.portrait .gf-band-rows .gf-row { transform: none; }
+:root.portrait .gf-band-head, :root.portrait .gf-band.open .gf-band-head { position: relative; left: auto; right: auto; top: auto; width: 100%; min-height: 4.4rem; padding: .5rem 2rem;
+    display: flex; align-items: center; gap: 1rem; }
+:root.portrait .gf-band.open .gf-band-head { min-height: 5.25rem; }
+:root.portrait .gf-band-head > .bi { display: block; flex: none; font-size: 1.75rem; line-height: 1; }
+:root.portrait .gf-band-head > span { min-width: 0; }
+:root.portrait .gf-band-name { font-size: calc(1.5rem * var(--title-scale)); line-height: 1.1; transition: font-size .2s; }
+:root.portrait .gf-band.open .gf-band-name { font-size: calc(1.95rem * var(--title-scale)); }
+:root.portrait .gf-band-head .gf-band-facts, :root.portrait .gf-band.open .gf-band-facts { margin-top: .12rem; font-size: .88rem; }
+:root.portrait .gf-band:not(.open) .gf-band-facts > span { display: inline; }
+:root.portrait .gf-band:not(.open) .gf-band-facts > span:not(:last-child)::after { content: "·"; }
+/* Son titre la remplit : elle s'ouvre où qu'on la touche. */
+:root.portrait .gf-band:not(.open) .gf-band-head { flex: 1 0 auto; }
+:root.portrait .gf-band:not(.open) .gf-band-head::after { inset: 0; }
+:root.portrait .gf-band-rows { position: relative; left: auto; top: auto; bottom: auto; width: auto; padding: .15rem 2.15rem 1.1rem; overflow: visible; }
+:root.portrait .gf-band:not(.open) .gf-band-rows { display: none; }
+
+/* ── LES GRANDS TITRES ── l'autre dessin, au choix : le titre du front, répété, sans une boîte. Les mêmes bandes, les mêmes
+   lignes ; `--shift`, `--size` et `--fade` viennent de la place de chacune (settings/Bands.jsx). */
+.gf-backs { display: none; }
+:root.look-menus-titles .gf-backs { position: absolute; z-index: 0; inset: 0 -9%; display: flex; gap: .5rem; opacity: .5; }
+:root.look-menus-titles .gf-backs > .gf-band-art { position: relative; inset: auto; flex: 1; }
+:root.look-menus-titles .gf-backs .bi { left: 50%; top: 12%; font-size: calc(var(--gameflex-visible-height) * .3); transform: translateX(-50%) skewX(var(--slope)); opacity: .26; }
+:root.look-menus-titles .gf-backs::after { content: ""; position: absolute; inset: 0 9%;
+    background: linear-gradient(90deg, rgba(7, 8, 11, .95) 0%, rgba(7, 8, 11, .9) 56%, rgba(7, 8, 11, .82) 74%, rgba(7, 8, 11, 0) 98%); }
+:root.look-menus-titles .gf-wall { left: 0; right: 0; display: block; }
+:root.look-menus-titles .gf-wall .gf-band { position: static; }
+:root.look-menus-titles .gf-wall .gf-band-art { display: none; }
+:root.look-menus-titles .gf-wall .gf-band-in { position: static; transform: none; }
+:root.look-menus-titles .gf-wall .gf-band-head, :root.look-menus-titles .gf-wall .gf-band.open .gf-band-head { position: absolute; left: 5.2rem; right: auto; top: 50%; width: max-content;
+    max-width: 23rem; height: auto; transform-origin: 0 50%;
+    transform: translateY(calc(-50% + var(--shift))) scale(var(--size)); opacity: var(--fade); transition: transform .26s var(--ease), opacity .2s; }
+:root.look-menus-titles .gf-wall .gf-band-name, :root.look-menus-titles .gf-wall .gf-band.open .gf-band-name { position: static; font-size: calc(3.1rem * var(--title-scale)); line-height: 1;
+    white-space: nowrap; transform: none; }
+:root.look-menus-titles .gf-wall .gf-band-head::after { content: none; }
+:root.look-menus-titles .gf-wall .gf-band.open .gf-band-head::before { content: ""; position: absolute; left: -1.5rem; top: .08em; width: .42rem; height: 2.5rem; border-radius: 2px;
+    background: var(--tone-ink); transform: skewX(var(--lean)); }
+:root.look-menus-titles .gf-wall .gf-band-facts { display: none; }
+:root.look-menus-titles .gf-wall .gf-band-rows { left: 29.5rem; top: 50%; bottom: auto; width: min(33rem, 100% - 31rem); max-height: calc(100% - var(--bar-h) - 2rem); padding-bottom: 0;
+    transform: translateY(-50%); }
+:root.look-menus-titles .gf-wall .gf-band:not(.open) .gf-band-rows { display: none; }
+:root.look-menus-titles.short .gf-wall .gf-band-head, :root.look-menus-titles.short .gf-wall .gf-band.open .gf-band-head { left: 3.6rem; max-width: 14rem; }
+:root.look-menus-titles.short .gf-wall .gf-band-name, :root.look-menus-titles.short .gf-wall .gf-band.open .gf-band-name { font-size: calc(2rem * var(--title-scale)); }
+:root.look-menus-titles.short .gf-wall .gf-band.open .gf-band-head::before { height: 1.7rem; }
+:root.look-menus-titles.short .gf-wall .gf-band-rows { left: 19rem; width: min(25rem, 100% - 20rem); }
+:root.look-menus-titles.portrait .gf-backs::after { background: linear-gradient(180deg, rgba(7, 8, 11, .1) 18%, rgba(7, 8, 11, .82) 55%, var(--bg) 78%); }
+:root.look-menus-titles.portrait .gf-wall { display: flex; justify-content: safe flex-end; gap: 0; padding: .4rem 2.15rem 1.9rem; }
+:root.look-menus-titles.portrait .gf-wall .gf-band { flex: none; min-height: 0; max-height: none; }
+:root.look-menus-titles.portrait .gf-wall .gf-band-head, :root.look-menus-titles.portrait .gf-wall .gf-band.open .gf-band-head { position: relative; left: auto; top: auto; max-width: none;
+    min-height: 0; padding: .42rem 0; transform: none; opacity: 1; }
+:root.look-menus-titles.portrait .gf-wall .gf-band-head > .bi { display: none; }
+:root.look-menus-titles.portrait .gf-wall .gf-band-name { font-size: calc(1.4rem * var(--title-scale)); line-height: 1.12; color: rgba(243, 245, 249, .46); }
+:root.look-menus-titles.portrait .gf-wall .gf-band.open .gf-band-name { font-size: calc(2.4rem * var(--title-scale)); color: #fff; padding-left: 1.15rem; }
+:root.look-menus-titles.portrait .gf-wall .gf-band.open .gf-band-head::before { left: 0; top: .5rem; height: 1.95rem; }
+:root.look-menus-titles.portrait .gf-wall .gf-band-rows { position: relative; left: auto; top: auto; width: auto; max-height: none; padding: 0 0 .5rem; transform: none; }
+
+/* UNE BANDE FERMÉE DANS LA LUMIÈRE, debout, s'inverse tout entière : son fond clair, son nom et ses faits sombres. */
+:root:not(.pointing) .gf-band-head.is-focus { isolation: isolate; box-shadow: none; --text-3: var(--ink-2); }
+:root:not(.pointing) .gf-band-head.is-focus::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--light); transform: skewY(var(--lean-flat)); }
+:root:not(.pointing) .gf-wall .gf-band .gf-band-head.is-focus .gf-band-name { color: var(--ink); }
+:root:not(.pointing) .gf-band-head.is-focus .gf-band-facts { color: var(--ink-2); }
+:root.look-menus-titles:not(.pointing) .gf-band-head.is-focus::before { inset: 0 -1rem; border-radius: var(--gf-radius); }
+
+/* ── UNE PAGE OUVERTE ── sa bande reste à gauche, avec ses pages, et la page prend la place des autres. */
+.gf-page { overflow: hidden; }
+/* `--side-x` : où commencent son titre et sa liste, à l'écart de la caméra d'un téléphone couché. */
+.gf-side { --side-x: max(2.6rem, env(safe-area-inset-left)); position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 31%; }
+.gf-side .gf-band-art { left: calc(-2 * var(--over)); }
+.gf-side .gf-band-art > .bi { left: 56%; top: 6%; font-size: calc(var(--gameflex-visible-height) * .42); transform: translateX(-50%) skewX(var(--slope)); }
+/* La jaquette d'un jeu sans fond, au milieu de sa bande ; à droite, debout. */
+.gf-band-art .vis-panel { left: 50%; top: 11%; height: 40%; }
+:root.portrait .gf-band-art .vis-panel { left: 80%; top: 50%; height: 78%; transform: translate(-50%, -50%); }
+/* L'image d'un jeu à la place de l'icône : un voile garde le texte lisible. */
+.gf-side.gf-pictured .gf-band-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 8, 11, .25) 0%, rgba(7, 8, 11, .55) 40%, rgba(7, 8, 11, .9) 80%); }
+:root.look-menus-titles .gf-side:not(.gf-pictured) .gf-band-art { transform: none; opacity: .5; }
+/* Le retour et le nom de la bande sur une même ligne (le porteur, 2026-12-29) ; un long nom monte, ses pages ne bougent pas. */
+.gf-side-head { position: absolute; left: var(--side-x); right: .6rem; bottom: calc(48% - 1.9rem); display: flex; align-items: center; gap: .95rem; }
+.gf-side-head > div { flex: 1 1 auto; min-width: 0; }
+.gf-side-head .btn-icon { width: 2.9rem; height: 2.9rem; }
+.gf-side .gf-band-name { display: block; overflow-wrap: normal; font-size: calc(1.9rem * var(--title-scale) * var(--fit, 1)); }
+.gf-side .gf-band-facts { margin-top: .2rem; font-size: .9rem; }
+.gf-index { position: absolute; left: calc(var(--side-x) - .9rem); right: calc(1rem + var(--over)); top: calc(52% + 2.9rem); bottom: 0; padding-bottom: 1rem; overflow: hidden auto; scrollbar-width: none; }
+.gf-index::-webkit-scrollbar { display: none; }
+.gf-index .gf-list { margin-inline: 0; }
+.gf-index .gf-row, .gf-index .gf-row + .gf-row { min-height: calc(var(--row) * .92); border-top-color: transparent; }
+.gf-index .gf-row-label { color: rgba(255, 255, 255, .86); font-weight: 550; }
+.gf-index .gf-row:disabled { opacity: .5; }
+.gf-index [aria-current] .gf-row-label { color: #fff; font-weight: 750; }
+.gf-index [aria-current]::after { content: ""; position: absolute; left: .2rem; top: 26%; bottom: 26%; width: .24rem; border-radius: 1px; background: var(--tone-ink); transform: skewX(var(--lean)); }
+:root:not(.pointing) .gf-index .gf-row.is-focus .gf-row-label { color: var(--ink); }
+.gf-content { position: absolute; z-index: 1; left: calc(31% + .7 * var(--over)); right: 0; top: 0; bottom: 0; padding: 6.2rem max(3.6rem, env(safe-area-inset-right)) 4rem 3.2rem;
+    overflow-y: auto; scrollbar-width: none; scroll-padding-top: 5.4rem;
+    -webkit-mask-image: linear-gradient(180deg, transparent 3.1rem, #000 5.2rem); mask-image: linear-gradient(180deg, transparent 3.1rem, #000 5.2rem); }
+.gf-content::-webkit-scrollbar { display: none; }
+.gf-content > * { max-width: 50rem; }
+.gf-page-title { margin: 0; font-size: calc(2.35rem * var(--title-scale)); line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
+.gf-page-title .badge { vertical-align: .25em; margin-left: .6rem; font-family: var(--font), sans-serif; font-size: .8rem; font-style: normal; letter-spacing: 0; }
+.gf-page-lead { margin: .5rem 0 0; max-width: 38rem; color: var(--text-2); font-size: 1.02rem; line-height: 1.4; }
+/* LE FIL D'ARIANE, au-dessus du titre d'une page plus bas que sa bande : les pages d'où elle s'ouvre. */
+.gf-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; margin: 0 0 .5rem; padding: 0; list-style: none; color: var(--text-3); font-size: var(--small); line-height: 1.35; }
+.gf-crumbs li { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; }
+.gf-crumbs li + li::before { content: "/"; color: var(--text-3); }
+.gf-crumbs a { color: var(--text-2); text-decoration: none; overflow-wrap: anywhere; }
+@media (hover: hover) { .gf-crumbs a:hover { color: #fff; text-decoration: underline; } }
+:root:not(.pointing) .gf-crumbs a.is-focus { box-shadow: 0 0 0 .2rem var(--light); background: var(--light); color: var(--ink); border-radius: 2px; }
+:root.short .gf-side-head { bottom: calc(76% - 2.7rem); gap: .75rem; }
+:root.short .gf-side-head .btn-icon { width: 2.6rem; height: 2.6rem; }
+:root.short .gf-side .gf-band-name { font-size: calc(1.35rem * var(--title-scale) * var(--fit, 1)); }
+:root.short .gf-side .gf-band-facts { display: none; }
+:root.short .gf-side .gf-band-art > .bi { top: auto; bottom: -9%; left: 66%; opacity: .12; }
+:root.short .gf-index { left: calc(var(--side-x) - .8rem); right: calc(.4rem + var(--over)); top: calc(24% + 3.4rem); }
+:root.short .gf-index .gf-row { min-height: calc(var(--row) * .74); }
+:root.short .gf-side { --side-x: max(1.5rem, env(safe-area-inset-left)); width: 30%; }
+:root.short .gf-content { left: calc(30% + .64 * var(--over)); padding: 3.9rem max(1.5rem, env(safe-area-inset-right)) 2rem 2.4rem; scroll-padding-top: 3.7rem;
+    -webkit-mask-image: linear-gradient(180deg, transparent 2.2rem, #000 3.6rem); mask-image: linear-gradient(180deg, transparent 2.2rem, #000 3.6rem); }
+:root.short .gf-page-title { font-size: calc(1.6rem * var(--title-scale)); }
+:root.tv .gf-side-head { left: var(--safe-x); } :root.tv .gf-index { left: calc(var(--safe-x) - var(--row-x)); }
+:root.tv .gf-content { padding-right: var(--safe-x); padding-bottom: var(--safe-y); }
+
+/* UN TÉLÉPHONE DEBOUT : la bande est en tête de la page, son titre dessus ; elle part avec ce qui défile, et une barre garde le
+   retour, d'où l'on vient et le titre. */
+:root.portrait .gf-page { overflow-y: auto; scrollbar-width: none; scroll-padding-top: calc(4.6rem + var(--camera)); }
+:root.portrait .gf-page::-webkit-scrollbar { display: none; }
+:root.portrait .gf-page > .topbar { display: none; }
+:root.portrait .gf-side { position: relative; width: auto; height: auto; min-height: calc(11.2rem + var(--camera)); display: flex; flex-direction: column; justify-content: flex-end;
+    padding: calc(5rem + var(--camera)) 1.25rem 1.6rem; }
+:root.portrait .gf-side .gf-band-art { left: -1rem; right: -1rem; top: -3rem; transform: skewY(var(--lean-flat));
+    background: linear-gradient(115deg, color-mix(in srgb, var(--tone) 96%, #fff), color-mix(in srgb, var(--tone) 68%, var(--bg)) 48%, color-mix(in srgb, var(--tone) 24%, var(--bg))); }
+:root.portrait .gf-side .gf-band-art > .bi { left: auto; right: .4rem; top: 3.6rem; font-size: 10rem; transform: skewY(calc(var(--lean-flat) * -1)); opacity: .16; }
+:root.portrait .gf-side .gf-page-title { position: relative; font-size: calc(2.15rem * var(--title-scale)); text-wrap: balance; }
+:root.portrait .gf-side.gf-pictured { min-height: calc(15rem + var(--camera)); }
+:root.portrait .gf-content { position: relative; left: auto; overflow: visible; padding: calc(17vw * var(--tan) + 1rem) 1.15rem 2.5rem; -webkit-mask-image: none; mask-image: none; }
+:root.portrait .gf-page-lead { margin-top: .1rem; }
+/* Un écran d'où l'on part garde la barre du haut, et sa bande commence sous elle. */
+:root.portrait .gf-page.gf-home > .topbar { display: grid; position: sticky; margin-bottom: calc(-1 * var(--bar-h)); }
+:root.portrait .gf-page.gf-home.gf-passed > .topbar { background: linear-gradient(180deg, var(--bg) 84%, transparent); }
+:root.portrait .gf-home .gf-side { min-height: calc(var(--bar-h) + 7rem); padding-top: calc(var(--bar-h) + 1.5rem); }
+:root.portrait .gf-home .gf-side .gf-band-art > .bi { top: calc(var(--bar-h) - .6rem); font-size: 8.4rem; }
+.gf-bar { position: sticky; z-index: 6; top: 0; height: 0; }
+.gf-bar > div { display: flex; align-items: center; gap: .8rem; padding: max(.85rem, env(safe-area-inset-top)) 1rem .9rem; }
+.gf-bar .btn-icon { width: 2.9rem; height: 2.9rem; }
+/* D'où l'on vient, puis, la page défilée, son titre dessous, en plus petit ; une page qui est toute sa bande n'a que lui, en grand. */
+.gf-bar > div > div { flex: 1 1 auto; min-width: 0; }
+.gf-bar b { display: block; max-height: 0; overflow: hidden; opacity: 0; color: var(--text-2); font-size: .86rem; font-weight: 550; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap;
+    transition: max-height .18s var(--ease), opacity .18s; }
+.gf-bar .gf-alone > b { color: #fff; font-size: 1.05rem; font-weight: 700; }
+.gf-bar .gf-crumbs { display: block; margin: 0; overflow: hidden; color: rgba(255, 255, 255, .92); font-size: .95rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.gf-bar .gf-crumbs a { color: rgba(255, 255, 255, .92); transition: padding .18s var(--ease); }
+/* Trop long, le fil défile sur sa ligne ; un nom de jeu se coupe avant de prendre tout l'écran. */
+.gf-bar .gf-trail { overflow-x: auto; scrollbar-width: none; }
+.gf-bar .gf-trail .gf-crumbs { display: flex; flex-wrap: nowrap; width: max-content; overflow: visible; }
+.gf-bar .gf-trail a { display: block; max-width: 11.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-bar .gf-trail { --before: 0px; --after: 0px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.gf-bar .gf-trail.gf-before { --before: 1.6rem; }
+.gf-bar .gf-trail.gf-after { --after: 1.6rem; }
+.gf-page.gf-passed .gf-bar > div { background: linear-gradient(180deg, var(--bg) 78%, transparent); }
+.gf-page.gf-passed .gf-bar b { max-height: 1.5rem; opacity: 1; }
+.gf-page.gf-passed .gf-bar .gf-crumbs a { padding-block: 0; }
+
+/* CE QU'UNE PAGE POSE AU BAS DE L'ÉCRAN, COMME EN PARTIE (`stage` : la manette de l'éditeur de disposition, chantier 103) : noire,
+   d'un bord à l'autre, sous la barre du haut. La page défile au-dessus d'elle ; `full`, elle a tout l'écran. */
+.settings-stage { position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; height: var(--stage-h); overflow: hidden; background: #000; color: #fff; touch-action: none; }
+.settings-stage.full { height: 100%; }
+.gf-staged .gf-content { bottom: var(--stage-h); }
+.gf-staged .gf-side { bottom: var(--stage-h); }
+:root.portrait .gf-staged { bottom: var(--stage-h); height: auto; }
+:root.portrait .gf-staged > .settings-stage { position: fixed; }
+
+/* LE PIED D'UNE PAGE. */
+.gf-footer { margin: calc(var(--between) + .4rem) 0 0; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--small); }
+.gf-footer a { color: var(--text-2); }
+@media (pointer: coarse) { .gf-footer a, .gf-crumbs a { padding-block: .6rem; } .gf-crumbs { margin-block: -.35rem .1rem; } }
+:root:not(.pointing) :is(.gf-footer a, .gf-item > a, .gf-prose a, .gf-link, .gf-note a).is-focus { box-shadow: 0 0 0 .2rem var(--light); border-radius: 2px; background: var(--light);
+    color: var(--ink); text-decoration: none; }

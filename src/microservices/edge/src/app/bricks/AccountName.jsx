@@ -9,15 +9,14 @@ import { AdminMark } from "./AdminMark.jsx";
 // identifiant va dans le sous-titre, seul, un @ devant (`atUsername`).
 //
 // LE BADGE EST LA COCHE DENTELÉE DE BOOTSTRAP ICONS (le porteur, 2026-11-14, chantier 53, P13 : « Remplace le bouclier
-// par un check avec patch-check-fill de bootstrap ») : `bi-patch-check-fill`, vert (`text-success`), la police d'icônes
-// du launcher — plus de bouclier.
+// par un check avec patch-check-fill de bootstrap ») : `bi-patch-check-fill`, vert — plus de bouclier.
 export function AccountName({ name, admin = false }) {
     const { t } = useTranslation();
 
     return (
         <>
             {name}
-            {admin && <AdminMark label={t("members.roleAdmin")} className="ms-2" />}
+            {admin && <AdminMark label={t("members.roleAdmin")} />}
         </>
     );
 }

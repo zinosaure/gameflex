@@ -36,9 +36,7 @@ func TestDeriveRomIDDiffersByName(t *testing.T) {
 
 func TestDeriveRomIDDiffersByConsole(t *testing.T) {
 	// Same title on two different consoles (e.g. a game re-released across
-	// generations) must NOT collide — ResolveCatalogRom keys strictly by id,
-	// and cross-console collisions would let one console's rescan silently
-	// resolve to another's file.
+	// generations) must NOT collide.
 	a := deriveRomID("nes", "Tetris")
 	b := deriveRomID("gbc", "Tetris")
 	if a == b {
@@ -49,12 +47,10 @@ func TestDeriveRomIDDiffersByConsole(t *testing.T) {
 // A folder containing exactly ONE file (a common ROM layout — one .iso per
 // named folder, e.g. PSP games) must still resolve as a DIRECTORY
 // (IsDir=true, file joined onto {consoleDir}/{Title}/), not be confused
-// with a genuinely loose file sitting directly in consoleDir — both used to
-// produce len(Files)==1, which crashed ResolveCatalogRom into joining the
-// inner filename straight onto consoleDir (missing the folder segment) —
-// the real "Failed to read ROM: ... no such file or directory" bug this
-// guards against, reproduced with a real PSP library folder in production.
-func TestResolveCatalogRomSingleFileFolder(t *testing.T) {
+// with a genuinely loose file sitting directly in consoleDir: that was the
+// real "Failed to read ROM: ... no such file or directory" bug this guards
+// against, reproduced with a real PSP library folder in production.
+func TestResolveRomSingleFileFolder(t *testing.T) {
 	root := t.TempDir()
 	consoleDir := filepath.Join(root, "psp")
 	gameDir := filepath.Join(consoleDir, "Some Game [X]")
@@ -66,16 +62,12 @@ func TestResolveCatalogRomSingleFileFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := RescanCatalog(root); err != nil {
-		t.Fatalf("RescanCatalog failed: %v", err)
-	}
-
 	// La référence que le kernel aurait donnée : console + nom sur le disque —
 	// ici le nom du DOSSIER, qu'aucune extension ne suit. C'est pourquoi un
 	// jeu-dossier garde son identifiant à travers le changement du 2026-09-18.
-	path, isDir, err := ResolveCatalogRom(root, "psp", deriveRomID("psp", "Some Game [X]"))
+	path, isDir, err := ResolveRom(root, "psp", deriveRomID("psp", "Some Game [X]"))
 	if err != nil {
-		t.Fatalf("ResolveCatalogRom failed: %v", err)
+		t.Fatalf("ResolveRom failed: %v", err)
 	}
 	if !isDir {
 		t.Errorf("isDir = false, want true — a single-file folder must still resolve as a directory")
@@ -93,7 +85,7 @@ func TestResolveCatalogRomSingleFileFolder(t *testing.T) {
 
 // A genuinely loose file directly in consoleDir (no wrapping folder) must
 // keep resolving as a plain file, not get misidentified as a directory.
-func TestResolveCatalogRomLooseFile(t *testing.T) {
+func TestResolveRomLooseFile(t *testing.T) {
 	root := t.TempDir()
 	consoleDir := filepath.Join(root, "nes")
 	if err := os.MkdirAll(consoleDir, 0o755); err != nil {
@@ -104,15 +96,11 @@ func TestResolveCatalogRomLooseFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := RescanCatalog(root); err != nil {
-		t.Fatalf("RescanCatalog failed: %v", err)
-	}
-
 	// La référence que le kernel aurait donnée : console + nom sur le disque,
 	// extension comprise puisque le jeu est un fichier libre.
-	path, isDir, err := ResolveCatalogRom(root, "nes", deriveRomID("nes", "Loose Game.nes"))
+	path, isDir, err := ResolveRom(root, "nes", deriveRomID("nes", "Loose Game.nes"))
 	if err != nil {
-		t.Fatalf("ResolveCatalogRom failed: %v", err)
+		t.Fatalf("ResolveRom failed: %v", err)
 	}
 	if isDir {
 		t.Errorf("isDir = true, want false — a loose file must not be treated as a directory")
@@ -143,11 +131,37 @@ func TestReferencesMatchTheSharedGoldenValue(t *testing.T) {
 	if err := os.WriteFile(romPath, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := RescanCatalog(root); err != nil {
-		t.Fatalf("RescanCatalog : %v", err)
-	}
-	path, isDir, err := ResolveCatalogRom(root, "nes", golden)
+	path, isDir, err := ResolveRom(root, "nes", golden)
 	if err != nil || isDir || path != romPath {
-		t.Errorf("ResolveCatalogRom(nes, %s) = (%q, %v, %v), want (%q, false, nil)", golden, path, isDir, err, romPath)
+		t.Errorf("ResolveRom(nes, %s) = (%q, %v, %v), want (%q, false, nil)", golden, path, isDir, err, romPath)
+	}
+}
+
+// CE QUE LE KERNEL NE LISTE PAS NE SE LANCE PAS : un fichier que la console n'accepte pas, une entrée cachée, une référence
+// d'une autre console, un chemin qui remonte.
+func TestResolveRomFollowsTheRuleOfTheList(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"gbc/Pokemon.sav", "gbc/.Tetris.gbc", "gbc/Tetris.gbc", "nes/Tetris.nes"} {
+		file := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"Pokemon.sav", ".Tetris.gbc", "Absent.gbc"} {
+		if path, _, err := ResolveRom(root, "gbc", deriveRomID("gbc", name)); err == nil {
+			t.Errorf("%s se lance : %s", name, path)
+		}
+	}
+	if path, _, err := ResolveRom(root, "nes", deriveRomID("gbc", "Tetris.gbc")); err == nil {
+		t.Errorf("la référence d'une autre console se lance : %s", path)
+	}
+	if path, _, err := ResolveRom(root, "../gbc", deriveRomID("../gbc", "Tetris.gbc")); err == nil {
+		t.Errorf("hors de la racine : %s", path)
+	}
+	if path, _, err := ResolveRom(root, "gbc", deriveRomID("gbc", "Tetris.gbc")); err != nil || path != filepath.Join(root, "gbc", "Tetris.gbc") {
+		t.Errorf("Tetris.gbc : %q, %v", path, err)
 	}
 }

@@ -3,7 +3,7 @@
   "games": {
     "dir": "/opt/game",
     "rules": [],
-    "scan_dir_for": { "filename": "eboot.bin" }
+    "scan_dir_for": [{ "filename": "eboot.bin" }]
   },
   "launch": {
     "bin": "/opt/run-astrohybrid.sh",

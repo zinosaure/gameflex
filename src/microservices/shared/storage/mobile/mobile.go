@@ -9,9 +9,10 @@
 // convention de rangement, la hiérarchie des descripteurs — dans un paquet
 // pur, testable sans téléphone.
 //
-// La règle qui justifie tout ça : le scan est écrit UNE fois. Ses règles ont
-// coûté quatre bugs trouvés sur une vraie bibliothèque de 23 000 jeux ; les
-// réécrire en Java, c'est signer pour les retrouver un par un.
+// La règle qui justifie tout ça : la convention est écrite UNE fois
+// (storage.ScanConvention). Ses règles ont coûté quatre bugs trouvés sur une
+// vraie bibliothèque de 23 000 jeux ; les réécrire en Java, c'est signer pour
+// les retrouver un par un.
 package mobile
 
 import (
@@ -32,51 +33,27 @@ type SourceSpec struct {
 	Root string `json:"root"`
 }
 
-// Scan parcourt les sources LOCALES de la bibliothèque et rend les jeux
-// trouvés, en JSON — chacune posée sur un dossier des jeux, rangé selon la
-// convention `<consoleid>/<jeu>` (chantier 15).
+// Sources — les sources de la bibliothèque, que l'application donne en JSON : des dossiers de cet appareil, chacun posé sur
+// ses jeux, rangés selon la convention `<consoleid>/<jeu>` (chantier 15).
 //
 // La bibliothèque n'a que des sources locales : un partage se lit par un serveur qui le prête (`#808`). Un autre
-// type est une erreur qui le nomme.
-//
-// Une erreur revient en erreur, jamais en JSON vide : « aucun jeu » et « je
-// n'ai pas pu lire » sont deux réponses différentes, et les confondre donne
-// une bibliothèque vide sans raison affichée.
-func Scan(sourcesJSON string) (string, error) {
+// type est une erreur qui le nomme. Du JSON illisible aussi : « aucun jeu » et « je n'ai pas pu lire » sont deux
+// réponses différentes, et les confondre donne une bibliothèque vide sans raison affichée.
+func Sources(sourcesJSON string) ([]SourceSpec, error) {
 	var specs []SourceSpec
 	if err := json.Unmarshal([]byte(sourcesJSON), &specs); err != nil {
-		return "", fmt.Errorf("sources illisibles : %w", err)
+		return nil, fmt.Errorf("sources illisibles : %w", err)
 	}
-
-	var games []storage.Game
 	for _, spec := range specs {
 		if spec.Kind != "" && spec.Kind != "local" {
-			return "", fmt.Errorf("source %q : type %q inconnu pour une bibliothèque", spec.Name, spec.Kind)
+			return nil, fmt.Errorf("source %q : type %q inconnu pour une bibliothèque", spec.Name, spec.Kind)
 		}
-		source, err := storage.NewLocalSource(spec.Name, spec.Root)
-		if err != nil {
-			return "", fmt.Errorf("source %q : %w", spec.Name, err)
+		if spec.Name == "" {
+			return nil, storage.ErrEmptyName
 		}
-		found, err := storage.ScanConvention(source, "")
-		if err != nil {
-			return "", err
-		}
-		games = append(games, found...)
-	}
-	// Une tranche nil se sérialise en `null`, pas en `[]` — et l'appelant se
-	// prend un « Value null ... cannot be converted » au lieu d'une
-	// bibliothèque vide. « Rien trouvé » est une réponse, elle doit avoir la
-	// même forme que les autres.
-	if games == nil {
-		games = []storage.Game{}
 	}
 
-	out, err := json.Marshal(games)
-	if err != nil {
-		return "", err
-	}
-
-	return string(out), nil
+	return specs, nil
 }
 
 // Consoles rend les consoles connues, en JSON — de quoi grouper la

@@ -5,13 +5,12 @@ import { openSocket } from "../../../libs/open-socket.js";
 // NO_POSTER — l'affiche de TOUTE vidéo de flux : une image transparente d'un
 // pixel. Sans affiche, la WebView d'Android dessine la sienne tant qu'aucune
 // image n'est arrivée — un gris uni et un grand triangle de lecture, étiré par
-// « cover » —, là où la page voulait montrer ce qu'il y a derrière (le fond de
-// l'écran de lancement, LAUNCH_BACKGROUND). Vu sur le téléphone le
-// 2026-11-06, un lancement refusé avant la première image.
+// « cover » —, là où la page voulait montrer ce qu'il y a derrière. Vu sur le
+// téléphone le 2026-11-06, un lancement refusé avant la première image.
 export const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 // ICE_SERVERS — les serveurs ICE de TOUTE RTCPeerConnection de la page
-// (GatewayWebRTC, l'arrière-plan du lancement) : un STUN public, assez pour
+// (GatewayWebRTC) : un STUN public, assez pour
 // que deux pairs trouvent un chemin direct. La passerelle tient le même côté
 // serveur (remote-play, internal/ice_servers).
 //
@@ -41,7 +40,7 @@ export function applyLowLatencyAnswerSdp(sdp) {
 
 // LA PISTE DU MICRO (chantier 71, gatewaystreams/voice.go) : la seule piste audio que l'offre de la passerelle attend de
 // la page (`recvonly`). Repérée par son `mid`, elle passe en envoi avant la réponse ; le micro s'y branche ensuite sans
-// renégocier (`replaceTrack`). Une offre sans voix (une vignette, le fond du lancement) n'en a pas : null.
+// renégocier (`replaceTrack`). Une offre sans voix (une vignette) n'en a pas : null.
 export function micTransceiverOf(pc, offerSdp) {
     const section = (offerSdp || "").split(/\r?\nm=/).slice(1).find((media) => media.startsWith("audio") && /\r?\na=recvonly/.test(media));
     const mid = section?.match(/\r?\na=mid:(\S+)/)?.[1];
@@ -65,9 +64,6 @@ export function micTransceiverOf(pc, offerSdp) {
 // collectes sont finies et la réponse partie. Le viewer lui survit, et se rend
 // par son DELETE. `onSocket` le reçoit dès qu'il existe, pour qui doit pouvoir
 // le fermer plus tôt.
-//
-// Deux appelants : la vidéo d'une partie (GatewayWebRTC) et le fond de l'écran
-// de lancement (launch-backdrop.js, chantier 35).
 //
 // Rend `{ mic }` : la piste du micro quand l'offre en prévoit une (micTransceiverOf), sinon null.
 export async function answerGatewayOffer(pc, gateway, origin, onSocket = null) {

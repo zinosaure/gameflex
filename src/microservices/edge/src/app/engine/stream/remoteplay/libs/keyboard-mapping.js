@@ -12,9 +12,8 @@ import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/game-
 // the trace on every repeat.
 const loggedUnmappedKeys = new Set();
 
-// Skeleton's global spatial navigation (skeleton.js's useKeyboard →
-// navigateFocus) listens on window and moves focus onto the menu buttons
-// on every arrow press. Streaming pages own the arrows: they belong to the
+// The interface's own navigation (libs/input.js) listens on window and
+// moves the light onto its buttons on every arrow press. Streaming pages own the arrows: they belong to the
 // game, never to the UI (see the stopPropagation in handleKeyDown).
 const NAV_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 

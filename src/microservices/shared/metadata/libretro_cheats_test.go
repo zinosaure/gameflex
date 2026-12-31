@@ -74,18 +74,36 @@ func TestCheatsOfTheExactVersionByCRC(t *testing.T) {
 	})
 	root := t.TempDir()
 
-	got, err := LibretroCheats(context.Background(), root, "snes", game, "ref")
+	got, err := LibretroCheats(context.Background(), root, "snes", game, "ref", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"AR", "GG", "USA"}; !reflect.DeepEqual(asStrings(got), want) {
 		t.Fatalf("got %q, want %q", asStrings(got), want)
 	}
-	if _, err := LibretroCheats(context.Background(), root, "snes", game, "ref"); err != nil || listed.Load() != 1 {
+	if _, err := LibretroCheats(context.Background(), root, "snes", game, "ref", ""); err != nil || listed.Load() != 1 {
 		t.Fatalf("the listing is asked again: %d requests, %v", listed.Load(), err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "cache", "metadata", "sources", "libretro-database", "cht", snesSystem+".txt")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// LES CODES DE LA COPIE QU'ON JOUE (`#1057`) : ceux d'une version ne valent pas pour une autre de la même archive.
+func TestCheatsOfThePlayedCopy(t *testing.T) {
+	game := copiesOf(t, filepath.Join(t.TempDir(), "Super Mario World.zip"), "Super Mario World (J) [b1].sfc", "Super Mario World (USA).sfc")
+	fakeDatabase(t, map[string]string{
+		"developer/" + snesSystem + ".dat": fieldDat(snesSystem, "developer", [3]string{"Super Mario World (Japan)", "Nintendo EAD", romCRC32("le plus gros")},
+			[3]string{"Super Mario World (USA)", "Nintendo EAD", romCRC32("")}),
+	})
+	fakeCheats(t, map[string][]string{snesSystem: {"Super Mario World (Japan).cht", "Super Mario World (USA).cht"}},
+		map[string]string{snesSystem + "/Super Mario World (Japan).cht": "JP", snesSystem + "/Super Mario World (USA).cht": "USA"})
+	root := t.TempDir()
+
+	for played, want := range map[string]string{"": "JP", "Super Mario World (USA).sfc": "USA"} {
+		if got, err := LibretroCheats(context.Background(), root, "snes", game, "ref", played); err != nil || !reflect.DeepEqual(asStrings(got), []string{want}) {
+			t.Errorf("la copie %q : %q, %v ; attendu %q", played, asStrings(got), err, want)
+		}
 	}
 }
 
@@ -100,16 +118,16 @@ func TestCheatsByAnIdenticalNameOnly(t *testing.T) {
 	})
 	root := t.TempDir()
 
-	got, err := LibretroCheats(context.Background(), root, "nes", rom(t, "Kid Icarus (USA, Europe).nes"), "ref")
+	got, err := LibretroCheats(context.Background(), root, "nes", rom(t, "Kid Icarus (USA, Europe).nes"), "ref", "")
 	if err != nil || !reflect.DeepEqual(asStrings(got), []string{"KI"}) {
 		t.Fatalf("by its name: %q, %v", asStrings(got), err)
 	}
 
 	before := listed.Load()
-	if _, err := LibretroCheats(context.Background(), root, "nes", rom(t, "Kid Icarus (U) [!].nes"), "ref"); !errors.Is(err, ErrNoCheats) {
+	if _, err := LibretroCheats(context.Background(), root, "nes", rom(t, "Kid Icarus (U) [!].nes"), "ref", ""); !errors.Is(err, ErrNoCheats) {
 		t.Fatalf("a GoodNES name: %v", err)
 	}
-	if _, err := LibretroCheats(context.Background(), root, "nope", rom(t, "Jeu.bin"), "ref"); !errors.Is(err, ErrNoCheats) {
+	if _, err := LibretroCheats(context.Background(), root, "nope", rom(t, "Jeu.bin"), "ref", ""); !errors.Is(err, ErrNoCheats) {
 		t.Fatalf("an unknown console: %v", err)
 	}
 	if listed.Load() != before {
@@ -127,7 +145,7 @@ func TestNoCheatsForASystemWithoutFolder(t *testing.T) {
 	root := t.TempDir()
 
 	for range 2 {
-		if _, err := LibretroCheats(context.Background(), root, "nes", game, "ref"); !errors.Is(err, ErrNoCheats) {
+		if _, err := LibretroCheats(context.Background(), root, "nes", game, "ref", ""); !errors.Is(err, ErrNoCheats) {
 			t.Fatalf("no folder: %v", err)
 		}
 	}
@@ -176,12 +194,12 @@ func TestCheatsOfAPS1VersionInTheRedumpDat(t *testing.T) {
 		"Crash Team Racing [E-F-G-I-N-S] [SCES-02105] [Patched].bin": "CTR",
 		"Jackie Chan Stuntmaster [E] [SCES-01444].bin":               "Jackie",
 	} {
-		got, err := LibretroCheats(context.Background(), root, "ps1", rom(t, game), "ref")
+		got, err := LibretroCheats(context.Background(), root, "ps1", rom(t, game), "ref", "")
 		if err != nil || !reflect.DeepEqual(asStrings(got), []string{want}) {
 			t.Errorf("%s : %q, %v ; attendu %q", game, asStrings(got), err, want)
 		}
 	}
-	if _, err := LibretroCheats(context.Background(), root, "ps1", rom(t, "Jeu [SLES-00001].bin"), "ref"); !errors.Is(err, ErrNoCheats) {
+	if _, err := LibretroCheats(context.Background(), root, "ps1", rom(t, "Jeu [SLES-00001].bin"), "ref", ""); !errors.Is(err, ErrNoCheats) {
 		t.Errorf("deux versions qui ne diffèrent que par leurs langues : %v", err)
 	}
 }
@@ -214,12 +232,12 @@ func TestCheatsOfAPSPVersionBySerial(t *testing.T) {
 		"Crisis Core - Final Fantasy VII [F] [ULES-01045].iso":                 "CC FR",
 		"Grand Theft Auto - Liberty City Stories [E-F-G-I-S] [ULES-00151].iso": "LCS",
 	} {
-		got, err := LibretroCheats(context.Background(), root, "psp", rom(t, game), "ref")
+		got, err := LibretroCheats(context.Background(), root, "psp", rom(t, game), "ref", "")
 		if err != nil || !reflect.DeepEqual(asStrings(got), []string{want}) {
 			t.Errorf("%s : %q, %v ; attendu %q", game, asStrings(got), err, want)
 		}
 	}
-	if _, err := LibretroCheats(context.Background(), root, "psp", rom(t, "Tekken 6 [ULES-01512].iso"), "ref"); !errors.Is(err, ErrNoCheats) {
+	if _, err := LibretroCheats(context.Background(), root, "psp", rom(t, "Tekken 6 [ULES-01512].iso"), "ref", ""); !errors.Is(err, ErrNoCheats) {
 		t.Errorf("un numéro que le .dat ne connaît pas : %v", err)
 	}
 }
@@ -255,11 +273,11 @@ func TestCheatsOfAGoodNESCopyByItsContent(t *testing.T) {
 	})
 	root := t.TempDir()
 
-	got, err := LibretroCheats(context.Background(), root, "nes", write("Kid Icarus (U) [!].nes", goodNES, data), "ref")
+	got, err := LibretroCheats(context.Background(), root, "nes", write("Kid Icarus (U) [!].nes", goodNES, data), "ref", "")
 	if err != nil || !reflect.DeepEqual(asStrings(got), []string{"KI"}) {
 		t.Fatalf("la copie GoodNES : %q, %v", asStrings(got), err)
 	}
-	if _, err := LibretroCheats(context.Background(), root, "nes", write("Kid Icarus (U) [h1].nes", goodNES, append(data, '!')), "ref"); !errors.Is(err, ErrNoCheats) {
+	if _, err := LibretroCheats(context.Background(), root, "nes", write("Kid Icarus (U) [h1].nes", goodNES, append(data, '!')), "ref", ""); !errors.Is(err, ErrNoCheats) {
 		t.Fatalf("un hack : %v", err)
 	}
 }

@@ -3,8 +3,12 @@ package docker
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"gameflex/consoles"
 )
 
 // LES ÉMULATEURS DE CHAQUE CONSOLE, ET L'IMAGE DE CHACUN.
@@ -31,10 +35,9 @@ import (
 // mêmes sauvegardes du compte pour les deux émulateurs, qui rangent leur NAND
 // de la même façon (héritage yuzu).
 //
-// LES PORTS PC (chantier 40) sont une console à part, `ports`, dont chaque
-// « émulateur » est un port : un jeu recompilé, qui ne lit de sa ROM que les
-// données. Chacun a son image et son dossier — `params` le nomme sous
-// `saves/<compte>/streamex/ports/`, `data` dit où le port le cherche.
+// LES PORTS SONT CEUX DE « PC (Ports) » (`#1102`), chacun avec son image et son
+// dossier : `data` dit où il le cherche. Les jeux qu'ils lancent, et leurs
+// sauvegardes, sont à d'autres consoles (SpawnSpec.GameConsole).
 //
 // `writeWatch` : l'émulateur suit les écritures dans la mémoire du jeu par
 // userfaultfd (la couche GPU de Kyty dans AstroHybrid). Sans lui, il retombe sur
@@ -45,8 +48,8 @@ import (
 //
 // SYS_PTRACE ne suffit pas : le profil seccomp par défaut de Docker (moby/profiles
 // seccomp v0.1.0, celui de Docker 29) ne laisse jamais passer userfaultfd. Le
-// conteneur reçoit donc ce profil-là, recopié tel quel, userfaultfd en plus — et
-// rien d'autre (seccomp-userfaultfd.json ; « unconfined » ouvrirait tout).
+// conteneur reçoit donc ce profil-là, userfaultfd en plus — et rien d'autre
+// (writeWatchSeccomp, seccomp.go).
 type streamexEmulator struct {
 	core       string
 	params     string
@@ -54,11 +57,6 @@ type streamexEmulator struct {
 	data       string
 	writeWatch bool
 }
-
-// userfaultfdSeccomp — le profil seccomp par défaut de Docker, userfaultfd en plus (voir streamexEmulator).
-//
-//go:embed seccomp-userfaultfd.json
-var userfaultfdSeccomp string
 
 var streamexEmulators = map[string][]streamexEmulator{
 	"switch": {
@@ -74,13 +72,11 @@ var streamexEmulators = map[string][]streamexEmulator{
 	"xbox":    {{core: "xemu (streamex)", params: "xemu", image: "streamex-xbox"}},
 	"wiiu":    {{core: "Cemu (streamex)", params: "cemu", image: "streamex-wiiu"}},
 	"ps4":     {{core: "shadPS4 (streamex)", params: "shadps4", image: "streamex-ps4"}},
-	"ps5": {
-		{core: "KytyPS5 (streamex)", params: "kyty", image: "streamex-ps5"},
-		// LE PORT, SECOND CŒUR DE LA PS5 (chantiers 72, 89 et 91) : AstroHybrid. Son dossier porte la construction du
-		// jeu et ses caches ; ses sauvegardes de jeu sont celles de la PS5 (savedata), partagées avec Kyty.
-		{core: "AstroHybrid (streamex)", params: "astrohybrid", image: "streamex-ports-astrohybrid", data: "/root/.local/share/astrohybrid", writeWatch: true},
-	},
-	"xbox360": {{core: "Xenia Canary (streamex)", params: "xenia", image: "streamex-xbox360"}},
+	"ps5":     {{core: "KytyPS5 (streamex)", params: "kyty", image: "streamex-ps5"}},
+	// AstroHybrid (chantiers 72, 89 et 91) : son dossier porte la construction du jeu et ses caches ; ses sauvegardes de jeu sont celles
+	// de la PS5 (savedata), partagées avec Kyty.
+	consoles.PortsID: {{core: "AstroHybrid (streamex)", params: "astrohybrid", image: "streamex-ports-astrohybrid", data: "/root/.local/share/astrohybrid", writeWatch: true}},
+	"xbox360":        {{core: "Xenia Canary (streamex)", params: "xenia", image: "streamex-xbox360"}},
 	// LA CONSOLE PC (chantier 97) : Wine, DXVK et VKD3D-Proton, trois archives que l'image déballe. Et Proton, le second
 	// (chantier 99) : GE-Proton, le Wine de Valve avec ses correctifs par jeu (protonfixes) et les codecs des vidéos, dans
 	// une image à part. Les deux jouent la même installation (installs/pc/<jeu>) : changer d'émulateur ne réinstalle rien.
@@ -184,6 +180,61 @@ func (dockerClient *Client) RequiredEmulators(ctx context.Context) []RequiredEmu
 	}
 
 	return required
+}
+
+// ImageReady — l'image des parties d'une console récente est-elle sur cette machine ? Sinon, le refus qu'aurait son
+// lancement (ErrImageNotInstalled, ou ErrImageMissing quand elle se reconstruit). À DEMANDER AVANT LE BIOS ET L'ÉMULATEUR
+// (`#1053`) : sans elle ils ne servent à rien, et un serveur neuf les faisait chercher d'abord.
+func (dockerClient *Client) ImageReady(ctx context.Context, console, core string) error {
+	image := sessionImage(dockerClient.config, console, core)
+	switch {
+	case image == "":
+	case dockerClient.hasImage(ctx, image):
+		return nil
+	case dockerClient.EnsureImageBuilt(image):
+		return fmt.Errorf("%w: %s", ErrImageMissing, image)
+	}
+
+	return fmt.Errorf("%w: %s", ErrImageNotInstalled, console)
+}
+
+// NotInstalled — les consoles récentes dont aucune image n'est sur cette machine, et que rien ne construira ici : une
+// commande les y met, que leur page donne à l'administrateur. Pas les ports, qui ne se publient pas (PortsInstalled).
+func (dockerClient *Client) NotInstalled(ctx context.Context) []string {
+	missing := []string{}
+	for console, emulators := range streamexEmulators {
+		if console != consoles.PortsID && !slices.ContainsFunc(emulators, func(emulator streamexEmulator) bool {
+			image := sessionImage(dockerClient.config, console, emulator.core)
+			if image == "" {
+				return false
+			}
+			_, builds := buildRecipe(image)
+
+			return builds || dockerClient.hasImage(ctx, image)
+		}) {
+			missing = append(missing, console)
+		}
+	}
+	sort.Strings(missing)
+
+	return missing
+}
+
+// PortsInstalled — un port tourne-t-il sur cette machine (`#1102`) ? Leur image ne se publie pas : elle n'est que là où on la construit.
+func (dockerClient *Client) PortsInstalled(ctx context.Context) bool {
+	return slices.ContainsFunc(streamexEmulators[consoles.PortsID], func(emulator streamexEmulator) bool {
+		image := sessionImage(dockerClient.config, consoles.PortsID, emulator.core)
+		_, builds := buildRecipe(image)
+
+		return image != "" && (builds || dockerClient.hasImage(ctx, image))
+	})
+}
+
+// hasImage — cette image est-elle là ? Un démon qui ne répond pas ne dit pas qu'elle manque.
+func (dockerClient *Client) hasImage(ctx context.Context, image string) bool {
+	_, _, err := dockerClient.dockerClient.ImageInspectWithRaw(ctx, image)
+
+	return err == nil || !isImageMissing(err)
 }
 
 // RequiredEmulatorFor — le fichier qu'attend l'image d'un lancement (le premier

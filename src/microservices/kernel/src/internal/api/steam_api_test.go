@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/docker"
 	"gameflex/storage"
@@ -173,5 +174,50 @@ func TestASteamGameIsNeverDownloaded(t *testing.T) {
 	}
 	if refuseStoreDownload(httptest.NewRecorder(), "ps3") {
 		t.Fatal("un jeu PS3 se télécharge")
+	}
+}
+
+// UN JEU STEAM A SA FICHE, COMME UN AUTRE : le kernel le trouve par son manifeste, il répond de lui à ses pages, et son
+// dossier de métadonnées n'est pas orphelin ; désinstallé, il l'est. Un jeu en cours de téléchargement n'en a pas.
+func TestASteamGameHasItsSheet(t *testing.T) {
+	server, root := listingServer(t, "roms/ps3/Jeu.iso")
+	server.config.JWTSecret = facadeTestSecret
+	library := catalog.SteamLibrary(docker.SteamHome(root))
+	if err := os.MkdirAll(library, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for id, flags := range map[string]string{"620": "4", "570": "1026"} {
+		manifest := `"AppState" { "appid" "` + id + `" "name" "Un jeu" "StateFlags" "` + flags + `" }`
+		if err := os.WriteFile(filepath.Join(library, "appmanifest_"+id+".acf"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	corrected := filepath.Join(root, "metadata", "steam", "steam-620", "manual", "source.json")
+	if err := os.MkdirAll(filepath.Dir(corrected), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(corrected, []byte(`{"title":"Portal 2"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router, admin := server.retroRouter(), statusToken(t, "gino", auth.RoleAdmin)
+	call := func(path string) *httptest.ResponseRecorder {
+		return statusCall(t, router, admin, http.MethodGet, path, nil)
+	}
+
+	sheet := call("/steam/roms/" + storage.RomID("steam", "appmanifest_620.acf") + "/metadata")
+	if sheet.Code != http.StatusOK || !strings.Contains(sheet.Body.String(), `"steam-620"`) || !strings.Contains(sheet.Body.String(), "Portal 2") {
+		t.Fatalf("fiche = %d %s", sheet.Code, sheet.Body.String())
+	}
+	if downloading := call("/steam/roms/" + storage.RomID("steam", "appmanifest_570.acf") + "/metadata"); downloading.Code != http.StatusNotFound {
+		t.Fatalf("un jeu en cours de téléchargement = %d", downloading.Code)
+	}
+	if orphans := listedOrphans(t, call("/steam/metadata/orphans")); len(orphans) != 0 {
+		t.Fatalf("orphelins = %+v, want aucun : le jeu est installé", orphans)
+	}
+	if err := os.Remove(filepath.Join(library, "appmanifest_620.acf")); err != nil {
+		t.Fatal(err)
+	}
+	if orphans := listedOrphans(t, call("/steam/metadata/orphans")); len(orphans) != 1 || orphans[0].GameID != "steam-620" {
+		t.Fatalf("orphelins = %+v, want celui du jeu désinstallé", orphans)
 	}
 }

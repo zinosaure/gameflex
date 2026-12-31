@@ -12,8 +12,10 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -34,7 +36,23 @@ type BootUnpacking struct {
 // BootReady — le child écoute : le kernel peut lui parler.
 var BootReady = Boot{State: "ready"}
 
-var bootClient = &http.Client{Timeout: 5 * time.Second}
+// kernelClient — de quoi parler au kernel : le client, et l'adresse où ses routes commencent. « unix:<prise> » passe par une prise du
+// conteneur : une partie rétro est enfermée, sans réseau, et c'est son portier qui la relie au kernel (retrogaming/internal/confine).
+func kernelClient(kernelURL string, timeout time.Duration) (client *http.Client, address string) {
+	client = &http.Client{Timeout: timeout}
+	socket, found := strings.CutPrefix(kernelURL, "unix:")
+	if !found {
+		return client, strings.TrimSuffix(kernelURL, "/")
+	}
+	client.Transport = &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}
+
+	return client, "http://kernel"
+}
 
 // ReportBoot pousse un état de démarrage au kernel. Sans adresse ni secret, rien ne part — une erreur le dit.
 func ReportBoot(kernelURL, secret, sessionID string, boot Boot) error {
@@ -45,15 +63,15 @@ func ReportBoot(kernelURL, secret, sessionID string, boot Boot) error {
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequest(http.MethodPost,
-		strings.TrimSuffix(kernelURL, "/")+"/internal/sessions/"+sessionID+"/boot", bytes.NewReader(body))
+	client, address := kernelClient(kernelURL, 5*time.Second)
+	request, err := http.NewRequest(http.MethodPost, address+"/internal/sessions/"+sessionID+"/boot", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Internal-Secret", secret)
 
-	response, err := bootClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}

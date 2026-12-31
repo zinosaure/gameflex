@@ -56,6 +56,7 @@ package api
 // Le détail est dans gameflex/kernel/internal/metadata (game_admin.go).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -139,6 +140,7 @@ func (server *Server) metadataOnGameDisk() bool {
 // porteur, 2026-11-14 : « si le Switch est off alors les metadata s'écrit dans
 // le dossier principal gameflex/metadata »). Le dossier du jeu s'y nomme par
 // son contenu (GameKey) : déjà là, il sert ; absent, il se crée.
+// Un disque où rien ne s'écrit se remplace jeu par jeu (metadata.Roots.Of).
 func (server *Server) gameMetadataRoots(disk *docker.InternalDisk) metadata.Roots {
 	roots := metadata.Roots{Server: server.storageRoot, Game: server.storageRoot}
 	if disk != nil && server.metadataOnGameDisk() {
@@ -146,6 +148,52 @@ func (server *Server) gameMetadataRoots(disk *docker.InternalDisk) metadata.Root
 	}
 
 	return roots
+}
+
+// sheetGame — le fichier du jeu `reference` et les racines de ses métadonnées : la bibliothèque, puis les disques internes (findRom) ; sinon un jeu PC dont il ne
+// reste que l'installation (installedSheet). os.ErrNotExist quand personne ne l'a.
+func (server *Server) sheetGame(ctx context.Context, consoleID, reference string) (string, metadata.Roots, error) {
+	path, _, disk, err := server.findRom(ctx, consoleID, reference)
+	if errors.Is(err, os.ErrNotExist) {
+		if installed, roots, ok := server.installedSheet(ctx, consoleID, reference); ok {
+			return installed, roots, nil
+		}
+	}
+
+	return path, server.gameMetadataRoots(disk), err
+}
+
+// installedSheet — UN JEU PC DONT IL NE RESTE QUE L'INSTALLATION (`#1089`) : sa source partie ou renommée, il se joue encore, et garde la fiche, les images et le
+// préréglage de sa référence. Le dossier de son installation, qui porte son nom, tient lieu de fichier. Ses métadonnées sont où elles étaient, sur le serveur ou un
+// disque ; nulle part encore, sur celui de son installation. Un .exe posé seul dans roms/pc rangeait les siennes sous son empreinte : elle est partie avec lui.
+func (server *Server) installedSheet(ctx context.Context, consoleID, reference string) (string, metadata.Roots, bool) {
+	if !consoles.HasInstalls(consoleID) || consoles.IsStore(consoleID) {
+		return "", metadata.Roots{}, false
+	}
+	_, installation, ok := docker.InstalledPCGame(server.pcPlaces(ctx), reference)
+	if !ok {
+		return "", metadata.Roots{}, false
+	}
+	known := func(roots metadata.Roots) bool {
+		_, err := metadata.GameFolderAt(roots.Game, consoleID, reference)
+
+		return err == nil
+	}
+	home := server.gameMetadataRoots(nil)
+	if known(home) {
+		return installation.Dir(), home, true
+	}
+	for _, disk := range server.presentDisks(ctx) {
+		roots := server.gameMetadataRoots(&disk)
+		if known(roots) {
+			return installation.Dir(), roots, true
+		}
+		if disk.Name == installation.Place.Disk {
+			home = roots
+		}
+	}
+
+	return installation.Dir(), home, true
 }
 
 // metadataGame — la console, la référence et le fichier du jeu de l'adresse,
@@ -178,15 +226,10 @@ func (server *Server) metadataGame(w http.ResponseWriter, r *http.Request) (cons
 		// UN JEU PC INSTALLÉ SUR CE DISQUE, SA SOURCE AILLEURS (chantier 99) : la liste d'un disque montre les jeux PC
 		// qui y sont installés (diskRoms) ; leur fiche, leurs images et leur préréglage sont ceux de leur source.
 		if errors.Is(err, os.ErrNotExist) && consoles.HasInstalls(consoleID) && !consoles.IsStore(consoleID) {
-			var source *docker.InternalDisk
-			if gamePath, _, source, err = server.findRom(r.Context(), consoleID, reference); err == nil {
-				roots = server.gameMetadataRoots(source)
-			}
+			gamePath, roots, err = server.sheetGame(r.Context(), consoleID, reference)
 		}
 	} else {
-		var disk *docker.InternalDisk
-		gamePath, _, disk, err = server.findRom(r.Context(), consoleID, reference)
-		roots = server.gameMetadataRoots(disk)
+		gamePath, roots, err = server.sheetGame(r.Context(), consoleID, reference)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		writeErrorCode(w, http.StatusNotFound, "game_not_found", "rom not found")
@@ -243,7 +286,7 @@ func (server *Server) handleGameMetadataManual(w http.ResponseWriter, r *http.Re
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "a JSON object is expected")
 		return
 	}
-	if err := metadata.SetManualText(roots.Game, consoleID, gamePath, reference, changes); err != nil {
+	if err := metadata.SetManualText(roots.Of(consoleID, gamePath, reference), consoleID, gamePath, reference, changes); err != nil {
 		if errors.Is(err, metadata.ErrInvalidManual) {
 			writeMetadataError(w, err)
 			return
@@ -267,7 +310,7 @@ func (server *Server) handleGameMetadataManualImage(w http.ResponseWriter, r *ht
 	if !read {
 		return
 	}
-	if err := metadata.SetManualImage(roots.Game, consoleID, gamePath, reference, chi.URLParam(r, "kind"), content); err != nil {
+	if err := metadata.SetManualImage(roots.Of(consoleID, gamePath, reference), consoleID, gamePath, reference, chi.URLParam(r, "kind"), content); err != nil {
 		writeMetadataError(w, err)
 		return
 	}
@@ -356,12 +399,12 @@ func (server *Server) handleGameMetadataFetch(w http.ResponseWriter, r *http.Req
 		}
 		// Le titre du jeu chez lui, que la copie de son listing annonce (un jeu de ses fournisseurs n'y est pas).
 		name := ""
-		if game, gameErr := server.copies().Game(peerOf(entry), consoleID, strings.TrimSpace(body.ExternalID)); gameErr == nil {
+		if game, gameErr := server.copies().Game(entry.Peer(), consoleID, strings.TrimSpace(body.ExternalID)); gameErr == nil {
 			name = game.Name
 		}
-		state, err = metadata.FetchPeerSource(r.Context(), roots.Game, peer, consoleID, gamePath, reference, body.ExternalID, name)
+		state, err = metadata.FetchPeerSource(r.Context(), roots.Of(consoleID, gamePath, reference), peer, consoleID, gamePath, reference, body.ExternalID, name)
 	} else {
-		state, err = metadata.FetchSource(r.Context(), roots.Game, server.metadataAccounts(), consoleID, gamePath, reference, strings.TrimSpace(body.Source), body.ExternalID)
+		state, err = metadata.FetchSource(r.Context(), roots.Of(consoleID, gamePath, reference), server.metadataAccounts(), consoleID, gamePath, reference, strings.TrimSpace(body.Source), body.ExternalID)
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -380,7 +423,7 @@ func (server *Server) handleGameMetadataDrop(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if err := metadata.DropSource(roots.Game, consoleID, gamePath, reference, r.URL.Query().Get("source")); err != nil {
+	if err := metadata.DropSource(roots.Of(consoleID, gamePath, reference), consoleID, gamePath, reference, r.URL.Query().Get("source")); err != nil {
 		writeMetadataError(w, err)
 		return
 	}

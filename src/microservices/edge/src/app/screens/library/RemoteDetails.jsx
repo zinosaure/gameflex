@@ -51,14 +51,14 @@ export function RemoteDetails({ device, session }) {
     return (
         <Section title={t("details")} help={t("remoteplay.device.detailsHelp")} sense="info">
             <Rows>
-                <InfoRow icon="bi-playstation" label={t("remoteplay.device.type")} value={device.hostType} />
-                <InfoRow icon="bi-router" label={t("remoteplay.device.ip")} value={device.ipAddress} />
-                <InfoRow icon={busy ? "bi-people" : "bi-power"} label={t("remoteplay.device.status")} value={status} />
-                {busy && <InfoRow icon="bi-person" label={t("rp.playing")} value={isOwnSession(session, user?.username) ? t("rp.playingYou") : player} />}
-                <InfoRow icon="bi-cpu" label={t("remoteplay.device.systemVersion")} value={systemVersionOf(device.systemVersion)} />
-                <InfoRow icon="bi-link-45deg" label={t("remoteplay.device.paired")} value={day(device.createdAt, i18n.language, "")} />
-                <InfoRow icon="bi-clock-history" label={t("remoteplay.device.lastSeen")} value={dateTime(device.lastSeenAt, i18n.language, "")} />
-                <InfoRow icon="bi-hdd-network" label={t("game.origin")} value={deviceOrigin(device, servers, t)} />
+                <InfoRow label={t("remoteplay.device.type")} value={device.hostType} />
+                <InfoRow label={t("remoteplay.device.ip")} value={device.ipAddress} />
+                <InfoRow label={t("remoteplay.device.status")} value={status} />
+                {busy && <InfoRow label={t("rp.playing")} value={isOwnSession(session, user?.username) ? t("rp.playingYou") : player} />}
+                <InfoRow label={t("remoteplay.device.systemVersion")} value={systemVersionOf(device.systemVersion)} />
+                <InfoRow label={t("remoteplay.device.paired")} value={day(device.createdAt, i18n.language, "")} />
+                <InfoRow label={t("remoteplay.device.lastSeen")} value={dateTime(device.lastSeenAt, i18n.language, "")} />
+                <InfoRow label={t("game.origin")} value={deviceOrigin(device, servers, t)} />
             </Rows>
         </Section>
     );

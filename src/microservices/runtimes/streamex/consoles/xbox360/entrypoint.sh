@@ -116,6 +116,8 @@ echo "[entry] X server ready: $(ls /tmp/.X11-unix/ 2>/dev/null | tr '\n' ' ')"
 # ── Window manager ──
 openbox --sm-disable &
 sleep 1
+# La fenêtre de l'émulateur, noire en attendant le jeu (consoles/gtk.css).
+mkdir -p "$XDG_CONFIG_HOME/gtk-3.0" && cp /etc/gameflex/gtk.css "$XDG_CONFIG_HOME/gtk-3.0/gtk.css"
 
 # ── Dossier de Xenia ──
 # Sa racine de stockage par défaut est $XDG_DATA_HOME/Xenia : le kernel y

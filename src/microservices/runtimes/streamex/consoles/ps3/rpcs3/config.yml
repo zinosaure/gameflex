@@ -2,16 +2,9 @@
 # L'entrypoint ne l'écrase jamais (copie seulement si absente).
 #
 # - Vulkan + fullscreen : le jeu couvre tout l'écran → crop no-op pour streamex.
-# - pad_handler evdev + Device ci-dessous : PAD1 lit le pad virtuel uinput
-#   "streamex pad ps3" (vrai analogique). P2-P4 sont dans
-#   input_configs/global/Default.yml (seedé pareil, jamais écrasé). Les DEUX
-#   fichiers sont STATIQUES — plus de patch Go au lancement : le nom de pad
-#   est déterministe (STREAMEX_PAD_NAME par défaut = "streamex pad ps3[-pN]"),
-#   donc plus rien à générer dynamiquement. Si tu surcharges
-#   STREAMEX_PAD_NAME, ces deux fichiers doivent être mis à jour à la main —
-#   c'est la responsabilité du déploiement qui change le nom, pas de streamex.
-# - keyboard_handler "Basic" : indépendant de pad_handler, gère les propres
-#   hotkeys/menus de RPCS3 au clavier — sans rapport avec la manette du jeu.
+# - Les manettes ne sont PAS ici : RPCS3 ne lit les siennes que dans input_configs/global/Default.yml (P1 à P4, evdev, seedé pareil,
+#   jamais écrasé). Un bloc « Input: » a longtemps été écrit dans ce fichier, qu'il ignorait (#218). Default.yml est STATIQUE : le nom de
+#   chaque manette ne change pas (« streamex pad ps3 », puis « -p2 » à « -p4 »).
 # - Audio : sortie sur le sink null rpcs3_sink (capturé par streamex).
 #   NOTE: Cubeb récent ne résout plus "PulseAudio" comme dev_id — il faut
 #   donner directement le nom du sink (rpcs3_sink), sinon cellAudio échoue
@@ -33,12 +26,6 @@ Video:
   Resolution: 1280x720
   Resolution Scale: 100
   Start games in fullscreen mode: true
-
-Input:
-  pad_handler: evdev
-  keyboard_handler: Basic
-  Player 1 Input:
-    Device: streamex pad ps3
 
 Audio:
   # Explicite plutôt que le défaut compilé : une future build RPCS3 qui

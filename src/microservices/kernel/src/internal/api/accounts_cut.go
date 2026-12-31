@@ -15,6 +15,9 @@ package api
 //     avec son nouveau rang (auth.Admit le lit dans la copie) ;
 //   - un JETON désactivé, régénéré ou raccourci : les canaux ouverts avec lui
 //     depuis un autre serveur se ferment ;
+//   - un JUMEAU QUI N'ADMINISTRE PLUS (chantier 107 : « Ce serveur peut
+//     m'administrer » coupé, le jumelage retiré) : les canaux qu'il avait
+//     ouverts se ferment ;
 //   - des SESSIONS COUPÉES (chantier 55 : la génération des sessions du compte a
 //     avancé) : les canaux d'une génération plus ancienne se ferment, celui d'un
 //     jeton neuf reste. Quand TOUTES ses sessions tombent — RÉINITIALISÉ, ou
@@ -81,6 +84,14 @@ func (server *Server) cutAccounts(change accounts.Change) {
 		})
 		slog.Info("connexion retirée : ses sessions fédérées fermées", "username", name, "canaux", closed)
 	}
+	for _, name := range change.AdminRetired {
+		closed := facade.Close(facade.SessionEnded, func(username, token string) bool {
+			federated, admin := server.federatedAdmin(token)
+
+			return username == name && admin && !server.accounts.AdminValid(name, federated)
+		})
+		slog.Info("une connexion n'administre plus : ses canaux fermés", "username", name, "canaux", closed)
+	}
 	for name, generation := range change.Revoked {
 		closed := facade.Close(facade.SessionEnded, func(username, token string) bool {
 			return username == name && server.tokenGeneration(token) < generation
@@ -133,6 +144,17 @@ func (server *Server) federatedGeneration(token string) string {
 	}
 
 	return claims.Fed
+}
+
+// federatedAdmin — la connexion qui a ouvert cette session, et si c'est sa session d'administration (le porteur,
+// 2026-12-25) ; vide et faux pour une autre session (ou un jeton illisible).
+func (server *Server) federatedAdmin(token string) (string, bool) {
+	claims, err := auth.ParseToken(server.config.JWTSecret, token)
+	if err != nil || claims.Fed == "" {
+		return "", false
+	}
+
+	return claims.Fed, claims.Adm
 }
 
 // tokenGeneration — la génération des sessions que porte ce jeton ; un jeton
@@ -193,22 +215,16 @@ func (server *Server) sessionRecord(sessionID, platform string) (container strin
 // consoleRefusal — pourquoi cette console ne se lance pas pour cet appelant, ou "" : elle se lance. Avant que la liste
 // des comptes n'arrive, elle se lance : la promesse de internal/auth.
 //
-// TROIS REFUS, DANS CET ORDRE (chantier 66 ; le porteur, 2026-11-19, les textes du bouton Jouer) :
+// DEUX REFUS, DANS CET ORDRE (chantier 66 ; le porteur, 2026-11-19, les textes du bouton Jouer) :
 //   - `consoleDisabled` — coupée pour tout le serveur, administrateur compris (« console désactivée ») ;
-//   - `federationDisabled` — la session vient d'un serveur ami dont l'accès délivré ne l'ouvre pas, ou plus
-//     (« fédération désactivée ») ;
-//   - `consoleNotGranted` — le compte n'a pas cette console (« accès restreint »).
+//   - `consoleNotGranted` — le compte n'a pas cette console (« accès restreint »), d'ici ou venu d'ailleurs : les
+//     consoles d'un accès délivré sont parties au chantier 107.
 func (server *Server) consoleRefusal(r *http.Request, consoleID string) string {
 	if server.accounts == nil || consoleID == "" {
 		return ""
 	}
 	if server.accounts.ConsoleDisabled(consoleID) {
 		return "consoleDisabled"
-	}
-	if access := auth.Access(r.Context()); access != 0 {
-		if grants, known := server.accounts.AccessGrants(access); known && !consoles.Allows(grants, consoleID) {
-			return "federationDisabled"
-		}
 	}
 	grants, known := server.accounts.Grants(auth.Username(r.Context()))
 	if known && !consoles.Allows(grants, consoleID) {

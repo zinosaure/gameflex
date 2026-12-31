@@ -32,23 +32,23 @@ package api
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"gameflex/consoles"
+	"gameflex/federation"
+	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
 )
 
-// remotePrefix — ce qui distingue une référence distante d'une locale.
+// remotePrefix — ce qui distingue une référence distante d'une locale (federation.RemoteReference l'écrit).
 const remotePrefix = "srv"
-
-// remoteReference — la référence telle qu'elle voyage dans NOTRE liste.
-func remoteReference(serverID int64, reference string) string {
-	return remotePrefix + strconv.FormatInt(serverID, 10) + ":" + reference
-}
 
 // parseRemoteReference défait le préfixe. ok est faux pour une référence
 // locale, ce qui est le cas normal et pas une erreur.
@@ -78,17 +78,12 @@ func (server *Server) copies() *remote.Copies {
 	return &server.peerCopies
 }
 
-// peerOf — un serveur enregistré, tel que les copies le lisent.
-func peerOf(entry registeredServer) remote.Peer {
-	return remote.Peer{ID: entry.ID, Link: entry.Link, Token: entry.Token}
-}
-
 // peerRomEntry — un jeu d'un pair, sous la forme des nôtres : la liste n'a
 // qu'une sorte d'entrée, et l'origine se lit dans `Kind`/`ServerID`/`Source`.
 //
 // Son statut est celui que l'ami a établi chez lui, sur sa machine
 // (chantier 30) : ses signalements, et le statut de sa console.
-func peerRomEntry(entry registeredServer, source, consoleID, consoleStatus string, item listing.Item) retro_files.RomEntry {
+func peerRomEntry(entry federation.Entry, source, consoleID, consoleStatus string, item listing.Item) retro_files.RomEntry {
 	// Jamais nil : une liste nulle fait tomber la liste des jeux (le piège
 	// « System Volume Information » du 2026-09-03).
 	files := item.Files
@@ -98,13 +93,14 @@ func peerRomEntry(entry registeredServer, source, consoleID, consoleStatus strin
 	view := gamestatus.Resolve(consoleID, consoleStatus, item.Reports)
 
 	return retro_files.RomEntry{
-		Reference: remoteReference(entry.ID, item.ID),
+		Reference: federation.RemoteReference(entry.ID, item.ID),
 		Title:     item.Name,
 		Files:     files,
 		Folder:    item.Dir,
 		SizeBytes: item.Size,
 		// Un jeu PC qui ne reste que par son installation se joue chez l'ami, et ne se télécharge pas (chantier 99).
 		InstalledOnly: item.InstalledOnly,
+		Console:       item.Console,
 		Source:        firstNonEmpty(source, entry.Hostname),
 		Kind:          storage.KindServer,
 		Identity:      entry.Identity,
@@ -119,19 +115,35 @@ func peerRomEntry(entry registeredServer, source, consoleID, consoleStatus strin
 // quand son sélecteur de source désigne ce serveur (chantier 14), lus dans la
 // copie de son listing (chantier 15).
 //
-// Ouvert à tous les comptes, comme la liste elle-même : les droits ne changent
-// pas — le listing d'un pair se lit avec le jeton que l'administrateur a
-// enregistré, et jouer chez lui demande d'y être connecté.
+// Ce que le serveur montre à CE compte (chantier 107) : le serveur de sa liste
+// FE, lu avec le jeton de sa connexion là-bas — les jeux des consoles qu'il y
+// peut lancer.
 //
 // 403 quand il refuse notre jeton, 502 quand il ne répond pas : la page dit
 // alors pourquoi il n'y a rien, au lieu d'une liste vide qui ne dit rien.
-func (server *Server) servePeerRoms(ctx context.Context, w http.ResponseWriter, rawID, consoleID, query string) {
-	entry, ok := server.registeredByIDValue(w, rawID)
-	if !ok {
+func (server *Server) servePeerRoms(ctx context.Context, w http.ResponseWriter, member, rawID, consoleID, query string) {
+	if entry, ok := federation.MemberServer(w, server.kiosk(), member, rawID); ok {
+		server.writePeerRoms(ctx, w, entry, consoleID, query, nil)
+	}
+}
+
+// serveTwinRoms — les jeux d'un serveur JUMELÉ (GameFlex EX) : ceux qu'un administrateur copie dans la bibliothèque
+// (Réglages avancés › Consoles › Jeux), lus avec le jeton du jumelage.
+func (server *Server) serveTwinRoms(w http.ResponseWriter, r *http.Request, rawID, consoleID, query string) {
+	if !auth.IsAdmin(r.Context()) {
+		writeErrorCode(w, http.StatusForbidden, "admin_only", "only an administrator reads the games of a twinned server")
+
 		return
 	}
+	if entry, ok := federation.ExchangeServer(w, server.kiosk(), rawID); ok {
+		server.writePeerRoms(r.Context(), w, entry, consoleID, query, server.pausedCopies(consoleID))
+	}
+}
 
-	peer := peerOf(entry)
+// writePeerRoms — la réponse des deux : les jeux d'une console chez ce serveur, d'après la copie de son listing. `paused` : les
+// copies arrêtées en route, pour qui peut les relancer.
+func (server *Server) writePeerRoms(ctx context.Context, w http.ResponseWriter, entry federation.Entry, consoleID, query string, paused map[string]gamecopy.Paused) {
+	peer := entry.Peer()
 	items, err := server.copies().Items(peer, listing.Roms, consoleID)
 	if err != nil {
 		refused := remote.Refusal(err)
@@ -154,11 +166,29 @@ func (server *Server) servePeerRoms(ctx context.Context, w http.ResponseWriter, 
 		}
 		rom := peerRomEntry(entry, header.Name, consoleID, header.Statuses[consoleID], item)
 		rom.Here = item.ID != "" && here[item.ID]
+		rom.Paused = pausedOf(paused, peer.GameKey(consoleID, item.ID))
 		roms = append(roms, rom)
 	}
 	annotateRoms(consoleID, roms)
 
 	writeJSON(w, http.StatusOK, roms)
+}
+
+// pausedCopies — les copies d'un jeu de cette console, arrêtées en route (gamecopy.PausedIn).
+func (server *Server) pausedCopies(consoleID string) map[string]gamecopy.Paused {
+	if !consoles.Exists(consoleID) {
+		return nil
+	}
+
+	return gamecopy.PausedIn(filepath.Join(server.retroRomsRoot(), consoleID))
+}
+
+func pausedOf(paused map[string]gamecopy.Paused, key string) *gamecopy.Paused {
+	if held, found := paused[key]; found {
+		return &held
+	}
+
+	return nil
 }
 
 func firstNonEmpty(values ...string) string {

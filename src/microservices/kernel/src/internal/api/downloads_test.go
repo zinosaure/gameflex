@@ -19,11 +19,11 @@ import (
 	"gameflex/storage/remote"
 )
 
-// UN JEU PRIS CHEZ UN PAIR COMPTE SES OCTETS À LA COPIE (chantier 53, P5) : importIntoLibrary écrit à travers
+// UN FICHIER PRIS CHEZ UN PAIR COMPTE SES OCTETS À LA COPIE (chantier 53, P5) : importIntoLibrary écrit à travers
 // l'écrivain de la salle partagée (gameflex/facade), et le salon dit ce qui est reçu, sur le total annoncé ; à la fin,
 // la réponse du geste. La salle elle-même — la file, les rangs, l'abonné tardif, le rythme — a ses tests dans son
 // paquet (shared/facade/downloads_test.go).
-func TestAGameFromAPeerCountsItsBytes(t *testing.T) {
+func TestAFileFromAPeerCountsItsBytes(t *testing.T) {
 	var downloads facade.Downloads
 	payload := bytes.Repeat([]byte("x"), 3<<20)
 	target := filepath.Join(t.TempDir(), "roms", "snes", "Game.sfc")
@@ -46,7 +46,7 @@ func TestAGameFromAPeerCountsItsBytes(t *testing.T) {
 	}
 }
 
-// UN JEU REÇU EN ARCHIVE DIT SA DÉCOMPRESSION (`#867`) : l'étape `unpack`, déplié sur annoncé, comme sur le PC et le
+// UN BIOS OU UN CORRECTIF REÇU EN ARCHIVE DIT SA DÉCOMPRESSION (`#867`) : l'étape `unpack`, déplié sur annoncé, comme sur le PC et le
 // téléphone. Sans elle, la ligne restait sur « Téléchargement » à 100 % le temps de déplier l'archive.
 func TestAnArchiveFromAPeerSaysItUnpacks(t *testing.T) {
 	var archive bytes.Buffer

@@ -4,8 +4,8 @@ import { endGameOrientation, getScreenOrientation, setScreenOrientation } from "
 // L'ORIENTATION DANS UN NAVIGATEUR (le porteur, 2026-11-14 : « pour info les orientations ne fonctionnent pas encore,
 // du moins pas sur navigateur du téléphone »).
 //
-// Le réglage est celui de la webapp (libs/screen-orientation.js, repris tel quel) : une valeur gardée dans ce
-// navigateur, que l'application Android applique à toute son activité (`can("screenOrientation")`). Dans un
+// Le réglage est celui de la webapp (libs/screen-orientation.js) : une valeur que l'application Android garde et applique
+// à toute son activité (`can("screenOrientation")`), et que cet onglet garde dans un navigateur. Dans un
 // navigateur, il ne faisait RIEN hors d'une partie : rien ne demandait à l'écran de tourner. Et dans une partie, la
 // page de jeu demandait le plein écran au montage, longtemps après le geste qui avait lancé le jeu : Chrome le refuse
 // sans geste récent, refuse alors aussi le verrou (`screen.orientation.lock()` n'est permis qu'en plein écran), et
@@ -16,12 +16,14 @@ import { endGameOrientation, getScreenOrientation, setScreenOrientation } from "
 //     le launcher tourne, et une partie lancée ensuite le trouve déjà tourné ;
 //   - allumer le plein écran par un autre geste (la tuile d'Application, le menu d'une partie) verrouille aussi ;
 //   - « Suivre le téléphone » et le demi-écran déverrouillent, et éteignent le plein écran qu'un paysage de Réglages
-//     avait allumé pour tourner (`turnedOn`, plus bas) ;
+//     avait allumé pour tourner (le porteur, 2026-12-09, en recette de `#906` : « je ne peux pas revenir en arrière ») ;
+//     il reste quand l'interrupteur de Réglages › Application l'a allumé (`keepFullscreen`), et dans une partie, à qui il est ;
 //   - OUVRIR UNE PARTIE NE TOURNE RIEN (le porteur, 2026-11-14, chantier 53, P12 : « le jeu ne doit pas basculer
 //     automatiquement sur landscape […] C'est à l'utilisateur de décider l'orientation dans settings / application ») :
 //     la page de jeu ne demande plus ni plein écran ni verrou à son montage (use-screen-rotation.js) ;
-//   - quitter le plein écran rend l'écran au téléphone (le navigateur lève le verrou de lui-même) : le choix reste
-//     gardé, et revient avec le prochain plein écran ;
+//   - quitter le plein écran rend l'écran au téléphone (le navigateur lève le verrou de lui-même) : quitté par la personne,
+//     le choix s'en va avec lui (`straighten`, `#1090`) ; repris par le navigateur, la page passée derrière, il revient au
+//     premier geste (libs/fullscreen.js) ;
 //   - un navigateur qui ne sait pas tourner l'écran (Safari sur iPhone, un ordinateur) ou qui refuse : la page le
 //     dit (`canLockOrientation`, et le `false` rendu par `chooseOrientation`), le plein écran allumé pour tourner
 //     s'éteint — seule l'image d'une partie tournera.
@@ -31,24 +33,17 @@ const LOCKS = { landscape: "landscape-primary", "landscape-reverse": "landscape-
 export const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 // Un choix en cours verrouille lui-même (il lui faut la réponse) : le plein écran qu'il allume ne verrouille pas deux fois.
 let choosing = false;
-// LE PLEIN ÉCRAN ALLUMÉ POUR TOURNER, par un paysage de Réglages (le porteur, 2026-12-09, en recette de `#906` : « je ne
-// peux pas revenir en arrière ») : « Suivre le téléphone » et le demi-écran l'éteignent. Sortir du plein écran rend
-// toujours l'écran au téléphone (le navigateur lève alors le verrou), et la page redevient ce qu'elle était avant le
-// paysage. Il reste allumé quand la personne le garde (l'interrupteur de Réglages › Application, `keepFullscreen`), quand
-// il l'était déjà avant le paysage, et dans une partie (son plein écran est à elle).
-let turnedOn = false;
+// Ce que le navigateur a fait du dernier paysage demandé : l'écran tourné, ou refusé.
+let turned = false;
+let refused = false;
 let kept = false;
 
 const exitFullscreen = () => Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen)?.call(document)).catch(() => {});
 
-// L'interrupteur du plein écran de Réglages (libs/fullscreen.js, à son chargement et à chaque bascule) : allumé, le plein
-// écran est gardé, un retour au portrait ne l'éteint pas.
+// L'interrupteur du plein écran de Réglages (libs/fullscreen.js, à son chargement et à chaque bascule) : allumé, un retour
+// au portrait n'éteint pas le plein écran.
 export function keepFullscreen(on) {
     kept = on;
-
-    if (on) {
-        turnedOn = false;
-    }
 }
 
 // Ce navigateur peut-il tourner l'écran ? Il lui faut le verrou ET le plein écran.
@@ -57,6 +52,17 @@ export const canLockOrientation = () => {
 
     return Boolean(window.screen?.orientation?.lock) && Boolean(root.requestFullscreen || root.webkitRequestFullscreen);
 };
+// Un paysage choisi, à redemander au premier geste (libs/fullscreen.js) ; refusé, il ne se redemande pas.
+export const wantsTurn = () => !can("screenOrientation") && !refused && canLockOrientation() && Boolean(LOCKS[getScreenOrientation()]);
+
+// LE PLEIN ÉCRAN QUITTÉ PAR LA PERSONNE : le paysage qu'il portait s'en va, et le réglage le dit. Un paysage que le navigateur
+// n'avait pas pris reste : l'image d'une partie tourne sans lui.
+export function straighten() {
+    if (turned) {
+        turned = false;
+        setScreenOrientation("auto");
+    }
+}
 
 // L'ÉCRAN RENDU DROIT AVANT D'ÊTRE RENDU AU TÉLÉPHONE (le porteur, 2026-12-10, en recette de `#906`, depuis Chrome sur
 // son téléphone : « La rotation ne fonctionne pas, ça ne veut pas retourner en arrière. Et même quand c'est écrit non sur
@@ -81,21 +87,26 @@ async function lockTo(mode) {
 
     try {
         if (!target) {
+            turned = false;
             await turnNatural(orientation);
             orientation?.unlock?.();
 
             return true;
         }
         await orientation.lock(target);
+        turned = true;
+        refused = false;
 
         return true;
     } catch {
+        refused = true;
+
         return false;
     }
 }
 
 // CHOISIR L'ORIENTATION, du geste de la personne (le plein écran d'un navigateur n'est permis que juste après un geste) :
-// le réglage gardé et dit à l'application ; dans un navigateur, le plein écran puis le verrou. `turnsTheApp` : l'hôte
+// le réglage retenu et dit à l'application ; dans un navigateur, le plein écran puis le verrou. `turnsTheApp` : l'hôte
 // est l'application (sa capacité `screenOrientation`). `forGame` : pour la partie seulement, rien n'est gardé (`#906`,
 // les tuiles de son menu). Rend vrai quand l'écran a pris le choix.
 export async function chooseOrientation(mode, turnsTheApp, { forGame = false } = {}) {
@@ -109,11 +120,7 @@ export async function chooseOrientation(mode, turnsTheApp, { forGame = false } =
 
     try {
         // Le plein écran se demande AVANT toute attente : le geste qui le permet ne dure pas.
-        const entering = enters ? Promise.resolve(request.call(root)).then(() => {
-            turnedOn = !forGame && !kept;
-
-            return true;
-        }, () => false) : Promise.resolve(true);
+        const entering = enters ? Promise.resolve(request.call(root)).then(() => true, () => false) : Promise.resolve(true);
         await setScreenOrientation(mode, { forGame });
 
         if (!(await entering)) {
@@ -121,13 +128,9 @@ export async function chooseOrientation(mode, turnsTheApp, { forGame = false } =
         }
         const locked = await lockTo(mode);
 
-        // Refusé : le plein écran allumé pour tourner n'a plus de raison d'être, il s'éteint (la page ne fait pas
-        // croire à un écran tourné).
-        if (!locked && enters && fullscreenElement()) {
-            await exitFullscreen();
-        }
-        // Le retour au portrait : le plein écran allumé pour tourner s'éteint.
-        if (!LOCKS[mode] && turnedOn && !forGame && fullscreenElement()) {
+        // Le plein écran allumé pour tourner n'a plus de raison d'être : le navigateur a refusé (la page ne fait pas croire à
+        // un écran tourné), ou l'écran revient droit.
+        if (fullscreenElement() && !kept && (LOCKS[mode] ? !locked && enters : !forGame)) {
             await exitFullscreen();
         }
 
@@ -137,7 +140,7 @@ export async function chooseOrientation(mode, turnsTheApp, { forGame = false } =
     }
 }
 
-// LA PARTIE QUITTÉE (`#906`) : l'orientation gardée revient. Dans un navigateur encore en plein écran, le verrou la suit
+// LA PARTIE QUITTÉE (`#906`) : l'orientation des réglages revient. Dans un navigateur encore en plein écran, le verrou la suit
 // (« Suivre le téléphone » remet l'écran droit et le rend) ; hors du plein écran, le navigateur a déjà rendu l'écran au
 // téléphone. Rendu : la promesse de ce changement, que la page attend avant de quitter le plein écran — le verrou ne
 // vaut qu'en plein écran.
@@ -152,10 +155,6 @@ export function restoreKeptOrientation() {
 // LE PLEIN ÉCRAN ALLUMÉ PAR UN AUTRE GESTE : le paysage choisi le suit.
 if (typeof document !== "undefined") {
     const follow = () => {
-        // Quitté (le geste Retour, Échap) : il n'y a plus de plein écran allumé pour tourner.
-        if (!fullscreenElement()) {
-            turnedOn = false;
-        }
         if (!choosing && fullscreenElement() && !can("screenOrientation") && LOCKS[getScreenOrientation()]) {
             lockTo(getScreenOrientation());
         }

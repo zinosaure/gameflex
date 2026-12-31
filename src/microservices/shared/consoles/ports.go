@@ -1,50 +1,48 @@
 package consoles
 
-import "sort"
+import "slices"
 
-// LES PORTS (chantier 40, #609 ; chantiers 72, 77 et 91).
+// LES PORTS (chantier 40, #609 ; chantiers 72, 77 et 91 ; `#1102`).
 //
 // Un port est un jeu recompilé, construit chez le joueur depuis SA copie, qui
-// se lance À LA PLACE DE L'ÉMULATEUR de la console du jeu : ce n'est pas une
-// console (le porteur, 2026-11-30 : « ports c'est pas une console mais un
-// préréglage/émulateur. Il faut que dans préréglage on choisit si on veut
-// lancer avec l'émulateur ou en portage »). Un port est donc un CŒUR de la
-// console d'origine (`ps5` : « AstroHybrid (streamex) » à côté de « KytyPS5
-// (streamex) »), qui n'accepte qu'une version précise de certains jeux,
-// reconnus à leur identifiant et à leur version (Titles). La console `ports`,
-// et ses jeux dérivés sous un autre identifiant, sont partis : un jeu garde
-// une fiche, un temps de jeu et une sauvegarde, que l'émulateur et le port
-// partagent.
+// se lance à la place d'un émulateur. Il n'accepte qu'une version précise de
+// certains jeux, reconnus à leur identifiant et à leur version (PortTitle).
 //
-// SERVEUR OU MOBILE (le porteur : « il faut noter le portage comme Ports
-// (Serveur) et Ports (Mobile). Car dans le futur peut-être qu'on aura des
+// ILS SONT UNE CONSOLE À PART, « PC (Ports) » (PortsID ; le porteur, 2026-12-31 :
+// « les ports sont une console apparts. Il n'y a pas que la PS5 qui est
+// portée ») : ses cœurs sont les ports ; ses droits, son interrupteur, ses
+// réglages, son statut et son temps de jeu sont à elle. Du 2026-11-30 à ce
+// jour-là, un port était un cœur de la PS5, choisi dans le préréglage.
+//
+// SES JEUX SONT CEUX D'AUTRES CONSOLES, quelle qu'elle soit (Console.GamesOf) :
+// un port lit une copie là où elle est, dans le dossier de sa console. C'est
+// le même jeu, sous la même référence : sa fiche, ses images, son correctif et
+// sa sauvegarde, que l'émulateur et le port partagent (le porteur, 2026-11-30).
+//
+// SERVEUR OU MOBILE (le porteur : « dans le futur peut-être qu'on aura des
 // ports pour mobile aussi, lancés depuis le téléphone ») : `Mobile` dit où il
-// tourne : le préréglage le nomme « … (streamex - ports) », ou « - ports-mobile »
-// (le porteur, 2026-11-30 : un seul sélecteur). Aujourd'hui, tous tournent
-// sur le serveur.
+// tourne. Aujourd'hui, tous tournent sur le serveur.
 //
 // PAS DE JEUX RÉTRO (le porteur, 2026-11-23 : « On ne va pas recompiler les
 // jeux rétro, les émulateurs sont déjà très bien ») : les ports sont ceux des
 // PS3, PS4 et PS5.
 
-// PortTitle — un jeu-dossier qu'un port accepte (une copie PS5 : `sce_sys/param.json`) : son identifiant et sa version.
-// Un port recompilé ne connaît qu'une version précise du jeu (AstroHybrid : Astro Bot 01.019.000).
+// PortsID — la console « PC (Ports) » du registre.
+const PortsID = "ports"
+
+// PortTitle — un jeu-dossier qu'un port accepte : sa console, son identifiant et sa version (storage.PortOf). Un port recompilé ne
+// connaît qu'une version précise du jeu (AstroHybrid : Astro Bot 01.019.000).
 type PortTitle struct {
+	From    string
 	TitleID string
 	Version string
 }
 
-// Port — un port : son cœur (le nom du registre, parmi les cœurs de sa console), la console dont il lit les jeux
-// (`From`, celle dont il est un cœur), ceux qu'il accepte (Titles), et s'il tourne sur le téléphone (`Mobile`) plutôt
-// que sur le serveur.
-//
-// `Pad` : la console dont le port lit la manette — son profil de boutons, et le dessin à l'écran (Astro Bot, un jeu PS5,
-// se joue à la DualSense). Vide : celle de sa console.
+// Port — un port : son cœur (le nom du registre, un de ceux de « PC (Ports) »), les jeux qu'il accepte (Titles), et s'il tourne sur
+// le téléphone (`Mobile`) plutôt que sur le serveur.
 type Port struct {
 	Core   string
-	From   string
 	Titles []PortTitle
-	Pad    string
 	Mobile bool
 }
 
@@ -52,13 +50,13 @@ var ports = []Port{
 	// AstroHybrid (chantiers 72, 89 et 91, à l'essai sur la dev) : le jeu relié en programme Linux par AnyPS5, rendu par
 	// la couche graphique de notre Kyty, avec les réglages de KytyPS5 et la fiche du jeu, sur le serveur. Il se construit
 	// à la première partie, depuis la copie du joueur. Astro Bot, la version éprouvée.
-	{Core: "AstroHybrid (streamex)", From: "ps5", Pad: "ps5", Titles: []PortTitle{
-		{TitleID: "PPSA21567", Version: "01.019.000"},
+	{Core: "AstroHybrid (streamex)", Titles: []PortTitle{
+		{From: "ps5", TitleID: "PPSA21567", Version: "01.019.000"},
 		// FF XVI (chantier 89), sur la dev pour l'essai : au banc, ses menus et son ouverture (journal 898).
-		{TitleID: "PPSA10665", Version: "01.003.004"},
+		{From: "ps5", TitleID: "PPSA10665", Version: "01.003.004"},
 		// Clair Obscur (Unreal 5), sur la dev pour l'essai : au banc, l'écran titre, une nouvelle partie et son ouverture
 		// (journal 924).
-		{TitleID: "PPSA17599", Version: "01.500.300"},
+		{From: "ps5", TitleID: "PPSA17599", Version: "01.500.300"},
 	}},
 }
 
@@ -69,35 +67,27 @@ func Ports() []Port {
 
 // PortSources — les consoles dont des ports lisent les jeux, triées.
 func PortSources() []string {
-	seen := map[string]bool{}
 	sources := []string{}
 	for _, port := range ports {
-		if !seen[port.From] {
-			seen[port.From] = true
-			sources = append(sources, port.From)
+		for _, title := range port.Titles {
+			if !slices.Contains(sources, title.From) {
+				sources = append(sources, title.From)
+			}
 		}
 	}
-	sort.Strings(sources)
+	slices.Sort(sources)
 
 	return sources
 }
 
-// ConsolePort — un port tel que le registre le décrit avec sa console : son cœur, et s'il tourne sur le téléphone.
-type ConsolePort struct {
-	Core   string `json:"core"`
-	Mobile bool   `json:"mobile,omitempty"`
-}
-
-// portsOf — les ports d'une console, dans l'ordre du registre ; nil quand elle n'en a pas.
-func portsOf(console string) []ConsolePort {
-	var out []ConsolePort
+// portCores — les cœurs de « PC (Ports) » : les ports, dans l'ordre.
+func portCores() []string {
+	cores := []string{}
 	for _, port := range ports {
-		if port.From == console {
-			out = append(out, ConsolePort{Core: port.Core, Mobile: port.Mobile})
-		}
+		cores = append(cores, port.Core)
 	}
 
-	return out
+	return cores
 }
 
 // PortByCore — le port de ce cœur ; faux pour un émulateur.
@@ -111,11 +101,11 @@ func PortByCore(core string) (Port, bool) {
 	return Port{}, false
 }
 
-// PadOf — la console dont une partie de `console` lit la manette, avec ce cœur : celle que le port déclare, sinon la
-// console elle-même.
-func PadOf(console, core string) string {
-	if port, ok := PortByCore(core); ok && port.Pad != "" {
-		return port.Pad
+// PadOf — la console dont une partie lit la manette : celle du jeu, ou celle qu'elle déclare quand elle n'en a pas à elle
+// (Console.Pad). Un jeu PS5 porté se joue à la DualSense.
+func PadOf(console string) string {
+	if pad := byID[console].Pad; pad != "" {
+		return pad
 	}
 
 	return console

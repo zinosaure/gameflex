@@ -1,22 +1,18 @@
 import { useEffect, useRef } from "react";
-import { loadGamepadMapping, subscribeGamepadMapping } from "../../../libs/gamepad-mapping.js";
-import { getCachedKeyMapping, loadKeyMapping, MENU_BUTTON, subscribeKeyMapping, resolveVirtualButton, gamepadDeviceId } from "../../../libs/key-mapping.js";
-import { padButtons } from "../../../libs/gamepad-preferences.js";
+import { defaultMapping, effectiveMapping } from "../../../controllers/default-mapping.js";
+import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
+import { padButtons, padLetters } from "../../../libs/gamepad-preferences.js";
 import { devicePads } from "../../../libs/gamepad-presence.js";
 import { isGameInputSuspended } from "../../../libs/game-input.js";
-import {
-    RETRO_BUTTON_INDEX,
-    RETRO_DIAGONAL_BUTTONS,
-    RETRO_CONTROLLER_PRESET_MAP,
-} from "../../../controllers/Controllers.jsx";
+import { RETRO_BUTTON_INDEX, RETRO_CONTROLLER_PRESET_MAP, retroBits } from "../../../controllers/wires.js";
 
 // Physical-gamepad polling for retro-gaming, used by the Streaming page.
 //
 // It lives in its own module for a concrete reason, not tidiness — and la
 // raison vaut toujours, même si le second appelant (le mode console) a
 // disparu le 2026-09-08. Ce hook était importé DEPUIS Streaming.jsx par une
-// autre page. Les deux passent par le contexte d'import dynamique de
-// skeleton.js (chaque .jsx sous app/ devient son propre morceau asynchrone) :
+// autre page. Les deux passaient par le contexte d'import dynamique de
+// Skeleton (chaque .jsx sous app/ devenait son propre morceau asynchrone) :
 // le morceau de l'appelant s'exécutait avant que celui de Streaming ne soit
 // initialisé, l'espace de noms revenait `undefined`, et la page mourait sur la
 // première chose qu'elle y touchait. Un module de PAGE n'est pas une
@@ -28,21 +24,6 @@ import {
 // controller uses — server-side emulation has no built-in gamepad polling
 // pipeline (unlike the old client-side EmulatorJS/WASM version), so without
 // this a physical controller does nothing at all once connected.
-//
-// libs/gamepad-mapping.js and libs/keyboard-mapping.js (both unchanged by the
-// controller-visual refactor) still store/produce LOWERCASE, un-prefixed
-// libretro action names ("up"/"a"/"select"/...), matching their own
-// DEFAULT_MAPPING — a different case/naming convention than Controllers.
-// jsx's RETRO_BUTTON_INDEX (uppercase, DPAD_-prefixed — matches
-// ControllerLayout.jsx's on-screen button names instead). Kept
-// local here rather than exported, since only the physical-gamepad/
-// keyboard paths below consume this shape; same values as the deleted
-// gameflex/shared/gamepadOverlay.js's own RETRO_BUTTON_INDEX.
-export const RETRO_PHYSICAL_BUTTON_INDEX = {
-    b: 0, y: 1, select: 2, start: 3,
-    up: 4, down: 5, left: 6, right: 7,
-    a: 8, x: 9, l: 10, r: 11, l2: 12, r2: 13,
-};
 
 // LE STICK EN CROIX — un stick là où la manette montée n'en a pas : une NES, la PS1 avec sa manette d'origine
 // (`#910`). Le stick dessiné (use-retrogaming-input.js) et celui d'une vraie manette (ci-dessous) passent par là.
@@ -79,51 +60,27 @@ export function stickToDpad(x, y) {
     };
 }
 
-// One virtual button name → the libretro bit(s) it drives — diagonals send
-// both direction bits (same trick as the on-screen pad). Shared by the
-// keyboard hook (Streaming.jsx) and the gamepad hook below, so
-// chords resolve identically on both device types.
-export function resolveVirtualBits(name) {
-    if (name in RETRO_DIAGONAL_BUTTONS) {
-        return RETRO_DIAGONAL_BUTTONS[name].map(
-            (direction) => RETRO_BUTTON_INDEX[direction],
-        );
-    }
-    const bit = RETRO_BUTTON_INDEX[name];
-    return bit === undefined ? [] : [bit];
-}
-
-// Resolves one physical input (a Gamepad API button index, or a
-// KeyboardEvent.code) to the libretro bit index sendButton needs — KeyMapping
-// (Phase 8, per physical device + virtual controller preset, see
-// engine/libs/key-mapping.js) is tried FIRST; a device with no saved
-// KeyMapping entry for this input falls back to the older per-console
-// gamepad-mapping.js/keyboard-mapping.js default (oldMapping, oldNameToIndex),
-// so a user who's never opened profile/GamepadParameters.jsx's "Mapping
-// manette" tab keeps today's zero-config behavior exactly as it was.
-// Un bouton de manette arrive par l'index que la page lit (padButtons, l'échange A/B et X/Y déjà appliqué, #104) : la
-// correspondance et la table de repli lisent le même.
-export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameToIndex) {
-    const virtualName = resolveVirtualButton(keyMapping, physicalInput);
-    // HOME ouvre le menu, il n'atteint pas le jeu (engine/libs/key-mapping.js, MENU_BUTTON).
-    if (virtualName === MENU_BUTTON) {
-        return undefined;
-    }
-    if (virtualName !== undefined) {
-        const bitIndex = RETRO_BUTTON_INDEX[virtualName];
-        if (bitIndex !== undefined) {
-            return bitIndex;
+// LES BITS LIBRETRO QUE TIENNENT DES ENTRÉES ENFONCÉES (`held` : le rang d'un bouton, le `code` d'une touche, en chaînes),
+// par la correspondance d'une manette virtuelle : pour une manette comme pour le clavier. Un accord (« 12+15 ») vaut quand
+// toutes ses entrées sont tenues, et elles ne valent plus seules. HOME n'est le nom d'aucun bouton du jeu : rien ne part.
+export function heldBits(held, mapping, controllerName) {
+    const bits = new Set();
+    const covered = new Set();
+    for (const [input, name] of Object.entries(mapping)) {
+        const codes = input.split("+");
+        if (codes.length > 1 && codes.every((code) => held.has(code))) {
+            retroBits(controllerName, name).forEach((bit) => bits.add(bit));
+            codes.forEach((code) => covered.add(code));
         }
     }
-    const oldName = oldMapping[physicalInput];
-    return oldName !== undefined ? oldNameToIndex[oldName] : undefined;
+    for (const code of held) {
+        if (!covered.has(code) && mapping[code]) {
+            retroBits(controllerName, mapping[code]).forEach((bit) => bits.add(bit));
+        }
+    }
+    return bits;
 }
 
-// Button INDEX -> libretro bit index comes from KeyMapping-first-then-
-// libs/gamepad-mapping.js (see resolveBitIndex above) instead of a fixed
-// table — read fresh into a ref on mount/change rather than on every tick,
-// since this loop already runs 60x/sec and a mapping change is rare.
-//
 // CHAQUE MANETTE DE L'APPAREIL À PART (chantier 84) : les manettes activées (gamepad-presence.js, devicePads), chacune
 // avec sa correspondance de touches (son identifiant), ses boutons tenus et ses sticks, et son numéro sur chaque appui
 // (`sendButton(bit, valeur, numéro)`). Chaque appui se signale (`onPadPress(numéro)`) : au premier d'une manette sans
@@ -132,15 +89,9 @@ export function resolveBitIndex(physicalInput, keyMapping, oldMapping, oldNameTo
 // manette) — la règle est celle du stick dessiné (use-retrogaming-input.js, `#910`), lue à chaque image : la DualShock
 // de la PS1 se choisit en pleine partie.
 export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, consoleId, token, onPadPress = null, sticksRef = null) {
-    const mappingRef = useRef(loadGamepadMapping(consoleId));
     const onPadPressRef = useRef(onPadPress);
     onPadPressRef.current = onPadPress;
     const controllerName = RETRO_CONTROLLER_PRESET_MAP[consoleId] || "default";
-
-    useEffect(() => {
-        mappingRef.current = loadGamepadMapping(consoleId);
-        return subscribeGamepadMapping(consoleId, (mapping) => { mappingRef.current = mapping; });
-    }, [consoleId]);
 
     useEffect(() => {
         if (!enabled) {
@@ -174,43 +125,15 @@ export function useRetroPhysicalGamepadInput(enabled, sendButton, sendAnalog, co
                 }
                 const state = states.get(number) || { pressed: {}, stick: [0, 0], right: [0, 0] };
                 states.set(number, state);
-                const keyMapping = keyMappingOf(gamepadDeviceId(pad));
-                // Held indices (strings) → desired bits, with chord support:
-                // a chord entry ("12+15" → DPAD_UP_RIGHT) fires only while
-                // EVERY key of the chord is held and suppresses those keys'
-                // individual bindings — same semantics as the keyboard hook.
                 const held = new Set();
                 padButtons(pad).forEach((button, index) => {
                     if (button.pressed && !suspended) {
                         held.add(String(index));
                     }
                 });
-                const desired = new Set();
-                const chordCovered = new Set();
-                for (const input of Object.keys(keyMapping)) {
-                    if (!input.includes("+")) {
-                        continue;
-                    }
-                    const codes = input.split("+");
-                    if (!codes.every((code) => held.has(code))) {
-                        continue;
-                    }
-                    for (const bit of resolveVirtualBits(keyMapping[input])) {
-                        desired.add(bit);
-                    }
-                    for (const code of codes) {
-                        chordCovered.add(code);
-                    }
-                }
-                for (const code of held) {
-                    if (chordCovered.has(code)) {
-                        continue;
-                    }
-                    const bitIndex = resolveBitIndex(code, keyMapping, mappingRef.current, RETRO_PHYSICAL_BUTTON_INDEX);
-                    if (bitIndex !== undefined) {
-                        desired.add(bitIndex);
-                    }
-                }
+                // Ce que cette manette fait sur cette console : ses touches réglées, sinon la table, qui suit ses lettres.
+                const mapping = effectiveMapping(keyMappingOf(gamepadDeviceId(pad)), defaultMapping(controllerName, padLetters(pad)));
+                const desired = heldBits(held, mapping, controllerName);
                 // LE STICK GAUCHE EN CROIX, là où la manette montée n'a pas de stick (`#910`) : ses directions
                 // s'ajoutent à celles de la croix, et l'une ne relâche jamais ce que l'autre tient.
                 const toDpad = sticksRef?.current === "dpad";

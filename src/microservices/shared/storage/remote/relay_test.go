@@ -4,84 +4,93 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
-	"gameflex/storage/listing"
+	"gameflex/storage/gamecopy"
 )
 
-// LE RELAIS D'UN JEU : le fichier du pair passe tel quel, sous son nom — tiré de
-// ce que son listing annonce quand le pair, un TÉLÉPHONE, ne le pose pas ; et
-// un refus se rend avant le premier octet, avec son statut.
+// LE RELAIS D'UN JEU : le fichier du pair passe tel quel, sous son nom, entier ou repris (issue #185) ; un refus se rend avant
+// le premier octet, avec son statut ; un pair qui coupe en route se dit, pour que le navigateur ne range pas un jeu tronqué.
 func TestRelayPasseLeFichierEtDitSesRefus(t *testing.T) {
 	denied := false
+	game := filepath.Join(t.TempDir(), "Pokémon Rouge.gb")
+	if err := os.WriteFile(game, []byte("le jeu entier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	peerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if denied {
+		Announce(w.Header())
+		switch {
+		case denied:
 			w.WriteHeader(http.StatusForbidden)
-
-			return
+		case r.URL.Path == "/api/v1/federation/roms/gbc/rouge":
+			shelf, err := gamecopy.Local(game)
+			if err == nil {
+				err = gamecopy.Download(w, r, shelf)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		case r.URL.Path == "/api/v1/federation/roms/gbc/coupe":
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("le début"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		if r.URL.Path == "/api/v1/federation/roms/nes/4f9523a0" {
-			_, _ = w.Write([]byte("le hack!"))
-
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer peerServer.Close()
 
 	peer := Peer{ID: 7, Link: peerServer.URL, Token: "jeton"}
-	metroid := listing.Item{ID: "4f9523a0", Name: "Metroid", Files: []string{"Metroid.nes"}}
+	relay := func(reference string, headers ...string) (*httptest.ResponseRecorder, error) {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		for index := 0; index < len(headers); index += 2 {
+			request.Header.Set(headers[index], headers[index+1])
+		}
+		response := httptest.NewRecorder()
 
-	response := httptest.NewRecorder()
-	if err := Relay(response, httptest.NewRequest(http.MethodGet, "/", nil), peer, "nes", metroid); err != nil {
+		return response, Relay(response, request, peer, "gbc", reference)
+	}
+
+	whole, err := relay("rouge")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Body.String() != "le hack!" || response.Header().Get("Content-Disposition") != `attachment; filename="Metroid.nes"` {
-		t.Fatalf("relais = %q, %q", response.Body.String(), response.Header().Get("Content-Disposition"))
+	if whole.Code != http.StatusOK || whole.Body.String() != "le jeu entier" || whole.Header().Get("Accept-Ranges") != "bytes" ||
+		whole.Header().Get("Content-Disposition") != "attachment; filename*=utf-8''Pok%C3%A9mon%20Rouge.gb" {
+		t.Fatalf("relais = %d %q, %v", whole.Code, whole.Body.String(), whole.Header())
+	}
+	rest, err := relay("rouge", "Range", "bytes=7-", "If-Range", whole.Header().Get("ETag"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest.Code != http.StatusPartialContent || rest.Body.String() != "entier" || rest.Header().Get("Content-Range") != "bytes 7-12/13" {
+		t.Fatalf("reprise = %d %q, %v", rest.Code, rest.Body.String(), rest.Header())
+	}
+	if again, err := relay("rouge", "Range", "bytes=7-", "If-Range", `"un autre fichier"`); err != nil || again.Code != http.StatusOK || again.Body.String() != "le jeu entier" {
+		t.Fatalf("un jeu changé depuis = %v, %d %q, attendu entier", err, again.Code, again.Body.String())
 	}
 
 	var refused *StatusError
-	gone := listing.Item{ID: "zelda", Name: "Zelda", Files: []string{"Zelda.nes"}}
-	if err := Relay(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), peer, "nes", gone); !errors.As(err, &refused) || refused.Status != http.StatusBadGateway {
+	if _, err := relay("coupe"); err == nil || errors.As(err, &refused) {
+		t.Errorf("un pair qui coupe en route : %v, attendu l'erreur de lecture", err)
+	}
+	if _, err := relay("absent"); !errors.As(err, &refused) || refused.Status != http.StatusBadGateway {
 		t.Errorf("un fichier que le pair ne rend plus : %v, attendu 502", err)
 	}
 	denied = true
-	if err := Relay(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), peer, "nes", metroid); !errors.As(err, &refused) || refused.Status != http.StatusForbidden {
+	if _, err := relay("rouge"); !errors.As(err, &refused) || refused.Status != http.StatusForbidden {
 		t.Errorf("un pair qui refuse : %v, attendu 403", err)
 	}
 	if got := Refusal(errors.New("injoignable")); got.Status != http.StatusBadGateway {
 		t.Errorf("un pair éteint : %d, attendu 502", got.Status)
 	}
+	// Une autre version de la fédération : 409, et le côté à mettre à jour.
+	if got := Refusal(ErrPeerOutdated); got.Status != http.StatusConflict || got.Code != "peerOutdated" {
+		t.Errorf("un pair d'une autre version : %d %q, attendu 409 peerOutdated", got.Status, got.Code)
+	}
 	if got := Refusal(unknownGame); got.Status != http.StatusNotFound {
 		t.Errorf("un refus déjà nommé se rend tel quel : %d, attendu 404", got.Status)
-	}
-}
-
-// LE NOM D'UN JEU VENU D'UN PAIR — signalé le 2026-10-10 : un jeu N64 d'un pair
-// finissait en « ROM not found », parce que la référence d'un serveur est un
-// UUID et que le titre seul servait de nom.
-func TestFileNamePorteLExtension(t *testing.T) {
-	cases := []struct {
-		nom     string
-		game    listing.Item
-		attendu string
-	}{
-		{"un fichier prend l'extension annoncée",
-			listing.Item{Name: "Super Mario 64", Files: []string{"Super Mario 64.z64"}}, "Super Mario 64.z64"},
-		// 26 dossiers PSP sur 26 n'ont qu'un `.iso` à leur racine : un
-		// fichier, mais un dossier — il garde son titre.
-		{"un dossier garde son titre, même avec un seul fichier",
-			listing.Item{Name: "[PSP] Crisis Core", Files: []string{"[PSP] Crisis Core.iso"}, Dir: true}, "[PSP] Crisis Core"},
-		{"rien d'annoncé : le titre, faute de mieux",
-			listing.Item{Name: "Mystère"}, "Mystère"},
-	}
-	for _, test := range cases {
-		if got, err := FileName(test.game); err != nil || got != test.attendu {
-			t.Errorf("%s : %q (%v), attendu %q", test.nom, got, err, test.attendu)
-		}
-	}
-	if _, err := FileName(listing.Item{Name: "../../databases"}); err == nil {
-		t.Error("un titre « ../../databases » a été accepté comme nom de fichier")
 	}
 }
 
@@ -91,6 +100,7 @@ func TestFileNamePorteLExtension(t *testing.T) {
 func TestRelayMetadataPasseLaFicheEtDitSesRefus(t *testing.T) {
 	answer := http.StatusOK
 	peerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Announce(w.Header())
 		if answer != http.StatusOK {
 			w.WriteHeader(answer)
 

@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -118,6 +119,15 @@ func TestUnreachableServiceAnswersInJSON(t *testing.T) {
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/storage/sections", nil))
 	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "storage is unreachable") {
 		t.Errorf("service injoignable : %d %q", recorder.Code, recorder.Body.String())
+	}
+
+	// Le navigateur parti avant la réponse n'est pas une panne du service.
+	left, cancel := context.WithCancel(context.Background())
+	cancel()
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/storage/sections", nil).WithContext(left))
+	if recorder.Code == http.StatusBadGateway {
+		t.Error("une page quittée passe pour un service en panne")
 	}
 }
 

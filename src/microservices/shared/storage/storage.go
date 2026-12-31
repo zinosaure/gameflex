@@ -24,6 +24,7 @@ package storage
 import (
 	"errors"
 	"io"
+	"time"
 )
 
 var (
@@ -43,6 +44,9 @@ type Entry struct {
 	Dir bool
 	// Size en octets, 0 pour un dossier. Informatif : rien n'en dépend.
 	Size int64
+	// ModTime — sa date, quand la source est un disque d'ici (LocalSource) : la taille d'un jeu-dossier se remesure quand la
+	// sienne change (storage/foldersize).
+	ModTime time.Time
 }
 
 // ProbeResult — ce qu'on a vu en regardant une source distante.
@@ -90,6 +94,14 @@ type Opener interface {
 	// Open rend le contenu d'un fichier, chemin relatif À LA SOURCE.
 	// L'appelant ferme.
 	Open(path string) (io.ReadCloser, error)
+}
+
+// Resumer est une source qui sait lire un fichier à partir d'un endroit (WebDAV
+// et kDrive par `Range`, FTP par `REST`) : une copie interrompue reprend sans
+// relire ce qui précède (`#998`). Optionnelle : les autres rendent un fichier
+// qu'on déplace, ou qu'on lit jusque-là (OpenAt).
+type Resumer interface {
+	OpenAt(path string, offset int64) (io.ReadCloser, error)
 }
 
 // Kinded est une source qui sait dire DE QUELLE NATURE elle est — un

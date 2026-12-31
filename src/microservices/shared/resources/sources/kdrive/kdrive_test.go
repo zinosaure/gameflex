@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"gameflex/storage"
 )
@@ -36,7 +37,7 @@ func fakeDrive(t *testing.T, calls *[]string) *httptest.Server {
 		*calls = append(*calls, r.URL.Path)
 
 		if strings.HasSuffix(r.URL.Path, "/download") {
-			_, _ = io.WriteString(w, "ROM-BYTES")
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader("ROM-BYTES"))
 
 			return
 		}
@@ -115,6 +116,16 @@ func TestOpenReadsThroughTheTree(t *testing.T) {
 	content, _ := io.ReadAll(body)
 	if string(content) != "ROM-BYTES" {
 		t.Fatalf("contenu = %q", content)
+	}
+
+	// Une copie interrompue reprend où elle en était (`#998`).
+	rest, err := source.OpenAt("nes/Metroid.nes", 4)
+	if err != nil {
+		t.Fatalf("reprise : %v", err)
+	}
+	defer rest.Close()
+	if content, _ := io.ReadAll(rest); string(content) != "BYTES" {
+		t.Fatalf("reprise = %q", content)
 	}
 }
 

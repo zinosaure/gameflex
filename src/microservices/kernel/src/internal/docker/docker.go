@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,10 +89,9 @@ const (
 	labelKind      = "gameflex.kind"
 	labelReference = "gameflex.reference"
 	labelCore      = "gameflex.core"
-	// labelPad — la manette de la partie (SessionPad : celle de sa console, d'un port, ou celle qu'un jeu PC choisit) : une
-	// partie retrouvée après un redémarrage du kernel garde le dessin choisi au lancement.
-	labelPad  = "gameflex.pad"
-	labelBios = "gameflex.bios"
+	// labelGameConsole — la console du jeu (SpawnSpec.GameConsole).
+	labelGameConsole = "gameflex.game_console"
+	labelBios        = "gameflex.bios"
 	// labelPrivate — une partie privée (SpawnSpec.Private, `#838`) : retrouvée après un redémarrage du kernel, elle
 	// le reste.
 	labelPrivate = "gameflex.private"
@@ -195,6 +195,10 @@ type SpawnSpec struct {
 	GameRelPath string
 	GameTitle   string
 	Console     string
+	// GameConsole — LA CONSOLE DU JEU : la même, sauf pour « PC (Ports) » (`#1102`), dont les jeux sont à d'autres. Le dossier des
+	// jeux, les sauvegardes, les réglages de l'émulateur et la fiche, la manette, la mémoire et le débit en viennent ; l'image et
+	// l'émulateur, de Console. Vide : la même.
+	GameConsole string
 	// Core — l'émulateur choisi sur la fiche, au nom du registre ; vide,
 	// le premier de la console (streamex_emulators.go, chantier 26).
 	Core string
@@ -251,6 +255,9 @@ type SpawnSpec struct {
 	// dossier des jeux (`<dossier de la source>/updates/<nom>`), qui s'exécute dans l'installation à la place de
 	// l'installateur (GAMEFLEX_PC_UPDATE).
 	PCUpdate string
+	// PCSteps — les programmes de l'installation, l'un après l'autre (`#1103`), tels que la partie les voit (PCStepPath, GAMEFLEX_PC_STEPS) ; aucun :
+	// l'installateur seul.
+	PCSteps []string
 	// WithoutSource — un jeu PC qui ne reste que par son installation (chantier 99, docker.InstalledPCGame) : ni
 	// dossier de jeu monté, ni jeu donné à streamex ; run-pc.sh lance ce que l'installateur a laissé.
 	WithoutSource bool
@@ -310,11 +317,11 @@ type AdoptedSession struct {
 	// Reference — la référence du jeu dans la bibliothèque (labelReference) ;
 	// vide pour un conteneur d'avant (2026-11-15).
 	Reference string
-	// Core — l'émulateur de la partie (labelCore) : la manette d'un port en dépend (consoles.PadOf).
+	// Core — l'émulateur de la partie (labelCore).
 	Core string
-	// Pad — la manette choisie au lancement (labelPad) ; vide, celle que Core donne (consoles.PadOf).
-	Pad  string
-	Port int
+	// GameConsole — la console du jeu (labelGameConsole), dont vient la manette ; celle de la partie pour un conteneur d'avant.
+	GameConsole string
+	Port        int
 	// Private — une partie privée (labelPrivate, `#838`).
 	Private bool
 	// StartedAt — la création du conteneur, c'est-à-dire le lancement de la
@@ -412,7 +419,8 @@ func (dockerClient *Client) CheckGPU() {
 //
 // Aucun groupe à ajouter : les processus des parties tournent en root, que
 // les droits du nœud n'arrêtent pas. Les groupes 44 et 990 écrits ici
-// étaient ceux de cette machine-ci, d'un autre numéro ailleurs.
+// étaient ceux de cette machine-ci, d'un autre numéro ailleurs. Une partie
+// rétro n'est plus à root : son portier lit ces groupes sur les nœuds.
 func sessionGPUDevices(wanted string) []container.DeviceMapping {
 	gpu, _, ok := sessionstatus.SessionGPU("/sys", wanted)
 	if !ok {
@@ -433,8 +441,8 @@ func sessionGPUDevices(wanted string) []container.DeviceMapping {
 	return devices
 }
 
-// portMounts — CE QU'UN PORT MONTE (chantiers 72, 89 et 91), à la place de ce que l'émulateur de sa console monte :
-//   - le dossier des jeux de sa console, en lecture seule, à sa place sous /opt/game : le port n'en lit que les données
+// portMounts — CE QU'UN PORT MONTE (chantiers 72, 89 et 91), à la place de ce que l'émulateur de la console du jeu monte :
+//   - le dossier des jeux de cette console, en lecture seule, à sa place sous /opt/game : le port n'en lit que les données
 //     (AstroHybrid relie le jeu dans le dossier du joueur) ;
 //   - SON DOSSIER, par compte (`streamex/<console>/<port>`) : la construction du jeu, ses caches ;
 //   - LES SAUVEGARDES DE LA CONSOLE (`savedata`, celles de Kyty pour la PS5), en /opt/savedata : le joueur reprend la
@@ -446,13 +454,13 @@ func sessionGPUDevices(wanted string) []container.DeviceMapping {
 //     (KYTY_SHADER_STORE_STAMP), que la couche graphique ne touche pas : les deux parties se servent l'une l'autre.
 func portMounts(cfg config.Config, spec SpawnSpec, emulator streamexEmulator) []mount.Mount {
 	mounts := []mount.Mount{
-		{Type: mount.TypeBind, Source: spec.gamesDir(cfg, spec.Console), Target: "/opt/game", ReadOnly: true},
-		{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, emulator.params), Target: emulator.data},
+		{Type: mount.TypeBind, Source: spec.gamesDir(cfg, spec.GameConsole), Target: "/opt/game", ReadOnly: true},
+		{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.GameConsole, emulator.params), Target: emulator.data},
 	}
-	if sessionRendersWithKyty(spec.Console) {
+	if sessionRendersWithKyty(spec.GameConsole) {
 		mounts = append(mounts,
-			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, "savedata"), Target: "/opt/savedata"},
-			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.Console, "shaders"), Target: "/opt/shaders"},
+			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.GameConsole, "savedata"), Target: "/opt/savedata"},
+			mount.Mount{Type: mount.TypeBind, Source: streamexSaveDir(cfg.SavesHostDir(), spec.Username, spec.GameConsole, "shaders"), Target: "/opt/shaders"},
 		)
 	}
 
@@ -562,11 +570,11 @@ func (dockerClient *Client) EnsureSaveDir(username, console string) error {
 			filepath.Join(base, "shaders"),
 			filepath.Join(base, "downloaddata"),
 		)
-		// Et le dossier de chaque port de la PS5 (chantier 91) : deux ports ne rangent rien de la même façon.
-		for _, port := range consoles.Ports() {
-			if emulator, ok := streamexEmulatorFor(port.From, port.Core); ok && port.From == console {
-				dirs = append(dirs, streamexSaveDir(config.SavesDir, username, console, emulator.params))
-			}
+	}
+	// ET CELUI DE CHAQUE PORT QUI LIT SES JEUX (chantier 91) : deux ports ne rangent rien de la même façon.
+	for _, port := range consoles.Ports() {
+		if emulator, ok := streamexEmulatorFor(consoles.PortsID, port.Core); ok && slices.ContainsFunc(port.Titles, func(title consoles.PortTitle) bool { return title.From == console }) {
+			dirs = append(dirs, streamexSaveDir(config.SavesDir, username, console, emulator.params))
 		}
 	}
 
@@ -638,12 +646,10 @@ func sessionImage(cfg config.Config, console, core string) string {
 		return cfg.PS4Image
 	}
 	if console == "ps5" {
-		// Le port de la PS5 a son image (chantier 91).
-		if emulator, ok := streamexEmulatorFor(console, core); ok && emulator.image == "streamex-ports-astrohybrid" {
-			return cfg.PortsAstroHybridImage
-		}
-
 		return cfg.PS5Image
+	}
+	if console == consoles.PortsID {
+		return cfg.PortsAstroHybridImage
 	}
 	if console == "wiiu" {
 		return cfg.WiiUImage
@@ -760,6 +766,9 @@ func sessionKeys(cfg config.Config, sessionID string) []string {
 
 func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) (port int, containerName string, err error) {
 	cfg := dockerClient.config
+	if spec.GameConsole == "" {
+		spec.GameConsole = spec.Console
+	}
 	// Une console sans image configurée n'est pas installée ici (#136).
 	if sessionImage(cfg, spec.Console, spec.Core) == "" {
 		return 0, "", fmt.Errorf("%w: %s", ErrImageNotInstalled, spec.Console)
@@ -828,9 +837,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	// are undefined behavior — glibc returns the first match, so an appended
 	// override would silently lose).
 	bitrate := streamDefaultBitrate
-	if spec.Console == "ps3" {
+	switch spec.GameConsole {
+	case "ps3":
 		bitrate = streamPS3DefaultBitrate
-	} else if spec.Console == "xbox" || spec.Console == "xbox360" || spec.Console == "ps4" || spec.Console == "ps5" || spec.Console == "pc" || spec.Console == "steam" {
+	case "xbox", "xbox360", "ps4", "ps5", "pc", "steam":
 		// La Xbox 360, la PS4 et la PS5 émulées partagent le débit par défaut
 		// de la Xbox : même famille de rendu 3D, même besoin. Les jeux PC aussi,
 		// et ceux de Steam.
@@ -875,6 +885,9 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		if spec.PCUpdate != "" {
 			environment = append(environment, "GAMEFLEX_PC_UPDATE=/opt/game/"+spec.PCUpdate)
 		}
+		if len(spec.PCSteps) > 0 {
+			environment = append(environment, "GAMEFLEX_PC_STEPS="+strings.Join(spec.PCSteps, "\n"))
+		}
 		if spec.PC.InImage != "" {
 			environment = append(environment, "GAMEFLEX_PC_EXECUTABLE="+spec.PC.InImage)
 		}
@@ -917,11 +930,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	}
 	// Les paramètres de l'émulateur, s'il en a (emulator_params.go, #347), et les choix du préréglage de ce lancement.
 	internet := false
-	if entry, settings, ok := emulatorParamsEnv(config.StorageDir, dockerClient.patchDirs(ctx), spec.Console, spec.Core, spec.Engine, spec.GameID, spec.Choices); ok {
+	if entry, settings, ok := emulatorParamsEnv(config.StorageDir, dockerClient.patchDirs(ctx), spec.GameConsole, spec.Core, spec.Engine, spec.GameID, spec.Choices); ok {
 		environment = append(environment, entry)
 		internet = spec.Console == "pc" && pcInternet(settings)
 	}
-	pad := SessionPad(spec.Console, spec.Core, spec.Choices)
 
 	// Essayé le 2026-09-09 et ÉCARTÉ pour la PS4 : STREAMEX_CAPTURE_MODE=desktop
 	// ne change rien, parce que la capture lit DÉJÀ la racine dans les deux
@@ -940,7 +952,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 	// not found » sur un chemin pourtant exact, vécu en branchant la Wii U
 	// (2026-09-08). La Switch, elle, ne change pas de comportement — pour
 	// elle, spec.Console vaut « switch ».
-	gamesConsole := spec.Console
+	gamesConsole := spec.GameConsole
 	if gamesConsole == "" {
 		gamesConsole = "switch"
 	}
@@ -1200,7 +1212,6 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		}
 	}
 
-	// UN PORT MONTE LES SIENS, à la place de ceux de l'émulateur de sa console (chantier 91, portMounts).
 	if spec.Console == "steam" {
 		mounts = []mount.Mount{
 			{
@@ -1214,8 +1225,8 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		}
 	}
 
-	if emulator, ok := streamexEmulatorFor(spec.Console, spec.Core); ok {
-		if _, port := consoles.PortByCore(emulator.core); port {
+	if spec.Console == consoles.PortsID {
+		if emulator, ok := streamexEmulatorFor(spec.Console, spec.Core); ok {
 			mounts = portMounts(cfg, spec, emulator)
 		}
 	}
@@ -1232,11 +1243,10 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		// GameFlex on-screen pads would hide. Written once at startup (see
 		// internal/docker/profiles), mounted read-only per console.
 		//
-		// LA MANETTE QUE LE JEU LIT : celle de sa console, celle qu'un port déclare (Astro Bot : la DualSense), ou celle
-		// qu'un jeu PC choisit (SessionPad).
+		// LA MANETTE QUE LE JEU LIT : celle de sa console, porté ou non (Astro Bot : la DualSense).
 		mounts = append(mounts, mount.Mount{
 			Type:     mount.TypeBind,
-			Source:   filepath.Join(cfg.ProfilesHostDir, pad+".json"),
+			Source:   filepath.Join(cfg.ProfilesHostDir, consoles.PadOf(spec.GameConsole)+".json"),
 			Target:   "/opt/profile.json",
 			ReadOnly: true,
 		})
@@ -1293,8 +1303,9 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 				labelPort:      strconv.Itoa(candidatePort),
 				labelCore:      spec.Core,
 				labelReference: spec.Reference,
-				labelPad:       pad,
 				labelPrivate:   strconv.FormatBool(spec.Private),
+				// La console du jeu, d'où viennent sa manette et ses sauvegardes.
+				labelGameConsole: spec.GameConsole,
 
 				// Explicit compose project/service labels: the streamex
 				// images carry their OWN compose project's labels (they are
@@ -1313,7 +1324,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		}
 
 		devices := sessionGPUDevices(config.CurrentLive().GPU)
-		if sessionRendersWithKyty(spec.Console) {
+		if sessionRendersWithKyty(spec.GameConsole) {
 			devices = append(devices, sessionDmaHeapDevices("/sys")...)
 		}
 		// uinput virtual gamepad — Eden and Cemu feed their cemuhook
@@ -1370,7 +1381,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 				// tiennent encore dans l'hôte. Ne pas lire `memory.current` seul :
 				// il compte le cache, et gonfle le besoin réel de moitié.
 				// La PS5 a le sien : sessionMemoryLimit.
-				Memory:    sessionMemoryLimit(spec.Console),
+				Memory:    sessionMemoryLimit(spec.GameConsole),
 				PidsLimit: &sessionPidsLimit,
 				// PAS DE MemorySwap : Docker autorise alors autant de swap que de
 				// mémoire.
@@ -1406,7 +1417,7 @@ func (dockerClient *Client) CreateAndStart(ctx context.Context, spec SpawnSpec) 
 		// USERFAULTFD pour l'émulateur qui en suit la mémoire du jeu (streamex_emulators.go, `writeWatch`).
 		if emulator, ok := streamexEmulatorFor(spec.Console, spec.Core); ok && emulator.writeWatch {
 			hostConfig.CapAdd = []string{"SYS_PTRACE"}
-			hostConfig.SecurityOpt = []string{"seccomp=" + userfaultfdSeccomp}
+			hostConfig.SecurityOpt = []string{"seccomp=" + writeWatchSeccomp}
 		}
 		if spec.Console == "pc" {
 			pcRights(spec, hostConfig, internet)
@@ -1476,19 +1487,23 @@ func (dockerClient *Client) AdoptExisting(ctx context.Context) ([]AdoptedSession
 			port, _ = strconv.Atoi(portText)
 		}
 
+		gameConsole := labels[labelGameConsole]
+		if gameConsole == "" {
+			gameConsole = labels[labelConsole]
+		}
 		dockerClient.reserveAdopted(port)
 		adopted = append(adopted, AdoptedSession{
-			SessionID: sessionID,
-			Container: strings.TrimPrefix(listed.Names[0], "/"),
-			Console:   labels[labelConsole],
-			Game:      labels[labelGame],
-			Owner:     labels[labelOwner],
-			Reference: labels[labelReference],
-			Core:      labels[labelCore],
-			Pad:       labels[labelPad],
-			Port:      port,
-			Private:   labels[labelPrivate] == "true",
-			StartedAt: time.Unix(listed.Created, 0),
+			SessionID:   sessionID,
+			Container:   strings.TrimPrefix(listed.Names[0], "/"),
+			Console:     labels[labelConsole],
+			GameConsole: gameConsole,
+			Game:        labels[labelGame],
+			Owner:       labels[labelOwner],
+			Reference:   labels[labelReference],
+			Core:        labels[labelCore],
+			Port:        port,
+			Private:     labels[labelPrivate] == "true",
+			StartedAt:   time.Unix(listed.Created, 0),
 		})
 	}
 
@@ -1544,11 +1559,10 @@ func EnsureCheatsFolder(dir string) error {
 }
 
 // RetroSpawnSpec is the spawn recipe for one retrogaming session container:
-// the retrogaming image runs the SAME binary in standalone child mode
-// (GAMEFLEX_CHILD_PORT, see retrogaming/internal/retrogaming/child.go), with the
-// whole storage root mounted at /gameflex — the sections' sub-paths
-// (resolved by the manager from the storage service) become the child's
-// absolute env paths.
+// the retrogaming image runs one game and its doorman (GAMEFLEX_CHILD_PORT, see
+// retrogaming/internal/confine), with the sections it reads and its player's
+// own saves mounted under /gameflex — their paths become the child's absolute
+// env paths.
 type RetroSpawnSpec struct {
 	SessionID string
 	ConsoleID string
@@ -1561,6 +1575,9 @@ type RetroSpawnSpec struct {
 	Bios      string
 	Username  string
 	GameTitle string
+	// GameCopy — la copie à jouer d'une archive qui en tient plusieurs
+	// (metadata.PlayedCopy, `#1057`) ; vide : le jeu de l'archive.
+	GameCopy string
 	// Seats — les places de la partie (manager.Seats, `#968`) : celles réglées
 	// dans « Manettes par partie », jamais plus que les prises du cœur. La
 	// partie les lit dans GAMEFLEX_MAX_PLAYERS ; 0, celles du registre.
@@ -1610,17 +1627,21 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 	if spec.Seats > 0 {
 		environment = append(environment, "GAMEFLEX_MAX_PLAYERS="+strconv.Itoa(spec.Seats))
 	}
+	if spec.GameCopy != "" {
+		environment = append(environment, "GAMEFLEX_GAME_COPY="+spec.GameCopy)
+	}
 
 	// roms/cores/bios in read-only — they never change during a session.
 	// The kernel's own mount is writable (downloaded cores, games imported
 	// from a friend); this one deliberately is not: a running emulator reads
 	// the library, it never adds to it, and the narrower right is the one
-	// worth keeping. saves/ is the only writable part.
-	mounts := append(librarySections(cfg, "roms", "cores", "bios"), mount.Mount{
-		Type:   mount.TypeBind,
-		Source: cfg.SavesHostDir(),
-		Target: config.SavesDir,
-	})
+	// worth keeping. Its player's own saves are the writable part (retroWritable).
+	saves := retroWritable(spec.Username, spec.ConsoleID, spec.Bios)
+	mounts := append(librarySections(cfg, "roms", "cores", "bios"), retroMounts(cfg.SavesHostDir(), saves)...)
+	written := make([]string, 0, len(saves)+1)
+	for _, folder := range saves {
+		written = append(written, filepath.Join(config.SavesDir, folder))
+	}
 	// LES CODES DE TRICHE DU JEU (chantier 102) : son seul dossier de
 	// `cheats/`, en écriture — la partie y range les codes que le joueur
 	// ajoute à la main (`<compte>.txt`, que tous les comptes voient). Créé
@@ -1636,8 +1657,14 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 			Source: cheats.Folder(cfg.StorageHostDir, spec.ConsoleID, spec.GameKey),
 			Target: gameCheats,
 		})
+		written = append(written, gameCheats)
 		environment = append(environment, "GAMEFLEX_CHEATS_DIR="+gameCheats, "GAMEFLEX_GAME_KEY="+spec.GameKey)
 	}
+	user, err := giveRetroFolders(config.SavesDir, written...)
+	if err != nil {
+		return 0, "", fmt.Errorf("save folders: %w", err)
+	}
+	environment = append(environment, "GAMEFLEX_GAME_USER="+user)
 	if spec.Disk != nil {
 		// LE JEU SUR UN DISQUE INTERNE (chantier 23) : ses jeux, en lecture
 		// seule comme ceux de la bibliothèque, au même chemin que dans le
@@ -1671,10 +1698,11 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 			"GAMEFLEX_CONSOLE_ID="+spec.ConsoleID,
 		)
 		containerEnv = append(containerEnv, sessionKeys(cfg, spec.SessionID)...)
-		// #150 — la résolution choisie devient le canevas de l'encodeur. Elle
-		// arrive toujours de manager.LaunchRetro : le choix revalidé, ou le
-		// défaut de toutes les consoles, 540p à 30 (le porteur, 2026-11-16) —
-		// la géométrie d'époque (`consoles.NativeSize`) n'est plus le défaut.
+		// #150 — la résolution choisie devient le plafond du canevas de
+		// l'encodeur (manager.LaunchRetro : le choix revalidé parmi les tailles
+		// que la console propose). Vide, « Résolution de la console » (chantier
+		// 108, le défaut du rétro) : le canevas suit le jeu, et son cœur garde
+		// sa résolution interne.
 		if spec.Resolution != "" {
 			containerEnv = append(containerEnv, "GAMEFLEX_RESOLUTION="+spec.Resolution)
 		}
@@ -1727,6 +1755,9 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 		// EVERY subnet Docker has assigned this project so far, custom or
 		// default. network_mode: host sidesteps Docker's NAT/forwarding
 		// entirely, exactly like remoteplay already does.
+		//
+		// Only the game's doorman is on it: the game itself has no network
+		// (retroRights).
 		hostConfig := &container.HostConfig{
 			NetworkMode: "host",
 			Resources: container.Resources{
@@ -1737,6 +1768,7 @@ func (dockerClient *Client) CreateAndStartRetro(ctx context.Context, spec RetroS
 			Mounts:  mounts,
 			ShmSize: 1 * 1024 * 1024 * 1024,
 		}
+		retroRights(hostConfig)
 
 		return containerConfig, hostConfig
 	})

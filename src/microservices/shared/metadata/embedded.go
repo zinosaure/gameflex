@@ -76,21 +76,22 @@ var Widths = []int{256, 512, 1280, 1920}
 // os.ErrNotExist quand le jeu n'a pas d'identifiant lisible ou pas cette
 // image.
 func Embedded(metadataRoot, consoleID, gamePath, kind string, width int) (string, error) {
-	if kind != KindIcon && kind != KindBackground {
-		return "", os.ErrNotExist
-	}
-	gameID := storage.GameTitleID(gamePath)
-	if gameID == "" {
-		return "", os.ErrNotExist
-	}
 	sources, err := embeddedSources(gamePath, kind)
 	if err != nil {
 		return "", err
 	}
+	// Rien à réduire : le jeu ne se lit pas pour son identifiant (une grille de jaquettes la demande à chaque jeu).
+	if len(sources) == 0 {
+		return "", os.ErrNotExist
+	}
+	gameID := firstOf(steamKey(gamePath), storage.GameTitleID(gamePath))
+	if gameID == "" {
+		return "", os.ErrNotExist
+	}
 
 	width = widthFor(width)
 	extension := ".png"
-	if kind == KindBackground {
+	if kind == KindBackground || kind == KindCover {
 		extension = ".jpg"
 	}
 	target := filepath.Join(metadataRoot, consoleID, gameID, "embedded", fmt.Sprintf("%s-%d%s", kind, width, extension))
@@ -129,8 +130,12 @@ type embeddedSource struct {
 }
 
 // embeddedSources — les images `kind` présentes, dans l'ordre de préférence :
-// dans l'image `.iso` d'un jeu PS3, sinon dans le `sce_sys/` du dossier.
+// celles que Steam garde d'un jeu Steam (steam.go), dans l'image `.iso` d'un
+// jeu PS3, sinon dans le `sce_sys/` du dossier. Aucune : ce jeu n'en porte pas.
 func embeddedSources(gamePath, kind string) ([]embeddedSource, error) {
+	if storage.SteamAppID(gamePath) != "" {
+		return steamSources(gamePath, kind), nil
+	}
 	if image := storage.GameISO(gamePath); image != "" {
 		info, err := os.Stat(image)
 		if err != nil {
@@ -154,15 +159,20 @@ func embeddedSources(gamePath, kind string) ([]embeddedSource, error) {
 	}
 	sources := []embeddedSource{}
 	for _, name := range embeddedFiles[kind] {
-		path := filepath.Join(gameDir, "sce_sys", name)
-		if info, err := os.Stat(path); err == nil {
-			sources = append(sources, embeddedSource{modified: info.ModTime(), read: func() ([]byte, error) {
-				return os.ReadFile(path)
-			}})
-		}
+		sources = append(sources, fileSource(filepath.Join(gameDir, "sce_sys", name))...)
 	}
 
 	return sources, nil
+}
+
+// fileSource — l'image d'un fichier, s'il est là.
+func fileSource(path string) []embeddedSource {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+
+	return []embeddedSource{{modified: info.ModTime(), read: func() ([]byte, error) { return os.ReadFile(path) }}}
 }
 
 func widthFor(requested int) int {

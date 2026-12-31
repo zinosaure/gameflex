@@ -6,24 +6,104 @@ import (
 	"testing"
 )
 
-// LE PROFIL DE L'ÉMULATEUR QUI SUIT LA MÉMOIRE DU JEU : celui de Docker, userfaultfd en plus, et un JSON que le démon
-// lira — un fichier abîmé ferait refuser chaque partie AstroHybrid à la création du conteneur.
+type seccompRules struct {
+	DefaultAction string `json:"defaultAction"`
+	ArchMap       []any  `json:"archMap"`
+	Syscalls      []struct {
+		Names  []string `json:"names"`
+		Action string   `json:"action"`
+		Args   []struct {
+			Index int    `json:"index"`
+			Value uint64 `json:"value"`
+			Op    string `json:"op"`
+		} `json:"args"`
+		Includes struct {
+			Caps []string `json:"caps"`
+		} `json:"includes"`
+		Excludes struct {
+			Caps []string `json:"caps"`
+		} `json:"excludes"`
+	} `json:"syscalls"`
+}
+
+// readProfile — un JSON que le démon lira : un fichier abîmé ferait refuser chaque partie à la création du conteneur.
+func readProfile(t *testing.T, text string) seccompRules {
+	t.Helper()
+	var profile seccompRules
+	if err := json.Unmarshal([]byte(text), &profile); err != nil {
+		t.Fatalf("profil illisible : %v", err)
+	}
+	if profile.DefaultAction != "SCMP_ACT_ERRNO" || len(profile.ArchMap) == 0 {
+		t.Fatalf("ce n'est pas celui de Docker : %q, %d architectures", profile.DefaultAction, len(profile.ArchMap))
+	}
+
+	return profile
+}
+
+// allows — l'appel passe-t-il, avec ces capacités et ce premier argument ? Comme le démon : une règle vaut si toutes ses conditions
+// tiennent, la première action trouvée l'emporte.
+func (profile seccompRules) allows(call string, argument uint64, capabilities ...string) bool {
+	for _, rule := range profile.Syscalls {
+		held := func(capability string) bool { return slices.Contains(capabilities, capability) }
+		if !slices.Contains(rule.Names, call) || slices.ContainsFunc(rule.Excludes.Caps, held) ||
+			(len(rule.Includes.Caps) > 0 && !slices.ContainsFunc(rule.Includes.Caps, held)) {
+			continue
+		}
+		fits := true
+		for _, arg := range rule.Args {
+			switch {
+			case arg.Index != 0:
+				fits = false
+			case arg.Op == "SCMP_CMP_EQ":
+				fits = argument == arg.Value
+			case arg.Op == "SCMP_CMP_NE":
+				fits = argument != arg.Value
+			case arg.Op == "SCMP_CMP_MASKED_EQ":
+				fits = argument&arg.Value == 0
+			}
+		}
+		if fits {
+			return rule.Action == "SCMP_ACT_ALLOW"
+		}
+	}
+
+	return false
+}
+
+// LE PROFIL DE L'ÉMULATEUR QUI SUIT LA MÉMOIRE DU JEU : celui de Docker, userfaultfd en plus.
 func TestTheWriteWatchSeccompProfileAllowsUserfaultfd(t *testing.T) {
-	var profile struct {
-		DefaultAction string `json:"defaultAction"`
-		Syscalls      []struct {
-			Names  []string `json:"names"`
-			Action string   `json:"action"`
-		} `json:"syscalls"`
+	if readProfile(t, string(dockerSeccomp)).allows("userfaultfd", 0) {
+		t.Error("celui de Docker ne le laisse pas passer")
 	}
-	if err := json.Unmarshal([]byte(userfaultfdSeccomp), &profile); err != nil {
-		t.Fatalf("seccomp-userfaultfd.json: %v", err)
+	profile := readProfile(t, writeWatchSeccomp)
+	if !profile.allows("userfaultfd", 0) || !profile.allows("read", 0) || profile.allows("mount", 0) {
+		t.Error("userfaultfd, et rien d'autre")
 	}
-	if profile.DefaultAction != "SCMP_ACT_ERRNO" {
-		t.Errorf("defaultAction = %q, want Docker's SCMP_ACT_ERRNO", profile.DefaultAction)
+}
+
+// UNE PARTIE RÉTRO : ses capacités (retroRights) n'ouvrent que l'espace de noms réseau.
+func TestTheConfinedSeccompProfileOnlyOpensTheNetworkNamespace(t *testing.T) {
+	const userNamespace, thread = 0x10000000, 0x3d0f00
+	held := []string{"CAP_SYS_ADMIN", "CAP_DAC_READ_SEARCH"}
+	if !readProfile(t, string(dockerSeccomp)).allows("mount", 0, held...) {
+		t.Fatal("le profil de Docker ouvrirait tout ce que SYS_ADMIN ouvre : ce test ne prouverait rien")
 	}
-	if len(profile.Syscalls) == 0 || profile.Syscalls[0].Action != "SCMP_ACT_ALLOW" || !slices.Contains(profile.Syscalls[0].Names, "userfaultfd") {
-		t.Error("userfaultfd is not in the profile's allow list")
+	profile := readProfile(t, confinedSeccomp)
+	for call, argument := range map[string]uint64{"unshare": cloneNewNet, "clone": thread, "read": 0, "execve": 0} {
+		if !profile.allows(call, argument, held...) {
+			t.Errorf("%s(%#x) refusé", call, argument)
+		}
+	}
+	for _, refused := range []struct {
+		call     string
+		argument uint64
+	}{
+		{"unshare", userNamespace}, {"unshare", cloneNewNet | userNamespace}, {"clone", userNamespace}, {"clone3", 0}, {"mount", 0},
+		{"setns", 0}, {"bpf", 0}, {"open_by_handle_at", 0}, {"userfaultfd", 0},
+	} {
+		if profile.allows(refused.call, refused.argument, held...) {
+			t.Errorf("%s(%#x) passe", refused.call, refused.argument)
+		}
 	}
 }
 

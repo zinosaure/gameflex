@@ -50,9 +50,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"gameflex/consoles"
+	"gameflex/federation"
+	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/metadata"
@@ -62,12 +62,12 @@ import (
 // lentGame — un de MES jeux, désigné par un pair : la console, la référence de mon listing, son fichier et les racines
 // de ses métadonnées. Faux après avoir répondu (400 une console inconnue, 404 un jeu absent).
 func (server *Server) lentGame(w http.ResponseWriter, r *http.Request) (consoleID, reference, gamePath string, roots metadata.Roots, ok bool) {
-	consoleID, reference = chi.URLParam(r, "consoleId"), pathParam(r, "ref")
+	consoleID, reference = r.PathValue("consoleId"), pathParam(r, "ref")
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return "", "", "", roots, false
 	}
-	gamePath, _, disk, err := server.findRom(r.Context(), consoleID, reference)
+	gamePath, roots, err := server.sheetGame(r.Context(), consoleID, reference)
 	if errors.Is(err, os.ErrNotExist) {
 		writeErrorCode(w, http.StatusNotFound, "game_not_found", "rom not found")
 		return "", "", "", roots, false
@@ -77,7 +77,7 @@ func (server *Server) lentGame(w http.ResponseWriter, r *http.Request) (consoleI
 		return "", "", "", roots, false
 	}
 
-	return consoleID, reference, gamePath, server.gameMetadataRoots(disk), true
+	return consoleID, reference, gamePath, roots, true
 }
 
 // handleFederationGameMetadata — GET /api/v1/federation/metadata/{consoleId}/{ref}.
@@ -101,11 +101,11 @@ func (server *Server) handleFederationGameImage(w http.ResponseWriter, r *http.R
 }
 
 // federatedGame — le jeu de l'adresse est-il un jeu fédéré, et de quel pair ? Sa référence porte le préfixe de son
-// serveur (`srv<id>:<ref>`, comme la liste la donne) ; `?server=<id>`, s'il est là, doit dire le même. Faux pour un
-// jeu d'ici, le cas normal. `invalid` : un `?server=` qui ne désigne pas la référence.
+// serveur (`srv<id>:<ref>`, comme la liste la donne) ; `?server=<id>` (ou `?exchange=<id>`, un jumelage), s'il est là,
+// doit dire le même. Faux pour un jeu d'ici, le cas normal. `invalid` : un `?server=` qui ne désigne pas la référence.
 func federatedGame(r *http.Request) (serverID int64, peerReference string, federated, invalid bool) {
 	serverID, peerReference, federated = parseRemoteReference(pathParam(r, "ref"))
-	named := r.URL.Query().Get("server")
+	named := firstNonEmpty(r.URL.Query().Get("server"), r.URL.Query().Get("exchange"))
 	if named == "" {
 		return serverID, peerReference, federated, false
 	}
@@ -115,7 +115,10 @@ func federatedGame(r *http.Request) (serverID int64, peerReference string, feder
 
 // federatedPeer — le pair d'un jeu fédéré, et sa référence chez lui ; faux quand le jeu est d'ici. `answered` : la
 // réponse est écrite (une référence et un `?server=` qui se contredisent, une console ou un serveur inconnus).
-func (server *Server) federatedPeer(w http.ResponseWriter, r *http.Request) (entry registeredServer, consoleID, peerReference string, federated, answered bool) {
+// `exchange` (chantier 107) : le jumelage (GameFlex EX), pour copier chez nous ; sinon le serveur de la liste FE de
+// l'appelant, lu avec son jeton — ce que le serveur montre à son compte. Un administrateur qui choisit quoi copier lit
+// aussi la fiche d'un serveur jumelé, en le disant (`?exchange=<id>`, comme la liste de ses jeux).
+func (server *Server) federatedPeer(w http.ResponseWriter, r *http.Request, exchange bool) (entry federation.Entry, consoleID, peerReference string, federated, answered bool) {
 	serverID, peerReference, federated, invalid := federatedGame(r)
 	if !federated {
 		return entry, "", "", false, false
@@ -124,12 +127,17 @@ func (server *Server) federatedPeer(w http.ResponseWriter, r *http.Request) (ent
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "a federated game is srv<id>:<reference>, with ?server=<id>")
 		return entry, "", "", true, true
 	}
-	consoleID = chi.URLParam(r, "consoleId")
+	consoleID = r.PathValue("consoleId")
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return entry, "", "", true, true
 	}
-	entry, found := server.registeredByIDValue(w, strconv.FormatInt(serverID, 10))
+	var found bool
+	if exchange || (r.URL.Query().Has("exchange") && auth.IsAdmin(r.Context())) {
+		entry, found = federation.ExchangeServer(w, server.kiosk(), strconv.FormatInt(serverID, 10))
+	} else {
+		entry, found = federation.MemberServer(w, server.kiosk(), auth.Username(r.Context()), strconv.FormatInt(serverID, 10))
+	}
 	if !found {
 		return entry, "", "", true, true
 	}
@@ -140,29 +148,29 @@ func (server *Server) federatedPeer(w http.ResponseWriter, r *http.Request) (ent
 // relayFederatedSheet — la fiche d'un jeu fédéré, relayée de chez son serveur ; faux pour un jeu d'ici (rien n'est
 // écrit).
 func (server *Server) relayFederatedSheet(w http.ResponseWriter, r *http.Request) bool {
-	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r)
+	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r, false)
 	if !federated || answered {
 		return federated
 	}
-	server.answerRelay(w, entry, consoleID, remote.RelayMetadata(w, r, peerOf(entry), consoleID, peerReference))
+	server.answerRelay(w, entry, consoleID, remote.RelayMetadata(w, r, entry.Peer(), consoleID, peerReference))
 
 	return true
 }
 
 // relayFederatedImage — une image d'un jeu fédéré, relayée de chez son serveur ; faux pour un jeu d'ici.
 func (server *Server) relayFederatedImage(w http.ResponseWriter, r *http.Request) bool {
-	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r)
+	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r, false)
 	if !federated || answered {
 		return federated
 	}
-	server.answerRelay(w, entry, consoleID, remote.RelayImage(w, r, peerOf(entry), consoleID, peerReference, chi.URLParam(r, "kind")))
+	server.answerRelay(w, entry, consoleID, remote.RelayImage(w, r, entry.Peer(), consoleID, peerReference, r.PathValue("kind")))
 
 	return true
 }
 
 // answerRelay — un refus d'un relais, rendu AVANT son premier octet (remote.StatusError) ; une autre erreur arrive
 // après : le navigateur a abandonné, ou le pair a coupé — il n'y a plus qu'à la noter.
-func (server *Server) answerRelay(w http.ResponseWriter, entry registeredServer, consoleID string, err error) {
+func (server *Server) answerRelay(w http.ResponseWriter, entry federation.Entry, consoleID string, err error) {
 	var refused *remote.StatusError
 	switch {
 	case errors.As(err, &refused):
@@ -221,7 +229,7 @@ func limited(value string, size int) string {
 
 // handleFederationMetadataSearch — GET /api/v1/federation/metadata/{consoleId}/search?gameId=&q=&kind=.
 func (server *Server) handleFederationMetadataSearch(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return
@@ -235,7 +243,7 @@ func (server *Server) handleFederationMetadataSearch(w http.ResponseWriter, r *h
 	games, roots := server.lentGames(r.Context(), consoleID)
 	answer := metadata.SearchLent(r.Context(), metadata.LentSearch{
 		ConsoleID: consoleID, GameID: limited(query.Get("gameId"), 64), Query: limited(query.Get("q"), 200), Kind: kind,
-		Games: games, Accounts: server.metadataAccounts(), LendProviders: grants(r, scopeMetadataProviders),
+		Games: games, Accounts: server.metadataAccounts(), LendProviders: federation.AccessOf(r).Grants(federation.ScopeMetadataProviders),
 	})
 	if !answer.Ready {
 		for _, root := range roots {
@@ -248,12 +256,12 @@ func (server *Server) handleFederationMetadataSearch(w http.ResponseWriter, r *h
 
 // handleFederationProviderGame — GET /api/v1/federation/metadata/{consoleId}/providers/{service}/{externalId}.
 func (server *Server) handleFederationProviderGame(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return
 	}
-	sheet, err := metadata.LendProviderGame(r.Context(), server.metadataAccounts(), consoleID, chi.URLParam(r, "service"), chi.URLParam(r, "externalId"))
+	sheet, err := metadata.LendProviderGame(r.Context(), server.metadataAccounts(), consoleID, r.PathValue("service"), r.PathValue("externalId"))
 	if err != nil {
 		writeMetadataError(w, err)
 		return
@@ -263,7 +271,7 @@ func (server *Server) handleFederationProviderGame(w http.ResponseWriter, r *htt
 }
 
 // metadataPeerOf — un serveur de mon registre, source de mes fiches : son client, avec le lien et le jeton du registre.
-func metadataPeerOf(entry registeredServer) (metadata.Peer, error) {
+func metadataPeerOf(entry federation.Entry) (metadata.Peer, error) {
 	client, err := remote.New(entry.Link, entry.Token)
 	if err != nil {
 		return metadata.Peer{}, err
@@ -272,10 +280,10 @@ func metadataPeerOf(entry registeredServer) (metadata.Peer, error) {
 	return metadata.Peer{ID: entry.ID, Name: firstNonEmpty(entry.Hostname, entry.Link), Link: client.Link(), Client: client}, nil
 }
 
-// metadataPeers — mes serveurs fédérés, dans l'ordre du registre, pour la recherche d'images ; aucun quand le registre
-// ne se lit pas (la recherche chez les fournisseurs ne l'attend pas).
+// metadataPeers — mes serveurs jumelés (GameFlex EX, chantier 107), dans l'ordre du registre, pour la recherche
+// d'images ; aucun quand le registre ne se lit pas (la recherche chez les fournisseurs ne l'attend pas).
 func (server *Server) metadataPeers() []metadata.Peer {
-	entries, err := server.registeredServers()
+	entries, err := federation.ExchangeServers(server.kiosk())
 	if err != nil {
 		slog.Warn("image search: the server registry cannot be read", "error", err)
 		return nil
@@ -290,9 +298,10 @@ func (server *Server) metadataPeers() []metadata.Peer {
 	return peers
 }
 
-// metadataPeerNamed — le serveur `raw` de mon registre (son identifiant), source d'un geste ; faux après avoir répondu.
-func (server *Server) metadataPeerNamed(w http.ResponseWriter, raw string) (metadata.Peer, registeredServer, bool) {
-	entry, found := server.registeredByIDValue(w, raw)
+// metadataPeerNamed — le serveur jumelé `raw` (son identifiant ; GameFlex EX, chantier 107), source d'un geste ; faux
+// après avoir répondu.
+func (server *Server) metadataPeerNamed(w http.ResponseWriter, raw string) (metadata.Peer, federation.Entry, bool) {
+	entry, found := federation.ExchangeServer(w, server.kiosk(), raw)
 	if !found {
 		return metadata.Peer{}, entry, false
 	}
@@ -315,7 +324,7 @@ func (server *Server) metadataPeerNamed(w http.ResponseWriter, raw string) (meta
 // des « Métadonnées sans jeu » de la console. Un jeu déjà ici est refusé (409 `already_here`) : sa fiche se règle sur
 // sa propre page (« Ce n'est pas le bon jeu ? »), dans les racines qui sont les siennes.
 func (server *Server) handleFederatedSheetCopy(w http.ResponseWriter, r *http.Request) {
-	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r)
+	entry, consoleID, peerReference, federated, answered := server.federatedPeer(w, r, true)
 	if answered {
 		return
 	}
@@ -346,11 +355,11 @@ func (server *Server) handleFederatedSheetCopy(w http.ResponseWriter, r *http.Re
 	gameID := firstNonEmpty(info.GameID, peerReference)
 	// Le titre du jeu chez lui, que la copie de son listing annonce.
 	name := ""
-	if game, gameErr := server.copies().Game(peerOf(entry), consoleID, peerReference); gameErr == nil {
+	if game, gameErr := server.copies().Game(entry.Peer(), consoleID, peerReference); gameErr == nil {
 		name = game.Name
 	}
 	// UN CHEMIN QUI N'EXISTE PAS : le jeu n'est pas ici, et son dossier se nomme alors par la clé donnée (GameKey).
-	state, err := metadata.FetchPeerSource(r.Context(), server.gameMetadataRoots(nil).Game, peer, consoleID, "", gameID, peerReference, name)
+	state, err := metadata.FetchPeerSource(r.Context(), server.storageRoot, peer, consoleID, "", gameID, peerReference, name)
 	if err != nil {
 		writeMetadataError(w, err)
 		return
@@ -364,12 +373,12 @@ func (server *Server) handleFederatedSheetCopy(w http.ResponseWriter, r *http.Re
 // fiche, copiée comme si on l'avait désignée ») : à la fin de son téléchargement dans la bibliothèque, sa fiche se
 // copie dans la source `server` du jeu arrivé, avec ses images. Une copie qui échoue ne fait pas échouer le
 // téléchargement : le journal le dit. Indépendante de la requête, qui peut s'en aller : une minute au plus.
-func (server *Server) copyPeerSheet(ctx context.Context, entry registeredServer, consoleID, gamePath, reference, peerReference, title string) {
+func (server *Server) copyPeerSheet(ctx context.Context, entry federation.Entry, consoleID, gamePath, reference, peerReference, title string) {
 	peer, err := metadataPeerOf(entry)
 	if err == nil {
 		copying, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		_, err = metadata.FetchPeerSource(copying, server.gameMetadataRoots(nil).Game, peer, consoleID, gamePath, reference, peerReference, title)
+		_, err = metadata.FetchPeerSource(copying, server.storageRoot, peer, consoleID, gamePath, reference, peerReference, title)
 	}
 	if err != nil {
 		slog.Warn("downloaded game: its sheet was not copied from its server", "server", entry.Hostname, "console", consoleID, "game", title, "error", err)

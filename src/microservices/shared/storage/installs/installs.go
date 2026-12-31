@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,7 +65,6 @@ const (
 	KindUnpacked    = "unpacked"    // un jeu PS4 déballé de son .pkg
 	KindFirmware    = "firmware"    // le firmware de la PS3 (dev_flash)
 	KindGameData    = "game-data"   // un jeu PS3 installé, ou ses données installées par lui
-	KindInstalled   = "installed"   // une installation (installs/, chantier 99) : le préfixe Wine d'un jeu PC
 	KindCompilation = "compilation" // les modules compilés par RPCS3
 	KindShaders     = "shaders"     // le cache de shaders de Mesa
 	KindOther       = "other"
@@ -218,43 +218,46 @@ func Remove(root, consoleID, name string) error {
 	return nil
 }
 
-// ListInstalled — les installations d'une console (`installs/<console>/`, chantier 99) : un dossier chacune (le
-// préfixe Wine d'un jeu PC), sous son nom, avec ce qu'il pèse ; aucune sans dossier. Ni un dossier caché, ni un
-// dossier vide.
-func ListInstalled(root, consoleID string) []Entry {
+// Installed — les installations d'une console (`installs/<console>/`, chantier 99), par ordre de nom : un dossier chacune (le
+// préfixe Wine d'un jeu PC) ; aucune sans dossier. Ni un dossier caché, ni un dossier vide.
+func Installed(root, consoleID string) []string {
 	dir := InstalledDir(root, consoleID)
 	children, err := os.ReadDir(dir)
 	if err != nil {
-		return []Entry{}
+		return []string{}
 	}
-	entries := []Entry{}
+	names := []string{}
 	for _, child := range children {
 		if !child.IsDir() || hidden(child.Name()) {
 			continue
 		}
-		if size := Size(filepath.Join(dir, child.Name())); size > 0 {
-			entries = append(entries, Entry{Name: child.Name(), Label: child.Name(), Kind: KindInstalled, SizeBytes: size})
+		if inside, _ := os.ReadDir(filepath.Join(dir, child.Name())); len(inside) > 0 {
+			names = append(names, child.Name())
 		}
 	}
-	sort.Slice(entries, func(i, j int) bool { return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name) })
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
 
-	return entries
+	return names
 }
 
-// RemoveInstalled — retire une installation, que ListInstalled rend : rien d'autre ne s'efface par ici, et rien hors
+// RemoveInstalled — retire une installation, que Installed rend : rien d'autre ne s'efface par ici, et rien hors
 // du dossier.
 func RemoveInstalled(root, consoleID, name string) error {
-	for _, entry := range ListInstalled(root, consoleID) {
-		if entry.Name == name {
-			return Discard(filepath.Join(root, "installs"), InstalledDir(root, consoleID, name))
-		}
+	if !slices.Contains(Installed(root, consoleID), name) {
+		return ErrUnknown
 	}
 
-	return ErrUnknown
+	return Discard(filepath.Join(root, "installs"), InstalledDir(root, consoleID, name))
 }
 
 // trashName — la corbeille d'un dossier (`cache/installs/`, `installs/`) : ce qui s'efface y attend sa fin.
 const trashName = ".deleting"
+
+// MovingDir — `<root>/installs/.moving` : l'installation qui arrive d'un autre disque et n'est pas encore entière
+// (storage/relocate).
+func MovingDir(root string) string {
+	return filepath.Join(root, "installs", ".moving")
+}
 
 // Discard — efface `path`, qui est sous `base`, sans faire attendre : déplacé dans la corbeille de `base` (le même
 // disque : c'est instantané, et il quitte les listes), puis effacé en fond — un jeu pèse jusqu'à 150 Go. Un
@@ -273,10 +276,11 @@ func Discard(base, path string) error {
 	return os.RemoveAll(path)
 }
 
-// Purge — les effacements qu'un arrêt a interrompus, à reprendre : les corbeilles du cache et des installations.
+// Purge — ce qu'un arrêt a interrompu, à finir : les corbeilles du cache et des installations, et l'installation qui arrivait d'un
+// autre disque (MovingDir), dont l'original est resté entier.
 func Purge(root string) {
-	for _, base := range []string{filepath.Join(root, "cache", "installs"), filepath.Join(root, "installs")} {
-		_ = os.RemoveAll(filepath.Join(base, trashName))
+	for _, left := range []string{filepath.Join(root, "cache", "installs", trashName), filepath.Join(root, "installs", trashName), MovingDir(root)} {
+		_ = os.RemoveAll(left)
 	}
 }
 

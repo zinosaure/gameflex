@@ -1,118 +1,83 @@
-// LES INVITATIONS — chantier 33 (le porteur, 2026-10-26 : « Ce matin j'ai dû
-// partager les tokens par WhatsApp à mon ami »).
+// LES ÉCHANGES DE CODES — chantier 60, puis 107. Six chiffres tapés chez nous avec l'adresse d'un serveur — le code de
+// « Fédérer mes contenus » (un jumelage) ou de « Fédérer mon compte » (un compte de chez lui) — s'échangent contre le
+// jeton d'une connexion, de serveur à serveur. Les deux bouts sont ici :
 //
-// Une invitation est un lien `<serveur>/invite/<code>` : un code à usage
-// unique, valable 12 heures, créé et gardé par le service d'identité
-// (invitations.go). Les deux bouts sont ici :
+//	chez celui qui délivre — POST /api/v1/federation/redeem (le module gameflex/federation) : le serveur d'en face
+//	                         échange le code contre le jeton ; ce kernel le relaie au service d'identité, qui le
+//	                         consomme (redeemHere ; hors de son mode découverte, il répond 423, `pairingClosed`) ;
+//	chez celui qui tape    — POST /api/v1/servers {link, username, code} : le jeton de la connexion se range dans la
+//	                         liste FE du compte, une entrée par compte fédéré (le module, kiosk_gestures.go).
 //
-//	chez celui qui invite — POST /api/v1/federation/redeem : le serveur d'en
-//	                        face échange le code contre le jeton, de serveur à
-//	                        serveur ; ce kernel le relaie au service d'identité,
-//	                        qui le consomme ;
-//	chez l'invité         — POST /api/v1/servers/redeem : le lien collé (ou lu
-//	                        dans un QR) devient un jeton du lien, que la page
-//	                        range ensuite comme avant ; PUT
-//	                        /api/v1/servers/{id}/account {invitation} fait de
-//	                        même pour le jeton d'un compte.
+// LE JUMELAGE DE DEUX SERVEURS (chantier 107, GameFlex EX) n'a que le code : le serveur qui le tape apporte sa moitié
+// (POST /api/v1/exchange/servers, federation.Gestures.Twin), celui qui l'a montré la range en le consommant
+// (redeemHere).
 //
-// LE CODE D'APPAIRAGE (chantier 60) prend les mêmes chemins : six chiffres
-// tapés avec l'adresse du serveur ({link, code}), ou pour le serveur d'une
-// fiche ({code}). Le service d'identité de celui qui invite le reconnaît à sa
-// forme ; hors de son mode découverte, il répond 423 (`pairingClosed`).
-//
-// Le jeton durable ne passe jamais par une messagerie : seul y voyage un code
-// qui ne vaut plus rien une fois servi ou échu.
+// Les invitations en lien `<serveur>/invite/<code>` et leur QR code sont parties (le porteur, 2026-12-17) : le jeton
+// durable ne passe jamais par la page ni par une messagerie.
 package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
+	"time"
 
+	"gameflex/federation"
 	"gameflex/storage/remote"
 )
 
-// claimedAddress — d'où la requête PRÉTEND venir : l'en-tête du proxy, sinon
-// la connexion. Pour freiner et pour le journal, jamais pour autoriser.
-//
-// Le frein des invitations ne freinait rien (revue de sécurité, #601) : edge ne
-// transmettait pas l'adresse du client au kernel, et la connexion donnait
-// l'adresse ET LE PORT d'edge, différents à chaque requête. Edge la transmet
-// désormais (`forwardClientAddress`, api-domains.json), et le repli perd son
-// port.
-func claimedAddress(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		first, _, _ := strings.Cut(forwarded, ",")
-
-		return strings.TrimSpace(first)
-	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-
-	return r.RemoteAddr
-}
-
-// handleFederationRedeem — POST /api/v1/federation/redeem {code, kind, from, vpnKey?}.
-// `from` est le nom du serveur qui échange : la fenêtre d'un code d'appairage
-// le montre (« Code utilisé par … »). `vpnKey` : la clé publique WireGuard de
-// l'appareil ; avec elle, la réponse porte aussi son tunnel (`vpn`, chantier 101).
-//
-// Un autre serveur échange une de nos invitations. Pas de jeton : le code en
-// tient lieu, une seule fois. Les refus du service d'identité passent tels
-// quels — inconnue, servie ou échue (401), d'une autre sorte (409, rien de
-// consommé), le jeton du compte éteint (403), trop d'échecs (429).
-func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Code   string `json:"code"`
-		Kind   string `json:"kind"`
-		From   string `json:"from"`
-		VPNKey string `json:"vpnKey"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.Code == "" {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "an invitation code is required")
-
-		return
-	}
+// redeemHere — UN AUTRE SERVEUR ÉCHANGE UN DE NOS CODES (POST /api/v1/federation/redeem, federation.Redemption) :
+// l'échange relayé au service des comptes, qui le consomme. Ses refus passent tels quels — inconnu, servi ou échu
+// (401), d'une autre sorte (409, rien de consommé), le jeton du compte éteint (403), trop d'échecs (429), hors du mode
+// découverte ou ouvert pour l'autre sorte de code (423, `pairingOtherKind`, `#159`), un jumelage sans sa moitié (400,
+// `twinRequired`). Un jumelage de plus : la liste des serveurs se relit.
+func (server *Server) redeemHere(redemption federation.Redemption) (remote.Redeemed, error) {
 	if server.config.CredentialURL == "" || server.config.InternalSecret == "" {
-		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "federation is not configured")
-
-		return
+		return remote.Redeemed{}, errors.New("federation is not configured")
 	}
-	response, err := server.identityPost("/internal/federation/redeem", map[string]string{
-		"code": body.Code, "kind": body.Kind, "from": strings.TrimSpace(body.From), "address": claimedAddress(r),
+	response, err := server.identityPost("/internal/federation/redeem", map[string]any{
+		"code": redemption.Code, "kind": redemption.Kind, "username": redemption.Username, "from": redemption.From,
+		"address": redemption.Address,
 		// Ce qu'est celui qui échange (chantier 100, S2), gardé avec l'accès : comme pour une session, il le dit.
-		"caller":  r.Header.Get("X-GameFlex-Kind"),
-		"vpn_key": body.VPNKey,
+		"caller": redemption.Caller, "vpn_key": redemption.VPNKey,
+		"link": redemption.Link, "token": redemption.Token, "self": server.federationHostname(),
 	})
 	if err != nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot redeem: "+err.Error())
-
-		return
+		return remote.Redeemed{}, err
 	}
 	defer response.Body.Close()
 
 	switch response.StatusCode {
 	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusConflict, http.StatusForbidden:
-		writeErrorCode(w, response.StatusCode, "invitationRefused", "invitation refused: "+http.StatusText(response.StatusCode))
-
-		return
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return remote.Redeemed{}, &federation.Refusal{Status: response.StatusCode, Code: "invitationRefused",
+			Message: "invitation refused: " + http.StatusText(response.StatusCode)}
+	case http.StatusConflict:
+		// Le code d'un compte tapé pour un serveur, ou l'inverse : rien n'a été consommé, et la page le dit.
+		return remote.Redeemed{}, &federation.Refusal{Status: http.StatusConflict, Code: "invitationWrongKind",
+			Message: "invitation of another kind"}
 	case http.StatusTooManyRequests:
-		w.Header().Set("Retry-After", response.Header.Get("Retry-After"))
-		writeErrorCode(w, http.StatusTooManyRequests, "invitationThrottled", "too many failed invitations")
-
-		return
+		return remote.Redeemed{}, &federation.Refusal{Status: http.StatusTooManyRequests, Code: "invitationThrottled",
+			Message: "too many failed invitations", RetryAfter: response.Header.Get("Retry-After")}
 	case http.StatusLocked:
-		writeErrorCode(w, http.StatusLocked, "pairingClosed", "discovery mode is off")
+		code := exceptionCode(response.Body)
+		if code != "pairingOtherKind" {
+			code = "pairingClosed"
+		}
 
-		return
+		return remote.Redeemed{}, &federation.Refusal{Status: http.StatusLocked, Code: code,
+			Message: "discovery mode is off for this kind of code"}
+	case http.StatusBadRequest:
+		code := exceptionCode(response.Body)
+		if code != "twinRequired" {
+			code = "bad_request"
+		}
+
+		return remote.Redeemed{}, &federation.Refusal{Status: http.StatusBadRequest, Code: code, Message: "redeem refused: " + code}
 	default:
-		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot redeem: identity service answered "+response.Status)
-
-		return
+		return remote.Redeemed{}, errors.New("identity service answered " + response.Status)
 	}
 
 	var decoded struct {
@@ -132,115 +97,73 @@ func (server *Server) handleFederationRedeem(w http.ResponseWriter, r *http.Requ
 		} `json:"item"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot redeem: "+err.Error())
-
-		return
+		return remote.Redeemed{}, err
 	}
-	scopes := []string{}
-	for _, scope := range strings.Split(decoded.Item.Scopes, ",") {
-		if scope = strings.TrimSpace(scope); scope != "" {
-			scopes = append(scopes, scope)
-		}
-	}
-
 	redeemed := remote.Redeemed{
 		Kind: decoded.Item.Kind, Token: decoded.Item.Token, Identity: decoded.Item.Identity,
-		DisplayName: decoded.Item.DisplayName, Scopes: scopes, Hostname: server.federationHostname(),
+		DisplayName: decoded.Item.DisplayName, Scopes: federation.SplitScopes(decoded.Item.Scopes),
+		Hostname: server.federationHostname(),
 	}
 	if tunnel := decoded.Item.VPN; tunnel != nil {
 		redeemed.VPN = &remote.VPNTunnel{ServerKey: tunnel.ServerKey, Endpoint: tunnel.Endpoint, Address: tunnel.Address,
 			AllowedIPs: tunnel.AllowedIPs, Keepalive: tunnel.Keepalive}
 	}
-	writeJSON(w, http.StatusOK, redeemed)
+	if redemption.Token != "" {
+		server.serverRegistry.forget()
+	}
+
+	return redeemed, nil
 }
 
-// invitationRefusal — un échec d'échange dit à la page, par un code qu'elle
-// traduit (remote.RefusalCode). Faux quand ce n'en est pas un.
-func invitationRefusal(w http.ResponseWriter, err error) bool {
-	status, code, ok := remote.RefusalCode(err)
-	if ok {
-		writeErrorCode(w, status, code, err.Error())
+// untwinHere — L'AUTRE SERVEUR A RETIRÉ NOTRE JUMELAGE (DELETE /api/v1/federation/twin, chantier 107) : il le dit avec
+// le jeton que nous lui avions délivré, et les deux moitiés partent ici aussi. federation.ErrRefused si ce jeton n'est pas
+// celui d'un jumelage.
+func (server *Server) untwinHere(token string) error {
+	response, err := server.identityRelay("/internal/federation/twins/forget", token)
+	if err != nil {
+		return err
 	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return federation.ErrRefused
+	}
+	server.serverRegistry.forget()
 
-	return ok
+	return nil
 }
 
-// handleRedeemServerInvitation — POST /api/v1/servers/redeem {invitation}, ou
-// {link, code} pour un code d'appairage (chantier 60) : l'adresse tapée, ou
-// choisie parmi les serveurs du réseau local, et ses six chiffres.
-//
-// Le lien d'une invitation de fédération devient le jeton du lien : échangé
-// chez lui, puis sondé comme /servers/check. La réponse est celle de la sonde
-// plus le jeton, que la page range comme un jeton collé
-// (POST /api/v1/server-registry). Un serveur déjà dans la liste est refusé
-// AVANT l'échange : l'invitation n'est pas perdue.
-func (server *Server) handleRedeemServerInvitation(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Invitation string `json:"invitation"`
-		Link       string `json:"link"`
-		Code       string `json:"code"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid body")
-
-		return
-	}
-	link, code, err := remote.ParseInvitation(body.Invitation)
-	if strings.TrimSpace(body.Code) != "" {
-		if link, err = remote.NormalizeLink(body.Link); err == nil {
-			code, err = remote.PairingCode(body.Code)
-		}
-	}
-	if invitationRefusal(w, err) {
-		return
-	}
-	known, err := server.directServers()
+// identityItem — un POST à une route interne du service des comptes, sa réponse décodée dans `into` ; une erreur pour
+// toute autre réponse que 200 ou 201.
+func (server *Server) identityItem(path string, body, into any) error {
+	response, err := server.identityPost(path, body)
 	if err != nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot read the server list: "+err.Error())
-
-		return
+		return err
 	}
-	for _, entry := range known {
-		if strings.TrimRight(entry.Link, "/") == link {
-			writeErrorCode(w, http.StatusConflict, "alreadyRegistered", "this server is already in the list")
-
-			return
-		}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated {
+		return errors.New("the identity service answered " + response.Status)
 	}
 
-	distant, err := remote.New(link, "")
+	return json.NewDecoder(response.Body).Decode(into)
+}
+
+// identityDelete — un DELETE à une route interne du service des comptes ; une erreur pour toute autre réponse que 204.
+func (server *Server) identityDelete(path string) error {
+	request, err := http.NewRequest(http.MethodDelete, server.config.CredentialURL+path, nil)
 	if err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "notInvitation", err.Error())
-
-		return
+		return err
 	}
-	redeemed, err := distant.Redeem(code, remote.InvitationFederation, remote.Caller{Name: server.federationHostname(), Kind: "server"})
-	if invitationRefusal(w, err) {
-		return
-	}
+	request.Header.Set("X-Internal-Secret", server.config.InternalSecret)
+	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
 	if err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "peer_failed", err.Error())
-
-		return
+		return err
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return errors.New("the identity service answered " + response.Status)
 	}
 
-	// La sonde, avec le jeton qui vient de naître. L'échange a eu lieu : une
-	// sonde qui échoue ne doit pas perdre le jeton, la page le range quand
-	// même, sous le nom que l'échange a rendu.
-	identity := remote.Identity{Hostname: redeemed.Hostname, Identity: redeemed.Identity, Scopes: redeemed.Scopes}
-	if probe, err := remote.New(link, redeemed.Token); err == nil {
-		if seen, err := probe.Check(); err == nil {
-			identity = seen
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"link":     link,
-		"token":    redeemed.Token,
-		"hostname": identity.Hostname,
-		"identity": identity.Identity,
-		"scopes":   identity.Scopes,
-	})
+	return nil
 }
 
 // qrSize — le côté du QR demandé, borné : assez pour un écran, pas plus.
@@ -252,10 +175,10 @@ func qrSize(asked int) int {
 	return min(max(asked, 160), 1024)
 }
 
-// handleInvitationQR — POST /api/v1/qr {text, size} : le QR d'un lien
-// d'invitation, en PNG (remote.InvitationPNG). En POST et non en GET : le lien
-// porte un code qui vaut quelque chose pendant 12 heures, et une adresse se
-// retrouve dans les journaux du proxy.
+// handleInvitationQR — POST /api/v1/qr {text, size} : le QR du lien d'un compte
+// (`/join/<code>`), en PNG (remote.InvitationPNG). En POST et non en GET : le
+// lien porte un code qui vaut quelque chose, et une adresse se retrouve dans
+// les journaux du proxy.
 func (server *Server) handleInvitationQR(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text string `json:"text"`
@@ -267,7 +190,7 @@ func (server *Server) handleInvitationQR(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	image, err := remote.InvitationPNG(strings.TrimSpace(body.Text), qrSize(body.Size))
-	if invitationRefusal(w, err) {
+	if federation.RefuseInvitation(w, err) {
 		return
 	}
 	if err != nil {
@@ -278,20 +201,4 @@ func (server *Server) handleInvitationQR(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(image)
-}
-
-// handleReadInvitationQR — POST /api/v1/qr/read, l'image en corps : le lien
-// d'invitation que porte son QR — une capture reçue par une messagerie, une
-// photo. `noQR` sans QR lisible, `notInvitation` si ce n'est pas le nôtre.
-func (server *Server) handleReadInvitationQR(w http.ResponseWriter, r *http.Request) {
-	text, err := remote.ReadInvitation(r.Body)
-	if invitationRefusal(w, err) {
-		return
-	}
-	if err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "peer_failed", err.Error())
-
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }

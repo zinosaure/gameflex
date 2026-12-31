@@ -14,6 +14,8 @@
 #   SHARE=<dossier>   ce dossier de l'hôte, lu seulement, sur /media/essai dans la machine (des jeux d'essai) ;
 #   USB=<image>       cette image disque branchée comme une clé USB (une copie : la machine peut y écrire) ;
 #   WIFI=1            deux cartes Wi-Fi simulées, l'une diffusant « GameFlex Essai » (vm.py) ;
+#   PAD=<modèle>      la manette des étapes pad: ; xbox (par défaut), ou une que le navigateur ne connaît pas, usb ou
+#                     bluetooth (vm.py, PADS) ;
 #   GPU=1             une carte graphique accélérée (virgl, par le GPU de l'hôte) : jamais pendant la partie d'un
 #                     joueur, le GPU n'est pas isolé.
 set -euo pipefail
@@ -38,7 +40,7 @@ fi
 # La manette virtuelle (une étape pad:) : uinput pour la créer, ses nœuds d'entrée (majeur 13) pour que QEMU l'ouvre.
 pad=()
 case " $* " in
-    *" pad:"*) pad=(--device /dev/uinput -v /dev/input:/dev/input --device-cgroup-rule "c 13:* rmw") ;;
+    *" pad:"*) pad=(-e "GAMEFLEX_PAD=${PAD:-xbox}" --device /dev/uinput -v /dev/input:/dev/input --device-cgroup-rule "c 13:* rmw") ;;
 esac
 usb=()
 if [ -n "${USB:-}" ]; then

@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Form, FormButton, formContext } from "../ui/Forms.jsx";
+import { AutoSaved } from "./AutoMark.jsx";
 import { ButtonSection, saveState, useFormReply } from "./ButtonSection.jsx";
-import { Listing, useListSearch } from "./Listing.jsx";
 import { Rows } from "./Rows.jsx";
 import { Section } from "./Section.jsx";
 import { useAutoSave } from "./use-auto-save.js";
@@ -14,12 +14,14 @@ import { useAutoSave } from "./use-auto-save.js";
 //       {(values, set) => <SwitchRow … checked={values.kernel} onChange={(kernel) => set({ kernel })} />}
 //   </SaveSection>
 //
-// LES CHAMPS À ÉTAT PRÉDÉFINI PARTENT AU CHANGEMENT (`#845`, use-auto-save.js) : un interrupteur, un sélecteur, une
-// glissière, un choix passent par `set` ; leur réponse est un toast. LES CHAMPS TEXTE ATTENDENT LE BOUTON (le porteur,
-// 2026-12-07 : « C'est seulement quand il y a un input ou textarea (onInput) qu'on doit rajouter le bouton formulaire ») :
-// ils passent par `form` (formContext), et la section n'a un bouton que si elle en montre un — lu dans ce qu'elle
-// affiche, pas déclaré par la page. Actif quand un champ texte a changé ; sa réponse dans la section du bouton (useFormReply,
-// `#917`), comme tout bouton. Une section mêlée fait les deux : l'interrupteur part seul, le texte attend.
+// SANS CHAMP TEXTE, TOUT PART AU CHANGEMENT (`#845`, use-auto-save.js) : un interrupteur, un sélecteur, une glissière, un choix
+// passent par `set`, attendent le décompte de la page (`#1093`, save-countdown.jsx), et leur réponse est un toast ; chaque ligne le dit par l'éclair après
+// son nom (AutoMark). `immediate` : sans décompte, une préférence de l'appareil. AVEC UN CHAMP
+// TEXTE, elle a un bouton (« C'est seulement quand il y a un input ou textarea (onInput) qu'on doit rajouter le bouton
+// formulaire », le porteur, 2026-12-07), et TOUT L'ATTEND, interrupteurs compris (le porteur, 2026-12-30 : « les champs/switches
+// qui sont dans des formulaires avec un bouton de validation, ne doit pas être en auto-commit ») : `set` change alors la valeur
+// sans l'envoyer. Un champ texte passe par `form` (formContext) ; la section lit dans ce qu'elle affiche si elle en a un, la page
+// ne le déclare pas. Le bouton s'allume quand quelque chose a changé ; sa réponse est dans sa section (useFormReply, `#917`).
 // LE BOUTON SUIT LA SECTION, DANS LA SIENNE (ButtonSection, `#844`), sans titre ni description (`#917`).
 //
 // `saved` : ce qui est enregistré (un objet) ; quand il change (une relecture), les champs le suivent. `onSave(values)` →
@@ -28,17 +30,13 @@ import { useAutoSave } from "./use-auto-save.js";
 // `rules` : les règles des champs texte ({champ: (values) => Ruleset…}, comme formContext) ; une règle enfreinte garde le
 // bouton éteint.
 //
-// `list` : DES LIGNES QUI PEUVENT ÊTRE NOMBREUSES (un interrupteur par serveur fédéré ; le porteur, 2026-11-25 :
-// « Pagination et recherche, oui ») — `{ items, textOf, placeholder, render: (item, values, set) => ligne }` : un
-// listing qui se cherche et se feuillette (Listing), sous les champs de `children` s'il y en a. Sa recherche n'est pas un
-// champ à enregistrer.
-// Le champ chiffré d'une glissière (Form.Range, `.form-range-value`) n'en est pas un : il part au changement avec elle.
-const TYPED = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not(.form-range-value), textarea';
+// `data-live` : un champ qui n'appelle pas de bouton — le nombre d'une glissière change avec elle (RangeRow), la recherche d'une liste ne
+// s'enregistre pas (Listing, DropRow).
+const TYPED = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([data-live]), textarea';
 
-export function SaveSection({ id, title, help = null, sense = "modify", saved, onSave, success = null, disabled = false, after = null, rules = {}, list = null,
-    children = null }) {
+export function SaveSection({ id, title, help = null, sense = "modify", saved, onSave, success = null, disabled = false, immediate = false, after = null, rules = {}, children }) {
     const { t } = useTranslation();
-    const auto = useAutoSave({ saved, onSave, success, disabled });
+    const auto = useAutoSave({ saved, onSave, success, disabled, immediate });
     const { values, base } = auto;
     const reply = useFormReply(values);
     const [sending, setSending] = useState(false);
@@ -48,13 +46,13 @@ export function SaveSection({ id, title, help = null, sense = "modify", saved, o
     // Un champ texte peut paraître ou partir avec une valeur (une case qui ouvre un mot de passe) : relu à chaque rendu
     // de ses champs.
     useLayoutEffect(() => {
-        setTyped([...(fields.current?.querySelectorAll(TYPED) || [])].some((input) => input.getAttribute("data-key") !== `${id}-search`));
-    }, [id, values, saved, disabled]);
+        setTyped(Boolean(fields.current?.querySelector(TYPED)));
+    }, [values, saved, disabled]);
 
     const broken = Object.values(rules).some((rule) => Boolean(rule(values)));
-    const changed = !disabled && !broken && Object.keys(values).some((name) => !auto.autoKeys.has(name) && JSON.stringify(values[name]) !== JSON.stringify(base[name]));
+    const changed = !disabled && !broken && Object.keys(values).some((name) => JSON.stringify(values[name]) !== JSON.stringify(base[name]));
     const form = formContext(values, auto.setValues, rules);
-    const listed = useListSearch(list?.items || [], list?.textOf || (() => ""));
+    const set = typed ? form.setValues : auto.set;
 
     const send = async (event) => {
         event.preventDefault();
@@ -62,7 +60,6 @@ export function SaveSection({ id, title, help = null, sense = "modify", saved, o
         if (!changed || sending) {
             return;
         }
-        auto.takeAll();
         reply.clear();
         setSending(true);
         const sent = values;
@@ -80,17 +77,7 @@ export function SaveSection({ id, title, help = null, sense = "modify", saved, o
     return (
         <Form props={{ onSubmit: send }}>
             <Section title={title} help={help} sense={sense}>
-                <div ref={fields}>
-                    {list ? (
-                        <>
-                            {children && <Rows className="mb-3">{children(values, auto.set, form)}</Rows>}
-                            <Listing items={listed.found} search={listed.search} onSearch={listed.onSearch} placeholder={list.placeholder} searchKey={`${id}-search`}
-                                render={(item) => list.render(item, values, auto.set)} />
-                        </>
-                    ) : (
-                        <Rows>{children(values, auto.set, form)}</Rows>
-                    )}
-                </div>
+                <div ref={fields}><AutoSaved.Provider value={!typed}><Rows>{children(values, set, form)}</Rows></AutoSaved.Provider></div>
                 {after}
             </Section>
             {typed && (

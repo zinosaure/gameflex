@@ -75,36 +75,6 @@ export function isTabletDevice() {
 }
 
 /**
- * Enter fullscreen mode.
- */
-export async function requestFullscreen(element) {
-    if (element.requestFullscreen) {
-        await element.requestFullscreen();
-    } else if (element.webkitRequestFullscreen) {
-        await element.webkitRequestFullscreen();
-    } else if (element.mozRequestFullScreen) {
-        await element.mozRequestFullScreen();
-    } else if (element.msRequestFullscreen) {
-        await element.msRequestFullscreen();
-    }
-}
-
-/**
- * Exit fullscreen mode.
- */
-export async function exitFullscreen() {
-    if (document.exitFullscreen) {
-        await document.exitFullscreen();
-    } else if (document.webkitExitFullscreen) {
-        await document.webkitExitFullscreen();
-    } else if (document.mozCancelFullScreen) {
-        await document.mozCancelFullScreen();
-    } else if (document.msExitFullscreen) {
-        await document.msExitFullscreen();
-    }
-}
-
-/**
  * Detect if the document is currently in fullscreen.
  */
 export function isFullscreen() {

@@ -1,22 +1,14 @@
-// KeyMapping (Phase 8 of the GameFlex refactor) — physical device -> VIRTUAL
-// CONTROLLER preset (CONTROLLER_PRESETS in ControllerLayout.jsx), not
-// per-console like the older gamepad-mapping.js/keyboard-mapping.js — since
-// several consoles already share one virtual controller (RETRO_CONTROLLER_MAP
-// in Controllers.jsx, e.g. PS1+PS2 both use "dualshock"), mapping a physical
-// device once against that preset covers every console using it.
+// CE QUE FAIT CHAQUE BOUTON D'UN APPAREIL (une manette physique, le clavier) SUR UNE MANETTE VIRTUELLE — celle d'une console, ou
+// de plusieurs (RETRO_CONTROLLER_PRESET_MAP, Controllers.jsx) : réglé une fois, il vaut pour toutes les consoles qui l'ont.
 //
-// This is an ADDITIVE layer, not a replacement: a device with no saved
-// KeyMapping for a given controllerName resolves to nothing here, and the
-// caller (Streaming.jsx's input hooks) falls back to the older per-console
-// gamepad-mapping.js/keyboard-mapping.js defaults — so a user who never opens
-// the new "Mapping manette" tab keeps today's zero-config behavior exactly
-// as it was; KeyMapping only kicks in once they've actually configured one.
+// SANS RIEN RÉGLER, la table par défaut (engine/controllers/default-mapping.js), qui suit la manette et la console. Ce que le
+// joueur règle est gardé sur son compte, et passe avant ; le reste garde la table (`effectiveMapping`).
 //
-// mapping shape: { [physicalInput]: virtualButtonName } — physicalInput is a
-// Gamepad API button INDEX (number, stored as a string key) for a gamepad
-// device, or a KeyboardEvent.code (string) for the keyboard device.
-// virtualButtonName matches CONTROLLER_PRESETS[controllerName].buttons[].name
-// (e.g. "CROSS", "DPAD_UP", "L1").
+// Une correspondance : `{ "<entrée>": "<bouton virtuel>" }` — l'entrée, le rang d'un bouton de l'API Gamepad ou le `code` d'une
+// touche, seule ou en accord (« 12+15 ») ; le bouton, son nom dans CONTROLLER_PRESETS (`CROSS`, `DPAD_UP`, `L1`).
+import "./standard-pad.js";
+import { MENU_BUTTON } from "../controllers/default-mapping.js";
+import { currentMapping } from "../controllers/former-mapping.js";
 import { fetchKeyMapping } from "../../libs/api.js";
 
 // LA CORRESPONDANCE SE LIT CHEZ NOUS, avec notre jeton (libs/api.js, chantier 85) : là où les Réglages l'écrivent, même
@@ -29,43 +21,10 @@ export function gamepadDeviceId(pad) {
     return pad?.id || `pad-${pad?.index ?? 0}`;
 }
 
-// LA MANETTE DU SERVEUR N'EST PAS CELLE DU JOUEUR.
-//
-// Un conteneur de session streamex crée une manette virtuelle (uinput) pour y
-// injecter les entrées : c'est ELLE que l'émulateur lit. Or uinput n'est pas
-// cloisonné par conteneur — le périphérique apparaît dans le /dev/input de la
-// MACHINE. Un navigateur ouvert sur cette machine-là l'énumère donc comme
-// n'importe quelle manette branchée.
-//
-// Ce qui s'ensuit, constaté le 2026-09-07 : la page croit qu'une manette
-// physique est connectée alors qu'il n'y en a aucune, elle range la manette à
-// l'écran, elle enregistre une disposition pour ce fantôme
-// (`physical_device_id=streamex pad ps3-p2 …` dans les journaux), et surtout
-// elle renvoie l'état au repos de ce pad dans la session — la sortie de
-// l'émulateur rebouclée sur son entrée.
-//
-// Sur un vrai déploiement le joueur est ailleurs et ne voit rien de tout
-// cela ; sur la machine qui héberge, c'est systématique. Le nom suffit à
-// trancher : ces manettes sont nommées par le conteneur lui-même.
-const SESSION_PAD_PREFIX = "streamex pad";
-
-/** Cette manette est-elle celle d'un conteneur de session, et non d'un joueur ? */
-function isSessionVirtualPad(pad) {
-    return String(pad?.id || "").toLowerCase().startsWith(SESSION_PAD_PREFIX);
-}
-
-/**
- * Les manettes RÉELLEMENT branchées — à utiliser partout où l'on énumère.
- *
- * `navigator.getGamepads()` rend des trous (null) et, sur une machine qui
- * héberge des sessions, les manettes virtuelles de ses propres conteneurs.
- */
+// Les manettes branchées : `navigator.getGamepads()` rend des trous (null), dont celles des parties que cette machine héberge
+// (standard-pad.js).
 export function connectedGamepads() {
-    if (typeof navigator === "undefined" || !navigator.getGamepads) {
-        return [];
-    }
-
-    return [...navigator.getGamepads()].filter((pad) => pad && !isSessionVirtualPad(pad));
+    return typeof navigator !== "undefined" && navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
 }
 
 const KEYBOARD_DEVICE_STORAGE_KEY = "gameflex_keyboard_device_id";
@@ -91,11 +50,9 @@ export function getKeyboardDeviceId() {
     }
 }
 
-// In-memory cache + pub/sub, keyed by `${physicalDeviceId}::${controllerName}`
-// — mirrors gamepad-mapping.js/keyboard-mapping.js's own change-event shape,
-// but scoped in-process (no window CustomEvent) since, unlike those two,
-// every consumer of a given KeyMapping lives in the same Streaming/
-// GamepadParameters render tree, never a separate tab.
+// Les correspondances lues, et qui les suit, par appareil et manette virtuelle : une touche réglée dans le menu vaut aussitôt
+// dans la partie.
+const NOTHING = Object.freeze({});
 const cache = new Map();
 const listeners = new Map();
 
@@ -104,7 +61,7 @@ function cacheKey(physicalDeviceId, controllerName) {
 }
 
 export function getCachedKeyMapping(physicalDeviceId, controllerName) {
-    return cache.get(cacheKey(physicalDeviceId, controllerName)) || {};
+    return cache.get(cacheKey(physicalDeviceId, controllerName)) || NOTHING;
 }
 
 function setCachedKeyMapping(physicalDeviceId, controllerName, mapping) {
@@ -124,12 +81,11 @@ export function subscribeKeyMapping(physicalDeviceId, controllerName, callback) 
     return () => listeners.get(key)?.delete(callback);
 }
 
-// Fetches the user's saved mapping for (device, controller) and seeds the
-// local cache — a no-op (empty mapping, meaning "fall back to per-console
-// defaults") if the user never configured one for this pair.
+// Ce que le compte a réglé pour cet appareil et cette manette virtuelle, lu et retenu ; rien : la table par défaut vaut seule.
+// Une correspondance d'avant la 1.0.0 se convertit en la lisant (former-mapping.js).
 export async function loadKeyMapping(physicalDeviceId, controllerName) {
     const result = await fetchKeyMapping(physicalDeviceId, controllerName);
-    const mapping = (result.ok && result.items?.[0]?.mapping) || {};
+    const mapping = currentMapping(result.ok ? result.items?.[0]?.mapping : null, controllerName, physicalDeviceId);
     setCachedKeyMapping(physicalDeviceId, controllerName, mapping);
     return mapping;
 }
@@ -139,10 +95,9 @@ export async function loadKeyMapping(physicalDeviceId, controllerName) {
 // L2 ou R2 ouvre le menu. Sur les jeux rétro ces touche son inutile ») : une touche ou un accord réglé sur HOME ouvre le
 // menu de la partie, comme le bouton Home par défaut — même quand Home revient à l'accueil (PlayShell.jsx :
 // usePadActions pour une manette, le gestionnaire d'Échap pour le clavier, qui l'arrête avant le jeu). Ce n'est pas un
-// bouton de la manette virtuelle : il n'atteint jamais le jeu, et chaque famille le retient où elle lit la
-// correspondance d'une manette (resolveBitIndex au rétro, heldProfileIds en streamex, padButtonNames au Remote Play).
-export const MENU_BUTTON = "HOME";
-
+// bouton de la manette virtuelle : il n'atteint jamais le jeu, et chaque famille le retient où elle lit une correspondance
+// (heldBits au rétro, heldProfileIds en streamex, padButtonNames au Remote Play).
+//
 // Une entrée réglée sur HOME est-elle tenue ? `held` : les entrées enfoncées, en chaînes (le rang d'un bouton, le `code`
 // d'une touche) ; `pressed`, s'il est donné : l'entrée qu'on vient d'enfoncer, qui doit en faire partie.
 export const menuInputHeld = (mapping, held, pressed = null) => Object.entries(mapping || {}).some(([input, name]) => {
@@ -150,11 +105,3 @@ export const menuInputHeld = (mapping, held, pressed = null) => Object.entries(m
 
     return name === MENU_BUTTON && (pressed === null || codes.includes(pressed)) && codes.every((code) => held.has(code));
 });
-
-// Resolves a physical input (button index or keyboard code, always looked up
-// as a string key) to a virtual button name, or undefined if this device has
-// no KeyMapping entry for it (caller should fall back to its own per-console
-// default in that case).
-export function resolveVirtualButton(mapping, physicalInput) {
-    return mapping[String(physicalInput)];
-}

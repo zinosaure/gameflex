@@ -16,6 +16,11 @@ func TestCacheControl(t *testing.T) {
 		"service-worker.js":                  "no-cache",
 		"122.45943f554fd7242a675e.bundle.js": "public, max-age=31536000, immutable",
 		"/fonts/bootstrap-icons.woff2":       "no-cache",
+		// La police et le programme, à l'adresse que la page leur donne.
+		"/fonts/bootstrap-icons.78be1a7fd85891ea64a5.woff2": "public, max-age=31536000, immutable",
+		"/bundle.js?7093cdbc680e8f852ba2":                   "public, max-age=31536000, immutable",
+		"/bundle.js?":                                       "no-cache",
+		"/bundle.js?v=2":                                    "no-cache",
 	}
 	for path, want := range cases {
 		if got := CacheControl(path); got != want {
@@ -24,16 +29,10 @@ func TestCacheControl(t *testing.T) {
 	}
 }
 
-func TestHandler(t *testing.T) {
-	root := t.TempDir()
-	for name, body := range map[string]string{
-		"index.html":                         "<html>page</html>",
-		"bundle.js":                          "bundle",
-		"service-worker.js":                  "worker",
-		"122.45943f554fd7242a675e.bundle.js": "chunk",
-		"images/icon-192.png":                "icon",
-		"fonts/bootstrap-icons.woff2":        "font",
-	} {
+// writeFiles — une page construite : ses fichiers, leur contenu.
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -41,6 +40,18 @@ func TestHandler(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestHandler(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"index.html":                         "<html>page</html>",
+		"bundle.js":                          "bundle",
+		"service-worker.js":                  "worker",
+		"122.45943f554fd7242a675e.bundle.js": "chunk",
+		"images/icon-192.png":                "icon",
+		"fonts/bootstrap-icons.woff2":        "font",
+	})
 	handler := Handler(root)
 
 	cases := []struct {
@@ -51,6 +62,9 @@ func TestHandler(t *testing.T) {
 		contentType string
 	}{
 		{path: "/bundle.js", status: 200, body: "bundle", cache: "no-cache"},
+		{path: "/bundle.js?7093cdbc680e8f852ba2", status: 200, body: "bundle", cache: "public, max-age=31536000, immutable"},
+		// Une adresse de l'application n'est pas un fichier, quoi qu'elle porte.
+		{path: "/live?7093cdbc680e8f852ba2", status: 200, body: "<html>page</html>", cache: "no-cache"},
 		{path: "/service-worker.js", status: 200, body: "worker", cache: "no-cache"},
 		{path: "/122.45943f554fd7242a675e.bundle.js", status: 200, body: "chunk", cache: "public, max-age=31536000, immutable"},
 		{path: "/retrogaming/nes", status: 200, body: "<html>page</html>", cache: "no-cache"},

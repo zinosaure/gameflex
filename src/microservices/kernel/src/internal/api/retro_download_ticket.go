@@ -5,12 +5,15 @@ package api
 // Un lien ne peut pas porter d'en-tête Authorization : on émet donc un ticket
 // (route gardée, il faut un compte), et le navigateur s'en sert sans en-tête
 // (route enregistrée HORS du middleware, comme /stream/ws pour la même raison).
-// Le ticket est aléatoire, ne vaut que pour UN jeu, une minute, et se consomme
-// au premier usage : voir `gameflex/storage/ticket`, partagé avec le téléphone,
-// qui dit pourquoi c'est un ticket tenu par l'hôte et non une signature.
+// Le ticket est aléatoire, ne vaut que pour UN jeu, et le temps de son
+// téléchargement (issue #185) : voir `gameflex/storage/ticket`, partagé avec le
+// téléphone, qui dit pourquoi c'est un ticket tenu par l'hôte et non une
+// signature.
 //
 // UN JEU D'UN SERVEUR FÉDÉRÉ aussi (chantier 14) : le kernel le relaie depuis
-// le pair, avec le jeton que l'administrateur a enregistré.
+// le pair, avec le jeton du jumelage — copier un jeu est l'échange entre
+// administrateurs (GameFlex EX, chantier 107) ; un serveur que seule une liste
+// FE connaît ne prête pas ses jeux.
 
 import (
 	"errors"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/federation"
 	"gameflex/resources"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
@@ -39,7 +43,7 @@ var downloadTickets ticket.Store
 // nulle part, et garantir qu'un ticket ne peut nommer qu'un jeu qui existait à
 // l'émission.
 func (server *Server) handleRetroMintDownloadTicket(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	ref := pathParam(r, "ref")
 	if refuseStoreDownload(w, consoleID) {
 		return
@@ -90,20 +94,17 @@ func (server *Server) handleRetroMintDownloadTicket(w http.ResponseWriter, r *ht
 //
 // HORS DU MIDDLEWARE, et c'est tout l'intérêt : le navigateur y navigue sans
 // en-tête, avec sa propre barre et sa propre reprise. Le ticket EST
-// l'autorisation, et il ne vaut qu'une fois.
-//
-// UN HEAD CONSOMME AUSSI. Il n'y a pas de demi-usage : laisser un HEAD passer
-// sans consommer donnerait un moyen de vérifier l'existence d'un jeu en boucle
-// avec le même ticket.
+// l'autorisation, le temps de ce téléchargement.
 func (server *Server) handleRetroDownloadByTicket(w http.ResponseWriter, r *http.Request) {
-	consoleID, ref, ok := downloadTickets.Consume(chi.URLParam(r, "ticket"))
+	consoleID, ref, done, ok := downloadTickets.Use(r.PathValue("ticket"))
 	if !ok {
-		// Le même refus pour un ticket inconnu, expiré ou déjà servi : dire
-		// lequel des trois apprendrait quelque chose à qui essaie.
+		// Le même refus pour un ticket inconnu ou expiré : dire lequel des deux
+		// apprendrait quelque chose à qui essaie.
 		writeErrorCode(w, http.StatusForbidden, "download_link_expired", "this download link is no longer valid")
 
 		return
 	}
+	defer done()
 
 	if serverID, peerRef, ok := parseRemoteReference(ref); ok {
 		server.relayPeerRom(w, r, serverID, consoleID, peerRef)
@@ -117,8 +118,12 @@ func (server *Server) handleRetroDownloadByTicket(w http.ResponseWriter, r *http
 // pathParam — un paramètre du chemin, DÉCODÉ. chi le capture dans le chemin
 // tel qu'il est arrivé, échappements compris : la référence d'un jeu fédéré
 // (`srv3:<référence>`, et un chemin entier pour un téléphone) arrive en
-// `srv3%3A…`, que le préfixe ne reconnaîtrait pas.
+// `srv3%3A…`, que le préfixe ne reconnaîtrait pas. Sous le module de la
+// fédération (les motifs de net/http, sans chi), elle arrive déjà décodée.
 func pathParam(r *http.Request, name string) string {
+	if chi.RouteContext(r.Context()) == nil {
+		return r.PathValue(name)
+	}
 	raw := chi.URLParam(r, name)
 	if decoded, err := url.PathUnescape(raw); err == nil {
 		return decoded
@@ -132,18 +137,18 @@ func pathParam(r *http.Request, name string) string {
 // un pair qui ne répond pas (502), un jeu qu'il n'a pas (404).
 func (server *Server) resolvePeerGame(
 	w http.ResponseWriter, serverID int64, consoleID, reference string,
-) (registeredServer, listing.Item, bool) {
-	entry, ok := server.registeredByIDValue(w, strconv.FormatInt(serverID, 10))
+) (federation.Entry, listing.Item, bool) {
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), strconv.FormatInt(serverID, 10))
 	if !ok {
-		return registeredServer{}, listing.Item{}, false
+		return federation.Entry{}, listing.Item{}, false
 	}
 
-	game, err := server.copies().Game(peerOf(entry), consoleID, reference)
+	game, err := server.copies().Game(entry.Peer(), consoleID, reference)
 	var refused *remote.StatusError
 	if errors.As(err, &refused) {
 		writeErrorCode(w, refused.Status, codeOr(refused.Code, "server_failed"), refused.Message)
 
-		return registeredServer{}, listing.Item{}, false
+		return federation.Entry{}, listing.Item{}, false
 	}
 
 	return entry, game, true
@@ -157,14 +162,13 @@ func (server *Server) relayPeerRom(w http.ResponseWriter, r *http.Request, serve
 		return
 	}
 
-	err := remote.Relay(w, r, peerOf(entry), consoleID, game)
+	err := remote.Relay(w, r, entry.Peer(), consoleID, game.ID)
 	var refused *remote.StatusError
 	switch {
 	case errors.As(err, &refused):
 		writeErrorCode(w, refused.Status, codeOr(refused.Code, "server_failed"), refused.Message)
 	case err != nil:
-		// Le navigateur a abandonné, ou le pair a coupé : la réponse est
-		// partie, il n'y a plus qu'à le noter.
 		slog.Info("federated download interrupted", "server", entry.Hostname, "console", consoleID, "error", err)
+		panic(http.ErrAbortHandler)
 	}
 }

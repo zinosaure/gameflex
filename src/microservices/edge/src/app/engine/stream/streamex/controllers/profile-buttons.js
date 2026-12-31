@@ -1,4 +1,4 @@
-import { MENU_BUTTON } from "../../../libs/key-mapping.js";
+import { MENU_BUTTON } from "../../../controllers/default-mapping.js";
 
 // Le pont entre le vocabulaire du DESSIN (`CROSS`, `DPAD_UP`) et les
 // identifiants du PROFIL de la console (`cross`, `dup`, servis par
@@ -34,16 +34,12 @@ export function resolveProfileButton(profileButtons, mapping, name) {
 	return null;
 }
 
-// LES BOUTONS DU PROFIL QUE TIENT UNE MANETTE PHYSIQUE (`#922`) : ses touches tenues (les indices de l'API Gamepad, en
-// chaînes), lues par SA correspondance (réglée par manette virtuelle : Réglages › Manettes, ou le menu de la partie),
-// puis par la table du dessin de la console vers le profil (`names`). Les règles du rétro
-// (use-retrogaming-physical-gamepad.js) :
-//   - un accord (« 12+15 ») vaut quand toutes ses touches sont tenues, et ses touches ne valent plus seules ;
-//   - une touche sans ligne dans la correspondance, ou dont le nom n'est pas au profil, prend sa place dans l'ordre de
-//     la console (`fallback(touche)`) : une manette jamais réglée joue comme avant.
-// Une diagonale que le profil n'a pas (la PS3, la Xbox) part en ses deux directions. HOME ouvre le menu de la partie et
-// n'atteint jamais le jeu (engine/libs/key-mapping.js, MENU_BUTTON) — pas même le « home » d'un profil (la Switch) : sa
-// touche ne prend pas non plus sa place dans l'ordre de la console.
+// LES BOUTONS DU PROFIL QUE TIENT UNE MANETTE PHYSIQUE (`#922`) : ses touches tenues (les rangs de l'API Gamepad, en
+// chaînes), lues par ce qu'elle fait sur la manette virtuelle de la partie (`mapping`, effectiveMapping), puis par la table du
+// dessin de la console vers le profil (`names`). Les règles du rétro (heldBits) : un accord (« 12+15 ») vaut quand toutes ses
+// touches sont tenues, et elles ne valent plus seules. Une diagonale que le profil n'a pas (la PS3, la Xbox) part en ses
+// deux directions. HOME ouvre le menu de la partie et n'atteint jamais le jeu (engine/libs/key-mapping.js, MENU_BUTTON) — pas
+// même le « home » d'un profil (la Xbox).
 const DIAGONALS = {
 	DPAD_UP_LEFT: ["DPAD_UP", "DPAD_LEFT"],
 	DPAD_UP_RIGHT: ["DPAD_UP", "DPAD_RIGHT"],
@@ -51,7 +47,7 @@ const DIAGONALS = {
 	DPAD_DOWN_RIGHT: ["DPAD_DOWN", "DPAD_RIGHT"],
 };
 
-export function heldProfileIds(held, keyMapping, names, profileButtons, fallback) {
+export function heldProfileIds(held, mapping, names, profileButtons) {
 	const idsOf = (name) => {
 		if (name === MENU_BUTTON) {
 			return [];
@@ -66,7 +62,7 @@ export function heldProfileIds(held, keyMapping, names, profileButtons, fallback
 	const ids = new Set();
 	const covered = new Set();
 
-	for (const [input, name] of Object.entries(keyMapping)) {
+	for (const [input, name] of Object.entries(mapping)) {
 		const codes = input.split("+");
 		if (codes.length < 2 || !codes.every((code) => held.has(code))) {
 			continue;
@@ -75,12 +71,9 @@ export function heldProfileIds(held, keyMapping, names, profileButtons, fallback
 		codes.forEach((code) => covered.add(code));
 	}
 	for (const code of held) {
-		if (covered.has(code) || keyMapping[code] === MENU_BUTTON) {
-			continue;
+		if (!covered.has(code) && mapping[code]) {
+			idsOf(mapping[code]).forEach((id) => ids.add(id));
 		}
-		const mapped = keyMapping[code] ? idsOf(keyMapping[code]) : [];
-		const found = mapped.length ? mapped : [fallback(code)].filter(Boolean);
-		found.forEach((id) => ids.add(id));
 	}
 
 	return ids;
@@ -116,3 +109,13 @@ export function makeCanDrawButton(profileButtons, mapping, analogNames = []) {
 
 // LA DÉVIATION D'UN STICK À L'ÉCRAN, en millièmes bornés (-1000…1000) : ce que les quatre manettes streamex envoient (`st,`).
 export const stickAxis = (value) => Math.max(-1000, Math.min(1000, Math.round(value * 1000)));
+
+// LE PROFIL D'UN JEU PC OU STEAM, que la page connaît sans le demander : il suit la manette virtuelle que le joueur a choisie
+// (pc-games.js), et chaque bouton y envoie toujours un bouton de la Xbox, celui de la même place sur la PlayStation, celui de la même
+// lettre sur la Xbox et la Switch (son A, à droite, est le A de la Xbox). Les identifiants sont ceux des profils du kernel
+// (docker/profiles ; tools/audit/controllers.mjs les compare), sans Guide, Home ni PS : ils ouvrent le menu de la partie (#879).
+const LETTERS = { a: "A", b: "B", x: "X", y: "Y", l: "L1", r: "R1", zl: "L2", zr: "R2", minus: "Select", plus: "Start", lstick: "L3", rstick: "R3" };
+const SHAPES = { cross: "A", circle: "B", square: "X", triangle: "Y", l1: "L1", r1: "R1", l2: "L2", r2: "R2", select: "Select", start: "Start", l3: "L3", r3: "R3" };
+const DPAD = { dup: "Up", ddown: "Down", dleft: "Left", dright: "Right", upleft: "UpLeft", upright: "UpRight", downleft: "DownLeft", downright: "DownRight" };
+
+export const drawnButtons = (pad) => Object.entries({ ...(pad === "ps5" ? SHAPES : LETTERS), ...DPAD }).map(([id, name]) => ({ id, key: `gp:${name}` }));

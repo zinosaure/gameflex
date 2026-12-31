@@ -34,9 +34,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gameflex/consoles"
 	"gameflex/credential/internal/auth"
-	"gameflex/credential/internal/config"
 )
 
 // tokenPrefixLength — de quoi reconnaître un jeton dans une liste sans
@@ -60,12 +58,8 @@ const tokenPrefixLength = 8
 // jamais à porter cette question.
 const ScopeCatalog = "catalog"
 
-// LES CONSOLES D'UN ACCÈS (chantier 66, `#795`) remplacent la portée `devices`
-// du chantier 9, qui ne disait que « voir les consoles Remote Play ». Elles
-// vivent dans `federation_tokens.consoles`, au format des consoles d'un compte
-// (gameflex/consoles) : ce que les membres venus par cet accès peuvent lancer,
-// en plus de leurs propres droits. Les consoles Remote Play se voient avec le
-// catalogue ; y jouer suit cette liste.
+// LES CONSOLES D'UN ACCÈS (chantier 66) SONT PARTIES (chantier 107) : jouer chez nous depuis ailleurs est GameFlex FE,
+// sous un compte d'ici, et ce sont les consoles de ce compte qui décident.
 
 // ScopeMetadataProviders — PARTAGER MES FOURNISSEURS DE MÉTADONNÉES (chantier
 // 57, `#719` ; le porteur, 2026-11-15 : « En plus de partager les jeux et
@@ -125,21 +119,19 @@ type federationTokenResponse struct {
 	Label  string `json:"label"`
 	Prefix string `json:"prefix"`
 	Scopes string `json:"scopes"`
-	// Consoles — ce que cet accès laisse lancer (chantier 66), au format des
-	// consoles d'un compte : « * », « retro », `ps5`, `rp-ps5`…
-	Consoles []string `json:"consoles"`
-	// RemoteAdmin — la session qu'un administrateur d'ici ouvre par cet accès garde son rang (chantier 73) : coupé par
-	// défaut, accordé accès par accès — le porteur, 2026-11-20 : « je ne veux pas que ma smart TV puisse avoir la
-	// possibilité de faire du remote admin ».
-	RemoteAdmin bool `json:"remote_admin"`
 	// RelayAllowed — le serveur qui a cet accès peut repasser nos jeux à ses appareils (chantier 83) ; RelayedServers —
 	// les serveurs fédérés d'ici qu'on relaie au porteur de cet accès, un par un.
 	RelayAllowed   bool    `json:"relay_allowed"`
 	RelayedServers []int64 `json:"relayed_servers"`
-	// Kind — qui a échangé l'accès (chantier 100, S2) : `server`, `phone`, `client`, ou vide (un jeton collé à la main).
-	Kind       string `json:"kind"`
-	CreatedAt  any    `json:"created_at"`
-	LastUsedAt any    `json:"last_used_at"`
+	// Kind — qui a échangé l'accès (chantier 100, S2) : `server`, `phone`, `client`, ou vide (un jeton collé à la main) ;
+	// `account` pour le jeton d'une connexion à un compte (chantier 107, accountCatalogToken).
+	Kind string `json:"kind"`
+	// Account, Consoles — le compte de cette connexion et les consoles qu'il peut lancer (chantier 107) : un compte de
+	// chez nous qui lit notre catalogue depuis sa liste FE. Vides pour un jumelage.
+	Account    string   `json:"account,omitempty"`
+	Consoles   []string `json:"consoles,omitempty"`
+	CreatedAt  any      `json:"created_at"`
+	LastUsedAt any      `json:"last_used_at"`
 	// Token n'est rempli qu'à la création, jamais dans une liste.
 	Token string `json:"token,omitempty"`
 }
@@ -149,77 +141,13 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// handleCreateFederationToken — POST /api/v1/federation/tokens {label}.
-func (server *Server) handleCreateFederationToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	var body struct {
-		Label        string   `json:"label"`
-		Scopes       []string `json:"scopes"`
-		RemoteAdmin  bool     `json:"remote_admin"`
-		RelayAllowed bool     `json:"relay_allowed"`
-	}
-	if !decodeBody(w, r, &body) {
-		return
-	}
-	// L'ADMINISTRATION À DISTANCE (chantier 73) et le relais (chantier 83) ne s'accordent jamais depuis une session venue
-	// d'ailleurs.
-	if (body.RemoteAdmin || body.RelayAllowed) && refuseFederated(w, principal) {
-		return
-	}
-
-	// Le nom est obligatoire, et ce n'est pas de la coquetterie : c'est ce
-	// qui permet de révoquer UN accès plutôt que tous, et ce qui s'affiche
-	// à côté des jeux qu'il fait apparaître.
-	label := strings.TrimSpace(body.Label)
-	if label == "" {
-		respondValidationError(w, []map[string]any{{
-			"loc": []string{"body", "label"}, "msg": "A name is required.", "type": "value_error.missing",
-		}})
-		return
-	}
-
-	// Les portées se choisissent depuis le 2026-09-07, parce qu'il y en a
-	// enfin deux. Le commentaire d'avant refusait ce paramètre, et il avait
-	// raison tant qu'une seule valeur existait — un choix à une option
-	// n'invite qu'à en inventer une seconde sans la peser.
-	scopes, err := parseScopes(body.Scopes)
-	if err != nil {
-		respondValidationError(w, []map[string]any{{
-			"loc": []string{"body", "scopes"}, "msg": err.Error(), "type": "value_error",
-		}})
-		return
-	}
-
-	secret := config.RandomToken(32)
-	result, err := server.db.Exec(
-		`INSERT INTO federation_tokens (label, scopes, remote_admin, relay_allowed, token_hash, prefix, created_at, created_by_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		label, scopes, body.RemoteAdmin, body.RelayAllowed, hashToken(secret), secret[:tokenPrefixLength], now(), principal.ID,
-	)
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	id, _ := result.LastInsertId()
-	// Un accès de plus dans la copie des kernels (chantier 66).
-	server.accountsChanged()
-
-	respondItem(w, http.StatusCreated, federationTokenResponse{
-		ID:           id,
-		Label:        label,
-		Scopes:       scopes,
-		RemoteAdmin:  body.RemoteAdmin,
-		RelayAllowed: body.RelayAllowed,
-		Consoles:     []string{consoles.GrantAll},
-		Prefix:       secret[:tokenPrefixLength],
-		// La seule et unique fois où il sort d'ici.
-		Token: secret,
-	})
-}
-
-// handleListFederationTokens — GET /api/v1/federation/tokens.
+// handleListFederationTokens — GET /api/v1/catalog-tokens : LES ACCÈS DES APPAREILS (le téléphone, l'application GameFlex
+// FE) — ceux d'un jumelage se lisent avec leur serveur (handleListFederationServers, `issued`) ; une moitié de jumelage
+// en attente (sorte `server`, sans serveur, le temps de l'échange) n'y est pas.
 func (server *Server) handleListFederationTokens(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	rows, err := server.db.Query(
-		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers, kind FROM federation_tokens ORDER BY id DESC`,
+		`SELECT id, label, scopes, prefix, created_at, last_used_at, relay_allowed, relayed_servers, kind FROM federation_tokens
+		 WHERE server_id IS NULL AND kind <> 'server' ORDER BY id DESC`,
 	)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -231,24 +159,21 @@ func (server *Server) handleListFederationTokens(w http.ResponseWriter, r *http.
 	for rows.Next() {
 		var item federationTokenResponse
 		var createdAt, lastUsedAt sql.NullString
-		var granted, relayed string
-		if err := rows.Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed, &item.Kind); err != nil {
+		var relayed string
+		if err := rows.Scan(&item.ID, &item.Label, &item.Scopes, &item.Prefix, &createdAt, &lastUsedAt, &item.RelayAllowed, &relayed, &item.Kind); err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
 		}
 		item.CreatedAt = isoDatetime(createdAt)
 		item.LastUsedAt = isoDatetime(lastUsedAt)
-		item.Consoles = consoles.SplitGrants(granted)
 		item.RelayedServers = parseRelayed(relayed)
 		items = append(items, item)
 	}
 	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
 }
 
-// handleUpdateFederationToken — PATCH /api/v1/catalog-tokens/{id} {scopes?, consoles?, remote_admin?}.
-// L'administration à distance (chantier 73) ne se change jamais depuis une session venue d'ailleurs : un accès ne
-// s'accorde pas lui-même ce rang, ni ne l'accorde à un autre.
-// Les consoles (chantier 66) se changent seules, comme celles d'un membre : chaque interrupteur part à son changement.
+// handleUpdateFederationToken — PATCH /api/v1/catalog-tokens/{id} {label?, scopes?, relay_allowed?, relayed_servers?}.
+// Le relais (chantier 83) ne se change jamais depuis une session venue d'ailleurs.
 //
 // Change CE QU'UN JETON OUVRE, sans toucher au secret. Les deux sont
 // délibérément dissociés : le secret ne peut pas être réémis (la base n'en a
@@ -268,15 +193,15 @@ func (server *Server) handleUpdateFederationToken(w http.ResponseWriter, r *http
 		// (chantier 106) ; il se change ensuite.
 		Label          *string   `json:"label"`
 		Scopes         *[]string `json:"scopes"`
-		Consoles       *[]string `json:"consoles"`
-		RemoteAdmin    *bool     `json:"remote_admin"`
 		RelayAllowed   *bool     `json:"relay_allowed"`
 		RelayedServers *[]int64  `json:"relayed_servers"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if (body.RemoteAdmin != nil || body.RelayAllowed != nil || body.RelayedServers != nil) && refuseFederated(w, principal) {
+	// LE RELAIS NE SE CHANGE PAS D'AILLEURS : une session qui nous administre à distance ne s'en donne pas plus, et n'en
+	// ouvre pas à un autre.
+	if (body.RelayAllowed != nil || body.RelayedServers != nil) && refuseFederated(w, principal) {
 		return
 	}
 	answer := federationTokenResponse{}
@@ -303,34 +228,6 @@ func (server *Server) handleUpdateFederationToken(w http.ResponseWriter, r *http
 			return
 		}
 		answer.Scopes = scopes
-	}
-	if body.Consoles != nil {
-		granted, err := consoles.ParseGrants(*body.Consoles)
-		if err != nil {
-			respondValidationError(w, []map[string]any{{
-				"loc": []string{"body", "consoles"}, "msg": err.Error(), "type": "value_error",
-			}})
-			return
-		}
-		if !server.updateFederationToken(w, r, `UPDATE federation_tokens SET consoles = ? WHERE id = ?`, granted) {
-			return
-		}
-		answer.Consoles = consoles.SplitGrants(granted)
-		// Les kernels décident des lancements sur leur copie : elle change tout de suite.
-		server.accountsChanged()
-	}
-	if body.RemoteAdmin != nil {
-		allowed := "0"
-		if *body.RemoteAdmin {
-			allowed = "1"
-		}
-		if !server.updateFederationToken(w, r, `UPDATE federation_tokens SET remote_admin = ? WHERE id = ?`, allowed) {
-			return
-		}
-		answer.RemoteAdmin = *body.RemoteAdmin
-		slog.Info("remote administration", "username", principal.Username, "access", r.PathValue("id"), "allowed", *body.RemoteAdmin)
-		// Le rang des sessions de cet accès change tout de suite, au kernel aussi.
-		server.accountsChanged()
 	}
 	if body.RelayAllowed != nil {
 		allowed := "0"
@@ -369,11 +266,12 @@ func (server *Server) updateFederationToken(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
-// handleRevokeFederationToken — DELETE /api/v1/federation/tokens/{id}.
+// handleRevokeFederationToken — DELETE /api/v1/catalog-tokens/{id} : l'accès d'un appareil. Celui d'un jumelage ne se
+// révoque pas seul : retirer le jumelage retire ses deux moitiés (twins.go).
 // La ligne part : un jeton révoqué n'a pas d'histoire à garder, et le
 // garder en "revoked" laisserait croire qu'on peut le rallumer.
 func (server *Server) handleRevokeFederationToken(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	result, err := server.db.Exec(`DELETE FROM federation_tokens WHERE id = ?`, r.PathValue("id"))
+	result, err := server.db.Exec(`DELETE FROM federation_tokens WHERE id = ? AND server_id IS NULL`, r.PathValue("id"))
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
@@ -382,7 +280,7 @@ func (server *Server) handleRevokeFederationToken(w http.ResponseWriter, r *http
 		respondErrorCode(w, http.StatusNotFound, "not_found", "Token not found.")
 		return
 	}
-	// L'accès quitte la copie des kernels (chantier 66) : ses sessions ne lancent plus rien.
+	// Le tunnel de l'appareil qui le tenait part avec lui (vpn.go suit la copie des comptes).
 	server.accountsChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -431,7 +329,7 @@ func (server *Server) handleVerifyFederationToken(w http.ResponseWriter, r *http
 		return
 	}
 
-	item, err := server.verifyFederationToken(body.Token)
+	item, err := server.federationAccess(body.Token)
 	if errors.Is(err, ErrCatalogTokenRefused) {
 		respondErrorCode(w, http.StatusUnauthorized, "auth_required", "Invalid token.")
 		return
@@ -447,17 +345,29 @@ func (server *Server) handleVerifyFederationToken(w http.ResponseWriter, r *http
 // ErrCatalogTokenRefused — ce jeton de catalogue n'existe pas, ou plus (révoqué).
 var ErrCatalogTokenRefused = errors.New("catalog token refused")
 
-// verifyFederationToken — l'identité derrière un jeton de catalogue, ou ErrCatalogTokenRefused. UNE SEULE RÈGLE pour
-// les deux hôtes : la route interne la sert au kernel du serveur, le téléphone l'appelle en process (credential/embed),
-// lui qui n'a pas de secret interne. Elle touche last_used_at : le kernel n'a pas à savoir qu'on tient ce compteur.
+// federationAccess — CE QU'UN JETON OUVRE ICI : un jumelage ou un accès délivré (verifyFederationToken), sinon la
+// connexion à un compte d'ici (accountCatalogToken, chantier 107), ou ErrCatalogTokenRefused. UNE SEULE RÈGLE pour les
+// deux hôtes : la route interne la sert au kernel du serveur, le téléphone l'appelle en process (VerifyFederationToken),
+// lui qui n'a pas de secret interne.
+func (server *Server) federationAccess(token string) (federationTokenResponse, error) {
+	item, err := server.verifyFederationToken(token)
+	if errors.Is(err, ErrCatalogTokenRefused) {
+		item, err = server.accountCatalogToken(token)
+	}
+
+	return item, err
+}
+
+// verifyFederationToken — l'identité derrière un jeton de jumelage ou un accès délivré, ou ErrCatalogTokenRefused. Elle
+// touche last_used_at : le kernel n'a pas à savoir qu'on tient ce compteur.
 func (server *Server) verifyFederationToken(token string) (federationTokenResponse, error) {
 	var item federationTokenResponse
 	var createdAt, lastUsedAt sql.NullString
-	var granted, relayed string
+	var relayed string
 	err := server.db.QueryRow(
-		`SELECT id, label, scopes, consoles, prefix, created_at, last_used_at, remote_admin, relay_allowed, relayed_servers, kind FROM federation_tokens WHERE token_hash = ?`,
+		`SELECT id, label, scopes, prefix, created_at, last_used_at, relay_allowed, relayed_servers, kind FROM federation_tokens WHERE token_hash = ?`,
 		hashToken(token),
-	).Scan(&item.ID, &item.Label, &item.Scopes, &granted, &item.Prefix, &createdAt, &lastUsedAt, &item.RemoteAdmin, &item.RelayAllowed, &relayed, &item.Kind)
+	).Scan(&item.ID, &item.Label, &item.Scopes, &item.Prefix, &createdAt, &lastUsedAt, &item.RelayAllowed, &relayed, &item.Kind)
 	if errors.Is(err, sql.ErrNoRows) || token == "" {
 		return federationTokenResponse{}, ErrCatalogTokenRefused
 	}
@@ -471,33 +381,53 @@ func (server *Server) verifyFederationToken(token string) (federationTokenRespon
 
 	item.CreatedAt = isoDatetime(createdAt)
 	item.LastUsedAt = isoDatetime(lastUsedAt)
-	item.Consoles = consoles.SplitGrants(granted)
 	item.RelayedServers = parseRelayed(relayed)
 
 	return item, nil
 }
 
-// VerifyCatalogToken — le nom et les portées derrière un jeton de catalogue (verifyFederationToken), pour un hôte qui
-// embarque ce service (le téléphone).
-func (server *Server) VerifyCatalogToken(token string) (label, scopes string, err error) {
-	item, err := server.verifyFederationToken(token)
+// accountCatalogToken — LE JETON D'UNE CONNEXION À UN COMPTE LIT AUSSI LE CATALOGUE (chantier 107, FE) : le serveur
+// où ce compte nous a ajoutés à sa liste lit avec lui ce que nous lui montrons — la portée du catalogue, sans rien
+// d'EX (ni relais, ni fournisseurs ; le kernel ferme à ce jeton les routes de l'échange). Ni la dernière utilisation ni
+// le compteur de la connexion ne bougent : seule une session compte « une connexion ».
+func (server *Server) accountCatalogToken(token string) (federationTokenResponse, error) {
+	account, err := server.AccountByToken(token)
+	if errors.Is(err, ErrTokenRefused) || errors.Is(err, ErrAccountSuspended) || errors.Is(err, ErrAccountDeactivated) {
+		return federationTokenResponse{}, ErrCatalogTokenRefused
+	}
+	if err != nil {
+		return federationTokenResponse{}, err
+	}
 
-	return item.Label, item.Scopes, err
+	return federationTokenResponse{ID: account.TokenID, Label: account.Username, Scopes: ScopeCatalog, Kind: accountKind,
+		Account: account.Username, Consoles: account.Grants, RelayedServers: []int64{}}, nil
 }
 
-// VerifyCatalogAccess — de même, avec ce que cet accès laisse lancer (chantier 66).
-func (server *Server) VerifyCatalogAccess(token string) (label, scopes string, granted []string, err error) {
-	item, err := server.verifyFederationToken(token)
+// accountKind — la sorte d'un jeton de connexion à un compte, dans la réponse de la vérification.
+const accountKind = "account"
 
-	return item.Label, item.Scopes, item.Consoles, err
+// VerifiedToken — ce qu'un jeton ouvre ici, pour un hôte qui embarque ce service : sous quel nom il est connu, ses
+// portées (« catalog, metadata-providers »), le relais de la fédération par cet accès (chantier 83), et pour la
+// connexion à un compte (chantier 107) le nom de ce compte et les consoles qu'il peut lancer.
+type VerifiedToken struct {
+	Label        string
+	Scopes       string
+	RelayAllowed bool
+	Relayed      []int64
+	Account      string
+	Consoles     []string
 }
 
-// CatalogRelay — le relais de la fédération par cet accès (chantier 83), pour un hôte qui embarque ce service : son
-// porteur peut-il nous relayer, et les serveurs fédérés qu'on lui relaie.
-func (server *Server) CatalogRelay(token string) (allowed bool, relayed []int64, err error) {
-	item, err := server.verifyFederationToken(token)
+// VerifyFederationToken — ce qu'ouvre un jeton (federationAccess), pour un hôte qui embarque ce service (le téléphone),
+// ou ErrCatalogTokenRefused.
+func (server *Server) VerifyFederationToken(token string) (VerifiedToken, error) {
+	item, err := server.federationAccess(token)
+	if err != nil {
+		return VerifiedToken{}, err
+	}
 
-	return item.RelayAllowed, item.RelayedServers, err
+	return VerifiedToken{Label: item.Label, Scopes: item.Scopes, RelayAllowed: item.RelayAllowed,
+		Relayed: item.RelayedServers, Account: item.Account, Consoles: item.Consoles}, nil
 }
 
 // DisabledConsoles — les consoles coupées pour tout le serveur (chantier 66), pour un hôte qui embarque ce service.
@@ -510,83 +440,55 @@ func (server *Server) DisabledConsoles() ([]string, error) {
 // Un jeton reçu de quelqu'un d'autre, et l'adresse à laquelle le présenter.
 //
 // Ce service les GARDE ; c'est le kernel qui les VÉRIFIE (il possède le
-// client fédéré, et le module partagé qui va avec). D'où la forme du
-// parcours côté interface : sonder d'abord — « serveur trouvé : nas-du-salon,
-// vous y êtes connu comme Marc » — puis enregistrer. Deux appels, mais on ne
-// range jamais une adresse dont on ne sait pas si elle répond.
+// client fédéré, et le module partagé qui va avec). Un serveur n'entre ici que
+// par un jumelage (twins.go), ou par la liste FE d'un compte
+// (federated_accounts.go) : jamais par un jeton collé (chantier 107).
 
-type federationServerResponse struct {
-	ID        int64  `json:"id"`
-	Link      string `json:"link"`
+// FederationServer — une ligne du registre des serveurs : un jumelage, ou l'entrée d'un compte fédéré. Exportée pour le
+// kernel du téléphone, qui la lit dans le même processus (embed.FederationServers) ; celui du serveur la lit par le
+// plan interne.
+type FederationServer struct {
+	ID   int64  `json:"id"`
+	Link string `json:"link"`
+	// Account — le compte de là-bas que cette entrée fait jouer (le porteur, 2026-12-23 : une entrée par compte
+	// fédéré) ; vide pour un jumelage.
+	Account string `json:"account,omitempty"`
+	// AccountName — le nom affiché de ce compte là-bas, que l'entrée montre (le porteur, 2026-12-23 : « c'est le display
+	// name qu'il faut afficher, pas le username ») ; vide pour un jumelage, ou tant qu'il n'en a pas.
+	AccountName string `json:"account_name,omitempty"`
+	// Code — l'adresse de ses pages, `/<code>/…` (chantier 107, database.ServerCode, database.AccountCode).
+	Code      string `json:"code"`
 	Hostname  string `json:"hostname"`
 	Identity  string `json:"identity"`
 	CreatedAt any    `json:"created_at"`
 	// Token ne sort JAMAIS vers un navigateur — seulement vers le kernel,
 	// par le plan interne, qui en a besoin pour aller chercher le catalogue.
+	// Vide : pas de jumelage, le serveur n'est là que par des listes FE.
 	Token string `json:"token,omitempty"`
+	// Accounts — sa place dans les listes FE (chantier 107) : les comptes d'ici qui l'ont ajouté, chacun avec son
+	// accès. Sur le plan interne seulement, comme Token.
+	Accounts []FederatedAccountEntry `json:"accounts,omitempty"`
+	// Issued — la moitié du jumelage que NOUS lui délivrons (chantier 107, GameFlex EX) : ce que nous partageons avec
+	// lui, le relais, sa dernière utilisation ; jamais le secret. Dans la liste de l'administrateur seulement.
+	Issued *federationTokenResponse `json:"issued,omitempty"`
 }
 
-// handleAddFederationServer — POST /api/v1/server-registry.
-func (server *Server) handleAddFederationServer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	var body struct {
-		Link     string `json:"link"`
-		Token    string `json:"token"`
-		Hostname string `json:"hostname"`
-		Identity string `json:"identity"`
-	}
-	if !decodeBody(w, r, &body) {
-		return
-	}
-
-	link := strings.TrimRight(strings.TrimSpace(body.Link), "/")
-	token := strings.TrimSpace(body.Token)
-	if link == "" || token == "" {
-		respondValidationError(w, []map[string]any{{
-			"loc": []string{"body", "link"}, "msg": "A link and a token are required.", "type": "value_error.missing",
-		}})
-		return
-	}
-
-	// hostname vient de la sonde du kernel. Vide, on retombe sur l'adresse :
-	// une ligne sans nom dans la liste serait pire qu'une adresse brute.
-	hostname := strings.TrimSpace(body.Hostname)
-	if hostname == "" {
-		hostname = link
-	}
-
-	result, err := server.db.Exec(
-		`INSERT INTO federation_servers (link, token, hostname, identity, created_at, created_by_id)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		link, token, hostname, strings.TrimSpace(body.Identity), now(), principal.ID,
-	)
-	if err != nil {
-		// L'unicité porte sur le lien : ajouter deux fois le même serveur
-		// donnerait deux fois ses jeux dans la liste.
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			respondErrorCode(w, http.StatusConflict, "alreadyRegistered", "This server is already in the list.")
-			return
-		}
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	id, _ := result.LastInsertId()
-
-	// Un serveur rejoint : le client VPN de cet appareil lui demande son tunnel s'il est allumé (vpn_client.go).
-	server.vpnClientChanged()
-	respondItem(w, http.StatusCreated, federationServerResponse{
-		ID: id, Link: link, Hostname: hostname, Identity: strings.TrimSpace(body.Identity),
-	})
+// FederatedAccountEntry — un compte d'ici qui a ce serveur dans sa liste FE, et son accès là-bas.
+type FederatedAccountEntry struct {
+	Username string `json:"username"`
+	Account  string `json:"account"`
+	Token    string `json:"token"`
 }
 
-func (server *Server) scanServers(rows *sql.Rows, withToken bool) ([]federationServerResponse, error) {
+func (server *Server) scanServers(rows *sql.Rows, withToken bool) ([]FederationServer, error) {
 	defer rows.Close()
 
-	items := []federationServerResponse{}
+	items := []FederationServer{}
 	for rows.Next() {
-		var item federationServerResponse
+		var item FederationServer
 		var identity, createdAt sql.NullString
 		var token string
-		if err := rows.Scan(&item.ID, &item.Link, &token, &item.Hostname, &identity, &createdAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Link, &item.Account, &item.AccountName, &item.Code, &token, &item.Hostname, &identity, &createdAt); err != nil {
 			return nil, err
 		}
 		item.Identity = identity.String
@@ -600,16 +502,21 @@ func (server *Server) scanServers(rows *sql.Rows, withToken bool) ([]federationS
 	return items, nil
 }
 
-// handleListFederationServers — GET /api/v1/server-registry.
+// handleListFederationServers — GET /api/v1/server-registry : les serveurs jumelés (GameFlex EX), chacun avec la moitié
+// du jumelage que nous lui délivrons (`issued` : ce que nous partageons, le relais). Ceux que seules des listes FE
+// connaissent n'y sont pas : ce sont celles des comptes.
 func (server *Server) handleListFederationServers(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	rows, err := server.db.Query(
-		`SELECT id, link, token, hostname, identity, created_at FROM federation_servers ORDER BY id`)
+		`SELECT id, link, account, account_name, code, token, hostname, identity, created_at FROM federation_servers WHERE token <> '' ORDER BY id`)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
 
 	items, err := server.scanServers(rows, false)
+	if err == nil {
+		err = server.withIssuedHalves(items)
+	}
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
@@ -638,31 +545,15 @@ func (server *Server) handleRenameFederationServer(w http.ResponseWriter, r *htt
 		respondErrorCode(w, http.StatusNotFound, "not_found", "Server not found.")
 		return
 	}
-	var item federationServerResponse
+	var item FederationServer
 	var identity sql.NullString
-	if err := server.db.QueryRow(`SELECT id, link, hostname, identity FROM federation_servers WHERE id = ?`, r.PathValue("id")).
-		Scan(&item.ID, &item.Link, &item.Hostname, &identity); err != nil {
+	if err := server.db.QueryRow(`SELECT id, link, account, account_name, code, hostname, identity FROM federation_servers WHERE id = ?`, r.PathValue("id")).
+		Scan(&item.ID, &item.Link, &item.Account, &item.AccountName, &item.Code, &item.Hostname, &identity); err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
 	item.Identity = identity.String
 	respondItem(w, http.StatusOK, item)
-}
-
-// handleRemoveFederationServer — DELETE /api/v1/server-registry/{id}.
-func (server *Server) handleRemoveFederationServer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	result, err := server.db.Exec(`DELETE FROM federation_servers WHERE id = ?`, r.PathValue("id"))
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		respondErrorCode(w, http.StatusNotFound, "not_found", "Server not found.")
-		return
-	}
-	// Son tunnel est parti avec lui (ON DELETE CASCADE) : le client le démonte.
-	server.vpnClientChanged()
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleInternalFederationServers — GET /internal/federation/servers.
@@ -674,19 +565,55 @@ func (server *Server) handleInternalFederationServers(w http.ResponseWriter, r *
 		return
 	}
 
-	rows, err := server.db.Query(
-		`SELECT id, link, token, hostname, identity, created_at FROM federation_servers ORDER BY id`)
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-
-	items, err := server.scanServers(rows, true)
+	items, err := server.FederationRegistry()
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 		return
 	}
 	respondItems(w, http.StatusOK, items, newPagination(len(items), 1, allItems))
+}
+
+// FederationRegistry — TOUT LE REGISTRE, jetons compris (chantier 107) : chaque serveur, avec son jeton de jumelage
+// (vide sans jumelage) et les comptes d'ici qui l'ont dans leur liste FE, chacun avec son accès. Le kernel du serveur
+// le lit par le plan interne, celui du téléphone directement (embed.FederationServers).
+func (server *Server) FederationRegistry() ([]FederationServer, error) {
+	rows, err := server.db.Query(
+		`SELECT id, link, account, account_name, code, token, hostname, identity, created_at FROM federation_servers ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	items, err := server.scanServers(rows, true)
+	if err != nil {
+		return nil, err
+	}
+
+	return items, server.withFederatedAccounts(items)
+}
+
+// withFederatedAccounts — chaque serveur avec les comptes d'ici qui l'ont dans leur liste FE (chantier 107).
+func (server *Server) withFederatedAccounts(items []FederationServer) error {
+	rows, err := server.db.Query(`SELECT a.server_id, u.username, a.account, a.token
+		FROM federated_accounts a JOIN users u ON u.id = a.user_id ORDER BY a.server_id, u.username`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byServer := map[int64][]FederatedAccountEntry{}
+	for rows.Next() {
+		var (
+			serverID int64
+			entry    FederatedAccountEntry
+		)
+		if err := rows.Scan(&serverID, &entry.Username, &entry.Account, &entry.Token); err != nil {
+			return err
+		}
+		byServer[serverID] = append(byServer[serverID], entry)
+	}
+	for index := range items {
+		items[index].Accounts = byServer[items[index].ID]
+	}
+
+	return rows.Err()
 }
 
 // parseRelayed — les serveurs relayés d'un accès, tels qu'ils sont rangés (« 3,7 ») ; jamais nul : une liste vide dit

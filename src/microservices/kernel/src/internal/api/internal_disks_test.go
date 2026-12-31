@@ -71,6 +71,30 @@ func TestAGameIsFoundInTheLibraryFirstThenOnTheDisksInOrder(t *testing.T) {
 	}
 }
 
+// UN JEU QUI EST À PLUSIEURS ENDROITS SE JOUE À CELUI QUE LA PAGE MONTRAIT (`#1067`) : jouer la copie du SSD lançait celle du
+// disque dur. Un disque qui n'est plus là, ou qui ne l'a pas, laisse l'ordre habituel.
+func TestTheCopyOnScreenIsTheOneThatPlays(t *testing.T) {
+	server, _ := listingServer(t, "roms/nes/Mario.nes")
+	absent := testDisk(t, "a-absent", false, "nes/Zelda.nes")
+	first := testDisk(t, "b-premier", true, "nes/Mario.nes", "nes/Zelda.nes")
+	second := testDisk(t, "c-second", true, "nes/Mario.nes", "nes/Zelda.nes")
+	withDisks(server, absent, first, second)
+
+	for _, one := range []struct{ file, shown, want string }{
+		{"Mario.nes", "", ""}, {"Mario.nes", "c-second", "c-second"}, {"Zelda.nes", "c-second", "c-second"},
+		{"Zelda.nes", "", "b-premier"}, {"Zelda.nes", "a-absent", "b-premier"}, {"Mario.nes", "inconnu", ""},
+	} {
+		_, _, disk, err := server.findCopy(context.Background(), "nes", storage.RomID("nes", one.file), one.shown)
+		got := ""
+		if disk != nil {
+			got = disk.Name
+		}
+		if err != nil || got != one.want {
+			t.Errorf("%s montré sur %q : joué sur %q %v, attendu %q", one.file, one.shown, got, err, one.want)
+		}
+	}
+}
+
 // LA LISTE D'UN DISQUE : ses jeux, avec la même référence que dans la
 // bibliothèque, et le nom du disque. Un disque absent répond 503, un nom
 // inconnu 404.
@@ -252,7 +276,7 @@ func TestAnInstalledPCGameShowsTheEmulatorOfItsInstallation(t *testing.T) {
 	if !ok {
 		t.Fatal("Proton n'a pas de paramètres")
 	}
-	if err := (emuparams.Store{Root: paramsRoot}).InstallPatch(proton, "", wukong, "Black Myth Wukong", "", emuparams.Choices{}); err != nil {
+	if err := (emuparams.Store{Root: paramsRoot}).InstallPatch(proton, "", wukong, "Black Myth Wukong", "", emuparams.Choices{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	server := &Server{}

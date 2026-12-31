@@ -208,6 +208,7 @@ func (server *Server) handleDiskStorageImport(w http.ResponseWriter, r *http.Req
 		}
 		answer["androidSizeBytes"] = size
 	}
+	server.completeCore(r.Context(), section, name)
 	slog.Info("élément importé d'un disque interne", "disk", disk.Name, "section", section,
 		"console", consoleID, "name", name, "bytes", written)
 

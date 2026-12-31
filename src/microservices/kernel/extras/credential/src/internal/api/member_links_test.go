@@ -215,24 +215,17 @@ func TestConcurrentJoinsHaveOneWinner(t *testing.T) {
 	}
 }
 
-// LA FÉDÉRATION NE VOIT PAS LES LIENS DES COMPTES : ni dans sa liste, ni à sa
-// révocation, et un code de lien présenté à son échange — sous sa sorte ou sous
+// LA FÉDÉRATION NE VOIT PAS LES LIENS DES COMPTES : un code de lien présenté à son échange — sous sa sorte ou sous
 // la sienne — répond « d'une autre sorte », sans être consommé.
 func TestTheFederationIgnoresMemberLinks(t *testing.T) {
 	server := memberServer(t)
 	_, code := invite(t, server, "lea")
 
-	if list := adminCall(server, server.handleListInvitations, http.MethodGet, "", ""); strings.Contains(list.Body.String(), "Léa") {
-		t.Fatalf("la liste de la fédération montre un lien de compte : %s", list.Body.String())
-	}
-	var linkID string
-	_ = server.db.QueryRow(`SELECT id FROM invitations WHERE kind = ?`, InvitationJoin).Scan(&linkID)
-	if recorder := adminCall(server, server.handleRevokeInvitation, http.MethodDelete, linkID, ""); recorder.Code != http.StatusNotFound {
-		t.Fatalf("révocation d'un lien de compte par la fédération : %d, attendu 404", recorder.Code)
-	}
-	for _, kind := range []string{InvitationFederation, InvitationAccount, InvitationJoin, InvitationReset} {
-		if _, err := server.RedeemInvitation(code, kind, "", "a", "", ""); !errors.Is(err, ErrInvitationKind) {
-			t.Fatalf("échange d'un lien de compte en %q : %v, attendu « d'une autre sorte »", kind, err)
+	// Les sortes de l'échange n'acceptent que six chiffres (chantier 107) ; les autres sortes, jamais.
+	for kind, refusal := range map[string]error{InvitationFederation: ErrInvitationRefused, InvitationAccount: ErrInvitationRefused,
+		InvitationJoin: ErrInvitationKind, InvitationReset: ErrInvitationKind} {
+		if _, err := server.RedeemInvitation(code, kind, "", "", "a", "", "", Twin{}); !errors.Is(err, refusal) {
+			t.Fatalf("échange d'un lien de compte en %q : %v, attendu %v", kind, err, refusal)
 		}
 	}
 	if recorder := join(server, code, strongPassword, "a"); recorder.Code != http.StatusOK {
@@ -348,7 +341,7 @@ func TestAResetEndsEverySessionAndGivesANewLink(t *testing.T) {
 	server := memberServer(t)
 	id, code := invite(t, server, "lea")
 	session := decoded[joined](t, join(server, code, strongPassword, "a")).Item.AccessToken
-	connection := newConnection(t, server, id, "Gamebox", "1w")
+	connection := newConnection(t, server, id, "Gamebox")
 	_, closedWith := presenceOf(t, server, session)
 	slot := server.accounts.subscribe()
 

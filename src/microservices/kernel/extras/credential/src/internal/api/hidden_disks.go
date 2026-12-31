@@ -2,8 +2,7 @@ package api
 
 // LES DISQUES INTERNES DONT UN COMPTE NE VEUT PAS VOIR LES JEUX (chantier 88 ; le porteur, 2026-11-28 : « je voulais
 // avoir cette option pour cacher les jeux de Gamebox et afficher que les jeux de la fédération pour tester. Un peu comme
-// ce qu'on a dans settings/application/Serveurs fédérés ») — le pendant de hidden_servers.go, fait pareil : Réglages ›
-// Application, un interrupteur par disque ; éteint, ses jeux quittent les bibliothèques de ce compte et leurs nombres ;
+// ce qu'on a dans settings/application/Serveurs fédérés ») — Réglages › Application, un interrupteur par disque ; éteint, ses jeux quittent les bibliothèques de ce compte et leurs nombres ;
 // le Catalogue et les Réglages des consoles les montrent toujours. Le choix vit avec le compte (il suit le joueur d'un
 // appareil à l'autre), et le téléphone le sert par le même code, embarqué.
 //

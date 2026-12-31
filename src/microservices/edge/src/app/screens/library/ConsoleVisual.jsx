@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { listConsoleBackgrounds } from "../../libs/api.js";
-import { consoleBackgroundPath, useImage, usePreloadImages } from "../../libs/images.js";
+import { consoleBackgroundPath, Rank, takeTurn, useImage, usePreloadImages } from "../../libs/images.js";
 import { useLayoutKind } from "../../libs/layout.js";
 import { consoleArt } from "../../libs/visuals.js";
 
@@ -20,10 +20,12 @@ import { consoleArt } from "../../libs/visuals.js";
 // même mécanisme que pour les autres consoles sauf que là on choisit une seule grande image. ») : le premier emplacement
 // du fond de sa console (`rp-ps5`…, le même rangement et les mêmes routes que les autres consoles ; il se remplit par
 // défaut des jaquettes de la console qu'elle joue), en photo sur tout l'écran ; son visuel généré le temps qu'elle
-// arrive, ou sans image. Elle se choisit dans Réglages › Remote Play › la console (settings/remote-play/Background.jsx).
+// arrive, ou sans image. Elle se choisit dans Réglages › Remote Play › la console (admin/remote-play/Background.jsx).
 
 const STRIP_WIDTH = 512;
+const NO_BACKGROUNDS = { names: [], server: null };
 const backgrounds = new Map();
+const reading = new Map();
 
 // Les emplacements d'une console changés (Réglages › une console › Apparence) : sa liste se relit à la prochaine bande.
 export const forgetBand = (consoleId) => backgrounds.delete(consoleId);
@@ -32,7 +34,26 @@ export const forgetBand = (consoleId) => backgrounds.delete(consoleId);
 // Ce sont ses huit emplacements, dans l'ordre, les libres sautés (le porteur, 2026-11-14, remarque e) ; une image du
 // dossier en trop n'y est pas. `server` : le serveur fédéré qui les prête, quand la console n'a aucune image ici
 // (`#740`) — ses images se demandent avec lui.
+const readBackgrounds = (consoleId) => {
+    if (!reading.has(consoleId)) {
+        reading.set(consoleId, listConsoleBackgrounds(consoleId).then((answer) => {
+            reading.delete(consoleId);
+
+            // Une lecture manquée se refera : elle ne dit pas que la console n'a pas d'images.
+            if (!answer.ok) {
+                return NO_BACKGROUNDS;
+            }
+            backgrounds.set(consoleId, { names: (answer.data?.slots || []).map((slot) => slot.name).filter(Boolean), server: answer.data?.server || null });
+
+            return backgrounds.get(consoleId);
+        }));
+    }
+
+    return reading.get(consoleId);
+};
+
 function useBackgrounds(consoleId) {
+    const rank = useContext(Rank);
     const [items, setItems] = useState(() => (consoleId ? backgrounds.get(consoleId) : undefined));
 
     useEffect(() => {
@@ -46,9 +67,8 @@ function useBackgrounds(consoleId) {
             return undefined;
         }
         let cancelled = false;
-        listConsoleBackgrounds(consoleId).then((answer) => {
-            const list = { names: answer.ok ? (answer.data?.slots || []).map((slot) => slot.name).filter(Boolean) : [], server: answer.ok ? answer.data?.server || null : null };
-            backgrounds.set(consoleId, list);
+        takeTurn(rank, async () => {
+            const list = cancelled ? null : await readBackgrounds(consoleId);
 
             if (!cancelled) {
                 setItems(list);
@@ -58,7 +78,7 @@ function useBackgrounds(consoleId) {
         return () => {
             cancelled = true;
         };
-    }, [consoleId]);
+    }, [consoleId, rank]);
 
     return items;
 }
@@ -98,23 +118,9 @@ export function useRemoteImage(plat) {
     return items.names.length ? (image ? image.url : image) : null;
 }
 
-// Le visuel en tête de l'engrenage d'une console Remote Play, comme celui d'un jeu (GameBanner, HeroArt.jsx) : sa
-// grande image dans un 16:9, sinon son visuel généré.
-export function ConsoleBanner({ plat }) {
-    const image = useRemoteImage(plat);
-
-    return (
-        <div className="gbanner ratio ratio-16x9 rounded-4 overflow-hidden" aria-hidden="true">
-            <div>
-                <div className="vis-bg" style={{ backgroundImage: consoleArt(plat.console?.id || "console", true) }}></div>
-                {image && <div className="vis-bg photo" style={{ backgroundImage: `url("${image}")` }}></div>}
-            </div>
-        </div>
-    );
-}
-
 // LA BANDE D'UNE CONSOLE À DEUX PAS de celle affichée (le porteur, 2026-12-07, les transitions) : sa liste et ses
-// images, chargées et décodées sans rien montrer ; la grande image d'une console Remote Play aussi.
+// images, chargées et décodées sans rien montrer ; la grande image d'une console Remote Play aussi. Plus loin, elles entrent
+// dans le cache du navigateur (`#1088`).
 export function ConsolePreload({ plat }) {
     const portrait = useLayoutKind() === "portrait";
     const consoleId = plat.kind === "console" ? plat.console.id : null;

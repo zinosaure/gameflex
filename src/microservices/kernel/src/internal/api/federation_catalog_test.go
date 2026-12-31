@@ -13,9 +13,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/federation"
+	"gameflex/kernel/internal/auth"
+	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 )
 
 // fakePeer — un serveur fédéré : son listing, sa date, et ses jeux. `answer`
@@ -30,6 +35,15 @@ type fakePeer struct {
 	dates    int
 }
 
+// announcing — un faux pair qui annonce notre version de la fédération sur chaque réponse, comme le module
+// (remote.CheckProtocol, à chaque lecture).
+func announcing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote.Announce(w.Header())
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newFakePeer(t *testing.T, hostname string, roms map[string][]listing.Item, files map[string]string) *fakePeer {
 	t.Helper()
 	served := listing.New(listing.SelfSource, hostname)
@@ -39,6 +53,8 @@ func newFakePeer(t *testing.T, hostname string, roms map[string][]listing.Item, 
 	peer := &fakePeer{answer: http.StatusOK, served: served}
 
 	peer.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Sa version sur chaque réponse, refus compris, comme le module de la fédération (remote.CheckProtocol).
+		remote.Announce(w.Header())
 		peer.mu.Lock()
 		answer := peer.answer
 		peer.mu.Unlock()
@@ -65,10 +81,11 @@ func newFakePeer(t *testing.T, hostname string, roms map[string][]listing.Item, 
 
 			return
 		}
-		// LE GESTE D'UN TÉLÉPHONE : `http.ServeFile`, sans nom de fichier.
+		// Un jeu, comme le module le sert (gamecopy.Download) : son nom, et une reprise.
 		for path, content := range files {
 			if r.URL.Path == "/api/v1/federation/roms/"+path {
-				_, _ = io.WriteString(w, content)
+				w.Header().Set("Content-Disposition", gamecopy.Attached("Metroid (hack).nes"))
+				http.ServeContent(w, r, "", peer.served.Header.UpdatedAt, strings.NewReader(content))
 
 				return
 			}
@@ -94,14 +111,51 @@ func (peer *fakePeer) refuse(status int) {
 	peer.answer = status
 }
 
-// serverWithPeer — un serveur qui a CE pair pour ami (l'identifiant 3), et un
-// cache de listings à lui.
+// testMember — le compte d'ici dont les tests lisent la liste FE (chantier 107).
+const testMember = "marc"
+
+// inListOf — ces serveurs, jumelés et dans la liste FE de `member` avec le même jeton (chantier 107).
+func inListOf(member string, entries ...federation.Entry) []federation.Entry {
+	for index := range entries {
+		entries[index].Accounts = []federation.EntryAccount{{Username: member, Account: member, Token: entries[index].Token}}
+	}
+
+	return entries
+}
+
+// asMember — le handler appelé au nom de `member`, comme auth.Middleware le passe : un jeton à son nom.
+func asMember(t *testing.T, member string, handler http.HandlerFunc) http.HandlerFunc {
+	t.Helper()
+	token := facadeTestToken(t, member)
+	guarded := auth.Middleware(facadeTestSecret, handler)
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+token)
+		guarded(w, r)
+	}
+}
+
+// memberCopy — prendre la copie de ce que le pair `index` du registre montre à testMember.
+func memberCopy(t *testing.T, server *Server, index int) {
+	t.Helper()
+	own, listed := server.serverRegistry.items[index].AsMember(testMember)
+	if !listed {
+		t.Fatalf("le serveur %d n'est pas dans la liste de %s", index, testMember)
+	}
+	if _, err := server.copies().Check(own.Peer()); err != nil {
+		t.Fatalf("copie du listing de %s : %v", testMember, err)
+	}
+}
+
+// serverWithPeer — un serveur qui a CE pair pour ami (l'identifiant 3), jumelé et dans la liste FE de testMember, avec
+// le même jeton, et un cache de listings à lui.
 func serverWithPeer(t *testing.T, peer *fakePeer) *Server {
 	t.Helper()
 	freshListing(t)
 	server := &Server{}
-	server.serverRegistry.items = []registeredServer{
-		{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami", Identity: "moi"},
+	server.serverRegistry.items = []federation.Entry{
+		{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami", Identity: "moi",
+			Accounts: []federation.EntryAccount{{Username: testMember, Account: testMember, Token: "jeton"}}},
 	}
 	server.serverRegistry.fetchedAt = time.Now()
 
@@ -121,7 +175,7 @@ func TestLesJeuxDUnPairSeListentConsoleParConsole(t *testing.T) {
 
 	list := func(serverID, query string) (int, []retro_files.RomEntry) {
 		response := httptest.NewRecorder()
-		server.servePeerRoms(context.Background(), response, serverID, "nes", query)
+		server.servePeerRoms(context.Background(), response, testMember, serverID, "nes", query)
 		var payload struct {
 			Data []retro_files.RomEntry `json:"data"`
 		}
@@ -153,6 +207,53 @@ func TestLesJeuxDUnPairSeListentConsoleParConsole(t *testing.T) {
 	}
 }
 
+// UN SERVEUR JUMELÉ PRÊTE SES JEUX À L'ADMINISTRATEUR, ET À LUI SEUL (GameFlex EX) : `?exchange=` lit sa liste et ses
+// fiches avec le jeton du jumelage, pour les copier ici. Un jumelage ne s'explore pas : `?server=` ne le connaît pas,
+// même pour un administrateur.
+func TestATwinLendsItsGamesToTheAdministrator(t *testing.T) {
+	peer := newFakePeer(t, "ami", map[string][]listing.Item{"nes": {{ID: "uuid-z", Name: "Zelda"}}}, nil)
+	server := serverWithPeer(t, peer)
+	server.serverRegistry.items[0].Accounts = nil
+	administrator := testToken(t, auth.Claims{Username: "patron"})
+	player := testToken(t, auth.Claims{Username: "marc", RoleLevel: 2})
+
+	ask := func(token, query, reference string, handler http.HandlerFunc) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/roms?"+query, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.SetPathValue("consoleId", "nes")
+		request.SetPathValue("ref", reference)
+		response := httptest.NewRecorder()
+		auth.Middleware(facadeTestSecret, handler)(response, request)
+
+		return response
+	}
+	sheet := func(w http.ResponseWriter, r *http.Request) {
+		if entry, _, reference, federated, answered := server.federatedPeer(w, r, false); federated && !answered {
+			writeJSON(w, http.StatusOK, entry.Token+" "+reference)
+		}
+	}
+	if got := ask(administrator, "exchange=3", "srv3:uuid-z", sheet); !strings.Contains(got.Body.String(), "jeton uuid-z") {
+		t.Errorf("la fiche se lit avec le jeton du jumelage : %s", got.Body.String())
+	}
+	// Le jumelage inconnu en dernier : un identifiant introuvable fait relire le registre, vide ici.
+	for _, one := range []struct {
+		name, token, query string
+		games, sheet       int
+	}{
+		{"un administrateur", administrator, "exchange=3", http.StatusOK, http.StatusOK},
+		{"un joueur", player, "exchange=3", http.StatusForbidden, http.StatusNotFound},
+		{"un administrateur qui l'explore", administrator, "server=3", http.StatusNotFound, http.StatusNotFound},
+		{"un jumelage inconnu", administrator, "exchange=9", http.StatusNotFound, http.StatusBadRequest},
+	} {
+		if got := ask(one.token, one.query, "", server.handleRetroRoms); got.Code != one.games {
+			t.Errorf("%s, ses jeux = %d %s, attendu %d", one.name, got.Code, got.Body.String(), one.games)
+		}
+		if got := ask(one.token, one.query, "srv3:uuid-z", sheet); got.Code != one.sheet {
+			t.Errorf("%s, une fiche = %d %s, attendu %d", one.name, got.Code, got.Body.String(), one.sheet)
+		}
+	}
+}
+
 // UN PAIR QUI REFUSE N'EST PAS UN PAIR ÉTEINT. La page dit « ce serveur
 // n'autorise pas l'accès » dans un cas, « il ne répond pas » dans l'autre : une
 // liste vide ne dirait ni l'un ni l'autre. L'icône (re-télécharger) voit
@@ -164,7 +265,7 @@ func TestUnRefusSeDitAutrementQuUnPairEteint(t *testing.T) {
 	server.peerCopies.Every = time.Nanosecond
 
 	response := httptest.NewRecorder()
-	server.servePeerRoms(context.Background(), response, "3", "nes", "")
+	server.servePeerRoms(context.Background(), response, testMember, "3", "nes", "")
 	if response.Code != http.StatusForbidden {
 		t.Errorf("un pair qui refuse = %d, attendu 403", response.Code)
 	}
@@ -178,14 +279,14 @@ func TestUnRefusSeDitAutrementQuUnPairEteint(t *testing.T) {
 		t.Fatalf("l'icône, une fois l'accès accordé = %d %s", rescan.Code, rescan.Body.String())
 	}
 	response = httptest.NewRecorder()
-	server.servePeerRoms(context.Background(), response, "3", "nes", "")
+	server.servePeerRoms(context.Background(), response, testMember, "3", "nes", "")
 	if response.Code != http.StatusOK {
 		t.Errorf("le même pair, une fois l'accès accordé = %d, attendu 200", response.Code)
 	}
 
 	peer.Close()
 	response = httptest.NewRecorder()
-	server.servePeerRoms(context.Background(), response, "3", "nes", "")
+	server.servePeerRoms(context.Background(), response, testMember, "3", "nes", "")
 	if response.Code != http.StatusBadGateway {
 		t.Errorf("un pair éteint = %d, attendu 502", response.Code)
 	}
@@ -201,14 +302,22 @@ func TestLaFicheDemandeCeQueLAmiOuvreALInstant(t *testing.T) {
 	peer.served.Header.Scopes = []string{"catalog", "devices"}
 	peer.mu.Unlock()
 	server := serverWithPeer(t, peer)
+	// LA FICHE RELIT LE REGISTRE (chantier 106) : le service des comptes le lui rend, le même que celui posé à la main.
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": inListOf(testMember,
+			federation.Entry{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami", Identity: "moi"},
+		)})
+	}))
+	t.Cleanup(registry.Close)
+	server.config.CredentialURL, server.config.InternalSecret = registry.URL, "secret"
 	router := chi.NewRouter()
-	router.Get("/servers/{id}", server.handleKnownServer)
-	known := func() knownServer {
+	router.Get("/servers/{id}", asMember(t, testMember, server.gestures().Server))
+	known := func() federation.Known {
 		t.Helper()
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/servers/3", nil))
 		var answer struct {
-			Data knownServer `json:"data"`
+			Data federation.Known `json:"data"`
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil || response.Code != http.StatusOK {
 			t.Fatalf("serveur = %d %s", response.Code, response.Body.String())
@@ -250,7 +359,7 @@ func TestLesEcransDUnAmiLisentSaCopie(t *testing.T) {
 	router := chi.NewRouter()
 	router.Get("/servers/{id}/storage/roms", server.handleRemoteStorageRoms)
 	router.Get("/servers/{id}/storage/bios", server.handleRemoteStorageBios)
-	router.Get("/servers", server.handleKnownServers)
+	router.Get("/servers", asMember(t, testMember, server.gestures().Servers))
 	read := func(path string, into any) {
 		t.Helper()
 		response := httptest.NewRecorder()
@@ -296,8 +405,9 @@ func TestLesEcransDUnAmiLisentSaCopie(t *testing.T) {
 	}
 
 	var known struct {
-		Data []knownServer `json:"data"`
+		Data []federation.Known `json:"data"`
 	}
+	memberCopy(t, server, 0)
 	read("/servers", &known)
 	if len(known.Data) != 1 || known.Data[0].Listing == nil || len(known.Data[0].Listing.Scopes) != 1 ||
 		known.Data[0].Listing.UpdatedAt.IsZero() {
@@ -323,9 +433,9 @@ func TestLesEcransDUnAmiLisentSaCopie(t *testing.T) {
 
 // UN JEU FÉDÉRÉ SE TÉLÉCHARGE PAR LE KERNEL (chantier 14). Le ticket s'émet
 // pour un jeu que la copie du listing du pair annonce, et seulement pour lui ;
-// le navigateur reçoit le fichier relayé, sous son nom. Le pair est un
-// TÉLÉPHONE : deux jeux y portent le même titre dans deux dossiers (#214), et
-// il ne nomme pas ce qu'il sert.
+// le navigateur reçoit le fichier relayé, sous son nom, et, coupé, sa suite à
+// la même adresse (issue #185). Deux jeux y portent le même titre dans deux
+// dossiers (#214).
 func TestUnJeuFedereSeTelechargeParLeKernel(t *testing.T) {
 	peer := newFakePeer(t, "A35", map[string][]listing.Item{
 		"nes": {
@@ -364,8 +474,15 @@ func TestUnJeuFedereSeTelechargeParLeKernel(t *testing.T) {
 	if response.Code != http.StatusOK || response.Body.String() != "le hack!" {
 		t.Fatalf("téléchargement = %d %q : attendu le fichier du dossier hacks", response.Code, response.Body.String())
 	}
-	if got := response.Header().Get("Content-Disposition"); got != `attachment; filename="Metroid.nes"` {
-		t.Errorf("Content-Disposition = %q : le nom vient du listing quand le pair n'en pose pas", got)
+	if got := response.Header().Get("Content-Disposition"); got != `attachment; filename="Metroid (hack).nes"` {
+		t.Errorf("Content-Disposition = %q, attendu le nom que le pair lui donne", got)
+	}
+	resumed := httptest.NewRequest(http.MethodGet, "/downloads/"+ticket, nil)
+	resumed.Header.Set("Range", "bytes=3-")
+	rest := httptest.NewRecorder()
+	router.ServeHTTP(rest, resumed)
+	if rest.Code != http.StatusPartialContent || rest.Body.String() != "hack!" || rest.Header().Get("Content-Range") != "bytes 3-7/8" {
+		t.Errorf("la suite = %d %q, %v", rest.Code, rest.Body.String(), rest.Header())
 	}
 
 	if code, _ := mint("srv3%3Auuid-zelda"); code != http.StatusNotFound {
@@ -378,40 +495,62 @@ func TestUnJeuFedereSeTelechargeParLeKernel(t *testing.T) {
 	}
 }
 
-// LE LISTING DE CE SERVEUR, SERVI À UN AMI (chantier 15) : en un document, avec
-// ce que SON jeton lui ouvre ici ; et sa date, seule.
+// servedSurface — la surface fédérée de ce serveur (le module sur ce kernel), derrière un service des comptes qui connaît
+// un jeton du catalogue (`catalog, devices`).
+func servedSurface(t *testing.T, server *Server) *httptest.Server {
+	t.Helper()
+	identity := newFakeIdentity(t, map[string]string{catalogPlus: "catalog,devices"}, nil)
+	server.config = config.Config{CredentialURL: identity.URL, InternalSecret: federationTestInternal, JWTSecret: facadeTestSecret}
+	surface := httptest.NewServer(http.StripPrefix("/api/v1/federation", server.federationRouter()))
+	t.Cleanup(surface.Close)
+
+	return surface
+}
+
+// servedData — la donnée d'une route de cette surface, lue avec le jeton du catalogue.
+func servedData(t *testing.T, surface *httptest.Server, path string, into any) string {
+	t.Helper()
+	request, _ := http.NewRequest(http.MethodGet, surface.URL+"/api/v1/federation"+path, nil)
+	request.Header.Set("Authorization", "Bearer "+catalogPlus)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("%s = %d %s", path, response.StatusCode, body)
+	}
+	if err := json.Unmarshal(envelope.Data, into); err != nil {
+		t.Fatalf("%s : %v — %s", path, err, envelope.Data)
+	}
+
+	return string(body)
+}
+
+// LE LISTING DE CE SERVEUR, SERVI À UN AMI (chantier 15) : en un document, avec ce que SON jeton lui ouvre ici ; et sa
+// date, seule, la même que celle de son en-tête.
 func TestLeListingSeSertAvecCeQueLeJetonOuvre(t *testing.T) {
 	server, _ := listingServer(t, "roms/nes/Metroid.nes")
-	withScopes := func(path string) *http.Request {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
+	surface := servedSurface(t, server)
 
-		return request.WithContext(context.WithValue(request.Context(), tokenScopesKey{}, "catalog, devices"))
-	}
-
-	response := httptest.NewRecorder()
-	server.handleFederationListing(response, withScopes("/listing"))
-	var served struct {
-		Data listing.Listing `json:"data"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &served); err != nil || response.Code != http.StatusOK {
-		t.Fatalf("listing = %d %s", response.Code, response.Body.String())
-	}
-	if len(served.Data.Header.Scopes) != 2 || served.Data.Header.Scopes[1] != "devices" ||
-		len(served.Data.Roms["nes"]) != 1 || served.Data.Roms["nes"][0].Name != "Metroid" {
-		t.Fatalf("listing servi = %+v", served.Data)
+	var served listing.Listing
+	servedData(t, surface, "/listing", &served)
+	if len(served.Header.Scopes) != 2 || served.Header.Scopes[1] != "devices" ||
+		len(served.Roms["nes"]) != 1 || served.Roms["nes"][0].Name != "Metroid" {
+		t.Fatalf("listing servi = %+v", served)
 	}
 
-	response = httptest.NewRecorder()
-	server.handleFederationListingUpdated(response, withScopes("/listing/updated"))
 	var updated struct {
-		Data struct {
-			UpdatedAt time.Time `json:"updatedAt"`
-			Scopes    []string  `json:"scopes"`
-		} `json:"data"`
+		UpdatedAt time.Time `json:"updatedAt"`
+		Scopes    []string  `json:"scopes"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &updated); err != nil ||
-		!updated.Data.UpdatedAt.Equal(served.Data.Header.UpdatedAt) || len(updated.Data.Scopes) != 2 {
-		t.Fatalf("date = %d %s", response.Code, response.Body.String())
+	servedData(t, surface, "/listing/updated", &updated)
+	if !updated.UpdatedAt.Equal(served.Header.UpdatedAt) || len(updated.Scopes) != 2 {
+		t.Fatalf("date = %+v, en-tête %v", updated, served.Header.UpdatedAt)
 	}
 }
 
@@ -419,22 +558,16 @@ func TestLeListingSeSertAvecCeQueLeJetonOuvre(t *testing.T) {
 // champs de la liste d'edge, statut compris, et filtrés par titre ; une console sans jeux rend une liste vide.
 func TestLesJeuxDUneConsoleSeServentMisEnForme(t *testing.T) {
 	server, _ := listingServer(t, "roms/nes/Metroid.nes", "roms/nes/Zelda.nes")
-	router := chi.NewRouter()
-	router.Get("/games/{consoleId}", server.handleFederationGames)
+	surface := servedSurface(t, server)
 	games := func(path string) []map[string]any {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodGet, path, nil)
-		request = request.WithContext(context.WithValue(request.Context(), tokenScopesKey{}, "catalog"))
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		var served struct {
-			Data []map[string]any `json:"data"`
-		}
-		if err := json.Unmarshal(response.Body.Bytes(), &served); err != nil || response.Code != http.StatusOK || served.Data == nil {
-			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
+		var served []map[string]any
+		servedData(t, surface, path, &served)
+		if served == nil {
+			t.Fatalf("%s : une liste nulle", path)
 		}
 
-		return served.Data
+		return served
 	}
 
 	all := games("/games/nes")
@@ -458,28 +591,16 @@ func TestLesJeuxDUneConsoleSeServentMisEnForme(t *testing.T) {
 // ouvre, ce que le client de la fédération lit d'un serveur ; jamais la liste des jeux elle-même.
 func TestLEnTeteDuListingSeSertSansSesJeux(t *testing.T) {
 	server, _ := listingServer(t, "roms/nes/Metroid.nes", "roms/nes/Zelda.nes")
-	router := chi.NewRouter()
-	router.Get("/listing/header", server.handleFederationListingHeader)
-	request := httptest.NewRequest(http.MethodGet, "/listing/header", nil)
-	request = request.WithContext(context.WithValue(request.Context(), tokenScopesKey{}, "catalog"))
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
-
-	var served struct {
-		Data listing.Header `json:"data"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &served); err != nil || response.Code != http.StatusOK {
-		t.Fatalf("/listing/header = %d %s", response.Code, response.Body.String())
-	}
-	header := served.Data
+	var header listing.Header
+	body := servedData(t, servedSurface(t, server), "/listing/header", &header)
 	if got := header.Sections[listing.Roms].Consoles["nes"]; got != 2 {
-		t.Fatalf("jeux de la NES comptés = %d, attendu 2 : %s", got, response.Body.String())
+		t.Fatalf("jeux de la NES comptés = %d, attendu 2 : %s", got, body)
 	}
-	if len(header.Scopes) != 1 || header.Scopes[0] != "catalog" {
+	if len(header.Scopes) != 2 || header.Scopes[0] != "catalog" {
 		t.Fatalf("portées = %v", header.Scopes)
 	}
-	if strings.Contains(response.Body.String(), "Metroid") {
-		t.Fatalf("l'en-tête porte les jeux : %s", response.Body.String())
+	if strings.Contains(body, "Metroid") {
+		t.Fatalf("l'en-tête porte les jeux : %s", body)
 	}
 }
 
@@ -496,7 +617,7 @@ func TestAPeerGameAlreadyHereIsMarked(t *testing.T) {
 	server.storageRoot = local.storageRoot
 
 	response := httptest.NewRecorder()
-	server.servePeerRoms(context.Background(), response, "3", "nes", "")
+	server.servePeerRoms(context.Background(), response, testMember, "3", "nes", "")
 	var listed struct {
 		Data []retro_files.RomEntry `json:"data"`
 	}
@@ -523,7 +644,7 @@ func TestAPeerListingGroupsItsDiscs(t *testing.T) {
 	server := serverWithPeer(t, peer)
 
 	response := httptest.NewRecorder()
-	server.servePeerRoms(context.Background(), response, "3", "ps1", "")
+	server.servePeerRoms(context.Background(), response, testMember, "3", "ps1", "")
 	var payload struct {
 		Data []map[string]any `json:"data"`
 	}

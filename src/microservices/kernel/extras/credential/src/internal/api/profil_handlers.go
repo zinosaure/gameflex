@@ -18,64 +18,50 @@ const (
 
 // ── History ──
 
-func (server *Server) handleListHistory(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	page := queryInt(r, "page", 1)
-	if page < 1 {
-		page = 1
-	}
-	itemsPerPage := queryInt(r, "items_per_page", maxItemsDefault)
-	if itemsPerPage < 1 || itemsPerPage > 100 {
-		itemsPerPage = maxItemsDefault
-	}
+// Les rôles d'une ligne : sa partie, celle d'un autre une manette en main, ou regardée seulement — les mots de `me.role`
+// (la façade).
+const (
+	roleOwner     = "owner"
+	rolePlayer    = "player"
+	roleSpectator = "spectator"
+)
 
-	var count int
-	if err := server.db.QueryRow(
-		`SELECT COUNT(*) FROM play_history WHERE user_id = ?`, principal.ID,
-	).Scan(&count); err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-
-	rows, err := server.db.Query(
-		`SELECT id, user_id, console_id, reference, title, go_session_id, started_at, ended_at
-		 FROM play_history WHERE user_id = ?
-		 ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`,
-		principal.ID, itemsPerPage, (page-1)*itemsPerPage,
-	)
-	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-		return
-	}
-	defer rows.Close()
-
-	items := []historyResponse{}
-	for rows.Next() {
-		var entry historyResponse
-		var title, goSessionID, startedAt, endedAt sql.NullString
-		if err := rows.Scan(&entry.ID, &entry.UserID, &entry.ConsoleID, &entry.Reference, &title, &goSessionID, &startedAt, &endedAt); err != nil {
-			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-			return
-		}
-		entry.Title, entry.GoSessionID = text(title), text(goSessionID)
-		entry.StartedAt, entry.EndedAt = isoDatetime(startedAt), isoDatetime(endedAt)
-		items = append(items, entry)
-	}
-	respondItems(w, http.StatusOK, items, newPagination(count, page, itemsPerPage))
-}
-
+// handleStartHistory — POST /api/v1/history/start : la page qui joue une partie (la sienne, ou celle qu'elle rejoint), ou
+// qui la regarde, ouvre sa ligne au début du flux, chez le serveur qui la fait tourner (chantier 109, usage.go), avec la
+// session du kernel (`go_session_id`) : c'est par elle que le kernel ferme les lignes qu'une page tuée a laissées
+// ouvertes. CE QUE LE SERVEUR NE RETIENT PAS NE S'ÉCRIT PAS (usageKept) : la réponse n'a pas de ligne (`item` : null).
 func (server *Server) handleStartHistory(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
-		ConsoleID string  `json:"console_id"`
-		Reference string  `json:"reference"`
-		Title     *string `json:"title"`
+		ConsoleID   string  `json:"console_id"`
+		Reference   string  `json:"reference"`
+		Title       *string `json:"title"`
+		GoSessionID *string `json:"go_session_id"`
+		Role        string  `json:"role"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	if body.ConsoleID == "" || body.Reference == "" {
+		respondErrorCode(w, http.StatusUnprocessableEntity, "bad_request", "console_id and reference are required.")
+		return
+	}
+	if body.Role != roleOwner && body.Role != rolePlayer && body.Role != roleSpectator {
+		respondErrorCode(w, http.StatusUnprocessableEntity, "bad_request", "role must be owner, player or spectator.")
+		return
+	}
+	kept, err := server.usageKept()
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+	if !kept.keeps(body.Role) {
+		respondItem(w, http.StatusOK, nil)
+		return
+	}
 
 	result, err := server.db.Exec(
-		`INSERT INTO play_history (user_id, console_id, reference, title, started_at) VALUES (?, ?, ?, ?, ?)`,
-		principal.ID, body.ConsoleID, body.Reference, body.Title, now(),
+		`INSERT INTO usage.play_history (user_id, console_id, reference, title, go_session_id, role, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		principal.ID, body.ConsoleID, body.Reference, body.Title, body.GoSessionID, body.Role, now(),
 	)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -94,7 +80,7 @@ func (server *Server) handleUpdateHistory(w http.ResponseWriter, r *http.Request
 	}
 
 	var ownerID int64
-	err = server.db.QueryRow(`SELECT user_id FROM play_history WHERE id = ?`, id).Scan(&ownerID)
+	err = server.db.QueryRow(`SELECT user_id FROM usage.play_history WHERE id = ?`, id).Scan(&ownerID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && ownerID != principal.ID) {
 		respondErrorCode(w, http.StatusNotFound, "not_found", "History entry not found.")
 		return
@@ -104,22 +90,46 @@ func (server *Server) handleUpdateHistory(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// `ended` : la page part, l'heure de fin est celle de ce service (le début aussi : les deux se comparent). Les octets
+	// reçus, le total de la page jusqu'ici ; ils ne baissent jamais (une page qui les redit en partant, après les avoir
+	// dits en passant en arrière-plan). `role` : qui regardait a pris une manette ; l'inverse ne se dit pas, il a joué.
 	var body struct {
-		GoSessionID *string `json:"go_session_id"`
-		EndedAt     *string `json:"ended_at"`
+		Ended         bool   `json:"ended"`
+		BytesReceived *int64 `json:"bytes_received"`
+		Role          string `json:"role"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-
-	if body.GoSessionID != nil {
-		if _, err := server.db.Exec(`UPDATE play_history SET go_session_id = ? WHERE id = ?`, *body.GoSessionID, id); err != nil {
-			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-			return
-		}
+	if body.BytesReceived != nil && *body.BytesReceived < 0 {
+		respondErrorCode(w, http.StatusUnprocessableEntity, "bad_request", "bytes_received cannot be negative.")
+		return
 	}
-	if body.EndedAt != nil {
-		if _, err := server.db.Exec(`UPDATE play_history SET ended_at = ? WHERE id = ?`, *body.EndedAt, id); err != nil {
+	if body.Role != "" && body.Role != rolePlayer {
+		respondErrorCode(w, http.StatusUnprocessableEntity, "bad_request", "a line can only become a player's.")
+		return
+	}
+	kept, err := server.usageKept()
+	if err != nil {
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		return
+	}
+
+	changes := []struct {
+		wanted bool
+		query  string
+		args   []any
+	}{
+		{body.Role == rolePlayer && kept.Joined, `UPDATE usage.play_history SET role = ? WHERE id = ? AND role = ?`, []any{rolePlayer, id, roleSpectator}},
+		{body.BytesReceived != nil && kept.Received, `UPDATE usage.play_history SET bytes_received = MAX(COALESCE(bytes_received, 0), ?) WHERE id = ?`,
+			[]any{body.BytesReceived, id}},
+		{body.Ended, `UPDATE usage.play_history SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, []any{now(), id}},
+	}
+	for _, change := range changes {
+		if !change.wanted {
+			continue
+		}
+		if _, err := server.db.Exec(change.query, change.args...); err != nil {
 			respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
 			return
 		}
@@ -130,14 +140,16 @@ func (server *Server) handleUpdateHistory(w http.ResponseWriter, r *http.Request
 func (server *Server) fetchHistory(id int64) historyResponse {
 	var entry historyResponse
 	var title, goSessionID, startedAt, endedAt sql.NullString
+	var received sql.NullInt64
 	row := server.db.QueryRow(
-		`SELECT id, user_id, console_id, reference, title, go_session_id, started_at, ended_at FROM play_history WHERE id = ?`, id,
+		`SELECT id, user_id, console_id, reference, title, go_session_id, role, started_at, ended_at, bytes_received FROM usage.play_history WHERE id = ?`, id,
 	)
-	if err := row.Scan(&entry.ID, &entry.UserID, &entry.ConsoleID, &entry.Reference, &title, &goSessionID, &startedAt, &endedAt); err != nil {
+	if err := row.Scan(&entry.ID, &entry.UserID, &entry.ConsoleID, &entry.Reference, &title, &goSessionID, &entry.Role, &startedAt, &endedAt, &received); err != nil {
 		return entry
 	}
 	entry.Title, entry.GoSessionID = text(title), text(goSessionID)
 	entry.StartedAt, entry.EndedAt = isoDatetime(startedAt), isoDatetime(endedAt)
+	entry.BytesReceived = nullableInt(received)
 	return entry
 }
 

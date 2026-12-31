@@ -88,6 +88,16 @@ const DownloadCancelled = "cancelled"
 // ErrDownloadPending — le même téléchargement (`Key`) attend déjà, ou tourne.
 var ErrDownloadPending = errors.New("this download is already queued or running")
 
+// PendingBody — le refus d'un téléchargement déjà demandé, et lequel : qui l'attend le suit au lieu de le redemander
+// (« Installer l'émulateur et jouer », chantier 111).
+func PendingBody(downloadID string) []byte {
+	encoded, _ := json.Marshal(map[string]any{
+		"success": false, "errorCode": "download_failed", "errorMessage": ErrDownloadPending.Error(), "downloadId": downloadID,
+	})
+
+	return encoded
+}
+
 // DownloadStep — un état : `queued` (son rang dans la file), `progress` (reçu,
 // total), puis `done` (avec la réponse du geste) ou `failed` (avec sa raison).
 type DownloadStep struct {
@@ -226,8 +236,8 @@ func (downloads *Downloads) signal() {
 }
 
 // Start — confier un geste. Il part tout de suite, ou prend la file (`Queued`) :
-// il partira quand ceux d'avant auront fini. Rend son identifiant, ou
-// ErrDownloadPending quand la même chose (`Key`) attend déjà ou tourne.
+// il partira quand ceux d'avant auront fini. Rend son identifiant ; quand la
+// même chose (`Key`) attend déjà ou tourne, le sien, et ErrDownloadPending.
 func (downloads *Downloads) Start(job DownloadJob) (string, error) {
 	downloads.mu.Lock()
 	downloads.ready()
@@ -237,7 +247,7 @@ func (downloads *Downloads) Start(job DownloadJob) (string, error) {
 			if room.job.Key == job.Key && room.finishedAt.IsZero() {
 				downloads.mu.Unlock()
 
-				return "", ErrDownloadPending
+				return room.id, ErrDownloadPending
 			}
 		}
 	}
@@ -447,6 +457,17 @@ func (downloads *Downloads) Cancel(id, owner string) bool {
 	return true
 }
 
+// CancelRunning — arrêter ce que la file fait en ce moment, qui que ce soit qui
+// l'ait demandé : l'action « Annuler » de la notification du téléphone, qui n'a
+// pas de compte. Faux quand rien ne tourne.
+func (downloads *Downloads) CancelRunning() bool {
+	downloads.mu.Lock()
+	room := downloads.rooms[downloads.running]
+	downloads.mu.Unlock()
+
+	return room != nil && downloads.Cancel(room.id, room.job.Owner)
+}
+
 // Subscribe — le dernier état, puis la suite ; faux si le salon n'existe pas ou
 // n'est pas à ce compte.
 func (downloads *Downloads) Subscribe(id, owner string) (<-chan DownloadStep, DownloadStep, func(), bool) {
@@ -560,6 +581,12 @@ type downloadTracker struct {
 // (ReportProgress).
 func WithDownload(ctx context.Context, downloads *Downloads, id string) context.Context {
 	return context.WithValue(ctx, downloadKey{}, downloadTracker{downloads: downloads, id: id})
+}
+
+// Untracked — le même contexte, sans son téléchargement : une étape faite de plusieurs copies en dit la mesure elle-même (« 3 sur 12 »), leurs
+// octets ne la recouvrent pas. Annulé, il les arrête toujours.
+func Untracked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, downloadKey{}, downloadTracker{})
 }
 
 // ProgressWriter — `out`, qui compte ce qu'il reçoit quand le contexte porte un

@@ -7,12 +7,11 @@ import { useAuth } from "../../libs/data.jsx";
 import { focusElement, useScreenInput } from "../../libs/input.js";
 import { passwordAccepted, refusalText } from "../../libs/password.js";
 import { lastTabPath } from "../../libs/tabs.js";
-import { useButton } from "../../libs/ui.js";
-import { Form, formContext, FormButton, NewPassword, Ruleset } from "../../ui/Forms.jsx";
+import { Form, formContext, FormButton, NewPassword, Ruleset, Working } from "../../ui/Forms.jsx";
 import MfaStep from "./MfaStep.jsx";
 import ReactivateStep from "./ReactivateStep.jsx";
 
-// LA PAGE DU LIEN D'UN COMPTE (chantier 55, `#694`) — /join/<code>, publique : le porteur, 2026-11-14 : « les nouveaux
+// LA PAGE DU LIEN D'UN COMPTE (chantier 55, `#694`) — /auth/join/<code>, publique : le porteur, 2026-11-14 : « les nouveaux
 // membres vont rejoindre avec un lien d'invitation où ils vont devoir mettre un mot de passe strong pour la première
 // fois » ; « le reset password se fait par un administrateur et donc on lui donne un nouveau lien pour rejoindre et
 // entrer un nouveau mot de passe ». Elle s'affiche avant la porte de connexion (index.js), connecté ou non.
@@ -24,13 +23,12 @@ import ReactivateStep from "./ReactivateStep.jsx";
 // requêtes, jamais dans une adresse de l'API. Le lien accepté, la personne est connectée (`adopt`) et va au dernier
 // onglet ; un navigateur connecté à un autre compte passe à celui-ci, et une note le dit avant.
 //
-// LES ÉTATS : la lecture du lien (le tourniquet) ; un lien mort (410 : servi, échu, remplacé), avec une ligne vers la
+// LES ÉTATS : la lecture du lien (les traits d'une attente) ; un lien mort (410 : servi, échu, remplacé), avec une ligne vers la
 // connexion ; trop d'essais (429, et son attente) ; le serveur injoignable.
 
 export default function Join({ code }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const button = useButton();
     const { user, status, adopt } = useAuth();
     const [link, setLink] = useState(undefined);
     const [refusal, setRefusal] = useState("");
@@ -127,29 +125,20 @@ export default function Join({ code }) {
 
     return (
         <main className="login">
-            <form className="d-flex flex-column gap-3" onSubmit={submit}>
-                <h1 className="mb-0 fw-bold">GameFlex</h1>
-                {link === undefined && (
-                    <p className="text-body-secondary mb-0 d-flex align-items-center gap-2">
-                        <span className="spinner-border spinner-border-sm" role="status"></span>{t("join.reading")}
-                    </p>
-                )}
+            <form onSubmit={submit}>
+                <h1>GameFlex</h1>
+                {link === undefined && <p role="status">{t("join.reading")} <Working /></p>}
                 {link?.refused && (
-                    <>
-                        <p className="small text-danger mb-0" role="alert">{link.refused}</p>
-                        <button type="button" className={button("main")} data-nav data-key="join-login" onClick={() => navigate("/", { replace: true })}>{t("join.toLogin")}</button>
-                    </>
+                    <ButtonSection reply={{ tone: "failed", text: link.refused }}>
+                        <FormButton id="join-login" type="button" label={t("join.toLogin")} isReplaced onClick={() => navigate("/", { replace: true })} />
+                    </ButtonSection>
                 )}
                 {link && !link.refused && (
                     <>
-                        <div>
-                            <h2 className="h4 mb-1">{t(reset ? "join.resetTitle" : "join.welcome", { name })}</h2>
-                            <p className="text-body-secondary mb-0">{t(reset ? "join.resetHelp" : "join.help")}</p>
-                        </div>
-                        <p className="mb-0">{t("join.username")} <strong>@{link.username}</strong></p>
-                        {status === "in" && user && user.username !== link.username && (
-                            <p className="small text-body-secondary mb-0">{t("join.signedInAs", { name: user.display_name || user.username, username: link.username })}</p>
-                        )}
+                        <h2>{t(reset ? "join.resetTitle" : "join.welcome", { name })}</h2>
+                        <p>{t(reset ? "join.resetHelp" : "join.help")}</p>
+                        <p>{t("join.username")} <b>@{link.username}</b></p>
+                        {status === "in" && user && user.username !== link.username && <p>{t("join.signedInAs", { name: user.display_name || user.username, username: link.username })}</p>}
                         <input type="text" className="visually-hidden" name="username" autoComplete="username" value={link.username} readOnly tabIndex={-1} aria-hidden="true" />
                         <NewPassword name="password" context={form}
                             props={{ "data-nav": true, "data-key": "join-password", autoComplete: "new-password", placeholder: t("join.password"), "aria-label": t("join.password") }} />

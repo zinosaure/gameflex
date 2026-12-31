@@ -9,8 +9,8 @@ package docker
 // l'emplacement. Ce qu'il faut c'est juste avant d'installer le jeu, une étape qui demande où installer le jeu ») : ce
 // serveur, ou un disque interne présent (/mnt/<nom>). Un même jeu peut s'installer sur plusieurs : chaque installation
 // est un jeu de son emplacement, comme un jeu d'une autre console est un jeu de sa source (« Ça liste les jeux avec la
-// source. Vu que le même jeu peut être sur différentes sources. Alors pour pc c'est pareil »). Lancé par sa référence,
-// il se joue depuis le premier emplacement qui l'a, comme tout jeu : ce serveur, puis les disques dans leur ordre.
+// source. Vu que le même jeu peut être sur différentes sources. Alors pour pc c'est pareil »). Il se joue depuis celui que la
+// page montrait (PCPlaceFirst), sinon depuis le premier qui l'a, comme tout jeu : ce serveur, puis les disques dans leur ordre.
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gameflex/kernel/internal/catalog"
 	"gameflex/storage"
@@ -58,6 +59,11 @@ func PCPlaceNamed(places []PCPlace, disk string) (PCPlace, bool) {
 	return PCPlace{}, false
 }
 
+// PCPlaceFirst — ces emplacements, le disque de ce nom en tête (DiskFirst).
+func PCPlaceFirst(places []PCPlace, disk string) []PCPlace {
+	return first(places, func(place PCPlace) bool { return disk != "" && place.Disk == disk })
+}
+
 // PCInstallation — l'installation d'un jeu PC à un emplacement, lue sans parcourir son contenu.
 type PCInstallation struct {
 	// Place — son emplacement.
@@ -84,6 +90,19 @@ func (installation PCInstallation) Reference() string {
 // Dir — son préfixe, vu du kernel.
 func (installation PCInstallation) Dir() string {
 	return installs.InstalledDir(installation.Place.Root, "pc", installation.Name)
+}
+
+// PCInstalledAt — quand le jeu du préfixe `prefix` a été installé (son marqueur), ou, inachevé, quand son dossier a bougé : ce
+// qu'il pèse se remesure alors (storage/foldersize). Une partie n'y change rien, elle qui réécrit le registre de Wine toutes
+// les trente secondes ; sa fin le fait remesurer (api, followInstallSessions).
+func PCInstalledAt(prefix string) time.Time {
+	for _, name := range []string{PCInstalledFile, PCPortableFile, ""} {
+		if info, err := os.Stat(filepath.Join(prefix, name)); err == nil {
+			return info.ModTime()
+		}
+	}
+
+	return time.Time{}
 }
 
 // readPCInstallation — l'installation du dossier `name` sous `place` ; fausse quand il n'existe pas.
@@ -205,6 +224,16 @@ func MarkPCPortable(place PCPlace, relPath string) (PCInstallation, error) {
 	}
 
 	return installation, nil
+}
+
+// PCStepPath — où la partie voit l'étape `step` d'une installation (storage.PCPrograms) : dans le dossier `folder` de sa source, monté sous /opt/game ; ou dans
+// l'ISO `program` que cette source lance, montée sur /opt/iso (run-pc.sh).
+func PCStepPath(folder, program, step string) string {
+	if inside, ok := strings.CutPrefix(step, program+"/"); ok {
+		return "/opt/iso/" + inside
+	}
+
+	return "/opt/game/" + folder + "/" + step
 }
 
 // InstallsRootOn — la racine sous laquelle vit installs/ pour l'emplacement `disk`, vue du kernel : `serverRoot`, ou le

@@ -2,7 +2,8 @@
 // mirrors the Python service's create_all + title-column patches). The
 // whole platform shares one database at a fixed container path
 // (/data/gameflex.db, see config.DBPath) — the per-service copies and the
-// one-shot migration from gameflex-access.db are gone (2026-08-19).
+// one-shot migration from gameflex-access.db are gone (2026-08-19). The usage
+// data live next to it, in usage.db (usage.go).
 package database
 
 import (
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 
@@ -28,18 +30,6 @@ CREATE TABLE IF NOT EXISTS users (
     last_login      DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
-
-CREATE TABLE IF NOT EXISTS play_history (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id       INTEGER NOT NULL REFERENCES users(id),
-    console_id    VARCHAR(100) NOT NULL,
-    reference     VARCHAR(255) NOT NULL,
-    title         VARCHAR(255),
-    go_session_id VARCHAR(64),
-    started_at    DATETIME,
-    ended_at      DATETIME
-);
-CREATE INDEX IF NOT EXISTS idx_play_history_user ON play_history(user_id);
 
 CREATE TABLE IF NOT EXISTS controller_mappings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -114,8 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint ON push_subscriptions
 -- anonyme ne se révoque qu'en bloc et ne dit jamais qui consomme.
 -- scopes dit CE QUE le jeton ouvre : « catalog » (lire le catalogue,
 -- télécharger, voir les consoles à distance d'ici), « metadata-providers » (la recherche des fiches interroge aussi nos comptes
--- IGDB et SteamGridDB pour son porteur, chantier 57). consoles (chantier 66,
--- colonne ajoutée plus bas) dit ce que les comptes venus par lui lancent.
+-- IGDB et SteamGridDB pour son porteur, chantier 57).
 --
 -- Lancer une session n'est PAS de la lecture : ça démarre un conteneur avec
 -- sa limite mémoire, son bloc de ports ICE et son port alloué — du calcul
@@ -135,27 +124,36 @@ CREATE TABLE IF NOT EXISTS federation_tokens (
 CREATE INDEX IF NOT EXISTS idx_federation_tokens_hash ON federation_tokens(token_hash);
 
 -- LES CONNEXIONS VERS UN COMPTE (chantier 90, le porteur, 2026-11-30 : « un jeton par connexion ») — pour JOUER ici
--- depuis un autre serveur ou un appareil. Chacune naît d'un geste de son propriétaire, dans Réglages › Profil ›
--- Fédération › Mon compte vers un serveur fédéré : un jeton classique, une invitation (QR code) ou un code d'appairage,
--- avec un nom (« Pour qui ? ») et une durée. Elle vaut jusqu'à son échéance, se prolonge, se régénère, se révoque —
--- seule : les autres connexions du compte n'en savent rien. Ce qu'elle ouvre n'est pas ici : ce sont les consoles du
--- compte (users.consoles) — « le compte gère les accès et le token ne fait que suivre ».
+-- depuis un autre serveur ou un appareil. Chacune naît de « Fédérer mon compte » (le code à 6 chiffres), avec le nom
+-- de qui a tapé le code. Elle vaut jusqu'à ce qu'on la révoque — son propriétaire, ou l'appareil qui se déconnecte —,
+-- seule : les autres connexions du compte n'en savent rien (le porteur, 2026-12-23 : plus de durée). Ce qu'elle ouvre
+-- n'est pas ici : ce sont les consoles du compte (users.consoles) — « le compte gère les accès et le token ne fait que
+-- suivre ».
 --
 -- Elle remplace le jeton unique du chantier 20, créé avec chaque compte (son déclencheur est parti, ses lignes aussi).
--- Stocké tel quel, pas haché : son propriétaire le recopie depuis sa page, à tout moment.
+-- Stocké tel quel : il ne ressort jamais vers une page (chantier 107), seulement vers qui a échangé le code.
 --
--- use_count compte les sessions ouvertes avec lui ; last_used_at, la dernière d'entre elles. expires_at vide (NULL) :
--- « jusqu'à déconnexion » (chantier 100) — elle vaut jusqu'à ce que l'appareil se déconnecte (il la révoque avec le
--- jeton même) ou que son propriétaire la supprime.
+-- use_count compte les sessions ouvertes avec lui ; last_used_at, la dernière d'entre elles.
+--
+-- LE CODE PIN DE FÉDÉRATION (le porteur, 2026-12-23 : « Exiger mon code PIN pour lancer les jeux ») : pin_required, une
+-- partie lancée avec cette connexion demande le code (users.pin) ; pin_failures, les codes faux de suite ;
+-- pin_blocked_until, la fin de l'attente qui suit le cinquième (api/pin.go).
+--
+-- « CE SERVEUR PEUT M'ADMINISTRER » (le porteur, 2026-12-25) : remote_admin, depuis le serveur ou l'appareil de cette
+-- connexion, le compte administre ce serveur-ci, à son nom (api/remote_admin.go). Coupé par défaut ; il ne vaut que
+-- pour un compte administrateur.
 CREATE TABLE IF NOT EXISTS account_tokens (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    label        VARCHAR(100) NOT NULL,
-    token        VARCHAR(64) NOT NULL UNIQUE,
-    expires_at   DATETIME,
-    created_at   DATETIME,
-    use_count    INTEGER NOT NULL DEFAULT 0,
-    last_used_at DATETIME
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label             VARCHAR(100) NOT NULL,
+    token             VARCHAR(64) NOT NULL UNIQUE,
+    created_at        DATETIME,
+    use_count         INTEGER NOT NULL DEFAULT 0,
+    last_used_at      DATETIME,
+    pin_required      INTEGER NOT NULL DEFAULT 0,
+    pin_failures      INTEGER NOT NULL DEFAULT 0,
+    pin_blocked_until DATETIME,
+    remote_admin      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS account_tokens_user ON account_tokens (user_id);
 -- QUI SE SERT D'UNE CONNEXION (#781, le porteur, 2026-11-18 : « on peut voir l'état d'un token mais on ne sait pas sur
@@ -224,24 +222,36 @@ CREATE TABLE IF NOT EXISTS invitations (
     created_by_id INTEGER REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- LES SERVEURS CONNUS (chantier 107) : ceux de la liste FE d'au moins un compte (federated_accounts), et ceux avec qui
+-- ce serveur est jumelé (GameFlex EX) — token, le jeton qu'il nous a délivré, vide sans jumelage. Une ligne sans
+-- jumelage et sans compte FE se supprime.
+--
+-- UNE LIGNE PAR COMPTE FÉDÉRÉ (le porteur, 2026-12-23 : « un seul serveur peut servir plusieurs comptes en FE ») :
+-- account, le compte de là-bas qu'elle fait jouer — vide pour un jumelage. Deux comptes du même serveur sont deux
+-- lignes, chacune son code, son catalogue et ses parties. account_name : le nom affiché de ce compte là-bas, celui que
+-- l'entrée montre (le porteur, 2026-12-23 : « c'est le display name qu'il faut afficher, pas le username »), repris à
+-- chaque connexion.
 CREATE TABLE IF NOT EXISTS federation_servers (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    link          VARCHAR(255) NOT NULL UNIQUE,
+    link          VARCHAR(255) NOT NULL,
+    account       VARCHAR(100) NOT NULL DEFAULT '',
+    account_name  VARCHAR(100) NOT NULL DEFAULT '',
     token         VARCHAR(255) NOT NULL,
     hostname      VARCHAR(100) NOT NULL,
     identity      VARCHAR(100),
     created_at    DATETIME,
-    created_by_id INTEGER REFERENCES users(id)
+    created_by_id INTEGER REFERENCES users(id),
+    UNIQUE (link, account)
 );
 
--- MON COMPTE CHEZ UN SERVEUR FÉDÉRÉ (chantier 20, le porteur, 2026-10-21) : le
--- jeton qu'un membre d'ici a reçu chez cet ami (Réglages › Profil, là-bas),
--- collé UNE fois sur la fiche d'un de ses jeux — « avec mon compte » : il vaut
--- sur tous ses appareils. Le kernel l'échange contre une session à son nom
--- quand il joue là-bas ; il ne repasse jamais par la page.
+-- LA LISTE FE D'UN COMPTE (chantier 107 ; avant, chantier 20 : mon compte chez un serveur du registre) : les comptes
+-- fédérés que ce compte a ajoutés lui-même — une ligne du registre chacun (federation_servers.account) —, avec le
+-- jeton de la connexion que le compte de là-bas a créée et son nom là-bas (account). Sans échéance : la connexion vaut
+-- jusqu'à ce qu'on la révoque, d'un côté ou de l'autre (le porteur, 2026-12-23). C'est la liste de « Changer de
+-- serveur ». Le kernel lit le catalogue avec ce jeton et l'échange
+-- contre une session quand le compte joue là-bas ; il ne repasse jamais par la page.
 --
--- Stocké tel quel, comme le jeton du lien juste au-dessus : il se représente à
--- l'ami à chaque échange. Il part avec le membre, et avec le serveur.
+-- Stocké tel quel : il se représente au serveur à chaque échange. Il part avec le membre, et avec le serveur.
 CREATE TABLE IF NOT EXISTS federated_accounts (
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     server_id  INTEGER NOT NULL REFERENCES federation_servers(id) ON DELETE CASCADE,
@@ -273,30 +283,8 @@ CREATE TABLE IF NOT EXISTS favorites (
     UNIQUE (user_id, console_id, reference)
 );
 
--- LES SERVEURS FÉDÉRÉS QU'UN COMPTE A ÉTEINTS (le porteur, 2026-11-16 :
--- « chaque utilisateur choisit quel serveur fédéré il a envie de voir les
--- jeux » ; Réglages › Application, api/hidden_servers.go) : seulement les
--- éteints — un serveur se montre par défaut, et un serveur ajouté plus tard
--- aussi. Retiré du registre, ou le compte supprimé, la ligne part avec lui.
-CREATE TABLE IF NOT EXISTS hidden_servers (
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    server_id  INTEGER NOT NULL REFERENCES federation_servers(id) ON DELETE CASCADE,
-    created_at DATETIME,
-    PRIMARY KEY (user_id, server_id)
-);
-
--- LES SERVEURS RELAYÉS ÉTEINTS (chantier 83) : un serveur qu'un ami nous relaie n'est pas au registre ; il se range
--- sous le serveur qui le relaie (via_id), et part avec lui. La page le nomme -(via_id × 10⁶ + relayed_id).
-CREATE TABLE IF NOT EXISTS hidden_relayed_servers (
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    via_id     INTEGER NOT NULL REFERENCES federation_servers(id) ON DELETE CASCADE,
-    relayed_id INTEGER NOT NULL,
-    created_at DATETIME,
-    PRIMARY KEY (user_id, via_id, relayed_id)
-);
-
 -- LES DISQUES INTERNES DONT UN COMPTE NE VEUT PAS VOIR LES JEUX (chantier 88 ; le porteur, 2026-11-28 : « cacher les
--- jeux de Gamebox et afficher que les jeux de la fédération ») : comme hidden_servers, seulement les cachés, par le nom
+-- jeux de Gamebox et afficher que les jeux de la fédération ») : seulement les cachés, par le nom
 -- du disque (le kernel ou le téléphone les déclare ; ils ne sont pas dans cette base). Le compte supprimé, elles partent.
 CREATE TABLE IF NOT EXISTS hidden_disks (
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -372,38 +360,99 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+	if err := openUsage(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "federated_accounts", "last_used_at", "DATETIME"); err != nil {
 		db.Close()
 		return nil, err
 	}
-	// La durée d'une connexion vers un compte, choisie avec son invitation ou son code d'appairage (chantier 90) : la
-	// connexion naît à l'échange.
-	if err := ensureColumn(db, "invitations", "duration", "VARCHAR(8) NOT NULL DEFAULT ''"); err != nil {
+	// LA LISTE FE D'UN COMPTE (chantier 107) : son nom là-bas. L'échéance de sa connexion est partie (le porteur,
+	// 2026-12-23 : plus de durée).
+	if err := ensureColumn(db, "federated_accounts", "account", "VARCHAR(100) NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
 	}
-	// LES DURÉES DU CHANTIER 100 : « jusqu'à déconnexion » laisse l'échéance vide, et « 1 jour » et « 2 ans » partent.
-	if err := allowOpenConnections(db); err != nil {
+	if err := dropColumn(db, "federated_accounts", "expires_at"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// LES SERVEURS CACHÉS SONT PARTIS (chantier 107) : chaque compte a sa liste FE, et un serveur dont on ne veut plus
+	// se retire de sa liste.
+	for _, table := range []string{"hidden_servers", "hidden_relayed_servers"} {
+		if _, err := db.Exec(`DROP TABLE IF EXISTS ` + table); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("drop %s: %w", table, err)
+		}
+	}
+	// PLUS DE DURÉE SUR UNE CONNEXION (le porteur, 2026-12-23 : « Genre pourquoi ne pas avoir le plus simple possible ») :
+	// elle vaut jusqu'à ce qu'on la révoque. Le CODE PIN prend sa place, ses essais comptés ; une connexion d'avant ne
+	// l'exige pas (elle est née sans le choix). Son administration à distance, retirée le 2026-12-23, revient le
+	// 2026-12-25 (plus bas) : cette boucle la retirait à chaque démarrage.
+	for _, table := range []string{"account_tokens", "invitations"} {
+		for _, column := range []string{"expires_at", "duration"} {
+			if table == "invitations" && column == "expires_at" {
+				continue
+			}
+			if err := dropColumn(db, table, column); err != nil {
+				db.Close()
+				return nil, err
+			}
+		}
+	}
+	for _, column := range [][2]string{
+		{"account_tokens", "pin_required INTEGER NOT NULL DEFAULT 0"},
+		{"account_tokens", "pin_failures INTEGER NOT NULL DEFAULT 0"},
+		{"account_tokens", "pin_blocked_until DATETIME"},
+		{"invitations", "pin_required INTEGER NOT NULL DEFAULT 0"},
+		{"users", "pin VARCHAR(4) NOT NULL DEFAULT ''"},
+		// « CE SERVEUR PEUT M'ADMINISTRER » SUR LA CONNEXION (le porteur, 2026-12-25 : « Je pense que c'est mieux de mettre
+		// "Ce serveur peut m'admistrer" dans fédérer mon compte […] là au moins on saura qui fait des modifications sur le
+		// serveur ») : choisi avec le code, gardé par la connexion qui en naît. Coupé pour celles d'avant.
+		{"account_tokens", "remote_admin INTEGER NOT NULL DEFAULT 0"},
+		{"invitations", "remote_admin INTEGER NOT NULL DEFAULT 0"},
+	} {
+		name, definition, _ := strings.Cut(column[1], " ")
+		if err := ensureColumn(db, column[0], name, definition); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 
-	// Same idempotent column patch as the Python service's on_startup:
-	// a copied file may predate the `title` column (uuid-catalog era).
-	if err := ensureColumn(db, "play_history", "title", "VARCHAR(255)"); err != nil {
-		db.Close()
-		return nil, err
-	}
 	// Les consoles d'un compte (chantier 20) : « * », tout, par défaut —
 	// c'est l'administrateur qui restreint. Voir gameflex/consoles, grants.go.
 	if err := ensureColumn(db, "users", "consoles", "VARCHAR(500) NOT NULL DEFAULT '*'"); err != nil {
 		db.Close()
 		return nil, err
 	}
-	// LES CONSOLES D'UN ACCÈS DÉLIVRÉ (chantier 66, `#795`) : le même format que celles d'un compte, « * » par défaut —
-	// l'administrateur restreint un accès comme un membre. Elles remplacent la portée `devices` (chantier 9), qui ne
-	// disait que « voir les consoles Remote Play » : retirée des jetons et des invitations.
-	if err := ensureColumn(db, "federation_tokens", "consoles", "VARCHAR(500) NOT NULL DEFAULT '*'"); err != nil {
+	// LES CONSOLES D'UN ACCÈS DÉLIVRÉ (chantier 66) SONT PARTIES (chantier 107) : prêter des consoles est GameFlex FE, et
+	// ce sont les consoles du compte qui décident ; un accès délivré au serveur (EX) ne fait plus lancer.
+	if err := dropColumn(db, "federation_tokens", "consoles"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// LE CODE D'UN SERVEUR FÉDÉRÉ (chantier 107, server_code.go) : l'adresse de ses pages, `/<code>/…` ; ceux d'avant
+	// la colonne reçoivent le leur ici, et deux serveurs ne partagent jamais le même.
+	if err := ensureColumn(db, "federation_servers", "code", "VARCHAR(12) NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := backfillServerCodes(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("federation server codes: %w", err)
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS federation_servers_code ON federation_servers(code) WHERE code <> ''`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("federation server codes: %w", err)
+	}
+	// UNE LIGNE PAR COMPTE FÉDÉRÉ (le porteur, 2026-12-23), après les codes : chaque ligne nouvelle a le sien.
+	if err := oneEntryPerAccount(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// LE NOM AFFICHÉ DU COMPTE D'UNE ENTRÉE (chantier 107), après la table refaite : elle ne l'a pas.
+	if err := ensureColumn(db, "federation_servers", "account_name", "VARCHAR(100) NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -430,20 +479,16 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("drop remote_mounts: %w", err)
 	}
-	// ADMINISTRER CE SERVEUR DEPUIS SES SERVEURS FÉDÉRÉS (chantier 73) : accordé ACCÈS PAR ACCÈS, coupé par défaut — le
-	// porteur, 2026-11-20 : « je ne veux pas que ma smart TV puisse avoir la possibilité de faire du remote admin ».
-	// Il remplace l'interrupteur de chaque jeton de compte, puis celui de tout le serveur, essayés le même jour.
-	if err := ensureColumn(db, "federation_tokens", "remote_admin", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, err
+	// L'ADMINISTRATION À DISTANCE QUITTE LE JUMELAGE (le porteur, 2026-12-25) : elle vit sur la connexion d'un compte
+	// (plus haut), et l'interrupteur d'un jumelage part avec qui l'avait allumé. Une fois : absentes, rien ne se passe.
+	for _, column := range []string{"remote_admin", "remote_admin_by_id"} {
+		if err := dropColumn(db, "federation_tokens", column); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
-	// …et voyage avec l'invitation ou le code d'appairage jusqu'à l'accès qu'ils font naître — « Peut me relayer » aussi
-	// (chantier 83 ; le porteur, 2026-11-26 : « Quand je crée une nouvelle connexion dans Fédération ça ne me propose pas
-	// le relais »).
-	if err := ensureColumn(db, "invitations", "remote_admin", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, err
-	}
+	// « Peut me relayer » voyage avec le code d'appairage jusqu'à l'accès délivré à un serveur (chantier 83 ; le
+	// porteur, 2026-11-26 : « Quand je crée une nouvelle connexion dans Fédération ça ne me propose pas le relais »).
 	if err := ensureColumn(db, "invitations", "relay_allowed", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -525,6 +570,13 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("purge the pairing codes: %w", err)
 	}
+	// LES INVITATIONS EN LIEN ET EN QR CODE SONT PARTIES (chantier 107 ; le porteur, 2026-12-17 : « Seul par code
+	// appairage ou par otp sera proposé ») : celles d'un compte, ou d'un serveur, qui attendaient encore ne s'échangent
+	// plus. Restent les liens d'un compte (`join`, `reset`, member_links.go).
+	if _, err := db.Exec(`DELETE FROM invitations WHERE kind IN ('account', 'federation') AND pairing = 0`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("drop the link invitations: %w", err)
+	}
 	// LA DOUBLE AUTHENTIFICATION (chantier 80, api/mfa.go) : `mfa_required`, l'administrateur l'impose à ce compte ;
 	// `user_mfa`, le secret scellé avec la clé de `keys/` (internal/mfa), son activation, le dernier pas de code
 	// employé (un code ne sert qu'une fois) et les empreintes des codes de secours (JSON). Une ligne sans `enabled_at`
@@ -537,6 +589,12 @@ func Open() (*sql.DB, error) {
 	// LA CONNEXION PAR CODE SEUL (`#914`, api/code_login.go) : ses codes faux, gardés en base ; au 20e, elle se ferme
 	// pour ce compte jusqu'à la prochaine connexion avec le mot de passe.
 	if err := ensureColumn(db, "users", "code_only_failures", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// L'APPARENCE DE L'INTERFACE (`#1073`, issue #221, api/users_handlers.go › appearanceOf) : un objet JSON, celui que la
+	// page a écrit ; NULL, celle d'un compte neuf. Les comptes d'avant prennent celle-là.
+	if err := ensureColumn(db, "users", "appearance", "TEXT"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -619,6 +677,11 @@ func Open() (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("drop the own vpn mode: %w", err)
 	}
+	// Après la colonne `pairing` des invitations, que la suppression des invitations de serveur lit.
+	if err := twinBothWays(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(`UPDATE users SET password_set_at = COALESCE(created_at, strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime'))
 		WHERE password_set_at IS NULL AND hashed_password != ''`); err != nil {
 		db.Close()
@@ -626,6 +689,46 @@ func Open() (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// twinBothWays — LE JUMELAGE VAUT DANS LES DEUX SENS (chantier 107, GameFlex EX ; le porteur, 2026-12-16 : « On fait le
+// jumelage qu'une seule fois et les 2 serveurs se partagent les contenus ») : l'accès délivré à un serveur est la moitié
+// d'un jumelage, rattachée au serveur jumelé (`federation_tokens.server_id`) ; l'autre moitié est le jeton qu'il nous a
+// délivré (`federation_servers.token`). Retirer le jumelage retire les deux.
+//
+// LA FÉDÉRATION D'AVANT LA 1.0.0 SE SUPPRIME, sans conversion (le porteur, 2026-12-24 : « On va migrer depuis la
+// dernière version 0.24.1 et on va supprimer les jumelages ») : une base d'avant n'a pas la colonne, c'est à son ajout
+// que partent les accès délivrés à un serveur ou collés à la main, les invitations de serveur (EX n'a que le code), les
+// serveurs du registre avec les comptes fédérés qui les visaient (et leurs favoris, leurs tunnels), et les connexions à
+// nos comptes avec qui s'en servait : leur autre moitié, la liste d'un appareil ou le compte fédéré d'un autre serveur,
+// part aussi de son côté. Le CHANGELOG et le README de la 1.0.0 le disent. Les accès des appareils (`phone`,
+// `client`) restent : l'administration les montre toujours.
+//
+// À chaque démarrage, une moitié délivrée restée sans serveur (un jumelage interrompu entre ses deux étapes) part.
+func twinBothWays(db *sql.DB) error {
+	var present int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('federation_tokens') WHERE name = 'server_id'`).Scan(&present); err != nil {
+		return fmt.Errorf("inspect federation_tokens: %w", err)
+	}
+	if present == 0 {
+		for _, statement := range []string{
+			`ALTER TABLE federation_tokens ADD COLUMN server_id INTEGER REFERENCES federation_servers(id) ON DELETE CASCADE`,
+			`DELETE FROM federation_tokens WHERE kind NOT IN ('phone', 'client')`,
+			`DELETE FROM federated_accounts`,
+			`DELETE FROM federation_servers`,
+			`DELETE FROM account_tokens`,
+			`DELETE FROM invitations WHERE kind = 'federation' AND pairing = 0`,
+		} {
+			if _, err := db.Exec(statement); err != nil {
+				return fmt.Errorf("twin both ways: %w", err)
+			}
+		}
+	}
+	if _, err := db.Exec(`DELETE FROM federation_tokens WHERE kind = 'server' AND server_id IS NULL`); err != nil {
+		return fmt.Errorf("drop the interrupted twins: %w", err)
+	}
+
+	return nil
 }
 
 // dropSingleAccountTokens — l'ancien jeton unique d'un compte (chantier 20), s'il est encore là : sa table n'a pas de
@@ -650,69 +753,6 @@ func dropSingleAccountTokens(db *sql.DB) error {
 	}
 
 	return nil
-}
-
-// allowOpenConnections — UNE CONNEXION PEUT VALOIR JUSQU'À DÉCONNEXION (chantier 100 ; le porteur, 2026-12-06 : « 2h,
-// 6h, 24h, 72h, 1 semaine, 1 mois, 3 mois, 6 mois, 1 an et jusqu'à déconnexion ») : son échéance reste vide. Une base
-// d'avant tenait `account_tokens.expires_at` pour obligatoire ; SQLite ne sait pas retirer un NOT NULL, la table se
-// refait donc à l'identique, ses lignes copiées — les connexions déjà faites gardent leur date, et qui s'en sert
-// (`account_token_connections`) reste attaché : les clés étrangères sont suspendues le temps de la copie, sinon
-// supprimer l'ancienne table emporterait ces lignes.
-//
-// Les durées parties : une invitation ou un code d'appairage pas encore échangé qui portait « 1d » ou « 2y » prend la
-// durée la plus proche (« 24h », « 1y »).
-func allowOpenConnections(db *sql.DB) error {
-	if _, err := db.Exec(`UPDATE invitations SET duration = CASE duration WHEN '1d' THEN '24h' WHEN '2y' THEN '1y' END
-		WHERE duration IN ('1d', '2y')`); err != nil {
-		return fmt.Errorf("rename the durations of pending invitations: %w", err)
-	}
-	var required int
-	if err := db.QueryRow(`SELECT "notnull" FROM pragma_table_info('account_tokens') WHERE name = 'expires_at'`).Scan(&required); err != nil {
-		return fmt.Errorf("inspect account_tokens.expires_at: %w", err)
-	}
-	if required == 0 {
-		return nil
-	}
-	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
-		return fmt.Errorf("suspend foreign keys: %w", err)
-	}
-	defer db.Exec(`PRAGMA foreign_keys=ON`) //nolint:errcheck // rétabli quoi qu'il arrive ; Open le pose de toute façon
-
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("rebuild account_tokens: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // sans effet après Commit
-	for _, statement := range []string{
-		`CREATE TABLE account_tokens_open (
-			id           INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			label        VARCHAR(100) NOT NULL,
-			token        VARCHAR(64) NOT NULL UNIQUE,
-			expires_at   DATETIME,
-			created_at   DATETIME,
-			use_count    INTEGER NOT NULL DEFAULT 0,
-			last_used_at DATETIME
-		)`,
-		`INSERT INTO account_tokens_open (id, user_id, label, token, expires_at, created_at, use_count, last_used_at)
-			SELECT id, user_id, label, token, expires_at, created_at, use_count, last_used_at FROM account_tokens`,
-		`DROP TABLE account_tokens`,
-		`ALTER TABLE account_tokens_open RENAME TO account_tokens`,
-		`CREATE INDEX IF NOT EXISTS account_tokens_user ON account_tokens (user_id)`,
-	} {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("rebuild account_tokens: %w", err)
-		}
-	}
-	var broken int
-	if err := tx.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&broken); err != nil {
-		return fmt.Errorf("check account_tokens: %w", err)
-	}
-	if broken > 0 {
-		return fmt.Errorf("rebuild account_tokens: %d broken foreign keys", broken)
-	}
-
-	return tx.Commit()
 }
 
 // dropColumn — retire une colonne qui n'a plus d'usage, si elle est encore là.

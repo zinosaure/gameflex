@@ -105,7 +105,7 @@ func TestFirstLaunchOpensRootLocallyUntilAnAdminExists(t *testing.T) {
 	if answer := call(server, http.MethodGet, "/api/v1/auth/me", "203.0.113.7:41000", "", token); answer.Code != http.StatusForbidden {
 		t.Fatalf("root's session from the Internet = %d, want 403", answer.Code)
 	}
-	if answer := call(server, http.MethodGet, "/api/v1/history", "192.168.1.20:41000", "", token); answer.Code != http.StatusForbidden {
+	if answer := call(server, http.MethodGet, "/api/v1/history/usage", "192.168.1.20:41000", "", token); answer.Code != http.StatusForbidden {
 		t.Fatalf("root reads a history = %d, want 403 (he only creates the admin)", answer.Code)
 	}
 	player := `{"username":"marc","password":"` + strongPassword + `","role_level":2}`

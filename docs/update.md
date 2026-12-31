@@ -10,6 +10,12 @@
 - Read what changed: the [Releases page](https://github.com/zinosaure/gameflex/releases) and the
   `CHANGELOG.md`.
 
+## Know that a new version exists
+
+GameFlex tells its administrators: open the settings (the gear, at the top right), and an orange exclamation mark shows next to
+**About**, then on **This server**. That page gives the command to run, and what changes. It looks on GitHub once a day at most, when an administrator
+opens GameFlex, and sends nothing about you: **Advanced settings › Server › Settings › Look for new versions** turns it off.
+
 ## Steps
 
 With the setup script:
@@ -59,7 +65,9 @@ files of that version.
 
 The app updates itself: on its home screen, **About** › **Update** › **Check for an update**. It also checks on its own when it opens; an orange exclamation mark at the end of the **Update** line means a newer version is available.
 
-Its interface (GameFlex's pages) updates without a new app. In **Look for updates**, **Check for a new interface** installs the latest one published for your version of the app, from the official source. In the **Interface** section, **Install from a .zip file** installs one of your own, and **Back to the APK's interface** downloads again the one published with your version of the app (offline, the copy the app ships with is put back). To make your own, start from `gameflex-interface.zip`, attached to every release: unzip it, change it, zip it again, and install it from the app — no need for the whole repository. See [GameFlex on Android](android.md#install-the-app).
+Its interface (GameFlex's pages) updates without a new app. In the **Interface** section of the same page, **Look for a new interface** installs the latest one published for your version of the app, from the official source, **Install from a .zip file** installs one of your own, and **Go back to the app's interface** downloads again the one published with your version of the app (offline, the copy the app ships with is put back). To make your own, start from `gameflex-interface.zip`, attached to every release: unzip it, change it, zip it again, and install it from the app: no need for the whole repository. The app's home screen always is its own: whatever interface you install, it is there to go back. See [GameFlex on Android](android.md#install-the-app).
+
+**GameFlex FE** updates from its home: **My account › Preferences › App home**, then **Update**.
 
 ## If something goes wrong
 

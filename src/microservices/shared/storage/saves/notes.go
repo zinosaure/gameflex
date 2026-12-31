@@ -163,7 +163,7 @@ func WriteNote(savesRoot, username string, item NoteItem, text string, now time.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := writeAtomically(filepath.Join(dir, noteFile), raw); err != nil {
+	if err := storage.WriteFile(filepath.Join(dir, noteFile), raw, 0o644); err != nil {
 		return nil, err
 	}
 

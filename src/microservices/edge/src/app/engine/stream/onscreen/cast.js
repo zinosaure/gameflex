@@ -178,10 +178,8 @@ const webCaster = {
     watch: () => () => {},
 };
 
-// LES FENÊTRES DE L'APPLICATION, qui n'ont pas le SDK de Chrome : la page leur parle par le lien réservé `gameflex://cast`,
-// qu'elles interceptent — comme `gameflex://home`, il marche aussi chez un serveur rejoint. La WebView du téléphone
-// caste par Android (TvCast.java) ; la fenêtre du PC ouvre la page de cast de l'hôte dans le navigateur du système
-// (window/main.js, screens/access/Cast.jsx) et répond aussitôt qu'ici rien ne caste :
+// LA WEBVIEW DU TÉLÉPHONE n'a pas le SDK de Chrome : la page lui parle par le lien réservé `gameflex://cast`, qu'elle
+// intercepte — comme `gameflex://home`, il marche aussi chez un serveur rejoint —, et elle caste par Android (TvCast.java) :
 //   - `gameflex://cast?application=<id>&session=<id>[&filter=<filtre>]` : le sélecteur de TV d'Android, puis la partie
 //     au récepteur, avec le filtre de l'image d'un jeu rétro (#929) ;
 //   - `gameflex://cast?stop=1` ; `gameflex://cast?state=1` : redire l'état.
@@ -191,8 +189,14 @@ const APP_EVENT = "gameflex-cast";
 const APP_LINK = "gameflex://cast";
 let appCasting = false;
 
+// PAR UN CADRE CACHÉ, jamais par l'adresse de la page : Chrome croyait qu'on partait, et la page d'une partie, qui retient son
+// départ, demandait « Quitter la page ? » à chaque lancement dans l'application.
 function askApp(query) {
-    window.location.href = `${APP_LINK}?${new URLSearchParams(query)}`;
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.src = `${APP_LINK}?${new URLSearchParams(query)}`;
+    document.body.append(frame);
+    setTimeout(() => frame.remove(), 1000);
 }
 
 const appCaster = {

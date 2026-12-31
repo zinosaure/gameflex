@@ -50,12 +50,6 @@ func TestAPrivateSessionIsSeenOnlyByItsOwnerAndTheAdmins(t *testing.T) {
 			t.Fatalf("%s ne devrait voir que la partie publique : %v", who, seen)
 		}
 	}
-	for _, friend := range server.sessionsForFriends() {
-		if friend.ID == "client" {
-			t.Fatal("les amis de la fédération ne devraient pas voir la partie privée")
-		}
-	}
-
 	call := func(handler http.HandlerFunc, path, id, token string) int {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		request.SetPathValue("id", id)
@@ -90,8 +84,8 @@ func TestAPrivateSessionIsSeenOnlyByItsOwnerAndTheAdmins(t *testing.T) {
 			}
 		}
 	}
-	// Le flux d'un lancement en attente : le kernel ne le connaît pas, la passerelle le donne (l'intro).
-	if code := call(server.handleInternalWatch, "/internal/sessions/lancement", "lancement", ""); code != http.StatusNoContent {
+	// Une partie que le kernel ne connaît pas (pas encore dans sa liste) : la passerelle la donne.
+	if code := call(server.handleInternalWatch, "/internal/sessions/inconnue", "inconnue", ""); code != http.StatusNoContent {
 		t.Fatalf("un flux inconnu du kernel devrait se regarder, réponse %d", code)
 	}
 }

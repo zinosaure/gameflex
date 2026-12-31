@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"gameflex/federation"
+	"gameflex/kernel/internal/config"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
 )
@@ -28,8 +30,7 @@ func TestOnlyTheCatalogIsRelayed(t *testing.T) {
 // LE LISTING RELAYÉ : rien à lancer, la portée du catalogue seule, et un seul saut.
 func TestARelayedListingOnlyShowsAndDownloads(t *testing.T) {
 	origin := listing.New(listing.SelfSource, "Origine")
-	origin.Header.Scopes = []string{scopeCatalog, scopeMetadataProviders}
-	origin.Header.Consoles = []string{"*"}
+	origin.Header.Scopes = []string{federation.ScopeCatalog, federation.ScopeMetadataProviders}
 	origin.Header.RelayAllowed = true
 	origin.Header.Relayed = []listing.RelayedServer{{ID: 9, Name: "Plus loin"}}
 	body, _ := json.Marshal(map[string]any{"success": true, "data": origin})
@@ -46,10 +47,34 @@ func TestARelayedListingOnlyShowsAndDownloads(t *testing.T) {
 	if served.Header.Name != "Origine" || served.Header.Version == 0 {
 		t.Fatalf("le reste de l'en-tête doit passer tel quel : %+v", served.Header)
 	}
-	if len(served.Header.Consoles) != 0 || served.Header.RelayAllowed || len(served.Header.Relayed) != 0 {
+	if served.Header.RelayAllowed || len(served.Header.Relayed) != 0 {
 		t.Fatalf("en-tête relayé : %+v", served.Header)
 	}
-	if len(served.Header.Scopes) != 1 || served.Header.Scopes[0] != scopeCatalog {
+	if len(served.Header.Scopes) != 1 || served.Header.Scopes[0] != federation.ScopeCatalog {
 		t.Fatalf("portées relayées : %v", served.Header.Scopes)
+	}
+}
+
+// GAMEFLEX FE N'EST JAMAIS RELAYÉ (chantier 107 ; le porteur, 2026-12-23) : le relais ne lit que les jumelages (EX).
+// L'entrée d'un compte fédéré — même chez un serveur jumelé, même avec un jeton de connexion rangé pour un membre — n'est
+// ni un jumelage, ni un pair direct, ni ce qu'on relaie à un autre.
+func TestAFederatedAccountIsNeverRelayed(t *testing.T) {
+	identity := newFakeIdentity(t, nil, nil)
+	identity.registered = []federation.Entry{{ID: 2, Link: "https://ami.example", Token: "jeton-du-jumelage", Hostname: "ami"},
+		{ID: 3, Link: "https://ami.example", Account: "marc", Code: "ami-marc", Hostname: "ami"},
+		{ID: 4, Link: "https://autre.example", Account: "lea", Token: "un-jeton-qui-n-a-rien-a-faire-la", Hostname: "autre"}}
+	identity.members["marc|3"] = "jeton-de-la-connexion-de-marc"
+	identity.members["lea|4"] = "jeton-de-la-connexion-de-lea"
+	server := &Server{config: config.Config{CredentialURL: identity.URL, InternalSecret: federationTestInternal}}
+
+	twins := func() ([]federation.Entry, error) { return federation.ExchangeServers(server.kiosk()) }
+	for name, read := range map[string]func() ([]federation.Entry, error){"jumelages": twins, "pairs directs": server.directServers} {
+		entries, err := read()
+		if err != nil || len(entries) != 1 || entries[0].ID != 2 || len(entries[0].Accounts) != 0 {
+			t.Fatalf("%s : %+v (%v), attendu le seul jumelage", name, entries, err)
+		}
+	}
+	if relayed := federation.RelayedServers(server.copies(), []federation.Entry{identity.registered[1], identity.registered[2]}); len(relayed) != 0 {
+		t.Fatalf("relayé depuis des comptes fédérés : %+v", relayed)
 	}
 }

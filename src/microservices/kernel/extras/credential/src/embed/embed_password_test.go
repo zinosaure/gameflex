@@ -124,7 +124,7 @@ func TestResetRootPasswordIsRandom(t *testing.T) {
 	}
 	t.Cleanup(func() { service.DB.Close() })
 	db := service.DB
-	before, err := service.TokenForOwner()
+	before, err := service.ConsoleToken()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,8 @@
-# streamex-ports-astrohybrid — le port de la PS5 : les jeux reliés par le moteur d'AstroHybrid, lancés en « Ports (Serveur) »
-# depuis le préréglage d'un jeu PS5 (chantiers 72, 89 et 91, À L'ESSAI SUR LA DEV).
+# streamex-ports-astrohybrid — un portage de la console « PC (Ports) » (`#1102`) : des jeux PS5 reliés par le moteur d'AstroHybrid
+# (chantiers 72, 89 et 91, À L'ESSAI SUR LA DEV).
 #
 # Le jeu relié en programme Linux par AnyPS5, rendu par la couche graphique de notre Kyty (kyty_gpu.so, moteur 0.2.0).
-# L'image ne porte ni le moteur ni le jeu : le moteur se déballe depuis cores/ps5 (AstroHybrid-Linux-X64-*.zip,
+# L'image ne porte ni le moteur ni le jeu : le moteur se déballe depuis cores/ports (AstroHybrid-Linux-X64-*.zip,
 # bibliothèques d'AnyPS5, kyty_gpu.so, relinker) ; le jeu se construit à la première partie depuis la copie du joueur,
 # et reçoit le correctif de code de sa fiche (run-astrohybrid.sh, apply-gamepatch.py).
 ARG STREAMEX_BIN=streamex-bin
@@ -31,7 +31,7 @@ RUN echo "deb http://deb.debian.org/debian trixie-backports main" \
 RUN id pulse >/dev/null 2>&1 || useradd -r -d /var/run/pulse -s /usr/sbin/nologin pulse
 RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pulse-access pulse
 ARG ASTROHYBRID_TESTED="${ASTROHYBRID_FILE}"
-ENV GAMEFLEX_EMULATOR_FILE=${ASTROHYBRID_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/ps5 \
+ENV GAMEFLEX_EMULATOR_FILE=${ASTROHYBRID_FILE} GAMEFLEX_EMULATOR_DIR=/gameflex/cores/ports \
     GAMEFLEX_EMULATOR_PATTERN="AstroHybrid-Linux-X64-*.zip" GAMEFLEX_EMULATOR_NAME="AstroHybrid" \
     GAMEFLEX_EMULATOR_TESTED="${ASTROHYBRID_TESTED}"
 LABEL gameflex.emulator.file=${ASTROHYBRID_FILE} \
@@ -39,6 +39,7 @@ LABEL gameflex.emulator.file=${ASTROHYBRID_FILE} \
     gameflex.emulator.tested="${ASTROHYBRID_TESTED}"
 COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/bin/unpack-emulator
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/
 COPY --from=skeleton /ffmpeg/*.tar.xz /usr/share/doc/gameflex/sources/
 RUN ldconfig

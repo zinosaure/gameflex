@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -102,6 +103,39 @@ func TestARecentConsoleWithoutItsEmulatorIsRefused(t *testing.T) {
 	// Une image qui n'attend rien — une console dont l'image manque.
 	if err := server.requireEmulator(context.Background(), "xbox", ""); err != nil {
 		t.Fatalf("sans image qui l'attende : %v", err)
+	}
+}
+
+// LA CONSOLE D'ABORD (`#1053`) : sur un serveur neuf, une PS3 disait qu'il manquait son BIOS, puis son émulateur, et enfin qu'elle
+// n'était pas installée. Elle le dit d'emblée, un refus et pas une panne à signaler, et sa page le sait. La pile de dev, elle, la
+// reconstruit.
+func TestAConsoleThatIsNotInstalledSaysSoFirst(t *testing.T) {
+	server, _ := listingServer(t)
+	missing := docker.ErrImageNotInstalled
+	server.imageReady = func(_ context.Context, consoleID, _ string) error { return fmt.Errorf("%w: %s", missing, consoleID) }
+	server.consolesAbsent = func(context.Context) []string { return []string{"ps3"} }
+	launch := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		server.handleLaunch(response, httptest.NewRequest(http.MethodPost, "/launch", strings.NewReader(`{"platform":"streamex","game":"Demo","console_id":"ps3"}`)))
+
+		return response
+	}
+	if response := launch(); response.Code != http.StatusPreconditionFailed || !strings.Contains(response.Body.String(), `"image_missing"`) {
+		t.Fatalf("une PS3 sans son image : %d %s", response.Code, response.Body.String())
+	}
+	missing = docker.ErrImageMissing
+	if response := launch(); response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), `"image_rebuilding"`) {
+		t.Fatalf("une PS3 dont l'image se reconstruit : %d %s", response.Code, response.Body.String())
+	}
+	server.imageReady = nil
+	if response := launch(); !strings.Contains(response.Body.String(), `"bios_missing"`) {
+		t.Fatalf("une PS3 installée, sans son BIOS : %d %s", response.Code, response.Body.String())
+	}
+
+	page := httptest.NewRecorder()
+	server.handleStorageCores(page, httptest.NewRequest(http.MethodGet, "/storage/cores", nil))
+	if !strings.Contains(page.Body.String(), `"notInstalled":["ps3"]`) {
+		t.Fatalf("la page des émulateurs : %s", page.Body.String())
 	}
 }
 

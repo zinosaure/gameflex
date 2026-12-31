@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { can } from "./capabilities.js";
+import { can, loadHostCapabilities } from "./capabilities.js";
 import { hasPhysicalGamepad, onGamepadPresence } from "../engine/libs/gamepad-presence.js";
 
 // L'ORIENTATION DE L'ÉCRAN — une préférence de l'APPAREIL (#406, 2026-10-19).
@@ -8,15 +8,19 @@ import { hasPhysicalGamepad, onGamepadPresence } from "../engine/libs/gamepad-pr
 // et ne se gardait nulle part. Le porteur la veut pour toute l'application,
 // réglée dans Réglages › Paramètres de l'application. Comme les préférences
 // de manette (gamepad-preferences.js), elle décrit l'appareil qu'on tient en
-// main, pas un compte : elle vit dans ce navigateur.
+// main, pas un compte.
 //
-// Ce qu'elle fait dépend de l'hôte :
+// Ce qu'elle fait, et combien de temps, dépend de l'hôte :
 //   - dans l'APPLICATION (`can("screenOrientation")`), l'activité Android
 //     pivote : toute l'application, menus et console d'accueil compris, et
-//     l'activité la garde d'un lancement à l'autre ;
-//   - dans un NAVIGATEUR, rien ne peut tourner la page entière : pendant une
-//     partie seulement, le plein écran et `screen.orientation.lock()`, ou à
-//     défaut l'image tournée en CSS (use-screen-rotation.js).
+//     l'activité la garde d'un lancement à l'autre ; la page aussi (`localStorage`) ;
+//   - dans un NAVIGATEUR, le plein écran et `screen.orientation.lock()`, ou à défaut
+//     l'image d'une partie tournée en CSS (use-screen-rotation.js), LE TEMPS DE
+//     L'ONGLET (`sessionStorage`, `#1090` ; le porteur, 2026-12-30 : « ça ne doit pas
+//     être stocké permanent dans le navigateur ça doit rester que pour la session et
+//     pour l'onglet. Car quand on revient sur le site, les paramètres restent mais ça
+//     ne change rien ») : le navigateur ne tourne l'écran qu'à un geste, et le rend
+//     dès qu'on s'en va.
 //
 // Quatre choix (le porteur, 2026-10-21) :
 //   - « auto », SUIVRE LE TÉLÉPHONE — le défaut. Il respecte le verrou de
@@ -28,12 +32,11 @@ import { hasPhysicalGamepad, onGamepadPresence } from "../engine/libs/gamepad-pr
 // Le portrait verrouillé n'en est plus : le verrou de rotation du téléphone
 // fait la même chose.
 //
-// GARDÉE, OU POUR LA PARTIE SEULEMENT (`#906` ; le porteur, 2026-12-08 :
+// CELLE DES RÉGLAGES, OU POUR LA PARTIE SEULEMENT (`#906` ; le porteur, 2026-12-08 :
 // « une rotation d'écran/fullscreen qui se fait dans une session/partie doit
 // être temporaire que pour la partie. Une fois quitter la partie on retourne
-// comme avant. Par contre, si on a changé le fullscreen et/ou la rotation dans
-// settings/application. Alors ça doit rester permanent jusqu'à changement. ») :
-//   - Réglages › Application la GARDE (`current`) ;
+// comme avant. ») :
+//   - Réglages › Application la choisit (`current`) ;
 //   - les tuiles de rotation d'une partie la posent POUR LA PARTIE (`forGame`),
 //     sans rien garder, et la partie quittée la rend (`endGameOrientation`).
 // L'écran suit `forGame` quand il y en a une, `current` sinon.
@@ -46,15 +49,27 @@ let current = read();
 let forGame = null;
 const listeners = new Set();
 
+function store() {
+    return can("screenOrientation") ? window.localStorage : window.sessionStorage;
+}
+
 function read() {
     try {
-        const stored = typeof window === "undefined" ? null : window.localStorage.getItem(KEY);
+        const stored = store().getItem(KEY);
 
         return SCREEN_ORIENTATIONS.includes(stored) ? stored : DEFAULT_ORIENTATION;
     } catch {
         return DEFAULT_ORIENTATION;
     }
 }
+
+// L'hôte se déclare après l'ouverture de la page : dans l'application, celle qu'elle garde arrive avec sa déclaration.
+loadHostCapabilities().then(() => {
+    if (can("screenOrientation") && current !== read()) {
+        current = read();
+        changed();
+    }
+});
 
 // Celle que l'écran doit montrer maintenant : celle de la partie, ou la gardée.
 export function getScreenOrientation() {
@@ -71,7 +86,7 @@ export function setScreenOrientation(mode, { forGame: onlyForGame = false } = {}
         forGame = mode === current || (mode === "auto" && current === "portrait-half") ? null : mode;
     } else {
         try {
-            window.localStorage.setItem(KEY, mode);
+            store().setItem(KEY, mode);
         } catch {
             /* stockage indisponible — la valeur en mémoire vaut pour cette visite */
         }
@@ -136,7 +151,8 @@ export function applyScreenOrientation() {
 //
 // La part de l'interface se règle, de 30 à 70 % de l'écran, 50 par défaut (le
 // porteur, 2026-10-21) : la manette ne cache pas la même part sur tous les
-// téléphones. Comme l'orientation, le réglage vit dans ce navigateur.
+// téléphones. Elle est à la manette, pas à la visite : ce navigateur la garde, et
+// le demi-écran choisi de nouveau la retrouve.
 //
 // Elle se compte sur l'ÉCRAN, pas sur la page : dans un navigateur, la barre
 // d'adresse pousse la page vers le bas, et la moitié de la PAGE déborderait

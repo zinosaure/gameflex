@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
+import { defaultMapping, effectiveMapping } from "../../../controllers/default-mapping.js";
 import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
-import { padButtons } from "../../../libs/gamepad-preferences.js";
+import { padButtons, padLetters } from "../../../libs/gamepad-preferences.js";
 import { isGameInputSuspended, onGameInputSuspension } from "../../../libs/game-input.js";
+import { typing } from "../../../../libs/input.js";
 import { devicePads, withPad } from "../../../libs/gamepad-presence.js";
 import { heldProfileIds } from "../controllers/profile-buttons.js";
 
@@ -31,9 +33,10 @@ const GAMEPAD_POLL_MS = 50;
 // SES TOUCHES (`#922` ; le porteur, 2026-12-09 : « Le but du remap en jeu c'est pour qu'on puisse changer de manette en
 // cours de jeux et remapper les boutons sans besoin d'éteindre la session […] le remapping doit être disponible pour
 // toutes les plateformes ») : chaque manette est lue par sa correspondance pour la manette virtuelle de la partie
-// (`controllerName`), suivie en direct comme au rétro ; `profileNames` mène ses noms au profil. Sans correspondance, ou
-// sans manette virtuelle (un jeu PC ou Steam, question 1 de l'issue #106), l'ordre de la console (`order`).
-export function useStreamexPhysicalInput({ enabled, order, controllerName = null, profileNames = null, profileButtons, sendInput, onPadPress = null }) {
+// (`controllerName`), suivie en direct comme au rétro ; à défaut, la table qui suit ses lettres (`pc` : un jeu PC ou Steam,
+// qui entend une manette Xbox) ; `profileNames` mène ses noms au profil. `mouse` : le mode souris d'un jeu PC ou Steam, qui prend ses sticks, sa croix et cinq
+// boutons (pc-games.js, createMouseMode).
+export function useStreamexPhysicalInput({ enabled, controllerName, pc = false, profileNames, profileButtons, mouse, sendInput, onPadPress = null }) {
     const onPadPressRef = useRef(onPadPress);
     onPadPressRef.current = onPadPress;
     const pressedRef = useRef(new Set());
@@ -57,8 +60,9 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
             // Ni une touche FABRIQUÉE — le pont manette-clavier de Skeleton,
             // qui navigue dans l'interface et partait ici en « kd, » sans
             // code, jamais relâché —, ni une touche du menu ouvert (#407,
-            // #408).
-            if (!event.isTrusted || !event.code || isGameInputSuspended()) {
+            // #408), ni ce qui s'écrit dans un champ : celui du clavier de
+            // GameFlex (Typing.jsx) l'envoie lui-même.
+            if (!event.isTrusted || !event.code || isGameInputSuspended() || typing(document.activeElement)) {
                 return;
             }
             if (event.repeat || pressed.has(event.code)) {
@@ -75,14 +79,17 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
             sendInput(`ku,${event.code}`);
         };
 
-        window.addEventListener("keydown", handleKeyDown);
-        window.addEventListener("keyup", handleKeyUp);
+        // EN CAPTURE, avant la navigation de la page (libs/input.js), comme au rétro et au jeu à distance : la touche qui
+        // referme le menu y passe quand les entrées sont encore suspendues. Entendue après elle, Échap refermait le menu et
+        // arrivait au jeu : l'installateur d'un jeu PC demandait s'il fallait l'abandonner (`#1103`).
+        document.addEventListener("keydown", handleKeyDown, true);
+        document.addEventListener("keyup", handleKeyUp, true);
         // Le menu qui s'ouvre relâche ce que le clavier tenait.
         const stopListening = onGameInputSuspension((suspended) => suspended && releaseAll());
 
         return () => {
-            window.removeEventListener("keydown", handleKeyDown);
-            window.removeEventListener("keyup", handleKeyUp);
+            document.removeEventListener("keydown", handleKeyDown, true);
+            document.removeEventListener("keyup", handleKeyUp, true);
             stopListening();
             // Whatever was held when this stops is released: losing the pad
             // mid-press must not leave a key stuck down on the emulator.
@@ -91,9 +98,9 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
     }, [enabled, sendInput]);
 
     // Physical gamepads (Gamepad API, standard layout) — button indices map
-    // onto profile ids through `order`, axes 0/1 and 2/3 travel as `st`.
+    // onto profile ids through the pad's mapping, axes 0/1 and 2/3 travel as `st`.
     useEffect(() => {
-        if (!enabled || !order) {
+        if (!enabled || !profileNames) {
             return undefined;
         }
 
@@ -104,9 +111,6 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
         const keyMappings = new Map();
         const unsubscribers = [];
         const keyMappingOf = (deviceId) => {
-            if (!controllerName) {
-                return {};
-            }
             if (!keyMappings.has(deviceId)) {
                 keyMappings.set(deviceId, getCachedKeyMapping(deviceId, controllerName));
                 loadKeyMapping(deviceId, controllerName).then((mapping) => { keyMappings.set(deviceId, mapping); });
@@ -131,10 +135,9 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
             // LE MENU OUVERT, LA MANETTE EST LUE COMME LÂCHÉE (#408) : les
             // boutons tenus repartent relâchés, les sticks au centre.
             const suspended = isGameInputSuspended();
-            for (const { gamepad, number } of devicePads()) {
-                if (!number) {
-                    continue;
-                }
+            const pads = devicePads().filter(({ number }) => number);
+            mouse.keep(new Set(pads.map(({ number }) => number)));
+            for (const { gamepad, number } of pads) {
                 // Les touches tenues — le bouton d'un rôle (Home, M1, M2 : #105) se lit lâché, padButtons le dit.
                 const held = new Set();
                 padButtons(gamepad).forEach((button, index) => {
@@ -142,10 +145,11 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
                         held.add(String(index));
                     }
                 });
-                // À défaut de correspondance, l'ordre de la console, à l'index que la page lit (l'échange A/B déjà
-                // appliqué, #104).
-                const ids = heldProfileIds(held, keyMappingOf(gamepadDeviceId(gamepad)), profileNames || {}, profileButtons,
-                    (code) => order[Number(code)]);
+                if (mouse.take(number, held)) {
+                    onPadPressRef.current?.(number);
+                }
+                const mapping = effectiveMapping(keyMappingOf(gamepadDeviceId(gamepad)), defaultMapping(controllerName, padLetters(gamepad), { pc }));
+                const ids = heldProfileIds(held, mapping, profileNames, profileButtons);
                 const before = padState.get(number) || new Set();
                 const send = (id, down) => {
                     const buttonProfile = profileButtons.find((entry) => entry.id === id);
@@ -167,9 +171,9 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
                 }
                 padState.set(number, ids);
                 if (gamepad.axes && gamepad.axes.length >= 2) {
-                    sendStick(number, "l", suspended ? 0 : gamepad.axes[0], suspended ? 0 : gamepad.axes[1]);
+                    sendStick(number, "l", ...mouse.steer(number, suspended ? [0, 0] : gamepad.axes.slice(0, 2)));
                     if (gamepad.axes.length >= 4) {
-                        sendStick(number, "r", suspended ? 0 : gamepad.axes[2], suspended ? 0 : gamepad.axes[3]);
+                        sendStick(number, "r", ...mouse.scroll(number, suspended ? [0, 0] : gamepad.axes.slice(2, 4)));
                     }
                 }
             }
@@ -177,6 +181,7 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
 
         return () => {
             clearInterval(timer);
+            mouse.reset();
             unsubscribers.forEach((unsubscribe) => unsubscribe?.());
             // Center the sticks of every pad read, so the emulator does not
             // keep a deflection held after the pads stop being read.
@@ -186,5 +191,5 @@ export function useStreamexPhysicalInput({ enabled, order, controllerName = null
                 sendInput(withPad(number, "st,r,0,0"));
             }
         };
-    }, [enabled, order, controllerName, profileNames, profileButtons, sendInput]);
+    }, [enabled, controllerName, pc, profileNames, profileButtons, mouse, sendInput]);
 }

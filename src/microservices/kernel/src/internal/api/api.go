@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gameflex/federation"
 	"gameflex/resources"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gameflex/consoles"
@@ -23,13 +25,13 @@ import (
 	"gameflex/facade"
 	"gameflex/kernel/internal/accounts"
 	"gameflex/kernel/internal/auth"
-	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/manager"
 	"gameflex/kernel/internal/registry"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/metadata"
+	"gameflex/storage/folderwatch"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
@@ -40,7 +42,6 @@ type Server struct {
 	statusOnce   sync.Once
 	statusMemory *gamestatus.Memory
 	manager      *manager.Manager
-	catalog      *catalog.Catalog
 	config       config.Config
 	pool         *registry.Pool
 	// windDownAsks compte les sollicitations d'arrêt restées sans réponse,
@@ -50,6 +51,8 @@ type Server struct {
 	// storageRoot — le dossier de ce serveur (config.StorageDir) ; un test
 	// le remplace par un dossier à lui.
 	storageRoot string
+	// published — la dernière version publiée de GameFlex (server_update.go).
+	published publishedVersion
 	// Les ressources externes (`#808`, resources_api.go) : ouvertes au premier besoin.
 	resourcesOnce   sync.Once
 	resourceStore   *resources.Store
@@ -61,6 +64,9 @@ type Server struct {
 	// emulatorsRequired — les fichiers d'émulateur qu'attendent les images
 	// (chantier 29), quand un test les donne ; nil, le manager lit les images.
 	emulatorsRequired func(context.Context) []docker.RequiredEmulator
+	// imageReady, consolesAbsent — la même porte de test, pour les images elles-mêmes (required_emulators.go, `#1053`).
+	imageReady     func(ctx context.Context, consoleID, core string) error
+	consolesAbsent func(context.Context) []string
 	// streamexIndex — l'index des paquets streamex que ce serveur suit (chantier 63) ; vide : GAMEFLEX_STREAMEX_INDEX, ou
 	// celui du projet (streamexIndexURL). Un test y met le sien.
 	streamexIndex string
@@ -85,6 +91,9 @@ type Server struct {
 	// file des jeux (gameflex/facade, downloads.go ; chantier 53, puis le
 	// 2026-11-16). Zéro-valeur utilisable.
 	downloads facade.Downloads
+	// questions — ce qu'un lancement demande à sa page pendant qu'il tourne : le code de connexion d'une console Remote Play
+	// (gameflex/facade, questions.go ; launch_passcode.go). Zéro-valeur utilisable.
+	questions facade.Questions
 	// requiredCache — les fichiers d'émulateur qu'attendent les images, lus
 	// quelques secondes plus tôt (required_emulators.go). Zéro-valeur utilisable.
 	requiredCache requiredEmulatorsCache
@@ -99,7 +108,7 @@ type Server struct {
 	// serverRegistry — la liste des serveurs que le service d'identité tient, mémorisée dix secondes (#190). Elle était
 	// redemandée à CHAQUE affichage de jeux, avant même de lire le moindre cache : un aller-retour HTTP pour une donnée
 	// qui ne bouge que lorsqu'on ajoute un serveur.
-	serverRegistry listCache[registeredServer]
+	serverRegistry listCache[federation.Entry]
 	// accounts — la copie des comptes que le service d'identité pousse
 	// (chantier 20) : qui existe encore, son rang, ses consoles, son jeton.
 	// Voir accounts_cut.go.
@@ -117,6 +126,10 @@ type Server struct {
 	// qui le change (listing_freshness.go, journal 629). Zéro-valeur
 	// utilisable.
 	freshness listing.Freshness
+	// gamesChanged — quand les jeux de chaque console ont changé, pour les pages ouvertes (le sujet `library`) ; watch — le
+	// système prévient de ce qu'on pose dans la bibliothèque (dropped_files.go). Zéro-valeurs utilisables.
+	gamesChanged listing.Changes
+	watch        atomic.Pointer[folderwatch.Watcher]
 	// pairing — la dernière trame `pairing` du service des comptes : les modes
 	// découverte et les codes d'appairage (chantier 60, pairing.go).
 	// Zéro-valeur utilisable.
@@ -130,7 +143,7 @@ type Server struct {
 	discovery facade.Discovery
 }
 
-func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cfg config.Config, pool *registry.Pool) *Server {
+func NewServer(sessionManager *manager.Manager, cfg config.Config, pool *registry.Pool) *Server {
 	// The façade pool must include the manager's SPAWNED sessions
 	// (streamex platform) alongside the registered ones — without this
 	// bridge, /streaming can never resolve a freshly launched streamex
@@ -140,12 +153,12 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 	// adoption) re-syncs the streamex entries, so a session stopped by the
 	// idle watchdog is removed from the pool too — nothing leaks (see the
 	// old note about registering spawned sessions naively).
-	go bridgeManagerToPool(sessionManager, pool)
+	synced := make(chan struct{})
+	go bridgeManagerToPool(sessionManager, pool, synced)
 
 	server := &Server{
 		mirrors:     registry.NewMirrors(),
 		manager:     sessionManager,
-		catalog:     gameCatalog,
 		config:      cfg,
 		pool:        pool,
 		storageRoot: config.StorageDir,
@@ -164,6 +177,13 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 	server.startSelfListing()
 	// Les jeux Steam, relus à la fin de chaque partie Steam (chantier 98, S3).
 	go server.followInstallSessions()
+	// L'historique des parties (chantier 109, usage_history.go) : fermé à la fin de chaque partie, et, une fois les
+	// parties retrouvées, pour toutes celles qui ne tournent plus.
+	pool.OnEnded(server.closeSessionHistory)
+	go func() {
+		<-synced
+		server.closeStoppedHistory()
+	}()
 
 	return server
 }
@@ -172,7 +192,9 @@ func NewServer(sessionManager *manager.Manager, gameCatalog *catalog.Catalog, cf
 // into the cross-platform pool on every manager change. Re-syncing from
 // scratch each time (rather than patching deltas) keeps the pool exact
 // even if a notification is missed or two changes coalesce.
-func bridgeManagerToPool(manager *manager.Manager, pool *registry.Pool) {
+//
+// `synced` se ferme après la première synchronisation : les parties retrouvées au démarrage sont alors dans la liste.
+func bridgeManagerToPool(manager *manager.Manager, pool *registry.Pool, synced chan<- struct{}) {
 	// Manager-owned retro session IDs, persisted across syncs: the unregister
 	// sweep must only remove entries THIS bridge registered — during the
 	// migration the old retrogaming service still registers its own
@@ -269,7 +291,7 @@ func bridgeManagerToPool(manager *manager.Manager, pool *registry.Pool) {
 				// La référence de bibliothèque : la page y reconnaît la fiche du
 				// jeu en cours. L'identifiant du catalogue pour une partie
 				// lancée sans elle.
-				Reference:  streamexReference(spawned),
+				Reference:  spawned.Reference,
 				Title:      spawned.Game,
 				Console:    spawned.Console,
 				Game:       spawned.Game,
@@ -288,6 +310,7 @@ func bridgeManagerToPool(manager *manager.Manager, pool *registry.Pool) {
 	}
 
 	sync()
+	close(synced)
 	for range manager.Subscribe() {
 		sync()
 	}
@@ -330,28 +353,13 @@ func (server *Server) Routes() http.Handler {
 	// Les sauvegardes par source (chantier 38, saves_api.go) : un principal,
 	// et des copies — les backups, et une par serveur fédéré.
 	mux.Handle("/api/v1/saves/", http.StripPrefix("/api/v1/saves", server.savesRouter()))
-	// Sonder un serveur distant avant de l'enregistrer (chantier 6). Le
-	// registre lui-même vit dans le service d'identité ; ici on ne fait que
-	// répondre « ça répond, et voilà comment il s'appelle ». À
-	// L'ADMINISTRATEUR, comme l'enregistrement qu'elle précède (la page
-	// Fédérations est la seule à l'appeler) : ouverte à tout compte, elle
-	// faisait sonder au kernel n'importe quelle adresse — le réseau Docker, le
-	// réseau local — et sa réponse servait d'oracle (revue de sécurité,
-	// 2026-10-28).
-	mux.HandleFunc("POST /api/v1/servers/check", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleFederationCheck)))
-	// Ou ÉCHANGER UNE INVITATION (chantier 33) : le jeton du lien naît chez lui
-	// et arrive ici, sans passer par une messagerie. Ajouter un serveur est à
-	// l'administrateur.
-	mux.HandleFunc("POST /api/v1/servers/redeem", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRedeemServerInvitation)))
 	// LE COMPTE STEAM DU SERVEUR (chantier 98) : son nom public, pour Réglages › PC › Steam. À l'administrateur.
 	mux.HandleFunc("GET /api/v1/steam", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleSteam)))
 	mux.HandleFunc("GET /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleGetSteamPlace)))
 	mux.HandleFunc("PUT /api/v1/steam/place", auth.Middleware(server.config.JWTSecret, adminOnly(server.handlePutSteamPlace)))
 	mux.HandleFunc("POST /api/v1/steam/sign-out", auth.Middleware(server.config.JWTSecret, adminOnly(server.handleSteamSignOut)))
-	// LE QR D'UNE INVITATION : le dessiner, et le relire dans une image déposée.
+	// LE QR DU LIEN D'UN COMPTE (`/join/<code>`) : le dessiner.
 	mux.HandleFunc("POST /api/v1/qr", auth.Middleware(server.config.JWTSecret, localOnly(server.handleInvitationQR)))
-	mux.HandleFunc("POST /api/v1/qr/read", auth.Middleware(server.config.JWTSecret, localOnly(server.handleReadInvitationQR)))
-	mux.HandleFunc("GET /api/v1/games", auth.Middleware(server.config.JWTSecret, server.handleGames))
 	mux.HandleFunc("GET /api/v1/sessions", auth.Middleware(server.config.JWTSecret, server.handleListSessions))
 	// `POST /api/v1/sessions` EST PARTI SUR LA PORTE UNIQUE (#195) — c'était
 	// précisément la route dont le commentaire, quelques lignes plus bas,
@@ -374,6 +382,8 @@ func (server *Server) Routes() http.Handler {
 		auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRemoteStorageBios)))
 	mux.HandleFunc("GET /api/v1/servers/{id}/storage/roms",
 		auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRemoteStorageRoms)))
+	mux.HandleFunc("DELETE /api/v1/servers/{id}/storage/roms",
+		auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRemoteCopyDiscard)))
 	// Ce qu'un pair prête de ses paramètres, et ses correctifs (chantier 15).
 	mux.HandleFunc("GET /api/v1/servers/{id}/storage/params",
 		auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRemoteStorageParams)))
@@ -387,27 +397,28 @@ func (server *Server) Routes() http.Handler {
 	// Remettre en cache ce qu'un pair annonce.
 	mux.HandleFunc("POST /api/v1/servers/{id}/rescan",
 		auth.Middleware(server.config.JWTSecret, adminOnly(server.handleRemoteRescan)))
-	// Où joindre un serveur enregistré (C9-P4). Sans jeton dans la réponse :
-	// l'adresse n'est pas un secret, celui qui l'ouvre en est un.
-	mux.HandleFunc("GET /api/v1/servers",
-		auth.Middleware(server.config.JWTSecret, localOnly(server.handleKnownServers)))
-	// CE serveur, vérifié chez lui à l'instant (chantier 15) : ce que notre
-	// jeton nous y ouvre, et s'il répond — la fiche d'un de ses jeux décide de
-	// Play là-dessus.
-	mux.HandleFunc("GET /api/v1/servers/{id}",
-		auth.Middleware(server.config.JWTSecret, localOnly(server.handleKnownServer)))
-	// MON COMPTE CHEZ CE SERVEUR (chantier 20) : le jeton que j'y ai reçu, collé
-	// une fois et gardé avec mon compte d'ici, puis la session qu'il ouvre à
-	// mon nom là-bas — la page y joue avec elle. Le jeton, lui, ne ressort pas.
-	mux.HandleFunc("PUT /api/v1/servers/{id}/account",
-		auth.Middleware(server.config.JWTSecret, localOnly(server.handleSetServerAccount)))
-	mux.HandleFunc("DELETE /api/v1/servers/{id}/account",
-		auth.Middleware(server.config.JWTSecret, localOnly(server.handleForgetServerAccount)))
-	mux.HandleFunc("GET /api/v1/servers/{id}/session",
-		auth.Middleware(server.config.JWTSecret, localOnly(server.handleServerSession)))
-	// LE RELAIS D'UN SERVEUR FÉDÉRÉ DU RÉSEAU LOCAL (chantier 92, federation_via.go) : la page lui parle par ici quand
-	// son adresse est privée. Le ticket du chemin est la clé — une WebSocket ne porte pas d'en-tête.
-	mux.HandleFunc("/api/v1/servers/{id}/via/{ticket}/{rest...}", server.handleServerVia)
+	// LES GESTES DU SERVEUR PRINCIPAL CHEZ UN PAIR (chantier 107, le module gameflex/federation, kiosk_gestures.go) : ma liste
+	// FE — rajouter un compte fédéré, s'y reconnecter, le retirer, jouer sous lui —, l'administration par le jumelage, et
+	// les jumelages de GameFlex EX. La table est au module, la garde ici : un compte d'ici (une session ouverte par le
+	// jeton d'un autre serveur ne confie pas ici ses jetons chez d'autres), un administrateur, ou les deux.
+	for _, route := range server.gestures().Routes() {
+		handler := route.Handler
+		switch route.Guard {
+		case federation.GuardMember:
+			handler = localOnly(handler)
+		case federation.GuardAdmin:
+			handler = adminOnly(handler)
+		case federation.GuardLocalAdmin:
+			handler = localOnly(adminOnly(handler))
+		case federation.GuardTicket:
+			// LE RELAIS D'UN SERVEUR FÉDÉRÉ DU RÉSEAU LOCAL (chantier 92, via.go du module) : le ticket du chemin est
+			// la clé — une WebSocket ne porte pas d'en-tête.
+			mux.HandleFunc(route.Pattern, handler)
+
+			continue
+		}
+		mux.HandleFunc(route.Pattern, auth.Middleware(server.config.JWTSecret, handler))
+	}
 
 	// LE CENTRE DE MESSAGES (facade_ws.go) — un seul canal par onglet : la
 	// liste des sessions, l'état d'une partie et la progression d'un
@@ -460,10 +471,6 @@ func (server *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (server *Server) handleGames(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"games": server.catalog.List()})
-}
-
 func (server *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	// Les parties privées (`#838`) : à leur propriétaire et aux administrateurs de ce serveur, comme partout.
 	username, admin := auth.Username(r.Context()), auth.IsAdmin(r.Context()) && !auth.Federated(r.Context())
@@ -476,13 +483,26 @@ func (server *Server) handleListSessions(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
+// writeImageMissing — l'image de la console n'est pas sur cette machine (docker.ErrImageMissing, ErrImageNotInstalled) ; faux pour
+// toute autre erreur. Elle se reconstruit (la pile de dev) : 503, rien n'est cassé, il faut attendre. Ou elle s'installe par une
+// commande : un refus (412), comme un BIOS ou un émulateur à installer, que la page sait dire à un administrateur (`#1053`).
+func writeImageMissing(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, docker.ErrImageMissing):
+		// The raw daemon error ("No such image: gameflex-retrogaming:latest") reached the player as-is before — true, and useless.
+		writeErrorCode(w, http.StatusServiceUnavailable, "image_rebuilding", "the game image for this console is being rebuilt — try again in a few minutes")
+	case errors.Is(err, docker.ErrImageNotInstalled):
+		writeErrorCode(w, http.StatusPreconditionFailed, "image_missing", "the game image for this console is not installed on this server — pull or build it, then try again")
+	default:
+		return false
+	}
+
+	return true
+}
+
 // handleRetroLaunch — first migration-step launch route for the retro
 // sessions (the whole old /api/v1/retrogaming/* surface moves here in a later
 // step). Same envelope as handleLaunch.
-// imageNotInstalledMessage — ce que le joueur lit quand l'image de sa console
-// manque et que cette installation ne sait pas la construire (#136).
-const imageNotInstalledMessage = "the game image for this console is not installed on this server — pull or build it, then try again"
-
 func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ConsoleID string `json:"console_id"`
@@ -491,6 +511,8 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 		Core      string `json:"core"`
 		Bios      string `json:"bios"`
 		Username  string `json:"username"`
+		// Disk — le disque interne de la copie que la page montrait (findCopy) ; vide : la bibliothèque.
+		Disk string `json:"disk"`
 		// Resolution — « 540p » … « 1080p », choisie avant le lancement
 		// (#150). Même vocabulaire que streamex et remote-play : c'est
 		// `normalizeLaunchSettings` qui la traduit en pixels, une seule fois
@@ -538,12 +560,10 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	// Same guard as the old CreateSession: one PLAYING session per user
 	// across platforms (the pool holds every platform's Players).
 	if otherID, already := server.alreadyPlaying(username); already {
-		server.launches.fail(launchID, "session.requested", "playing_elsewhere", "already playing another session")
 		server.writeAlreadyPlaying(w, otherID)
 		return
 	}
 	if owned, players, goesOn := server.ownedGameGoesOn(username); goesOn {
-		server.launches.fail(launchID, "session.requested", "game_goes_on", "your game goes on without you")
 		server.writeOwnedGameGoesOn(w, owned, players)
 		return
 	}
@@ -551,7 +571,6 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	// Temporary per-platform cap (étape 4).
 	release, reserved := server.reserveSpawn(w, "retrogaming")
 	if !reserved {
-		server.launches.fail(launchID, "session.requested", "too_many_sessions", "too many sessions running")
 		return
 	}
 	defer release()
@@ -567,12 +586,12 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	// 404 et non 502 : rien n'a échoué, le jeu n'est simplement pas ici — et
 	// le message dit où l'ajouter.
 	//
-	// LES DISQUES INTERNES EN SONT (chantier 23) : la bibliothèque d'abord,
-	// puis chaque disque interne dans l'ordre de son nom. Le jeu se joue
-	// depuis le premier qui l'a, avec la console de la bibliothèque.
-	gamePath, _, disk, err := server.findRom(r.Context(), consoleID, body.Reference)
+	// LES DISQUES INTERNES EN SONT (chantier 23) : la copie que la page
+	// montrait (`#1067`), sinon la bibliothèque, puis chaque disque interne
+	// dans l'ordre de son nom. Le jeu se joue avec la console de la
+	// bibliothèque.
+	gamePath, _, disk, err := server.findCopy(r.Context(), consoleID, body.Reference, body.Disk)
 	if err != nil {
-		server.launches.fail(launchID, "session.requested", "not_in_library", "this game is not in the library")
 		writeErrorCode(w, http.StatusNotFound, "not_in_library", "this game is not in the library: add it from Settings › Games, or play it on its own server")
 
 		return
@@ -591,8 +610,7 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	core := server.retroCoreFor(consoleID, body.Core)
 	bios := server.retroBiosFor(consoleID, body.Bios)
 	if err := server.requireRetroCore(consoleID, core); err != nil {
-		server.launches.fail(launchID, "core.required", "emulator_missing", err.Error())
-		writeErrorCode(w, http.StatusPreconditionFailed, "emulator_missing", err.Error())
+		writeEmulatorMissing(w, retroCoreToInstall(consoleID, core), err)
 
 		return
 	}
@@ -600,7 +618,6 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	server.launches.publish(launchID, "core.required", core)
 
 	if err := server.requireBios(consoleID); err != nil {
-		server.launches.fail(launchID, "bios.required", "bios_missing", err.Error())
 		writeErrorCode(w, http.StatusPreconditionFailed, "bios_missing", err.Error())
 
 		return
@@ -621,13 +638,17 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 	// triche, `cheats/<console>/<gameid>/` (chantier 102), que la partie
 	// reçoit seul de `cheats/`.
 	record, err := server.manager.LaunchRetro(
-		r.Context(), consoleID, body.Reference, metadata.GameKey(gamePath, body.Reference), title, core, bios, username, disk,
+		r.Context(), consoleID, body.Reference, metadata.GameKey(gamePath, body.Reference), title,
+		server.playedCopy(r.Context(), username, consoleID, body.Reference, gamePath, body.Language), core, bios, username, disk,
 		manager.LaunchSettings{Resolution: body.Resolution, FPS: body.FPS, Bitrate: body.Bitrate, Language: body.Language},
 		// Les deux étapes que seul le manager connaît — conteneur créé, puis
 		// conteneur qui répond. Elles remontent par le même canal que les
 		// autres, sans que le manager sache qu'un canal existe.
 		func(step, detail string) { server.launches.publish(launchID, step, detail) },
 	)
+	if writeImageMissing(w, err) {
+		return
+	}
 	if err != nil {
 		status := http.StatusInternalServerError
 		switch {
@@ -636,21 +657,9 @@ func (server *Server) handleRetroLaunch(w http.ResponseWriter, r *http.Request) 
 		case errors.Is(err, manager.ErrUnsupportedConsole):
 			status = http.StatusNotFound
 		case errors.Is(err, manager.ErrConsoleLimitReached):
-			status = http.StatusConflict
-		case errors.Is(err, docker.ErrImageMissing):
-			// 503, not 500: nothing is broken, something has not been built.
-			// The raw daemon error ("No such image: gameflex-retrogaming:
-			// latest") reached the player as-is before — true, and useless.
-			status = http.StatusServiceUnavailable
-			writeErrorCode(w, status, "image_rebuilding", "the game image for this console is being rebuilt — try again in a few minutes")
-			return
-		case errors.Is(err, docker.ErrImageNotInstalled):
-			// Rien ne la reconstruira ici : une installation sans sources la
-			// tire ou la construit elle-même (#136).
-			writeErrorCode(w, http.StatusServiceUnavailable, "image_missing", imageNotInstalledMessage)
+			writeErrorCode(w, http.StatusConflict, "too_many_sessions", err.Error())
 			return
 		}
-		server.launches.fail(launchID, "container.creating", "session_failed", err.Error())
 		writeErrorCode(w, status, "session_failed", err.Error())
 		return
 	}
@@ -788,6 +797,18 @@ type launchInstall struct {
 	// Update — une mise à jour du jeu à installer dans son installation à `disk` (chantier 99, correctif A) : son nom
 	// dans le dossier updates de sa source. Vide : son installateur.
 	Update string `json:"update"`
+	// Steps — l'installation en plusieurs étapes (`#1103`) : les programmes de la source du jeu à lancer l'un après l'autre (GET …/installs/pc/programs). Vide : son
+	// installateur seul.
+	Steps []string `json:"steps"`
+}
+
+// installSteps — les étapes demandées au lancement ; aucune : l'installateur seul, ou pas d'installation.
+func installSteps(install *launchInstall) []string {
+	if install == nil {
+		return nil
+	}
+
+	return install.Steps
 }
 
 // installUpdate — la mise à jour demandée au lancement (correctif A) ; vide : l'installateur, ou pas d'installation.
@@ -828,6 +849,8 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		Language string `json:"language"`
 		// Choices — le préréglage du jeu changé dans sa fiche pour ce lancement (chantier 95, game_preset_api.go).
 		Choices emuparams.Choices `json:"choices"`
+		// Disk — le disque interne de la copie que la page montrait (LaunchSettings.Disk) ; vide : la bibliothèque.
+		Disk string `json:"disk"`
 		// Install — ce lancement installe le jeu PC à cet emplacement (chantier 99, Réglages › PC) : `disk`
 		// vide, le dossier de ce serveur. Administrateur seul (manager.ErrInstallAdminOnly).
 		Install *launchInstall `json:"install"`
@@ -881,23 +904,11 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	server.launches.publish(launchID, "session.requested", body.ConsoleID)
 
 	if otherID, already := server.alreadyPlaying(username); already {
-		server.launches.fail(launchID, "session.requested", "playing_elsewhere", "already playing another session")
 		server.writeAlreadyPlaying(w, otherID)
 		return
 	}
 	if owned, players, goesOn := server.ownedGameGoesOn(username); goesOn {
-		server.launches.fail(launchID, "session.requested", "game_goes_on", "your game goes on without you")
 		server.writeOwnedGameGoesOn(w, owned, players)
-		return
-	}
-
-	// LE FIRMWARE REQUIS, comme pour une partie rétro (#393) : la PS3 sans son
-	// PS3UPDAT.PUP, la Switch sans ses prod.keys démarraient quand même, et
-	// l'émulateur échouait à sa façon.
-	if err := server.requireBios(body.ConsoleID); err != nil {
-		server.launches.fail(launchID, "bios.required", "bios_missing", err.Error())
-		writeErrorCode(w, http.StatusPreconditionFailed, "bios_missing", err.Error())
-
 		return
 	}
 
@@ -906,12 +917,30 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	// celui de la version en service.
 	core = server.streamexCoreFor(body.ConsoleID, core)
 
+	// LA CONSOLE D'ABORD (`#1053`) : son image n'est sur cette machine que si on
+	// l'y a mise. Dite après le BIOS et l'émulateur, elle les faisait chercher
+	// pour rien.
+	if err := server.requireImage(r.Context(), body.ConsoleID, core); writeImageMissing(w, err) {
+		slog.Warn("launch refused: console image missing", "error", err, "console", body.ConsoleID)
+
+		return
+	}
+
+	// LE FIRMWARE REQUIS, comme pour une partie rétro (#393) : la PS3 sans son
+	// PS3UPDAT.PUP, la Switch sans ses prod.keys démarraient quand même, et
+	// l'émulateur échouait à sa façon.
+	if err := server.requireBios(body.ConsoleID); err != nil {
+		writeErrorCode(w, http.StatusPreconditionFailed, "bios_missing", err.Error())
+
+		return
+	}
+
 	// L'ÉMULATEUR DE L'IMAGE (chantier 29) : elle le déballe au lancement
 	// depuis cores/<console>/. Absent, le conteneur s'arrêterait au démarrage ;
 	// on le dit avant, en nommant le fichier.
 	if err := server.requireEmulator(r.Context(), body.ConsoleID, core); err != nil {
-		server.launches.fail(launchID, "emulator.required", "emulator_missing", err.Error())
-		writeErrorCode(w, http.StatusPreconditionFailed, "emulator_missing", err.Error())
+		need, _ := server.requiredEmulatorFor(r.Context(), body.ConsoleID, core)
+		writeEmulatorMissing(w, need.File, err)
 
 		return
 	}
@@ -925,7 +954,6 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	// Temporary per-platform cap (étape 4).
 	release, reserved := server.reserveSpawn(w, "streamex")
 	if !reserved {
-		server.launches.fail(launchID, "session.requested", "too_many_sessions", "too many sessions running")
 		return
 	}
 	defer release()
@@ -941,26 +969,30 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		Core:          core,
 		EmulatorFile:  emulatorFile,
 		Choices:       body.Choices,
+		Disk:          body.Disk,
 		MayInstall:    auth.IsAdmin(r.Context()),
 		Install:       body.Install != nil,
 		InstallOn:     installOn(body.Install),
 		InstallUpdate: installUpdate(body.Install),
+		InstallSteps:  installSteps(body.Install),
 	},
 		// Les deux étapes que seul le manager connaît — conteneur créé, puis
 		// conteneur qui répond.
 		func(step, detail string) { server.launches.publish(launchID, step, detail) },
 	)
+	if writeImageMissing(w, err) {
+		return
+	}
 	if err != nil {
-		// ANNONCÉ AVANT LE TRI DES CAUSES, à la différence du chemin rétro qui
-		// rend la main sur une image manquante SANS rien dire au canal : l'écran
-		// resterait alors sur sa dernière étape, à tourner, pour un échec déjà
-		// connu. Une cause d'échec se raconte, quelle qu'elle soit.
-		server.launches.fail(launchID, "container.creating", "session_failed", err.Error())
 		switch {
 		case errors.Is(err, manager.ErrInvalidUsername):
 			writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid username")
 		case errors.Is(err, manager.ErrGameNotFound):
-			writeErrorCode(w, http.StatusNotFound, "session_failed", err.Error())
+			writeErrorCode(w, http.StatusNotFound, "game_not_found", err.Error())
+		case errors.Is(err, manager.ErrNothingToLaunch):
+			writeErrorCode(w, http.StatusUnprocessableEntity, "nothing_to_launch", err.Error())
+		case errors.Is(err, manager.ErrCopyRefused):
+			writeErrorCode(w, http.StatusUnprocessableEntity, "copy_refused", err.Error())
 		case errors.Is(err, manager.ErrChoicesRefused):
 			writeErrorCode(w, http.StatusUnprocessableEntity, "choices_refused", err.Error())
 		case errors.Is(err, manager.ErrInstallAdminOnly):
@@ -971,21 +1003,16 @@ func (server *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusConflict, "update_needs_install", err.Error())
 		case errors.Is(err, manager.ErrUpdateNotFound):
 			writeErrorCode(w, http.StatusNotFound, "update_not_found", err.Error())
+		case errors.Is(err, manager.ErrStepNotFound):
+			writeErrorCode(w, http.StatusNotFound, "step_not_found", err.Error())
 		case errors.Is(err, docker.ErrInstallsDiskAbsent):
 			writeErrorCode(w, http.StatusConflict, "installs_disk_absent", err.Error())
+		case errors.Is(err, docker.ErrPCMoving):
+			writeErrorCode(w, http.StatusConflict, "game_moving", err.Error())
 		case errors.Is(err, manager.ErrConsoleLimitReached):
 			// Le plafond de la console, comme pour le rétro : une partie Steam tourne déjà (chantier 98), ou le
 			// nombre de parties réglé pour cette console est atteint.
-			writeErrorCode(w, http.StatusConflict, "session_failed", err.Error())
-		case errors.Is(err, docker.ErrImageMissing):
-			// Same as the retro path: not broken, just not built. The generic
-			// "session could not be started" below hid the one cause the
-			// operator can actually do something about.
-			slog.Error("launch failed: image missing", "error", err, "console", body.ConsoleID)
-			writeErrorCode(w, http.StatusServiceUnavailable, "image_rebuilding", "the game image for this console is being rebuilt — try again in a few minutes")
-		case errors.Is(err, docker.ErrImageNotInstalled):
-			slog.Error("launch failed: image not installed", "error", err, "console", body.ConsoleID)
-			writeErrorCode(w, http.StatusServiceUnavailable, "image_missing", imageNotInstalledMessage)
+			writeErrorCode(w, http.StatusConflict, "too_many_sessions", err.Error())
 		default:
 			slog.Error("launch failed", "error", err, "username", username, "game", gameIdentifier)
 			writeErrorCode(w, http.StatusInternalServerError, "session_failed", "session could not be started")
@@ -1157,6 +1184,16 @@ func writeErrorCode(w http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "errorCode": code, "errorMessage": message})
 }
 
+// writeEmulatorMissing — l'émulateur d'un lancement n'est pas ici. Son nom voyage avec le refus, tel que la commande
+// `download` (route `cores`) l'installe : « Installer l'émulateur et jouer » (chantier 111, `#1038`). Vide : rien à proposer.
+func writeEmulatorMissing(w http.ResponseWriter, emulator string, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusPreconditionFailed)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": false, "errorCode": "emulator_missing", "errorMessage": err.Error(), "emulator": emulator,
+	})
+}
+
 // LA POLITIQUE D'ORIGINE APPARTIENT À LA PORTE D'ENTRÉE, ET À ELLE SEULE.
 //
 // Ce kernel est un proxy pour trois familles de conteneurs de session, et
@@ -1234,6 +1271,7 @@ func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		normalizeCORS(w.Header())
 		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Max-Age", federation.PreflightAge)
 			w.WriteHeader(http.StatusNoContent)
 
 			return
@@ -1241,17 +1279,6 @@ func withCORS(next http.Handler) http.Handler {
 
 		next.ServeHTTP(&corsWriter{ResponseWriter: w}, r)
 	})
-}
-
-// streamexReference — la référence qu'une partie Streamex porte dans la file
-// des parties : celle du jeu dans la bibliothèque, sinon l'identifiant court de
-// son catalogue (une partie lancée par son titre, ou d'avant le 2026-11-15).
-func streamexReference(session manager.Session) string {
-	if session.Reference != "" {
-		return session.Reference
-	}
-
-	return session.GameID
 }
 
 // padUnlessConsole — la manette d'une partie, quand ce n'est pas celle de sa console (registry.Session.Pad).

@@ -3,11 +3,12 @@ package api
 // L'ARCHIVE DES MÉTADONNÉES D'UN JEU, PAR LE NAVIGATEUR (le porteur, 2026-11-16, le Catalogue des Réglages : « dans une
 // section téléchargement on pour télécharger le jeu, télécharger le metadata […] Les téléchargement sont par navigateur
 // et non directement dans la librairie ») — son dossier `metadata/<console>/<gameid>/` en .zip (metadata.WriteGameArchive),
-// par le geste d'un jeu (retro_download_ticket.go) : un ticket émis sous un compte, consommé une fois, sans en-tête.
+// par le geste d'un jeu (retro_download_ticket.go) : un ticket émis sous un compte, qui vaut le temps du téléchargement, sans
+// en-tête.
 //
 //   - POST     /api/v1/retrogaming/{consoleId}/roms/{ref}/metadata/ticket   (gardée) le ticket, une fois vérifié qu'il y
 //     a une archive à donner : 404 `no_metadata` pour un jeu dont aucune fiche n'a encore été montrée ;
-//   - GET|HEAD /api/v1/retrogaming/downloads/metadata/{ticket}              (sans en-tête) l'archive, une fois ;
+//   - GET|HEAD /api/v1/retrogaming/downloads/metadata/{ticket}              (sans en-tête) l'archive ;
 //   - GET      /api/v1/federation/metadata/{consoleId}/{ref}/archive         (un pair, la portée du catalogue)
 //     l'archive d'un de MES jeux, qu'il relaie à son navigateur.
 //
@@ -28,9 +29,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
-
 	"gameflex/consoles"
+	"gameflex/federation"
 	"gameflex/metadata"
 	"gameflex/storage/remote"
 	"gameflex/storage/ticket"
@@ -46,7 +46,7 @@ func (server *Server) localMetadataArchive(ctx context.Context, w http.ResponseW
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return "", "", "", false
 	}
-	gamePath, _, disk, err := server.findRom(ctx, consoleID, reference)
+	gamePath, roots, err := server.sheetGame(ctx, consoleID, reference)
 	if errors.Is(err, os.ErrNotExist) {
 		writeErrorCode(w, http.StatusNotFound, "game_not_found", "rom not found")
 		return "", "", "", false
@@ -55,7 +55,7 @@ func (server *Server) localMetadataArchive(ctx context.Context, w http.ResponseW
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid rom reference: "+err.Error())
 		return "", "", "", false
 	}
-	folder, gameID, err = metadata.GameArchiveFolder(server.gameMetadataRoots(disk).Game, consoleID, gamePath, reference)
+	folder, gameID, err = metadata.GameArchiveFolder(roots.Of(consoleID, gamePath, reference), consoleID, gamePath, reference)
 	if errors.Is(err, os.ErrNotExist) {
 		writeErrorCode(w, http.StatusNotFound, "no_metadata", "this game has no metadata yet")
 		return "", "", "", false
@@ -83,18 +83,18 @@ func writeMetadataArchive(w http.ResponseWriter, r *http.Request, folder, consol
 
 // handleMintMetadataArchiveTicket — POST /{consoleId}/roms/{ref}/metadata/ticket.
 func (server *Server) handleMintMetadataArchiveTicket(w http.ResponseWriter, r *http.Request) {
-	consoleID, reference := chi.URLParam(r, "consoleId"), pathParam(r, "ref")
+	consoleID, reference := r.PathValue("consoleId"), pathParam(r, "ref")
 
 	if serverID, peerReference, federated := parseRemoteReference(reference); federated {
 		if !consoles.Exists(consoleID) {
 			writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 			return
 		}
-		entry, found := server.registeredByIDValue(w, strconv.FormatInt(serverID, 10))
+		entry, found := federation.ExchangeServer(w, server.kiosk(), strconv.FormatInt(serverID, 10))
 		if !found {
 			return
 		}
-		if refused := remote.CheckMetadataArchive(r.Context(), peerOf(entry), consoleID, peerReference); refused != nil {
+		if refused := remote.CheckMetadataArchive(r.Context(), entry.Peer(), consoleID, peerReference); refused != nil {
 			writeErrorCode(w, refused.Status, codeOr(refused.Code, "metadata_failed"), refused.Message)
 			return
 		}
@@ -111,20 +111,21 @@ func (server *Server) handleMintMetadataArchiveTicket(w http.ResponseWriter, r *
 }
 
 // handleMetadataArchiveByTicket — GET/HEAD /downloads/metadata/{ticket}, HORS DU MIDDLEWARE comme celle d'un jeu : le
-// ticket est l'autorisation, et il ne vaut qu'une fois (un HEAD le consomme aussi).
+// ticket est l'autorisation.
 func (server *Server) handleMetadataArchiveByTicket(w http.ResponseWriter, r *http.Request) {
-	consoleID, reference, ok := metadataArchiveTickets.Consume(chi.URLParam(r, "ticket"))
+	consoleID, reference, done, ok := metadataArchiveTickets.Use(r.PathValue("ticket"))
 	if !ok {
 		writeErrorCode(w, http.StatusForbidden, "download_link_expired", "this download link is no longer valid")
 		return
 	}
+	defer done()
 
 	if serverID, peerReference, federated := parseRemoteReference(reference); federated {
-		entry, found := server.registeredByIDValue(w, strconv.FormatInt(serverID, 10))
+		entry, found := federation.ExchangeServer(w, server.kiosk(), strconv.FormatInt(serverID, 10))
 		if !found {
 			return
 		}
-		server.answerRelay(w, entry, consoleID, remote.RelayMetadataArchive(w, r, peerOf(entry), consoleID, peerReference))
+		server.answerRelay(w, entry, consoleID, remote.RelayMetadataArchive(w, r, entry.Peer(), consoleID, peerReference))
 		return
 	}
 
@@ -139,7 +140,7 @@ func (server *Server) handleMetadataArchiveByTicket(w http.ResponseWriter, r *ht
 // MES jeux, demandée par un pair. Un jeu que je tiens moi-même d'un pair (`srv<id>:`) n'est pas à moi : findRom ne le
 // trouve pas, 404.
 func (server *Server) handleFederationGameMetadataArchive(w http.ResponseWriter, r *http.Request) {
-	consoleID, reference := chi.URLParam(r, "consoleId"), pathParam(r, "ref")
+	consoleID, reference := r.PathValue("consoleId"), pathParam(r, "ref")
 	folder, gameID, name, ok := server.localMetadataArchive(r.Context(), w, consoleID, reference)
 	if !ok {
 		return

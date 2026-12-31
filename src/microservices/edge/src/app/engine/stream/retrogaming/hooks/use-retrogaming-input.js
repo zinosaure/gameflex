@@ -1,7 +1,7 @@
 import { useAuth, useConsoles } from "../../../../libs/data.jsx";
 import { readToken } from "../../../../libs/api.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { RETRO_BUTTON_INDEX, RETRO_DIAGONAL_BUTTONS, RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/Controllers.jsx";
+import { RETRO_BUTTON_INDEX, RETRO_CONTROLLER_PRESET_MAP, retroBits } from "../../../controllers/wires.js";
 import { resolveControllerLayout } from "../../shared/controller-layout.js";
 import { STICK_DIRECTIONS, stickToDpad, useRetroPhysicalGamepadInput } from "./use-retrogaming-physical-gamepad.js";
 import { useRetroKeyboardInput } from "./use-retrogaming-keyboard-input.js";
@@ -11,6 +11,7 @@ import { gamepadOfSeat } from "../../../libs/gamepad-presence.js";
 import { CONTROLLER_PRESETS } from "../../../controllers/presets.js";
 import { useSessionStats } from "../../shared/hooks/use-session-stats.js";
 import { markActivity } from "../../shared/activity-store.js";
+import { labelled } from "../../../../libs/format.js";
 
 // La manette du port 0 de la PS1 (pcsx_rearmed) : celle d'origine, numérique, ou la DualShock.
 const PS1_STANDARD = 1;
@@ -66,6 +67,12 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		// passer : il n'en décide rien, et l'écran qui les montre est le même
 		// que celui des étapes du kernel.
 		onProgress = null,
+		// Ce que l'émulateur dit au joueur au départ de la partie (engine.Notice), par son nom : la page a les mots.
+		onNotice = null,
+		// La sauvegarde du jeu n'a pas pu s'écrire : la page le dit, avec la raison quand l'hôte la donne (`#1028`).
+		onSaveRefused = null,
+		// L'état demandé au départ de la partie n'a pas pu se charger : le jeu commence du début, et la page dit pourquoi.
+		onStateRefused = null,
 		// Un appui d'une manette de l'appareil (chantier 84) : la page lui demande un siège s'il lui en faut un.
 		onPadPress = null,
 	} = options;
@@ -182,6 +189,9 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		t,
 		toast,
 		onProgress,
+		onNotice,
+		onSaveRefused,
+		onStateRefused,
 		// LA MANETTE QUI TIENT CE SIÈGE vibre (chantier 84) ; sans elle (le clavier, la manette à l'écran), comme avant.
 		onRumble: (weak, strong, port = 0) =>
 			triggerRumble(gamepadOfSeat(port + 1), weak, strong, {
@@ -270,34 +280,19 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		const y = (c.down ? 1 : 0) - (c.up ? 1 : 0);
 		sendAnalogWithActivity(1, x, y);
 	};
-	const handleButtonDown = (name) => {
-		if (name in RETRO_DIAGONAL_BUTTONS) {
-			for (const direction of RETRO_DIAGONAL_BUTTONS[name]) {
-				sendButtonWithActivity(RETRO_BUTTON_INDEX[direction], 1);
-			}
-			return;
-		}
+	// Un bouton dessiné, sous le nom que lui donne la console : ses bits libretro (retroBits, Controllers.jsx).
+	const press = (name, value) => {
 		if (name in N64_C_BUTTON_NAMES) {
-			cStateRef.current = { ...cStateRef.current, [N64_C_BUTTON_NAMES[name]]: true };
+			cStateRef.current = { ...cStateRef.current, [N64_C_BUTTON_NAMES[name]]: value === 1 };
 			sendN64CState();
 			return;
 		}
-		sendButtonWithActivity(RETRO_BUTTON_INDEX[name], 1);
-	};
-	const handleButtonUp = (name) => {
-		if (name in RETRO_DIAGONAL_BUTTONS) {
-			for (const direction of RETRO_DIAGONAL_BUTTONS[name]) {
-				sendButtonWithActivity(RETRO_BUTTON_INDEX[direction], 0);
-			}
-			return;
+		for (const bit of retroBits(RETRO_CONTROLLER_PRESET_MAP[session.consoleId] || "default", name)) {
+			sendButtonWithActivity(bit, value);
 		}
-		if (name in N64_C_BUTTON_NAMES) {
-			cStateRef.current = { ...cStateRef.current, [N64_C_BUTTON_NAMES[name]]: false };
-			sendN64CState();
-			return;
-		}
-		sendButtonWithActivity(RETRO_BUTTON_INDEX[name], 0);
 	};
+	const handleButtonDown = (name) => press(name, 1);
+	const handleButtonUp = (name) => press(name, 0);
 	const dpadStateRef = useRef({ up: false, down: false, left: false, right: false });
 	// LE STICK À L'ÉCRAN EXISTE PARTOUT ; CE QU'IL ENVOIE DÉPEND DE LA CONSOLE.
 	//
@@ -355,19 +350,7 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		leavePage();
 	}, [leavePage]);
 
-	// P3 — contract actions the shell triggers; the request MESSAGES
-	// themselves ride the child, as intents (sessionSend), so the hook only carries
-	// the platform-side follow-ups.
-	const onSlotGiveaway = useCallback(() => {
-		// THIS holder accepted a cede: the kernel already swapped the pool,
-		// but the child still serves this connection as owner — reconnect
-		// as a plain spectator (delayed so the cede flushes first).
-		setTimeout(() => {
-			connect(session.id, "spectate", user?.username, () => { });
-		}, 1500);
-	}, [connect, session.id, user?.username]);
-	const hasFreeSlots = useCallback(() => session.openSlots ?? 0, [session.openSlots]);
-	const onMonitoringResource = useCallback((open, powerOnly = false) => {
+	const onMonitoringResource = useCallback((open) => {
 		// eslint-disable-next-line react-hooks/rules-of-hooks -- PlayShell appelle ce relevé à chaque rendu, sans condition
 		const { serverStatus, devicePower } = useSessionStats({
 			platform: "retrogaming",
@@ -377,7 +360,6 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 			setStatsMonitoring,
 			intervalMs: 1000,
 			open,
-			powerOnly,
 		});
 		// `device` — le téléphone qu'on tient, quand la partie tourne
 		// ailleurs (voir useSessionStats).
@@ -403,18 +385,19 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 		// the child saved by itself on every teardown, which piled up a full
 		// state for games merely opened for ten seconds. Nothing is written
 		// now unless the player asks, and asking works whichever way they go.
+		// Rend le refus, ou null : la page ne part pas sans ce qu'on lui a
+		// demandé de sauver (`#1028`).
 		saveOnQuit: () => new Promise((resolve) => saveState(0, resolve)),
 		onConnect,
 		onLeave,
 		onDisconnect,
-		onSlotGiveaway,
-		hasFreeSlots,
 		onMonitoringResource,
 		// Le nom de la console SI ON LA CONNAÎT, et rien sinon. Le gabarit
-		// posait le tiret d'abord : une console absente du registre — ce qui
-		// arrive quand la session ne la nomme pas — affichait « Mario —
-		// undefined » en titre de partie (vu le 2026-09-08).
-		title: consoleMeta?.name ? `${session.title} — ${consoleMeta.name}` : session.title,
+		// posait le séparateur d'abord : une console absente du registre — ce
+		// qui arrive quand la session ne la nomme pas — affichait « Mario —
+		// undefined » en titre de partie (vu le 2026-09-08). « Mario :
+		// Nintendo 64 » depuis le 2026-12-24 (labelled, pas de tiret long).
+		title: labelled(session.title, consoleMeta?.name),
 		// The video surface belongs to the page now (SessionStream, mounted
 		// once per page from the sessionId alone) — no ref, no sessionId
 		// here. gatewayProps carries only what THIS platform needs on the
@@ -471,7 +454,7 @@ export function useRetrogamingInput({ screenRef, session, context, t, options = 
 				loadState,
 			},
 			// LE BOUTON RESET, au propriétaire seul, dans la section Session
-			// du menu, à côté des sauvegardes (FloatingPanel.jsx).
+			// du menu, à côté des sauvegardes (screens/play/menu/Menu.jsx).
 			reset: resetConsole,
 			// LA TAILLE DU FLUX, au propriétaire, quand la partie sait la changer
 			// en marche (`#93`) : le panneau Vidéo du menu.

@@ -13,13 +13,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"gameflex/federation"
 	"gameflex/resources"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-
-	"github.com/go-chi/chi/v5"
 
 	"gameflex/kernel/internal/manager"
 	"gameflex/storage/listing"
@@ -82,7 +81,7 @@ func (server *Server) handleStoragePatchDelete(w http.ResponseWriter, r *http.Re
 // : un correctif d'ici, servi à un ami — un dossier zippé à la volée. Pris
 // dans la bibliothèque, puis sur les disques internes (chantier 24).
 func (server *Server) handleFederationPatch(w http.ResponseWriter, r *http.Request) {
-	consoleID, name := chi.URLParam(r, "consoleId"), chi.URLParam(r, "name")
+	consoleID, name := r.PathValue("consoleId"), r.PathValue("name")
 	if _, ok := patchPath(consoleID, name); !ok {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid patch")
 
@@ -107,7 +106,7 @@ func (server *Server) handleFederationPatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if info.IsDir() {
-		serveDirectoryAsZip(w, r, path, name)
+		sendStored(w, r, path)
 
 		return
 	}
@@ -118,7 +117,7 @@ func (server *Server) handleFederationPatch(w http.ResponseWriter, r *http.Reque
 // correctifs d'un ami, lus dans la copie de son listing, « aussi ici » quand
 // on les a.
 func (server *Server) handleRemoteStoragePatches(w http.ResponseWriter, r *http.Request) {
-	server.serveRemoteStorage(w, r, listing.Patches, func(_ registeredServer, items map[string][]listing.Item) any {
+	server.serveRemoteStorage(w, r, listing.Patches, func(_ federation.Entry, items map[string][]listing.Item) any {
 		return remote.PatchSections(items, patchHere)
 	})
 }
@@ -143,12 +142,12 @@ func (server *Server) importPeerPatch(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	entry, ok := server.registeredByID(w, r)
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), r.PathValue("id"))
 	if !ok {
 		return
 	}
 
-	items, err := server.copies().Items(peerOf(entry), listing.Patches, body.ConsoleID)
+	items, err := server.copies().Items(entry.Peer(), listing.Patches, body.ConsoleID)
 	if err != nil {
 		refused := remote.Refusal(err)
 		writeErrorCode(w, refused.Status, codeOr(refused.Code, "storage_failed"), refused.Message)
@@ -278,10 +277,11 @@ func (server *Server) handleGamePatch(w http.ResponseWriter, r *http.Request) {
 		view.Sources = append(view.Sources, source)
 	}
 
-	peers, _ := server.registeredServers()
+	// Les correctifs des serveurs jumelés (GameFlex EX, chantier 107).
+	peers, _ := federation.ExchangeServers(server.kiosk())
 	for _, entry := range peers {
 		source := gamePatchSource{Source: "server", ServerID: entry.ID, Name: entry.Hostname}
-		items, err := server.copies().Items(peerOf(entry), listing.Patches, consoleID)
+		items, err := server.copies().Items(entry.Peer(), listing.Patches, consoleID)
 		if err != nil {
 			source.Reason = remote.Refusal(err).Message
 		}

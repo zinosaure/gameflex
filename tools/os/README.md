@@ -57,7 +57,7 @@ Un conteneur arm64 (`docker run --platform linux/arm64 …`) remplace alors l'é
 celle du PC ensuite (`docker pull --platform linux/amd64 debian:trixie`).
 
 L'AppImage qu'elle porte est `dist/appimage/GameFlex-aarch64.AppImage` (`ARCH=aarch64 tools/appimage/build.sh`) : le
-programme compilé en croisé (`tools/appimage/cross-arm64.Dockerfile`), l'atelier construit en arm64.
+programme compilé en croisé (`tools/appimage/program.Dockerfile`), l'atelier construit en arm64.
 `APPIMAGE=none tools/os/build.sh rpi` construit le système seul.
 
 **Écrire la carte** : `gameflex-os-arm64.raw` tel quel, ou en `.img.xz`, avec Raspberry Pi Imager (« Utiliser une image
@@ -74,14 +74,18 @@ UEFI (OVMF), et joue des étapes (`vm.py`) :
 | `shot:<nom>` | capturer l'écran (`dist/os/test/<nom>.png`) |
 | `click:<x>:<y>`, `scroll:<n>` | la souris (écran de 1280 × 720) |
 | `key:<touche>`, `type:<texte>` | le clavier (noms de touches de QEMU) |
-| `pad:<bouton>` | une manette (a, b, x, y, lb, rb, select, start, home, up, down, left, right) : créée sur l'hôte par uinput, aux identifiants d'une manette Xbox 360, et donnée telle quelle à la machine (virtio-input-host) |
+| `pad:<bouton>` | une manette (a, b, x, y, lb, rb, lt, rt, select, start, home, up, down, left, right) : créée sur l'hôte par uinput, aux identifiants d'une manette Xbox 360, et donnée telle quelle à la machine (virtio-input-host) |
 | `link:<down\|up>` | le câble réseau de la machine, débranché ou rebranché (en première étape, elle démarre sans) : NetworkManager le voit comme un vrai câble |
+
+**L'écran de la machine a deux images de retard** : une capture prise après un seul geste montre celui d'avant. Faire deux gestes qui s'annulent
+avant `shot:` (`pad:down pad:up`, avec un `wait:1` entre chacun), et ne rien conclure d'un seul appui.
 
 Le journal du système va sur le port série (`dist/os/test/serie.log`), par un complément de la ligne de commande du
 noyau donné par SMBIOS : l'image n'en sait rien. Le serveur GameFlex de la machine répond sur `127.0.0.1:13300`.
 
 | Variable | Effet |
 |---|---|
+| `PAD=<modèle>` | la manette des étapes `pad:` : `xbox` (par défaut), ou une que le navigateur ne connaît pas, `usb` ou `bluetooth` (`vm.py`, `PADS`) |
 | `KEEP=1` | redémarrer sur la copie de l'essai précédent : un deuxième démarrage, ce que le premier a créé y est encore |
 | `REWRITE=1` | écrire l'image par-dessus la copie de l'essai précédent (`dd`, sans toucher au reste du disque), comme une nouvelle image sur une vraie clé, puis démarrer : les données du démarrage d'avant doivent y être encore, et le journal série dit `gameflex-keep-data: … kept` (`#1004`) |
 | `SHARE=<dossier>` | ce dossier de l'hôte, lu seulement, monté dans la machine sur `/media/essai` (des jeux d'essai), par une unité donnée au démarrage (un identifiant de systemd par SMBIOS) |

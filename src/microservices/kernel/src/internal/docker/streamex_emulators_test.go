@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"gameflex/consoles"
-	"gameflex/emuparams"
 	"gameflex/kernel/internal/config"
 )
 
@@ -134,9 +133,5 @@ func TestThePCRunsWineFirstAndProtonOnRequest(t *testing.T) {
 		if image := sessionImage(cfg, "pc", c.core); image != c.image {
 			t.Errorf("« %s » : image %q, attendu %q", c.core, image, c.image)
 		}
-	}
-	choices := emuparams.Choices{Values: map[string]any{"controller": "playstation"}}
-	if pad := SessionPad("pc", "Proton (streamex)", choices); pad != "ps5" {
-		t.Errorf("Proton, la PlayStation choisie : %q, attendu ps5", pad)
 	}
 }

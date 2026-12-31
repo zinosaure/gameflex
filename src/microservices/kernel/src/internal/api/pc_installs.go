@@ -14,7 +14,9 @@ package api
 //
 //	GET  /api/v1/retrogaming/storage/installs/pc/pending    les sources, installées ou non ; administration
 //	GET  /api/v1/retrogaming/storage/installs/pc/places     les emplacements, et leur place ; administration
+//	GET  /api/v1/retrogaming/storage/installs/pc/programs   ?reference=&source= : ce que sa source peut lancer, et ses étapes ; administration
 //	POST /api/v1/retrogaming/storage/installs/pc/portable   {reference, source} : un jeu sans installateur
+//	POST /api/v1/retrogaming/storage/installs/pc/move       {name, disk, to} : un jeu installé change de disque (pc_move.go)
 
 import (
 	"context"
@@ -22,15 +24,16 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 
+	"gameflex/emuparams"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage"
+	"gameflex/storage/foldersize"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/installs"
 	"gameflex/storage/listing"
@@ -49,13 +52,17 @@ func pcGameItems(roots libraryRoots, reports map[string][]gamestatus.Report) []l
 			sources[rom.Reference] = rom
 		}
 	}
-	var items []listing.Item
+	installed, dirs := []docker.PCInstallation{}, []string{}
 	for _, installation := range docker.PCInstallations(docker.PCPlace{Root: roots.Installs}) {
-		reference := installation.Reference()
-		if !installation.Installed || reference == "" {
-			continue
+		if installation.Installed && installation.Reference() != "" {
+			installed, dirs = append(installed, installation), append(dirs, installation.Dir())
 		}
-		item := listing.Item{ID: reference, Name: installation.Name, Size: installs.Size(installation.Dir()), Reports: gamestatus.Public(reports[reference])}
+	}
+	sizes := installedSizes("pc", dirs)
+	var items []listing.Item
+	for _, installation := range installed {
+		reference := installation.Reference()
+		item := listing.Item{ID: reference, Name: installation.Name, Size: sizes[installation.Dir()], Reports: gamestatus.Public(reports[reference])}
 		if source, here := sources[reference]; here {
 			item.Files, item.Dir, item.Engine = source.Files, source.Folder, source.Engine
 			if installation.Portable {
@@ -68,6 +75,17 @@ func pcGameItems(roots libraryRoots, reports map[string][]gamestatus.Report) []l
 	}
 
 	return items
+}
+
+// installedSizes — ce que pèsent ces installations, par leur dossier, sans retenir la page sur un disque occupé
+// (storage/foldersize).
+func installedSizes(consoleID string, dirs []string) map[string]int64 {
+	folders := make([]foldersize.Folder, 0, len(dirs))
+	for _, dir := range dirs {
+		folders = append(folders, foldersize.Folder{Path: dir, Stamp: docker.PCInstalledAt(dir)})
+	}
+
+	return retro_files.Sizes.Of(consoleID, folders, installs.Size)
 }
 
 // pcRomEntries — les mêmes, comme les sert la liste d'un disque (serveDiskRoms) et ses comptes.
@@ -149,7 +167,8 @@ func (server *Server) pendingInstalls(ctx context.Context) []pendingInstall {
 						}
 					}
 				}
-				entry.Updates = storage.PCUpdates(pcSourceDir(gameCatalog, game))
+				dir, _ := storage.PCSource(gameCatalog.Path(game), game.RelPath)
+				entry.Updates = storage.PCUpdates(dir)
 			}
 			pending = append(pending, entry)
 		}
@@ -158,25 +177,18 @@ func (server *Server) pendingInstalls(ctx context.Context) []pendingInstall {
 	return pending
 }
 
-// installsPlace — un emplacement où installer, et sa place (syscall.Statfs) ; zéro quand elle ne se lit pas.
+// installsPlace — un emplacement où installer, et sa place.
 type installsPlace struct {
 	// Disk — le disque interne ; vide : le dossier de ce serveur.
-	Disk       string `json:"disk"`
-	FreeBytes  int64  `json:"freeBytes"`
-	TotalBytes int64  `json:"totalBytes"`
+	Disk string `json:"disk"`
+	storage.Space
 }
 
 // installsPlaces — les emplacements où installer, et leur place.
 func (server *Server) installsPlaces(ctx context.Context) []installsPlace {
 	shown := []installsPlace{}
 	for _, place := range server.pcPlaces(ctx) {
-		entry := installsPlace{Disk: place.Disk}
-		var stat syscall.Statfs_t
-		if err := syscall.Statfs(place.Root, &stat); err == nil {
-			entry.FreeBytes = int64(stat.Bavail) * stat.Bsize  //nolint:gosec
-			entry.TotalBytes = int64(stat.Blocks) * stat.Bsize //nolint:gosec
-		}
-		shown = append(shown, entry)
+		shown = append(shown, installsPlace{Disk: place.Disk, Space: storage.SpaceOf(place.Root)})
 	}
 
 	return shown
@@ -187,15 +199,62 @@ func (server *Server) handleStorageInstallsPlaces(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, map[string]any{"places": server.installsPlaces(r.Context())})
 }
 
-// pcSourceDir — le dossier de la source d'un jeu PC, vu du kernel ; vide pour une source posée seule dans roms/pc (un
-// .exe, une .iso), qui n'a pas de dossier à elle.
-func pcSourceDir(gameCatalog *catalog.Catalog, game catalog.Game) string {
-	folder, _, inFolder := strings.Cut(filepath.ToSlash(game.RelPath), "/")
-	if !inFolder {
-		return ""
+// pcSourceOn — la source de référence `reference`, sur le disque `source` (vide : ce serveur) : son emplacement, le dossier roms où elle est, et le jeu. Faux après avoir
+// répondu : 409, le disque n'est pas branché ; 404, le jeu est inconnu.
+func (server *Server) pcSourceOn(w http.ResponseWriter, r *http.Request, reference, source string) (docker.PCPlace, string, catalog.Game, bool) {
+	place, ok := docker.PCPlaceNamed(server.pcPlaces(r.Context()), strings.TrimSpace(source))
+	if !ok {
+		writeErrorCode(w, http.StatusConflict, "installs_disk_absent", "le disque de sa source n'est pas branché")
+
+		return place, "", catalog.Game{}, false
+	}
+	roms := server.retroRomsRoot()
+	if place.Disk != "" {
+		roms = docker.InternalDisk{Dir: place.Root}.RomsDir()
+	}
+	game, found := pcSourceGame(roms, strings.TrimSpace(reference))
+	if !found {
+		writeErrorCode(w, http.StatusNotFound, "not_found", "jeu inconnu")
 	}
 
-	return gameCatalog.Path(catalog.Game{RelPath: folder})
+	return place, roms, game, found
+}
+
+// pcInstallPlan — L'INSTALLATION D'UN JEU PC EN PLUSIEURS ÉTAPES (`#1103`), telle que sa page la propose.
+type pcInstallPlan struct {
+	// Programs — ce que sa source peut lancer (storage.PCPrograms).
+	Programs []string `json:"programs"`
+	// Steps — les étapes de sa dernière installation, que garde son correctif, si sa source les a encore ; sinon son installateur, puis ses mises à jour.
+	Steps []string `json:"steps"`
+	// Several — elle en avait : l'option est déjà choisie.
+	Several bool `json:"several"`
+	// Core — l'émulateur de sa dernière installation, d'après son correctif (docker.PCInstalledCores) : une installation inachevée se reprend avec lui. Vide sans elle.
+	Core string `json:"core"`
+}
+
+// handlePCPrograms — GET /api/v1/retrogaming/storage/installs/pc/programs?reference=&source=.
+func (server *Server) handlePCPrograms(w http.ResponseWriter, r *http.Request) {
+	reference := strings.TrimSpace(r.URL.Query().Get("reference"))
+	_, roms, game, ok := server.pcSourceOn(w, r, reference, r.URL.Query().Get("source"))
+	if !ok {
+		return
+	}
+	dir, program := storage.PCSource(catalog.For("pc", roms).Path(game), game.RelPath)
+	plan := pcInstallPlan{Programs: storage.PCPrograms(dir, program), Steps: []string{}}
+	var patchDirs []string
+	for _, disk := range server.presentDisks(r.Context()) {
+		patchDirs = append(patchDirs, disk.Section("patches"))
+	}
+	for _, step := range (emuparams.Store{Root: paramsRoot, PatchDirs: patchDirs}).InstallSteps("pc", reference) {
+		if slices.Contains(plan.Programs, step) {
+			plan.Steps, plan.Several = append(plan.Steps, step), true
+		}
+	}
+	if !plan.Several && dir != "" {
+		plan.Steps = storage.PCFirstSteps(dir, program)
+	}
+	plan.Core = docker.PCInstalledCores(paramsRoot, patchDirs, []string{reference})[reference]
+	writeJSON(w, http.StatusOK, plan)
 }
 
 // pcSourceGame — la source de référence `reference` (celle de la liste, storage.RomID) sous `roms`.
@@ -226,20 +285,8 @@ func (server *Server) handlePCPortable(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	place, ok := docker.PCPlaceNamed(server.pcPlaces(r.Context()), strings.TrimSpace(body.Source))
+	place, _, game, ok := server.pcSourceOn(w, r, body.Reference, body.Source)
 	if !ok {
-		writeErrorCode(w, http.StatusConflict, "installs_disk_absent", "le disque de sa source n'est pas branché")
-
-		return
-	}
-	roms := server.retroRomsRoot()
-	if place.Disk != "" {
-		roms = docker.InternalDisk{Dir: place.Root}.RomsDir()
-	}
-	game, found := pcSourceGame(roms, strings.TrimSpace(body.Reference))
-	if !found {
-		writeErrorCode(w, http.StatusNotFound, "not_found", "jeu inconnu")
-
 		return
 	}
 	installation, err := docker.MarkPCPortable(place, game.RelPath)

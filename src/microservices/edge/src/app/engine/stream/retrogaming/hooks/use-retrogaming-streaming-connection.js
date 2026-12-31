@@ -1,4 +1,4 @@
-import { readToken } from "../../../../libs/api.js";
+import { explained, readToken } from "../../../../libs/api.js";
 import { useCallback, useEffect, useRef } from "react";
 import { useGatewayWebrtcConnection } from "../../shared/hooks/use-gateway-webrtc-connection.js";
 import { useManagedWebSocket } from "../../shared/hooks/use-managed-websocket.js";
@@ -26,10 +26,9 @@ import { withPad } from "../../../libs/gamepad-presence.js";
 // in-process WebRTC any more either (#257): it acks with "started", never an
 // "offer".
 //
-// Slot requests are handled by the kernel over the façade WS now (P3-P5),
-// so the child-level requestslot/slotgranted/cedeslot messages this file
-// used to speak are gone — the unified contract (onSwapDevice/
-// onSlotGiveaway in use-retrogaming-input.js) drives reconnect instead.
+// La file des places vit dans le conteneur de la partie : une manette prêtée, donnée ou rendue ne ferme rien ici. Ce socket ne se
+// rouvre que pour qui passe de regarder à jouer (use-retrogaming-input.js). Rouvert en spectateur par un prêt, il ne redevenait
+// jamais celui du propriétaire : sa manette rendue, il ne sauvegardait plus (`#1063`).
 //
 // onRumble — called on every "rumble" message from the backend (see
 // stream_session.go's rumbleStateCallback), with the core's current
@@ -42,8 +41,9 @@ import { withPad } from "../../../libs/gamepad-presence.js";
 // `onProgress` — les jalons que le CONTENEUR annonce pendant qu'il charge
 // (#191) : cœur résolu, cœur chargé, ROM prête, BIOS retenu, jeu chargé,
 // géométrie et cadence. Ils traversent le relais sans qu'il les connaisse, et
-// ce hook ne fait que les faire suivre — il ne décide rien avec.
-export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, onProgress, t }) {
+// ce hook ne fait que les faire suivre — il ne décide rien avec. `onNotice` —
+// de même, ce que l'émulateur dit au joueur, avec « started ».
+export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, onProgress, onNotice, onSaveRefused, onStateRefused, t }) {
 	const intentionalDisconnectRef = useRef(false);
 	// LA REPRISE, EN SILENCE.
 	//
@@ -97,9 +97,8 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 
 	// sendSignaling rides the managed socket's identity-guarded sender —
 	// save-states extras and connect()/disconnect() all send through it.
-	const sendSignaling = useCallback((msg) => {
-		sendJSONRef.current?.(msg);
-	}, [sendJSONRef]);
+	// Vrai quand le message est parti.
+	const sendSignaling = useCallback((msg) => Boolean(sendJSONRef.current?.(msg)), [sendJSONRef]);
 
 	const {
 		cheatsSupported,
@@ -327,13 +326,16 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 								// meant one missed "started" = no picture ever,
 								// while the input channel was perfectly up.
 								applyStartedCapabilities(msg);
+								if (msg.code) {
+									onNotice?.(msg.code);
+								}
 								// L'ÉTAT À CHARGER AU DÉMARRAGE (`?state=`, choisi
 								// dans le launcher — chantier 51, #660) : une fois,
 								// à la première mise en route, jamais à une reprise.
 								if (startStateRef.current != null) {
 									const slot = startStateRef.current;
 									startStateRef.current = null;
-									loadState(slot, () => {});
+									loadState(slot, (refusal) => refusal && onStateRefused?.(refusal));
 								}
 								break;
 							}
@@ -341,6 +343,12 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 								// Voir applyRewindSupport : la capacité se
 								// mesure, elle ne s'annonce pas au démarrage.
 								applyRewindSupport(msg);
+								break;
+							}
+							case "saverefused": {
+								// LA SAUVEGARDE DU JEU N'A PAS PU S'ÉCRIRE (`#1028`) :
+								// l'hôte le dit une fois, et réessaie de lui-même.
+								onSaveRefused?.(explained(msg.code));
 								break;
 							}
 							case "rumble": {
@@ -389,7 +397,7 @@ export function useRetrogamingStreamingConnection({ screenRef, toast, onRumble, 
 								// means the error belongs to the connection
 								// itself.
 								setIsConnecting(false);
-								onConnectionError?.(msg.error);
+								onConnectionError?.(explained(msg.code || "", msg.error));
 								break;
 							}
 							default:

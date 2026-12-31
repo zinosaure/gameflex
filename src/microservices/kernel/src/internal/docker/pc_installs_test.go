@@ -41,6 +41,12 @@ func TestAnInstalledPCGameLaunchesFromTheFirstPlaceThatHasIt(t *testing.T) {
 	if !found || installation.Place.Disk != "Nuxbox" || installation.Portable {
 		t.Fatalf("le premier emplacement qui l'a : %+v %v", installation, found)
 	}
+	// La copie que la page montrait passe devant (`#1067`) ; un emplacement où elle n'est pas, ou inconnu, ne change rien.
+	for shown, want := range map[string]string{"Gamebox": "Gamebox", "Nuxbox": "Nuxbox", "": "Nuxbox", "parti": "Nuxbox"} {
+		if installation, found := FindPCInstallation(PCPlaceFirst(places, shown), "setup_audacity.exe"); !found || installation.Place.Disk != want {
+			t.Errorf("montré sur %q : %+v %v, attendu %q", shown, installation, found, want)
+		}
+	}
 	if _, found := FindPCInstallation([]PCPlace{server}, "setup_audacity.exe"); found {
 		t.Fatal("une installation inachevée compte")
 	}

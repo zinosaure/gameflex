@@ -7,12 +7,11 @@ license. This file lists that software, artifact by artifact, with the version f
 artifact, its license and where its source code can be found. The full license texts and copyright
 notices are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
-**No BIOS, firmware, game or libretro core is included in any GameFlex artifact.** The console images
-contain no emulator either: they unpack, when a game is launched, the emulator file in
-`cores/<console>/`. That file comes from a **streamex package** of the
-[gameflex-streamex](https://github.com/zinosaure/gameflex-streamex) releases, which GameFlex installs
-from Settings › Consoles (each console's page), or from the user ([5. Streamex packages](#5-streamex-packages)). Cores,
-BIOS files and games are always supplied by the user.
+**No BIOS, firmware, game or libretro core is included in any GameFlex artifact.** The console images contain no
+emulator either: they unpack, when a game is launched, the emulator file in `cores/<console>/`. That file comes from a
+**streamex package** of the [gameflex-streamex](https://github.com/zinosaure/gameflex-streamex) releases, which
+GameFlex installs from Advanced settings › Consoles (each console's page), or from the user
+([5. Streamex packages](#5-streamex-packages)). Cores, BIOS files and games are always supplied by the user.
 
 This inventory was made on the builds that became GameFlex **0.3.0** by reading the artifacts themselves: the Go build
 information embedded in each binary, the Debian package database of each image, the webpack
@@ -42,7 +41,7 @@ any later version", and so on.
 
 | Artifact | Third-party content |
 |---|---|
-| `zinosaure/gameflex-edge` | Debian 12 base (91 packages), Go standard library, web interface (32 npm packages) |
+| `zinosaure/gameflex-edge` | Debian 12 base (91 packages), Go standard library, web interface (28 npm packages, 4 typefaces) |
 | `zinosaure/gameflex-kernel`, `-credential`, `-gateway-webrtc`, `-remoteplay` | Debian 12 base (93 packages), Go modules (13 to 26 per binary) |
 | `zinosaure/gameflex-federation` | Debian 12 base (93 packages), 20 Go modules, the web interface (from the npm packages of `gameflex-edge`) |
 | `zinosaure/gameflex-retrogaming` | Debian 12 base (293 packages, including FFmpeg and Mesa), 2 Go modules, `libretro.h` |
@@ -194,18 +193,15 @@ packages), in the binary.
 ### Web interface (`gameflex-edge`)
 
 `gameflex-edge` serves the web interface from `/app/web`, a webpack bundle. The bundle and its
-`*.LICENSE.txt` files contain code from 32 npm packages; nothing else from `node_modules` is in the
+`*.LICENSE.txt` files contain code from 28 npm packages; nothing else from `node_modules` is in the
 image. Versions are those resolved when the image was built (no lockfile is used), so they may
 differ slightly from one build to the next; the inventoried build of the image contained:
 
 | Package (declared dependency) | Version | License |
 |---|---|---|
-| [@fortawesome/fontawesome-free](https://github.com/FortAwesome/Font-Awesome) | 6.7.2 | Icons CC-BY-4.0, fonts OFL-1.1, code MIT |
 | [bootstrap](https://github.com/twbs/bootstrap) | 5.3.8 | MIT |
 | [bootstrap-icons](https://github.com/twbs/icons) (icon fonts) | 1.13.2 | MIT |
 | [i18next](https://github.com/i18next/i18next) | 23.16.8 | MIT |
-| [jquery](https://github.com/jquery/jquery) | 3.7.1 | MIT |
-| [popper.js](https://github.com/floating-ui/floating-ui/tree/v1.x) | 1.16.1 | MIT |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 1.4.4 | MIT |
 | [react](https://github.com/facebook/react) | 18.3.1 | MIT |
 | [react-dom](https://github.com/facebook/react) | 18.3.1 | MIT |
@@ -213,17 +209,23 @@ differ slightly from one build to the next; the inventoried build of the image c
 | [react-i18next](https://github.com/i18next/react-i18next) | 14.1.3 | MIT |
 | [react-router-dom](https://github.com/remix-run/react-router) | 6.30.6 | MIT |
 
-The 20 other packages bundled with them (dependencies of the above, and the runtime helpers of
+The 19 other packages bundled with them (dependencies of the above, and the runtime helpers of
 the webpack loaders):
 
 | License | Count | Packages |
 |---|---|---|
-| MIT | 17 | `@babel/runtime` 7.29.10, `@popperjs/core` 2.11.8, `@remix-run/router` 1.23.4, `@restart/hooks` 0.4.16, `@restart/ui` 1.9.4, `classnames` 2.5.1, `css-loader` 6.11.0 (runtime), `dequal` 2.0.3, `dom-helpers` 5.2.1, `invariant` 2.2.4, `prop-types` 15.8.1, `react-lifecycles-compat` 3.0.4, `react-router` 6.30.6, `scheduler` 0.23.2, `style-loader` 3.3.4 (runtime), `uncontrollable` 7.2.1, `warning` 4.0.3 |
+| MIT | 17 | `@babel/runtime` 7.29.14, `@popperjs/core` 2.11.8, `@remix-run/router` 1.23.4, `@restart/hooks` 0.4.16, `@restart/ui` 1.9.4, `classnames` 2.5.1, `css-loader` 6.11.0 (runtime), `dequal` 2.0.3, `dom-helpers` 5.2.1, `invariant` 2.2.4, `prop-types` 15.8.1, `react-lifecycles-compat` 3.0.4, `react-router` 6.30.6, `scheduler` 0.23.2, `style-loader` 3.3.4 (runtime), `uncontrollable` 7.2.1, `warning` 4.0.3 |
 | Apache-2.0 | 2 | `react-aria` 3.53.1, `@react-aria/ssr` 3.10.1 |
-| BSD-3-Clause | 1 | `react-transition-group` 4.4.5 |
 
-Four declared dependencies (`@microsoft/signalr`, `axios`, `process`, `react-bootstrap-icons`)
-are not imported by the interface and are not in the bundle.
+It also carries four typefaces, in `/app/web/fonts`: the one of a new account is Exo 2, and each player
+picks another in their preferences.
+
+| Typeface | Version | License | Source |
+|---|---|---|---|
+| Exo 2 | 2.010 | OFL-1.1 | <https://github.com/googlefonts/Exo-2.0> |
+| Barlow and Barlow Condensed | 1.408 | OFL-1.1 | <https://github.com/jpt/barlow> |
+| Outfit | 1.100 | OFL-1.1 | <https://github.com/Outfitio/Outfit-Fonts> |
+| Roboto | 3.015 | OFL-1.1 | <https://github.com/googlefonts/roboto-classic> |
 
 ---
 
@@ -360,12 +362,12 @@ Resolved from the app's release runtime classpath; all are Apache-2.0.
 |---|---|---|---|
 | AndroidX: `appcompat`, `appcompat-resources` | 1.7.0 | Apache-2.0 | <https://developer.android.com/jetpack/androidx> |
 | AndroidX: `core`, `core-ktx` | 1.13.0 | Apache-2.0 | same |
+| AndroidX `webkit` | 1.11.0 | Apache-2.0 | same |
 | AndroidX: `activity` 1.7.0, `fragment` 1.5.4, `lifecycle-*` 2.6.2, `arch.core` 2.2.0, `savedstate` 1.2.1, `emoji2`, `emoji2-views-helper` 1.3.0, `annotation` 1.6.0, `annotation-experimental` 1.4.0, `collection` 1.1.0, `concurrent-futures` 1.1.0, `profileinstaller` 1.3.1, `startup-runtime` 1.1.1, `tracing` 1.0.0, `vectordrawable`, `vectordrawable-animated` 1.1.0, `versionedparcelable` 1.1.1, `documentfile` 1.0.1, `drawerlayout`, `cursoradapter`, `customview`, `interpolator`, `loader`, `viewpager` 1.0.0, `resourceinspection-annotation` 1.0.1 | as listed | Apache-2.0 | same |
 | Kotlin standard library (`kotlin-stdlib`, `-common`, `-jdk7`, `-jdk8`) | 1.8.22 | Apache-2.0 | <https://github.com/JetBrains/kotlin> |
 | kotlinx.coroutines (`core`, `android`) | 1.6.4 | Apache-2.0 | <https://github.com/Kotlin/kotlinx.coroutines> |
 | JetBrains annotations | 13.0 | Apache-2.0 | <https://github.com/JetBrains/java-annotations> |
 | Guava `listenablefuture` | 1.0 | Apache-2.0 | <https://github.com/google/guava> |
-| ZXing `core` | 3.5.3 | Apache-2.0 | <https://github.com/zxing/zxing> |
 
 ### Go code (`lib/<abi>/libgojni.so`)
 
@@ -402,10 +404,9 @@ Java glue classes `go.Seq`). Both ABIs link the same 38 modules: 19 MIT, 2 Apach
 
 ### Web interface (`assets/web`)
 
-The app embeds the same web interface as `gameflex-edge`, built from the same 32 npm packages
-(see [the table above](#web-interface-gameflex-edge)). In the inventoried APK the only version
-that differs is `bootstrap-icons` 1.13.1. The app also carries `assets/fonts/bootstrap-icons.ttf`
-(Bootstrap Icons, MIT).
+The app embeds the same web interface as `gameflex-edge`, built from the same 28 npm packages and with the
+same typefaces (see [the tables above](#web-interface-gameflex-edge)). In the inventoried APK the only version
+that differs is `bootstrap-icons` 1.13.1.
 
 ### Native libraries (`lib/<abi>/`)
 

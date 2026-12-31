@@ -10,7 +10,7 @@ package metadata
 // (thumbnails.libretro.com), est tombé vers le 18 novembre 2026, faute de
 // place et sans date de retour, et répondait « 404 » à tout. Cela se lisait
 // « ce jeu n'a pas d'image », noté pour un mois : chez le porteur, 783
-// jaquettes trouvées avant, aucune sur 639 depuis ; une installation neuve
+// jaquettes trouvées avant, aucune sur 627 depuis ; une installation neuve
 // n'en avait pas une.
 //
 // Le nom se trouve dans la liste de chaque dossier, gardée dans

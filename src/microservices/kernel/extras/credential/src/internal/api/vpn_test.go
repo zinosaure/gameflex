@@ -158,6 +158,9 @@ func TestTheIntegratedVPNIsSetUpFromTheAdministration(t *testing.T) {
 // LA LIVRAISON À L'APPAIRAGE (V3) : un appareil qui échange une invitation avec sa clé publique reçoit son tunnel dans
 // la réponse, attaché à l'accès né là ; sans clé, ou le VPN éteint, l'accès vient seul. Révoquer le jeton retire le
 // tunnel ; suspendre le compte d'une connexion le refuse, lever la suspension le rend — sans couper les autres.
+// salonTwin — la moitié du jumelage qu'apporte le serveur « Salon » en échangeant un code (chantier 107).
+var salonTwin = Twin{Link: "https://salon.example", Token: "jeton-que-salon-nous-delivre-0123456789"}
+
 func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 	server, db := tokenServer(t)
 	server.logins = newLoginLimiter()
@@ -193,8 +196,8 @@ func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 	}
 
 	// Le VPN éteint : l'accès vient seul, même avec une clé.
-	_, invitation := createInvitation(t, server, inviter, `{"kind":"federation","label":"Salon"}`)
-	redeemed, err := server.RedeemInvitation(invitation.Code, InvitationFederation, "Salon", "10.0.0.2", "server", deviceKey)
+	invitation := newCode(t, server, inviter, `{"kind":"federation"}`)
+	redeemed, err := server.RedeemInvitation(invitation.Code, InvitationFederation, "", "Salon", "10.0.0.2", "server", deviceKey, salonTwin)
 	if err != nil || redeemed.VPN != nil || redeemed.Token == "" {
 		t.Fatalf("VPN éteint : %+v %v", redeemed, err)
 	}
@@ -204,8 +207,8 @@ func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 	}
 	server.applyVPN()
 	// Allumé sans adresse publique : pas de tunnel non plus, l'appareil ne saurait pas où le monter.
-	_, invitation = createInvitation(t, server, inviter, `{"kind":"federation","label":"Salon"}`)
-	if redeemed, _ = server.RedeemInvitation(invitation.Code, InvitationFederation, "Salon", "10.0.0.2", "server", deviceKey); redeemed.VPN != nil {
+	invitation = newCode(t, server, inviter, `{"kind":"federation"}`)
+	if redeemed, _ = server.RedeemInvitation(invitation.Code, InvitationFederation, "", "Salon", "10.0.0.2", "server", deviceKey, salonTwin); redeemed.VPN != nil {
 		t.Fatalf("sans adresse publique : %+v", redeemed.VPN)
 	}
 	if err := server.setVPNSetting(vpnEndpointKey, "vpn.example.org"); err != nil {
@@ -214,14 +217,14 @@ func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 	server.applyVPN()
 
 	// Une clé qui n'en est pas une : l'accès, sans tunnel.
-	_, invitation = createInvitation(t, server, inviter, `{"kind":"federation","label":"Salon"}`)
-	if redeemed, _ = server.RedeemInvitation(invitation.Code, InvitationFederation, "Salon", "10.0.0.2", "server", "pas-une-clé"); redeemed.VPN != nil || redeemed.Token == "" {
+	invitation = newCode(t, server, inviter, `{"kind":"federation"}`)
+	if redeemed, _ = server.RedeemInvitation(invitation.Code, InvitationFederation, "", "Salon", "10.0.0.2", "server", "pas-une-clé", salonTwin); redeemed.VPN != nil || redeemed.Token == "" {
 		t.Fatalf("clé invalide : %+v", redeemed)
 	}
 
 	// Le serveur « Salon » : son tunnel, sous le nom qu'il se donne, attaché à son jeton de catalogue.
-	_, invitation = createInvitation(t, server, inviter, `{"kind":"federation","label":"Salon"}`)
-	redeemed, err = server.RedeemInvitation(invitation.Code, InvitationFederation, "Salon de Marc", "10.0.0.2", "server", deviceKey)
+	invitation = newCode(t, server, inviter, `{"kind":"federation"}`)
+	redeemed, err = server.RedeemInvitation(invitation.Code, InvitationFederation, "", "Salon de Marc", "10.0.0.2", "server", deviceKey, salonTwin)
 	if err != nil || redeemed.VPN == nil {
 		t.Fatalf("livraison : %+v %v", redeemed, err)
 	}
@@ -233,13 +236,14 @@ func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 	}
 	got := view()
 	if len(got.Devices) != 1 || got.Devices[0].Label != "Salon de Marc" || got.Devices[0].Access == nil ||
-		got.Devices[0].Access.Kind != "server" || got.Devices[0].Access.Label != "Salon" || got.Devices[0].Refused != "" || admitted() != 1 {
+		got.Devices[0].Access.Kind != "server" || got.Devices[0].Access.Label != "Salon de Marc" || got.Devices[0].Refused != "" || admitted() != 1 {
 		t.Fatalf("l'appareil livré : %+v (%d admis)", got.Devices, admitted())
 	}
 
 	// Marc appaire son téléphone sur son compte : une connexion, et son tunnel.
-	_, invitation = createInvitation(t, server, marc, `{"kind":"account","label":"Téléphone","duration":"1w"}`)
-	redeemed, err = server.RedeemInvitation(invitation.Code, InvitationAccount, "", "10.0.0.3", "client", marcKey)
+	server.openMode(PairingScopeAccount, marc)
+	invitation = newCode(t, server, marc, `{"kind":"account"}`)
+	redeemed, err = server.RedeemInvitation(invitation.Code, InvitationAccount, "marc", "Téléphone", "10.0.0.3", "client", marcKey, Twin{})
 	if err != nil || redeemed.VPN == nil || redeemed.VPN.Address != "10.77.0.3" {
 		t.Fatalf("la connexion de Marc : %+v %v", redeemed, err)
 	}
@@ -262,21 +266,26 @@ func TestTheTunnelIsDeliveredWithTheAccessAndLeavesWithIt(t *testing.T) {
 		t.Fatalf("compte réactivé : %+v (%d admis)", got.Devices, admitted())
 	}
 
-	// Le jeton de « Salon » révoqué : son tunnel part avec lui.
-	var tokenID int64
-	if err := db.QueryRow(`SELECT federation_token_id FROM vpn_peers WHERE public_key = ?`, deviceKey).Scan(&tokenID); err != nil {
+	// Le jumelage avec « Salon » retiré (chantier 107) : son accès part, et son tunnel avec lui.
+	var twinID int64
+	if err := db.QueryRow(`SELECT t.server_id FROM vpn_peers p JOIN federation_tokens t ON t.id = p.federation_token_id WHERE p.public_key = ?`, deviceKey).Scan(&twinID); err != nil {
 		t.Fatal(err)
 	}
-	if recorder := adminCall(server, server.handleRevokeFederationToken, http.MethodDelete, strconv.FormatInt(tokenID, 10), ""); recorder.Code >= 300 {
-		t.Fatalf("révoquer le jeton : %d %s", recorder.Code, recorder.Body.String())
+	remove := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodDelete, "/", nil)
+	request.Header.Set("X-Internal-Secret", testInternalSecret)
+	request.SetPathValue("id", strconv.FormatInt(twinID, 10))
+	if server.handleRemoveTwin(remove, request); remove.Code != http.StatusNoContent {
+		t.Fatalf("retirer le jumelage : %d %s", remove.Code, remove.Body.String())
 	}
 	if got = view(); len(got.Devices) != 1 || got.Devices[0].Label != "Téléphone" || admitted() != 1 {
 		t.Fatalf("après la révocation : %+v (%d admis)", got.Devices, admitted())
 	}
 
 	// Le même appareil appairé de nouveau : sa clé passe au nouvel accès, une seule ligne.
-	_, invitation = createInvitation(t, server, marc, `{"kind":"account","label":"Téléphone neuf","duration":"1w"}`)
-	if redeemed, err = server.RedeemInvitation(invitation.Code, InvitationAccount, "", "10.0.0.3", "client", marcKey); err != nil || redeemed.VPN == nil {
+	server.openMode(PairingScopeAccount, marc)
+	invitation = newCode(t, server, marc, `{"kind":"account"}`)
+	if redeemed, err = server.RedeemInvitation(invitation.Code, InvitationAccount, "marc", "Téléphone neuf", "10.0.0.3", "client", marcKey, Twin{}); err != nil || redeemed.VPN == nil {
 		t.Fatalf("second appairage : %+v %v", redeemed, err)
 	}
 	if got = view(); len(got.Devices) != 1 || got.Devices[0].Access.Label != "Téléphone neuf" || admitted() != 1 {
@@ -305,13 +314,14 @@ func TestTheTunnelIsAskedWithTheTokenOfAnAccess(t *testing.T) {
 	marc := auth.Principal{ID: userIDOf(t, db, "marc"), Username: "marc", DisplayName: "marc", RoleLevel: auth.RoleUser}
 
 	// Deux accès, livrés VPN éteint : le jeton de catalogue de « Salon », la connexion du téléphone de Marc.
-	_, invitation := createInvitation(t, server, inviter, `{"kind":"federation","label":"Salon"}`)
-	salon, err := server.RedeemInvitation(invitation.Code, InvitationFederation, "Salon", "10.0.0.2", "server", "")
+	invitation := newCode(t, server, inviter, `{"kind":"federation"}`)
+	salon, err := server.RedeemInvitation(invitation.Code, InvitationFederation, "", "Salon", "10.0.0.2", "server", "", salonTwin)
 	if err != nil || salon.Token == "" {
 		t.Fatalf("le jeton de Salon : %+v %v", salon, err)
 	}
-	_, invitation = createInvitation(t, server, marc, `{"kind":"account","label":"Téléphone","duration":"1w"}`)
-	phone, err := server.RedeemInvitation(invitation.Code, InvitationAccount, "", "10.0.0.3", "client", "")
+	server.openMode(PairingScopeAccount, marc)
+	invitation = newCode(t, server, marc, `{"kind":"account"}`)
+	phone, err := server.RedeemInvitation(invitation.Code, InvitationAccount, "marc", "Téléphone", "10.0.0.3", "client", "", Twin{})
 	if err != nil || phone.Token == "" {
 		t.Fatalf("la connexion de Marc : %+v %v", phone, err)
 	}

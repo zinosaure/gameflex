@@ -9,8 +9,8 @@ package metadata
 // (chantier 57, `#716` : le téléphone montrait chaque disque d'un jeu à part,
 // et pas de choix du disque). Chaque kernel a sa forme de ligne : il donne la
 // référence et le nom de chaque jeu, et reçoit les groupes dans l'ordre de sa
-// liste. Ici parce que la règle a besoin des noms (gameflex/storage,
-// gamenames.go) ET de la série que la fiche a déjà donnée (CachedSeries) :
+// liste. Ici parce que la règle a besoin des noms (gameflex/libretro/discs,
+// gameflex/storage) ET de la série que la fiche a déjà donnée (CachedSeries) :
 // storage ne peut pas importer ce module.
 //
 // Rien n'est lu sur le disque ni demandé au-dehors : une liste NES en a 10 783.
@@ -23,10 +23,12 @@ package metadata
 //     liste (« Final Fantasy Anthology » → « Final Fantasy »).
 
 import (
+	"cmp"
 	"sort"
 	"strings"
 	"sync"
 
+	"gameflex/libretro/discs"
 	"gameflex/storage"
 )
 
@@ -51,7 +53,7 @@ type RomGroups struct {
 // nameFacts — ce qu'un nom dit, calculé une fois par nom : la liste NES
 // repasse les mêmes 10 783 à chaque affichage.
 type nameFacts struct {
-	disc    storage.Disc
+	disc    discs.Disc
 	hasDisc bool
 	series  string
 }
@@ -69,7 +71,7 @@ func factsOf(name string) nameFacts {
 		return facts
 	}
 
-	facts.disc, facts.hasDisc = storage.DiscOf(name)
+	facts.disc, facts.hasDisc = discs.Of(name)
 	facts.series = storage.SeriesFromName(name)
 	nameFactsMutex.Lock()
 	nameFactsCache[name] = facts
@@ -86,14 +88,14 @@ func GroupRoms(consoleID string, count int, rom func(index int) (reference, name
 	groups := make([]RomGroups, count)
 	names := make([]string, count)
 	facts := make([]nameFacts, count)
-	discs := map[string][]int{}
+	sets := map[string][]int{}
 	known := map[string]string{}
 
 	for index := range groups {
 		reference, name := rom(index)
 		names[index], facts[index] = name, factsOf(name)
 		if facts[index].hasDisc {
-			discs[facts[index].disc.Group] = append(discs[facts[index].disc.Group], index)
+			sets[facts[index].disc.Group] = append(sets[facts[index].disc.Group], index)
 		}
 		series, source := cached(reference, name)
 		if series == "" && facts[index].series != "" {
@@ -111,20 +113,14 @@ func GroupRoms(consoleID string, count int, rom func(index int) (reference, name
 		}
 	}
 
-	for group, members := range discs {
+	for group, members := range sets {
 		if len(members) < 2 {
 			continue
 		}
 		sort.SliceStable(members, func(left, right int) bool {
-			first, second := facts[members[left]].disc, facts[members[right]].disc
-			if first.Number != second.Number {
-				return first.Number < second.Number
-			}
-			if first.Label != second.Label {
-				return first.Label < second.Label
-			}
+			order := facts[members[left]].disc.Compare(facts[members[right]].disc)
 
-			return names[members[left]] < names[members[right]]
+			return cmp.Or(order, cmp.Compare(names[members[left]], names[members[right]])) < 0
 		})
 		for order, index := range members {
 			groups[index].DiscGroup, groups[index].Disc, groups[index].DiscCount = group, order+1, len(members)

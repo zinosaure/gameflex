@@ -32,20 +32,24 @@ import (
 // Or `index.html` et `bundle.js` changent de contenu SANS changer de nom. Ils
 // sont donc servis en `no-cache` : le navigateur peut les garder, mais doit
 // demander avant chaque usage — un 304 quand rien n'a bougé, le fichier neuf
-// sinon. Le serveur de dev fait la même chose, pour la même raison
-// (`webpack.config.js`, `no-store`).
+// sinon.
 //
-// Les morceaux dont le nom porte l'empreinte de leur contenu
-// (`122.45943f554fd7242a675e.bundle.js`) ne changent jamais sous le même nom :
-// ceux-là se gardent sans redemander.
+// CE QUI PORTE L'EMPREINTE DE SON CONTENU ne change jamais sous la même
+// adresse, et se garde sans redemander : un morceau et une police dans leur nom
+// (`122.45943f554fd7242a675e.bundle.js`), `bundle.js` à sa suite, l'adresse que
+// la page lui donne (`bundle.js?7093cdbc680e8f852ba2`). Loin du serveur, chaque
+// question épargnée est un aller-retour de moins à l'ouverture (2026-12-30).
+// Le serveur de développement a la même règle (`webpack.config.js`,
+// FINGERPRINT).
 
-// hashedAsset reconnaît un nom qui porte l'empreinte de son contenu, telle que
-// webpack l'écrit (`output.chunkFilename`).
-var hashedAsset = regexp.MustCompile(`\.[0-9a-f]{16,}\.`)
+// hashedAsset reconnaît une empreinte telle que webpack l'écrit : dans un nom
+// (`output.chunkFilename`), ou derrière lui (HtmlWebpackPlugin, `hash`).
+var hashedAsset = regexp.MustCompile(`\.[0-9a-f]{16,}\.|\?[0-9a-f]{16,}$`)
 
-// CacheControl — la consigne de cache d'un fichier de la page.
-func CacheControl(path string) string {
-	if hashedAsset.MatchString(filepath.Base(path)) {
+// CacheControl — la consigne de cache d'un fichier de la page, à son adresse
+// (`address` : son chemin, et ce qui suit son `?`).
+func CacheControl(address string) string {
+	if hashedAsset.MatchString(filepath.Base(address)) {
 		return "public, max-age=31536000, immutable"
 	}
 
@@ -83,7 +87,7 @@ func Handler(webRoot string) http.Handler {
 
 		full := filepath.Join(webRoot, clean)
 		if info, err := os.Stat(full); err == nil && !info.IsDir() {
-			w.Header().Set("Cache-Control", CacheControl(clean))
+			w.Header().Set("Cache-Control", CacheControl(clean+"?"+r.URL.RawQuery))
 			fileServer.ServeHTTP(w, r)
 
 			return

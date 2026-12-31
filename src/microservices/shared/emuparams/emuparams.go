@@ -66,6 +66,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -95,6 +96,18 @@ func (m *orderedMap[T]) set(key string, value T) {
 		m.keys = append(m.keys, key)
 	}
 	m.values[key] = value
+}
+
+// drop — sans ce que `gone` désigne.
+func (m *orderedMap[T]) drop(gone func(key string, value T) bool) {
+	m.keys = slices.DeleteFunc(m.keys, func(key string) bool {
+		if !gone(key, m.values[key]) {
+			return false
+		}
+		delete(m.values, key)
+
+		return true
+	})
 }
 
 func (m *orderedMap[T]) UnmarshalJSON(data []byte) error {

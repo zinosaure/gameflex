@@ -10,7 +10,8 @@ import { openSocket } from "../../../../libs/open-socket.js";
 //
 // openManaged — creates a WebSocket, records it as the current one, and
 // wires the handlers. `sendJSON` is identity-guarded the same way: a
-// superseded socket can never send again. Returns the socket so a caller
+// superseded socket can never send again, and answers whether the message
+// left (`#1028`). Returns the socket so a caller
 // that needs raw string frames (streamex's input tokens) can still reach
 // it directly through wsRef.
 //
@@ -27,9 +28,13 @@ export function useManagedWebSocket() {
         wsRef.current = socket;
 
         const sendJSON = (message) => {
-            if (wsRef.current === socket && socket.readyState === WebSocket.OPEN) {
+            const open = wsRef.current === socket && socket.readyState === WebSocket.OPEN;
+
+            if (open) {
                 socket.send(JSON.stringify(message));
             }
+
+            return open;
         };
         sendJSONRef.current = sendJSON;
 

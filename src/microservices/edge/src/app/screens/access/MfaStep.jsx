@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ButtonSection } from "../../bricks/ButtonSection.jsx";
+import { CodeField } from "../../bricks/CodeField.jsx";
 import { loginMfa } from "../../libs/api.js";
 import { Form, formContext, FormButton, FormButtons } from "../../ui/Forms.jsx";
 import { MfaEnrollment, RecoveryCodes } from "../../ui/Mfa.jsx";
@@ -11,6 +12,9 @@ import { MfaEnrollment, RecoveryCodes } from "../../ui/Mfa.jsx";
 // imposée et pas encore activée : le code QR, la clé, puis un premier code). Une activation finie montre les codes de
 // secours UNE fois, avant d'entrer. `onSession` : la session ouverte ; `onCancel` : revenir au mot de passe ; `onNext` :
 // un temps de plus, la réactivation d'un compte que son membre a désactivé (`#853`, ReactivateStep.jsx).
+//
+// LE CODE DE L'APPLICATION A SES SIX CASES, et le dernier chiffre l'envoie ; UN CODE DE SECOURS, des lettres et des chiffres, a son
+// champ et son bouton : un lien passe de l'un à l'autre, comme à la connexion (Login.jsx).
 export default function MfaStep({ challenge, onSession, onNext, onCancel }) {
     const { t } = useTranslation();
     const [values, setValues] = useState({ code: "" });
@@ -19,12 +23,15 @@ export default function MfaStep({ challenge, onSession, onNext, onCancel }) {
     const [pending, setPending] = useState(false);
     const [opened, setOpened] = useState(null);
     const enroll = challenge.mfa === "enroll";
+    const [recovery, setRecovery] = useState(false);
 
-    const submit = async (event) => {
-        event.preventDefault();
+    const send = async (code) => {
+        if (pending || !code) {
+            return;
+        }
         setPending(true);
         setError("");
-        const result = await loginMfa(challenge.mfa_token, values.code.trim());
+        const result = await loginMfa(challenge.mfa_token, code);
         setPending(false);
 
         if (result.ok && result.item?.reactivate) {
@@ -55,26 +62,44 @@ export default function MfaStep({ challenge, onSession, onNext, onCancel }) {
 
     if (opened) {
         return (
-            <div className="d-flex flex-column gap-3">
-                <h1 className="mb-0 fw-bold">{t("mfa.codesTitle")}</h1>
-                <p className="text-body-secondary mb-2">{t("mfa.codesHelp")}</p>
+            <form onSubmit={(event) => event.preventDefault()}>
+                <h1>{t("mfa.codesTitle")}</h1>
+                <p>{t("mfa.codesHelp")}</p>
                 <RecoveryCodes codes={opened.recovery_codes} onDone={() => onSession(opened)} />
-            </div>
+            </form>
         );
     }
 
     return (
-        <form className="d-flex flex-column gap-3" onSubmit={submit}>
-            <h1 className="mb-0 fw-bold">{t(enroll ? "mfa.enrollTitle" : "mfa.title")}</h1>
-            <p className="text-body-secondary mb-2">{t(enroll ? "mfa.enrollHelp" : "mfa.codeHelp")}</p>
+        <form onSubmit={(event) => {
+            event.preventDefault();
+            send(values.code.trim());
+        }}>
+            <h1>{t(enroll ? "mfa.enrollTitle" : "mfa.title")}</h1>
+            <p>{t(enroll ? "mfa.enrollHelp" : recovery ? "mfa.recoveryHelp" : "mfa.appHelp")}</p>
             {enroll && <MfaEnrollment uri={challenge.uri} secret={challenge.secret} />}
-            <Form.Text name="code" context={form} props={{ "data-nav": true, "data-key": "mfa-code", autoComplete: "one-time-code", inputMode: enroll ? "numeric" : "text",
-                placeholder: t(enroll ? "mfa.firstCode" : "mfa.code"), "aria-label": t(enroll ? "mfa.firstCode" : "mfa.code") }} />
-            <ButtonSection state={pending ? t("submit.state.pending") : values.code.trim() ? t("submit.code.ready") : t("submit.code.idle")} reply={error ? { tone: "failed", text: error } : null}>
-                <FormButtons split="25/75">
-                    <FormButton bare id="mfa-back" type="button" kind="other" label={t("mfa.back")} isReplaced onClick={() => onCancel("")} />
-                    <FormButton bare id="mfa-submit" label={t(enroll ? "mfa.enable" : "mfa.verify")} isReplaced={Boolean(values.code.trim())} pending={pending} disabled={!values.code.trim()} />
-                </FormButtons>
+            {recovery ? (
+                <Form.Text name="code" context={form} props={{ "data-nav": true, "data-key": "mfa-recovery-code", autoComplete: "off", autoCapitalize: "none", spellCheck: false,
+                    placeholder: t("mfa.recoveryCode"), "aria-label": t("mfa.recoveryCode") }} />
+            ) : (
+                <CodeField id="mfa-code" eager={!enroll} label={t(enroll ? "mfa.firstCode" : "mfa.code")} value={values.code} refused={Boolean(error) && !values.code} busy={pending}
+                    onChange={(code) => setValues({ code })} onDone={send} />
+            )}
+            {!enroll && (
+                <button type="button" className="gf-link" data-nav data-key="mfa-mode" onClick={() => {
+                    setRecovery(!recovery);
+                    setValues({ code: "" });
+                    setError("");
+                }}>{t(recovery ? "mfa.withApp" : "mfa.withRecovery")}</button>
+            )}
+            <ButtonSection state={pending ? t("submit.state.pending") : !recovery ? t("submit.code.digits") : values.code.trim() ? t("submit.code.ready") : t("submit.code.idle")}
+                reply={error ? { tone: "failed", text: error } : null}>
+                {recovery ? (
+                    <FormButtons split="25/75">
+                        <FormButton id="mfa-back" type="button" kind="other" label={t("mfa.back")} isReplaced onClick={() => onCancel("")} />
+                        <FormButton id="mfa-submit" label={t("mfa.verify")} isReplaced={Boolean(values.code.trim())} pending={pending} disabled={!values.code.trim()} />
+                    </FormButtons>
+                ) : <FormButton id="mfa-back" type="button" kind="other" label={t("mfa.back")} isReplaced onClick={() => onCancel("")} />}
             </ButtonSection>
         </form>
     );

@@ -47,6 +47,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gameflex/consoles"
+	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/metadata"
 )
@@ -85,6 +86,10 @@ func (server *Server) metadataPlaces(ctx context.Context) []metadataPlace {
 // `references` : le gameid de chaque jeu, par sa référence (metadata.IsOrphan).
 func (server *Server) accessibleGameKeys(ctx context.Context, consoleID string) (keys map[string]bool, references map[string]string, ready bool) {
 	keys, references = map[string]bool{}, map[string]string{}
+	// Les jeux d'une boutique (Steam) ne sont sous aucune de ces racines ; leur clé est dans le nom de leur manifeste.
+	if consoles.IsStore(consoleID) {
+		return keys, references, metadata.KnownGameKeys(server.storeGamePaths(), keys, references)
+	}
 	roots := []string{server.retroRomsRoot()}
 	for _, disk := range server.presentDisks(ctx) {
 		roots = append(roots, disk.RomsDir())
@@ -103,6 +108,16 @@ func (server *Server) accessibleGameKeys(ctx context.Context, consoleID string) 
 	}
 	if !ready {
 		return nil, nil, false
+	}
+	// Un jeu PC dont il ne reste que l'installation garde la fiche de sa référence (installedSheet).
+	if consoles.HasInstalls(consoleID) {
+		for _, place := range server.pcPlaces(ctx) {
+			for _, installation := range docker.PCInstallations(place) {
+				if reference := installation.Reference(); reference != "" && installation.Installed && references[reference] == "" {
+					keys[reference], references[reference] = true, reference
+				}
+			}
+		}
 	}
 
 	return keys, references, true

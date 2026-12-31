@@ -25,17 +25,12 @@ import { streamAuthToken } from "../../../../libs/server-base.js";
 // (capacité `devicePower`) : sa température et sa batterie, que notre propre
 // kernel donne (sujet `power/…`) où que tourne la partie. Le porteur, le
 // 2026-10-29 : « les joueurs préfèrent avoir l'info de leur téléphone aussi
-// (et en premier) » — et, dans un navigateur, ni les unes ni les pastilles.
-//
-// powerOnly — LES PASTILLES (2026-10-28) : à côté du bouton du menu, elles
-// suivent le téléphone même panneau fermé, au pas de POWER_INTERVAL_MS — le
-// seul abonnement qui vit sans panneau (setStatsMonitoring suit le panneau
-// seul).
-const POWER_INTERVAL_MS = 10000;
-
-export function useSessionStats({ platform, sessionId, startedAt = null, token, setStatsMonitoring, intervalMs = 2000, open = false, powerOnly = false }) {
+// (et en premier) ». Suivies quand le panneau ou la vue discrète est ouvert,
+// comme le reste (2026-12-30 : les pastilles à côté du bouton du menu sont
+// parties, la vue discrète les donne).
+export function useSessionStats({ platform, sessionId, startedAt = null, token, setStatsMonitoring, intervalMs = 2000, open = false }) {
 	const follow = open;
-	const followDevice = can("devicePower") && (open || powerOnly);
+	const followDevice = can("devicePower") && open;
 	const [serverStatus, setServerStatus] = useState(null);
 	const [devicePower, setDevicePower] = useState(null);
 
@@ -87,7 +82,7 @@ export function useSessionStats({ platform, sessionId, startedAt = null, token, 
 	useKernelTopic(
 		homeChannel,
 		followDevice && sessionId ? `power/${platform}/${sessionId}@${startedAt || ""}` : null,
-		{ every: open ? intervalMs : POWER_INTERVAL_MS },
+		{ every: intervalMs },
 		(power) => setDevicePower(power),
 	);
 

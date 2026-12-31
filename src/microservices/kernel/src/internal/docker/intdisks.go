@@ -117,6 +117,29 @@ func (disk InternalDisk) bringsAnything() bool {
 	return false
 }
 
+// DiskFirst — ces disques, celui de ce nom en tête : UN JEU QUI EST À PLUSIEURS ENDROITS SE JOUE À CELUI QUE LA PAGE MONTRAIT
+// (`#1067`), et non depuis le premier qui l'a. Vide, ou inconnu : leur ordre.
+func DiskFirst(disks []InternalDisk, name string) []InternalDisk {
+	return first(disks, func(disk InternalDisk) bool { return name != "" && disk.Name == name })
+}
+
+// first — cette liste, ce qui répond à `is` en tête ; le reste garde son ordre.
+func first[T any](all []T, is func(T) bool) []T {
+	ordered := make([]T, 0, len(all))
+	for _, one := range all {
+		if is(one) {
+			ordered = append(ordered, one)
+		}
+	}
+	for _, one := range all {
+		if !is(one) {
+			ordered = append(ordered, one)
+		}
+	}
+
+	return ordered
+}
+
 // InternalDisk — le disque `name`, s'il est déclaré.
 func (dockerClient *Client) InternalDisk(ctx context.Context, name string) (InternalDisk, bool) {
 	for _, disk := range dockerClient.InternalDisks(ctx) {

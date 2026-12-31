@@ -128,6 +128,7 @@ RUN mkdir -p /tmp/pkgextract && cd /tmp/pkgextract \
     && chmod +x pkgextract && mv pkgextract /usr/local/bin/pkgextract
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 # FFmpeg, que streamex charge — en bibliothèques partagées, sa licence (la
 # LGPL) le veut ainsi — et sa source (voir streamex/src/Dockerfile).
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/

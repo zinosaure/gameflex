@@ -14,7 +14,7 @@
         }
       }
     ],
-    "scan_dir_for": { "filename": "eboot.bin" }
+    "scan_dir_for": [{ "filename": "eboot.bin" }]
   },
   "launch": {
     "bin": "/opt/shadps4/squashfs-root/AppRun",

@@ -16,7 +16,7 @@
 #
 # Le bundle d'edge doit être construit pour cette version (`npm run build` dans edge : build-info.json porte la version
 # de VERSION) — publish.sh le fait pour l'APK juste avant. Rien ne s'installe sur l'hôte : le programme se construit
-# dans gameflex-retrogaming (cgo, la glibc de Debian 12), l'AppImage dans l'atelier (Dockerfile).
+# sur Debian 12 (program.Dockerfile), l'AppImage dans l'atelier (Dockerfile).
 #
 # `GAMEFLEX_DOWNLOADS_URL` (un banc d'essai, launch.sh ; comme pour son APK, src/mobileapp/docker-entrypoint.sh) :
 # l'adresse où le programme cherche sa mise à jour, et l'AppImage, son .zsync et sa fiche servis sous le /downloads
@@ -31,11 +31,15 @@ fail() {
 }
 
 # L'ARCHITECTURE (chantier 93, P5) : x86_64 (un PC, par défaut) ou aarch64 (un Raspberry Pi, `ARCH=aarch64`) — le
-# programme compilé en croisé (cross-arm64.Dockerfile), l'atelier construit en arm64 par l'émulateur qemu-user.
+# programme compilé en croisé (program.Dockerfile), l'atelier construit en arm64 par l'émulateur qemu-user.
 arch=${ARCH:-x86_64}
 case "$arch" in
     x86_64) platform=linux/amd64 ;;
-    aarch64) platform=linux/arm64 ;;
+    # L'atelier arm64 tourne sous qemu-user, enregistré dans le noyau — l'enregistrement tombe à chaque redémarrage :
+    # sans lui, l'atelier mourait sur « exec format error », après le programme déjà compilé.
+    aarch64) platform=linux/arm64
+        [ "$(uname -m)" = aarch64 ] || [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] \
+            || fail "l'émulateur arm64 (qemu-user) n'est pas enregistré dans le noyau : voir tools/os/README.md" ;;
     *) fail "architecture inconnue : $arch (x86_64 ou aarch64)" ;;
 esac
 downloads=${GAMEFLEX_DOWNLOADS_URL:-}
@@ -75,17 +79,17 @@ mkdir -p "$out/program"
 if [ -d src/mobileapp/kernel/cmd/desktop ]; then
     built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     echo "→ le programme du PC ($version, $built_at), depuis ses sources"
-    image=gameflex-retrogaming:latest
-    if [ "$arch" = aarch64 ]; then
-        image=gameflex-desktop-cross-arm64:latest
-        docker build -q -t "$image" -f tools/appimage/cross-arm64.Dockerfile tools/appimage >/dev/null
-    fi
+    image=gameflex-desktop-program:$arch
+    docker build -q --target "$arch" -t "$image" -f tools/appimage/program.Dockerfile tools/appimage >/dev/null
     docker run --rm --entrypoint sh -e CGO_ENABLED=1 -e GOTOOLCHAIN=auto -e GOFLAGS=-buildvcs=false \
         -v gameflex-gomod-cache:/go/pkg/mod -v "$PWD/src/mobileapp:/workspace" -v "$PWD/src/microservices/shared:/shared" \
         -v "$PWD/src/microservices/kernel/extras/credential/src:/credential" -v "$PWD/$out/program:/program" \
         -w /workspace/kernel "$image" \
         -c "export PATH=\$PATH:/usr/local/go/bin; go build -trimpath -ldflags='-s -w -checklinkname=0 -X main.version=$version -X main.builtAt=$built_at -X main.downloadsURL=$downloads' \
             -o /program/gameflex-desktop ./cmd/desktop && chown -R $(id -u):$(id -g) /program"
+    # CE QU'IL DEMANDE AU SYSTÈME : plus que la glibc 2.34, il ne se lancerait plus sur Ubuntu 22.04 ni Debian 12.
+    needs=$(docker run --rm --entrypoint sh -v "$PWD/$out/program:/program:ro" "$image" -c "readelf -W -V /program/gameflex-desktop" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
+    [ "$(printf '%s\n' GLIBC_2.34 "$needs" | sort -V | tail -1)" = GLIBC_2.34 ] || fail "le programme du PC demande $needs : le construire sur un système plus ancien (program.Dockerfile)"
     rm -rf "${out:?}/program/window"
     mkdir -p "$out/program/window"
     cp src/mobileapp/kernel/cmd/desktop/window/main.js src/mobileapp/kernel/cmd/desktop/window/guide.js src/mobileapp/kernel/cmd/desktop/window/package.json "$out/program/window/"

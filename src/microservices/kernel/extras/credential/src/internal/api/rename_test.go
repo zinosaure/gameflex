@@ -48,22 +48,19 @@ func TestTheNameTakenFromTheOtherServerCanBeChanged(t *testing.T) {
 		t.Fatalf("un accès sans nom : %d, attendu 400", got.Code)
 	}
 
-	// Une connexion : son nom change, son échéance reste.
-	created := newConnection(t, server, 2, "192.168.1.50", "24h")
-	var before, after string
-	_ = db.QueryRow(`SELECT expires_at FROM account_tokens WHERE id = ?`, created.ID).Scan(&before)
-	if got := connectionCall(server, server.handleExtendMyAccountToken, 2, created.ID, `{"label":"La télé du salon"}`); got.Code != http.StatusOK ||
-		!strings.Contains(got.Body.String(), `"label":"La télé du salon"`) {
+	// Une connexion : son nom change, l'exigence de son code PIN reste.
+	created, err := server.createAccountToken(2, "192.168.1.50", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := connectionCall(server, server.handleUpdateMyAccountToken, 2, created.ID, `{"label":"La télé du salon"}`); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"label":"La télé du salon"`) || !strings.Contains(got.Body.String(), `"pin_required":true`) {
 		t.Fatalf("renommer la connexion : %d %s", got.Code, got.Body.String())
 	}
-	_ = db.QueryRow(`SELECT expires_at FROM account_tokens WHERE id = ?`, created.ID).Scan(&after)
-	if before != after {
-		t.Fatalf("renommer a changé l'échéance : %s → %s", before, after)
-	}
-	if got := connectionCall(server, server.handleExtendMyAccountToken, 2, created.ID, `{"label":""}`); got.Code != http.StatusBadRequest {
+	if got := connectionCall(server, server.handleUpdateMyAccountToken, 2, created.ID, `{"label":""}`); got.Code != http.StatusBadRequest {
 		t.Fatalf("une connexion sans nom : %d, attendu 400", got.Code)
 	}
-	if got := connectionCall(server, server.handleExtendMyAccountToken, 3, created.ID, `{"label":"x"}`); got.Code == http.StatusOK {
+	if got := connectionCall(server, server.handleUpdateMyAccountToken, 3, created.ID, `{"label":"x"}`); got.Code == http.StatusOK {
 		t.Fatalf("la connexion d'un autre se renomme : %d", got.Code)
 	}
 }

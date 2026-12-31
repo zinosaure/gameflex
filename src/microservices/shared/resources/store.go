@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gameflex/storage"
 )
 
 // Kinds — les genres de ressource.
@@ -94,18 +96,13 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// saveLocked — écrit le document (fichier temporaire puis renommage : une coupure ne laisse pas un fichier tronqué).
 func (s *Store) saveLocked() error {
 	text, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, text, 0o600); err != nil {
-		return err
-	}
 
-	return os.Rename(tmp, s.path)
+	return storage.WriteFile(s.path, text, 0o600)
 }
 
 func loadKey(path string) ([]byte, error) {
@@ -124,7 +121,7 @@ func loadKey(path string) ([]byte, error) {
 		return nil, err
 	}
 
-	return key, os.WriteFile(path, []byte(hex.EncodeToString(key)+"\n"), 0o600)
+	return key, storage.WriteFile(path, []byte(hex.EncodeToString(key)+"\n"), 0o600)
 }
 
 func (s *Store) seal(plain string) (string, error) {

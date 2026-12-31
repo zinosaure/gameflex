@@ -119,6 +119,12 @@ type HTTPHost struct {
 	// shadersMu, shaders — la dernière rafale de compilation poussée (PushShaders), pour l'onglet qui arrive pendant.
 	shadersMu sync.Mutex
 	shaders   map[string]any
+	// textFieldMu, textField — le champ de texte qui a le curseur (PushTextField), pour l'onglet qui arrive pendant.
+	textFieldMu sync.Mutex
+	textField   TextField
+	// installStepMu, installStep — l'étape en cours d'une installation (PushInstallStep), pour l'onglet qui arrive pendant.
+	installStepMu sync.Mutex
+	installStep   InstallStep
 }
 
 type hostSocket struct {
@@ -250,6 +256,11 @@ func (httpHost *HTTPHost) PushShaders(compiling bool, count int) {
 	httpHost.shadersMu.Lock()
 	httpHost.shaders = message
 	httpHost.shadersMu.Unlock()
+	httpHost.tellAll(message)
+}
+
+// tellAll — le même message à tous les onglets de la partie, joueurs et spectateurs.
+func (httpHost *HTTPHost) tellAll(message map[string]any) {
 	httpHost.sockets.Range(func(_, value any) bool {
 		_ = value.(*hostSocket).write(message)
 
@@ -264,6 +275,68 @@ func (httpHost *HTTPHost) sendShadersTo(socketID string) {
 	httpHost.shadersMu.Unlock()
 	if message != nil && message["compiling"] == true {
 		_ = httpHost.sendTo(socketID, message)
+	}
+}
+
+// TextField — LE CHAMP DE TEXTE QUI A LE CURSEUR dans la fenêtre du jeu (`#1101`) : où, en parts de l'image ; Clicked, le joueur vient de
+// cliquer dedans ; Secret, un mot de passe. Sans champ, On est faux.
+type TextField struct {
+	On      bool
+	X, Y    float64
+	Clicked bool
+	Secret  bool
+}
+
+func (field TextField) message() map[string]any {
+	return map[string]any{"type": "textfield", "on": field.On, "x": field.X, "y": field.Y, "clicked": field.Clicked, "secret": field.Secret}
+}
+
+// PushTextField le dit à tous les onglets de la partie : celui qui joue ouvre son clavier.
+func (httpHost *HTTPHost) PushTextField(field TextField) {
+	httpHost.textFieldMu.Lock()
+	httpHost.textField = field
+	httpHost.textField.Clicked = false
+	httpHost.textFieldMu.Unlock()
+	httpHost.tellAll(field.message())
+}
+
+// sendTextFieldTo — un onglet qui arrive un champ actif le sait tout de suite, sans le clic de tout à l'heure ; sans champ, rien.
+func (httpHost *HTTPHost) sendTextFieldTo(socketID string) {
+	httpHost.textFieldMu.Lock()
+	field := httpHost.textField
+	httpHost.textFieldMu.Unlock()
+	if field.On {
+		_ = httpHost.sendTo(socketID, field.message())
+	}
+}
+
+// InstallStep — L'ÉTAPE EN COURS D'UNE INSTALLATION QUI EN A PLUSIEURS (`#1103`) : son numéro, leur nombre et son programme. Hors d'une étape, Number est 0 ; Failed,
+// l'installation n'a pas donné de jeu, et la partie qui finit n'est pas « un jeu qui s'est arrêté » (EndBecauseGameExited).
+type InstallStep struct {
+	Number, Count int
+	Name          string
+	Failed        bool
+}
+
+func (step InstallStep) message() map[string]any {
+	return map[string]any{"type": "installstep", "number": step.Number, "count": step.Count, "name": step.Name, "failed": step.Failed}
+}
+
+// PushInstallStep la dit à tous les onglets de la partie.
+func (httpHost *HTTPHost) PushInstallStep(step InstallStep) {
+	httpHost.installStepMu.Lock()
+	httpHost.installStep = step
+	httpHost.installStepMu.Unlock()
+	httpHost.tellAll(step.message())
+}
+
+// sendInstallStepTo — un onglet qui arrive pendant une étape la connaît tout de suite ; hors d'une étape, rien.
+func (httpHost *HTTPHost) sendInstallStepTo(socketID string) {
+	httpHost.installStepMu.Lock()
+	step := httpHost.installStep
+	httpHost.installStepMu.Unlock()
+	if step.Number > 0 {
+		_ = httpHost.sendTo(socketID, step.message())
 	}
 }
 
@@ -532,6 +605,8 @@ func (httpHost *HTTPHost) serveSocket(w http.ResponseWriter, r *http.Request) {
 
 	httpHost.Host.Attach(socketID, username)
 	httpHost.sendShadersTo(socketID)
+	httpHost.sendTextFieldTo(socketID)
+	httpHost.sendInstallStepTo(socketID)
 
 	for {
 		var message struct {
@@ -621,15 +696,15 @@ func (httpHost *HTTPHost) playsElsewhere(username string) bool {
 		return false
 	}
 
+	client, address := kernelClient(httpHost.config.KernelURL, 2*time.Second)
 	request, err := http.NewRequest(http.MethodGet,
-		strings.TrimSuffix(httpHost.config.KernelURL, "/")+"/internal/sessions/"+url.PathEscape(httpHost.config.SessionID)+
-			"/elsewhere/"+url.PathEscape(username), nil)
+		address+"/internal/sessions/"+url.PathEscape(httpHost.config.SessionID)+"/elsewhere/"+url.PathEscape(username), nil)
 	if err != nil {
 		return false
 	}
 	request.Header.Set("X-Internal-Secret", httpHost.config.InternalSecret)
 
-	response, err := (&http.Client{Timeout: 2 * time.Second}).Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		log.Printf("[session %s] le kernel ne répond pas sur %s — le child décide seul : %v",
 			httpHost.config.SessionID, username, err)
@@ -819,9 +894,8 @@ func (httpHost *HTTPHost) reportLoop() {
 		return
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
-	endpoint := strings.TrimSuffix(httpHost.config.KernelURL, "/") +
-		"/internal/sessions/" + httpHost.config.SessionID + "/mirror"
+	client, address := kernelClient(httpHost.config.KernelURL, 5*time.Second)
+	endpoint := address + "/internal/sessions/" + httpHost.config.SessionID + "/mirror"
 
 	for range httpHost.reports {
 		body, err := json.Marshal(httpHost.Host.Snapshot())

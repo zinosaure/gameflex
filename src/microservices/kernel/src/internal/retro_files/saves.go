@@ -28,17 +28,27 @@ type userSaveEntry struct {
 	Title     string    `json:"title"`
 	Slot      int       `json:"slot"`
 	Timestamp time.Time `json:"timestamp"`
+	// Copy — la copie jouée, d'une archive qui en tient plusieurs (metadata.PlayedCopy) : elle suit l'état chez un autre serveur.
+	Copy string `json:"copy,omitempty"`
 }
 
-// lookupCatalogTitle resolves a catalog id (RomEntry.Reference/Title's own
-// id, see catalog.go) back to its human display title — same
-// ensureCatalogScanned/RLock pattern as ListCatalog/ResolveCatalogRom.
-func lookupCatalogTitle(root, id string) (string, bool) {
-	catalog := ensureCatalogScanned(root)
-	catalog.mu.RLock()
-	defer catalog.mu.RUnlock()
-	e, ok := catalog.byID[id]
-	return e.Title, ok
+// titlesIn — le titre d'une référence (RomEntry.Reference) dans les catalogues de ces racines, la première qui l'a : chacun ne
+// se lit qu'une fois, pour toutes les sauvegardes.
+func titlesIn(roots ...string) func(reference string) (string, bool) {
+	read := make([]*catalogue, 0, len(roots))
+	for _, root := range roots {
+		read = append(read, gamesOf(root))
+	}
+
+	return func(reference string) (string, bool) {
+		for _, games := range read {
+			if e, ok := games.byID[reference]; ok {
+				return e.Title, true
+			}
+		}
+
+		return "", false
+	}
 }
 
 // ListUserSaveStates walks {savesRoot}/{username}/states/{consoleId}/*.state
@@ -61,6 +71,7 @@ func ListUserSaveStates(romsRoot, savesRoot, username string, otherRoots ...stri
 		return nil, err
 	}
 
+	titleOf := titlesIn(append([]string{romsRoot}, otherRoots...)...)
 	var out []userSaveEntry
 	for _, cd := range consoleDirs {
 		if !cd.IsDir() {
@@ -88,13 +99,7 @@ func ListUserSaveStates(romsRoot, savesRoot, username string, otherRoots ...stri
 				continue
 			}
 			reference := m[1]
-			title, ok := lookupCatalogTitle(romsRoot, reference)
-			for _, root := range otherRoots {
-				if ok {
-					break
-				}
-				title, ok = lookupCatalogTitle(root, reference)
-			}
+			title, ok := titleOf(reference)
 			if !ok {
 				title = reference
 			}

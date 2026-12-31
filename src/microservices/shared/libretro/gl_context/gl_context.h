@@ -50,6 +50,9 @@ gl_context *gl_context_create(int context_type, int major, int minor, const char
 // on success.
 int gl_context_resize(gl_context *ctx, int width, int height);
 
+// gl_context_renderer — qui dessine : la carte, ou « llvmpipe » quand c'est le processeur.
+const char *gl_context_renderer(gl_context *ctx);
+
 // gl_context_framebuffer returns the FBO name the core should render into —
 // what get_current_framebuffer (struct retro_hw_render_callback) reports
 // back to the core on every frame.

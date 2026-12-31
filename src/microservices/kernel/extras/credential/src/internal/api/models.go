@@ -8,10 +8,11 @@ import (
 	"time"
 )
 
-// now mirrors the Python defaults: a naive local timestamp, the same shape
-// SQLAlchemy stored.
+// now — LES DATES DE LA BASE SONT EN UTC, sans le dire (« 2026-12-28 02:05:32.78 », l'héritage du service Python). Elles étaient à
+// l'heure de la machine : la même chose dans un conteneur, qui n'a pas d'autre fuseau ; sur un PC réglé à Paris, le pilote
+// SQLite, qui relit une colonne DATETIME comme de l'UTC, les rendait en avance d'une heure (`#1050`).
 func now() string {
-	return time.Now().Format("2006-01-02 15:04:05.999999")
+	return time.Now().UTC().Format("2006-01-02 15:04:05.999999")
 }
 
 // ── Row shapes (mirror the Python SchemaResponse models exactly) ──
@@ -46,6 +47,16 @@ type userResponse struct {
 	// (`#853`). Null, non (account_state.go).
 	SuspendedAt   any `json:"suspended_at"`
 	DeactivatedAt any `json:"deactivated_at"`
+	// PinRequired — à une session fédérée seulement (`/auth/me`) : sa connexion exige-t-elle À L'INSTANT « Mon code PIN
+	// de fédération » avant chaque partie (pin.go) ? La session la disait à son ouverture, et elle dure des jours : la
+	// page du kiosque la relit ici avant de fermer l'écran du lancement. Absent ailleurs.
+	PinRequired *bool `json:"pin_required,omitempty"`
+	// RemoteAdmin — à une session fédérée seulement : sa connexion permet-elle « Ce serveur peut m'administrer », pour un
+	// compte qui le peut (remote_admin.go) ? Le menu de la page d'en face en grise les Réglages avancés. Absent ailleurs.
+	RemoteAdmin *bool `json:"remote_admin,omitempty"`
+	// Appearance — à son titulaire seulement (ownAccount) : l'apparence de l'interface qu'il a choisie (`#1073`,
+	// appearanceOf) ; absente, celle d'un compte neuf.
+	Appearance json.RawMessage `json:"appearance,omitempty"`
 }
 
 // userColumns — les colonnes d'un compte, dans l'ordre que scanUser lit.
@@ -59,8 +70,12 @@ type historyResponse struct {
 	Reference   string `json:"reference"`
 	Title       any    `json:"title"`
 	GoSessionID any    `json:"go_session_id"`
-	StartedAt   any    `json:"started_at"`
-	EndedAt     any    `json:"ended_at"`
+	// Role — ce qu'on y a fait : sa partie, celle d'un autre une manette en main, ou regardée (usage.go).
+	Role      string `json:"role"`
+	StartedAt any    `json:"started_at"`
+	EndedAt   any    `json:"ended_at"`
+	// BytesReceived — ce que la page a reçu pendant la partie (chantier 109) ; null pour celles d'avant.
+	BytesReceived any `json:"bytes_received"`
 }
 
 type controllerMappingResponse struct {
@@ -122,6 +137,18 @@ func text(raw sql.NullString) any {
 	return raw.String
 }
 
+// nullableInt — un entier qui peut manquer : null plutôt que 0, qui dirait « rien reçu » d'une partie jamais mesurée.
+func nullableInt(raw sql.NullInt64) any {
+	if !raw.Valid {
+		return nil
+	}
+
+	return raw.Int64
+}
+
+// isoDatetime — une date de la base telle que la page la lit, TOUJOURS AVEC SON FUSEAU (`#1050`). Le pilote rend une colonne
+// DATETIME en RFC 3339 ; une expression (`MAX(started_at)`) revient telle qu'elle est écrite, sans fuseau, et un navigateur
+// en France la lisait comme une heure d'ici : une heure trop tôt.
 func isoDatetime(raw sql.NullString) any {
 	if !raw.Valid {
 		return nil
@@ -134,6 +161,10 @@ func isoDatetime(raw sql.NullString) any {
 			value = strings.TrimSuffix(value, ".")
 		}
 	}
+	if _, err := time.Parse("2006-01-02T15:04:05.999999999", value); err == nil {
+		return value + "Z"
+	}
+
 	return value
 }
 

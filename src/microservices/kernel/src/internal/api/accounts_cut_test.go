@@ -124,14 +124,12 @@ func TestTheThreeRefusalsComeInOrder(t *testing.T) {
 	server.accounts = store
 	auth.SetGate(store.Admit)
 	t.Cleanup(func() { auth.SetGate(nil) })
-	store.SetRights([]accounts.Access{{ID: 7, Consoles: []string{"retro", "rp-ps5"}}}, []string{"ps5"})
+	store.SetDisabled([]string{"ps5"})
 	store.Replace([]accounts.Account{
 		{Username: "marc", RoleLevel: accounts.RoleUser, Consoles: []string{"*"}},
 		{Username: "lea", RoleLevel: accounts.RoleUser, Consoles: []string{"retro"}},
 	})
 	marc := auth.Claims{Username: "marc"}
-	viaAccess := auth.Claims{Username: "marc", Acc: 7}
-	viaRevoked := auth.Claims{Username: "marc", Acc: 8}
 
 	for _, check := range []struct {
 		claims  auth.Claims
@@ -139,17 +137,14 @@ func TestTheThreeRefusalsComeInOrder(t *testing.T) {
 		want    string
 	}{
 		{marc, "ps5", "consoleDisabled"},
-		{viaAccess, "ps5", "consoleDisabled"},
 		{marc, "ps4", ""},
-		{viaAccess, "ps4", "federationDisabled"},
-		{viaAccess, "nes", ""},
-		{viaAccess, "rp-ps5", ""},
-		{viaRevoked, "nes", "federationDisabled"},
+		// « PC (Ports) » est une console à part (`#1102`) : la PS5 coupée, ses jeux portés se jouent.
+		{marc, "ports", ""},
 		{auth.Claims{Username: "lea"}, "snes", ""},
 		{auth.Claims{Username: "lea"}, "ps4", "consoleNotGranted"},
 	} {
 		if got := refusal(check.claims, check.console); got != check.want {
-			t.Fatalf("%s (accès %d) sur %s : %q, attendu %q", check.claims.Username, check.claims.Acc, check.console, got, check.want)
+			t.Fatalf("%s sur %s : %q, attendu %q", check.claims.Username, check.console, got, check.want)
 		}
 	}
 }
@@ -235,9 +230,8 @@ func TestCutSessionsCloseTheOlderChannelsIn1008(t *testing.T) {
 // compte de marc, chacun par sa connexion ; la révocation de l'une ferme son canal, l'autre reste.
 func TestARevokedConnectionClosesOnlyItsChannels(t *testing.T) {
 	server, httpServer := facadeTestServer(t)
-	until := time.Now().Add(24 * time.Hour)
 	store := accountsTestStore(t, server, accounts.Account{ID: 2, Username: "marc", RoleLevel: accounts.RoleUser, Consoles: []string{"*"},
-		Tokens: []accounts.TokenState{{Generation: "bbbb2222", ExpiresAt: until}, {Generation: "cccc3333", ExpiresAt: until}}})
+		Tokens: []accounts.TokenState{{Generation: "bbbb2222"}, {Generation: "cccc3333"}}})
 	dial := func(fed string) *websocket.Conn {
 		t.Helper()
 		page, _, err := facadeTestDial(t, httpServer, testToken(t, auth.Claims{Username: "marc", Fed: fed, RegisteredClaims: jwt.RegisteredClaims{Subject: "2"}}))
@@ -252,7 +246,7 @@ func TestARevokedConnectionClosesOnlyItsChannels(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	store.Replace([]accounts.Account{{ID: 2, Username: "marc", RoleLevel: accounts.RoleUser, Consoles: []string{"*"},
-		Tokens: []accounts.TokenState{{Generation: "cccc3333", ExpiresAt: until}}}})
+		Tokens: []accounts.TokenState{{Generation: "cccc3333"}}}})
 	if code := closeCode(t, revoked); code == 0 {
 		t.Fatal("le canal de la connexion révoquée est resté ouvert")
 	}

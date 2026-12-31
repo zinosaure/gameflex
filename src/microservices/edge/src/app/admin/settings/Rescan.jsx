@@ -1,0 +1,54 @@
+import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { fetchListing, rescanListing } from "../../libs/api.js";
+import { toast } from "../../shell/Toasts.jsx";
+import SettingsPage from "../../settings/SettingsPage.jsx";
+import { ActionButton } from "../../bricks/ActionButton.jsx";
+import { GuideSection } from "../../bricks/GuideSection.jsx";
+import { Section } from "../../bricks/Section.jsx";
+import { dateTime } from "../../libs/format.js";
+
+// LES PAGES D'ADMINISTRATION PORTÉES DE LA WEBAPP (profile/settings/admin) : le même
+// comportement et les mêmes routes d'API, à la manière du launcher — une page des réglages
+// chacune (SettingsPage.jsx), composée des briques de la direction C (bricks/) : ses groupes, ses
+// lignes, ses champs, sa recherche et sa pagination ceux de Skeleton (Forms.jsx), la croix y circule, FR/EN.
+// Un geste qui retire quelque chose est une ligne de « Danger », en bas de sa page, et se confirme dans la
+// fenêtre de Skeleton, comme dans la webapp ; un geste qui n'appartient à aucun groupe est une ligne de « Plus »
+// (le porteur, 2026-11-13 : « Les boutons orphelins […] ne doivent pas être des boutons mais des liens »).
+
+
+// TOUT RESCANNER (40 des modèles) : le listing de cette machine, sa date en aide, et le geste qui le refait — une
+// ligne de son groupe, pas un bouton ; son tourniquet à la place de la valeur le temps du travail.
+export function RescanPage() {
+    const { t, i18n } = useTranslation();
+    const [updatedAt, setUpdatedAt] = useState(undefined);
+    const [pending, setPending] = useState(false);
+
+    useEffect(() => {
+        fetchListing().then((answer) => setUpdatedAt(answer.ok ? answer.data?.updatedAt || null : null));
+    }, []);
+
+    const rescan = async () => {
+        setPending(true);
+        const answer = await rescanListing();
+        setPending(false);
+
+        if (answer.ok) {
+            setUpdatedAt(answer.data?.updatedAt || null);
+            toast(t("settings.rescanned"), "success");
+        } else {
+            toast(answer.errorMessage || t("settings.actionFailed"), "danger");
+        }
+    };
+
+    return (
+        <SettingsPage title={t("settings.items.rescan.label")} parent="/admin/settings">
+            <Section title={t("settings.listingTitle")}
+                help={updatedAt === undefined ? t("settings.loading") : updatedAt ? t("settings.listingFrom", { at: dateTime(updatedAt, i18n.language, "") }) : t("settings.listingNever")}
+                    sense="info">
+                <ActionButton id="sc-rescan" label={t("settings.rescanAll")} note={t("settings.rescanAllHelp")} pending={pending} onClick={rescan} />
+            </Section>
+            <GuideSection guides={[["library", "4-check-that-they-show-up"]]} />
+        </SettingsPage>
+    );
+}

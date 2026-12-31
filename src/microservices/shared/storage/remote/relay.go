@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
 )
 
@@ -39,8 +39,10 @@ var (
 )
 
 // Refusal — l'erreur d'une lecture chez un pair, telle que la page la lit :
-// 403 quand il refuse notre jeton, 502 quand il ne répond pas. La page dit
-// alors pourquoi il n'y a rien, au lieu d'une liste vide qui ne dit rien.
+// 403 quand il refuse notre jeton, 409 quand il parle une autre version de la
+// fédération (`peerOutdated`, `selfOutdated` : lequel mettre à jour), 502 quand
+// il ne répond pas. La page dit alors pourquoi il n'y a rien, au lieu d'une
+// liste vide qui ne dit rien.
 func Refusal(err error) *StatusError {
 	var already *StatusError
 	if errors.As(err, &already) {
@@ -49,55 +51,33 @@ func Refusal(err error) *StatusError {
 	if errors.Is(err, ErrDenied) {
 		return refusedAccess
 	}
+	if code := Outdated(err); code != "" {
+		return &StatusError{Status: http.StatusConflict, Code: code, Message: err.Error()}
+	}
 
 	return notAnswering
 }
 
-// Relay — le jeu, relayé tel quel ; `game` est ce que la copie de son listing
-// annonce (Copies.Game). Une `*StatusError` rendue AVANT le premier octet est
-// à répondre par l'appelant ; une autre erreur arrive après : le navigateur a
-// abandonné, ou le pair a coupé — il n'y a plus qu'à la noter.
+// Relay — le jeu `reference` de ce pair, relayé tel quel : entier, ou repris où le navigateur s'était arrêté (`Range`,
+// issue #185). Une `*StatusError` rendue AVANT le premier octet est à répondre par l'appelant ; une autre erreur arrive
+// après : le navigateur a abandonné, ou le pair a coupé. Il n'y a plus qu'à la noter, puis à couper à son tour
+// (http.ErrAbortHandler) : le navigateur redemandera la suite, au lieu de ranger un jeu tronqué.
 //
 // `ctx` de la requête borne le transfert (StreamRom) : un navigateur qui
 // abandonne coupe aussi la lecture chez le pair.
-func Relay(w http.ResponseWriter, r *http.Request, peer Peer, consoleID string, game listing.Item) error {
+func Relay(w http.ResponseWriter, r *http.Request, peer Peer, consoleID, reference string) error {
 	client, err := New(peer.Link, peer.Token)
 	if err != nil {
 		return notAnswering
 	}
 	// La source choisie par la page, quand le serveur en propose plusieurs (chantier 61, listing.Item.Sources).
-	response, err := client.PreferSource(r.URL.Query().Get("source")).StreamRom(r.Context(), consoleID, game.ID)
+	response, err := client.PreferSource(r.URL.Query().Get("source")).StreamRom(r.Context(), consoleID, reference, resumption(r))
 	if err != nil {
 		return Refusal(err)
 	}
 	defer response.Body.Close()
 
-	for _, header := range []string{"Content-Type", "Content-Length", "Content-Disposition", "Last-Modified"} {
-		if value := response.Header.Get(header); value != "" {
-			w.Header().Set(header, value)
-		}
-	}
-	// UN TÉLÉPHONE NE NOMME PAS CE QU'IL SERT (`http.ServeFile`) : sans nom, le
-	// navigateur retomberait sur le ticket. Le nom vient alors de ce que le
-	// listing du pair annonce, par la règle du rapatriement.
-	if w.Header().Get("Content-Disposition") == "" {
-		name, err := FileName(game)
-		if err != nil {
-			return &StatusError{Status: http.StatusBadGateway, Code: "peer_unreachable", Message: err.Error()}
-		}
-		if game.Dir {
-			name += ".zip"
-		}
-		w.Header().Set("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(name, `"`, "")+`"`)
-	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return nil
-	}
-
-	_, err = io.Copy(w, response.Body)
-
-	return err
+	return PassThrough(w, r, response)
 }
 
 // notLent — le pair répond 404 ou 405 à la fiche d'un de ses jeux : il n'a plus ce jeu, ou sa version n'a pas ces
@@ -172,22 +152,6 @@ func relayMetadata(w http.ResponseWriter, r *http.Request, peer Peer, open func(
 	return err
 }
 
-// FileName — le nom sous lequel un jeu d'un pair arrive ici : téléchargé par le
-// navigateur, ou rangé dans la bibliothèque.
-//
-// LA RÈGLE DU RAPATRIEMENT (`storage.RomFileName`), et pas une seconde : un
-// DOSSIER garde son titre, sans extension (il arrive zippé) ; un FICHIER prend
-// l'extension du fichier que son listing annonce — la référence d'un jeu est
-// un UUID, et le titre seul donnait « Super Mario 64 », sans rien qui dise un
-// jeu N64 (2026-10-10).
-func FileName(game listing.Item) (string, error) {
-	if game.Dir {
-		return storage.RomFileName(game.Name, nil)
-	}
-
-	return storage.RomFileName(game.Name, game.Files)
-}
-
 // LE RELAIS DE LA FÉDÉRATION (chantier 83) — un serveur qu'un ami nous relaie se lit CHEZ L'AMI, sous
 // `/api/v1/federation/relay/<id>` : un pair virtuel, dont l'adresse est celle du relais suivie de ce préfixe, et le
 // jeton celui qu'on a chez le relais. Le reste du paquet le traite comme un pair direct.
@@ -206,11 +170,60 @@ func RelayID(viaID, id int64) int64 {
 	return -(viaID*1_000_000 + id)
 }
 
-// Forward — une demande (GET ou HEAD) relayée telle quelle à ce serveur, son chemin et sa requête, avec notre jeton
-// chez lui : le relais de la fédération la rend à l'appareil qui l'a faite. Pas d'échéance : un jeu se télécharge par
-// là.
-func (server *Server) Forward(ctx context.Context, method, pathAndQuery string) (*http.Response, error) {
-	return server.send(ctx, method, pathAndQuery, server.relay)
+// Forward — une demande relayée telle quelle à ce serveur, son chemin, sa requête et son corps (GET, HEAD, ou le POST d'un
+// paquet de petits fichiers), avec notre jeton chez lui : le relais de la fédération la rend à l'appareil qui l'a faite
+// (PassThrough). Pas d'échéance : un jeu se télécharge par là, et se reprend (`Range`, `If-Range`, `#998`).
+func (server *Server) Forward(r *http.Request, pathAndQuery string) (*http.Response, error) {
+	return server.sendWith(r.Context(), r.Method, pathAndQuery, r.Body, resumption(r), server.transfers)
+}
+
+// resumption — où cette demande reprend un fichier, à redire à qui le tient.
+func resumption(r *http.Request) http.Header {
+	resumed := http.Header{}
+	for _, header := range []string{"Range", "If-Range"} {
+		if value := r.Header.Get(header); value != "" {
+			resumed.Set(header, value)
+		}
+	}
+
+	return resumed
+}
+
+// forwardedHeaders — ce qu'un relais garde de la réponse de l'origine : le nom et le poids d'un fichier, où il reprend, son
+// empreinte.
+var forwardedHeaders = []string{"Content-Type", "Content-Length", "Content-Disposition", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag",
+	"Cache-Control", gamecopy.SumHeader}
+
+// PassThrough — la réponse de l'origine, rendue telle quelle ; l'erreur dit qu'elle s'est arrêtée en route.
+func PassThrough(w http.ResponseWriter, r *http.Request, response *http.Response) error {
+	for _, header := range forwardedHeaders {
+		if value := response.Header.Get(header); value != "" {
+			w.Header().Set(header, value)
+		}
+	}
+	var out io.Writer = w
+	if response.ContentLength < 0 {
+		w.Header().Set("X-Accel-Buffering", "no")
+		out = live{w}
+	}
+	w.WriteHeader(response.StatusCode)
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	_, err := io.Copy(out, response.Body)
+
+	return err
+}
+
+// live — une réponse sans taille annoncée part au fil de l'eau : retenir les espaces d'une réponse qui se calcule
+// (federation, patiently) ferait croire au silence celui qui l'attend derrière le relais.
+type live struct{ http.ResponseWriter }
+
+func (w live) Write(data []byte) (int, error) {
+	written, err := w.ResponseWriter.Write(data)
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+
+	return written, err
 }
 
 // relayablePaths — les routes du catalogue qu'un relais repasse (sous `/api/v1/federation`) : le listing, les
@@ -254,7 +267,6 @@ func RelayedListing(path string, body io.Reader) (map[string]json.RawMessage, er
 	}
 	set := func(name string, value any) { fields[name], _ = json.Marshal(value) }
 	set("scopes", []string{"catalog"})
-	set("consoles", []string{})
 	set("relayAllowed", false)
 	set("relayed", []listing.RelayedServer{})
 	if path == "/listing" {

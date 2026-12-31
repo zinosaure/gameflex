@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { playSound, wakeAudio } from "./sounds.js";
 import { padKind, setInputKind } from "./glyphs.js";
 import { padButtons } from "../engine/libs/gamepad-preferences.js";
+import { connectedGamepads } from "../engine/libs/key-mapping.js";
+import { isSessionPad } from "../engine/libs/standard-pad.js";
 
 // UNE SEULE NAVIGATION, pour le clavier, la croix d'une manette (Gamepad API)
 // et la télécommande d'un téléviseur — le doigt et la souris passent par les
@@ -14,8 +16,8 @@ import { padButtons } from "../engine/libs/gamepad-preferences.js";
 // il voit la flèche (`direction`) et A (`activate`) avant l'algorithme — les
 // consoles et la bibliothèque gardent HAUT et BAS pour changer de page — et dit
 // ce que font Retour, X, Y, L2/R2, Select et Start. Un geste qu'aucun écran ne
-// prend va à la barre du haut (Shell.jsx) : L2/R2 parcourent l'en-tête, Select ouvre
-// et referme les réglages, Start ramène à En direct — sur tous les écrans.
+// prend va à la barre du haut (Shell.jsx) : L2/R2 la parcourent, Select ouvre et
+// referme les réglages, Start ramène à En direct — sur tous les écrans. Pendant une question (use-confirm.jsx), rien de tout cela : elle attend sa réponse.
 //
 // UNE TOUCHE PAR GESTE (le porteur, 2026-11-12, à la vraie manette). La manette suit
 // la disposition standard de la Gamepad API ; le clavier a un équivalent pour chacune :
@@ -30,14 +32,19 @@ import { padButtons } from "../engine/libs/gamepad-preferences.js";
 //                         Carré
 //   Y                     bouton nord (3) —       Y
 //                         Triangle
-//   parcourir l'en-tête   L2, R2 (6, 7)           Q, E — PageUp, PageDown
-//   (onglets, raccourcis,   et la croix dans l'en-tête : gauche, droite
-//   réglages ; sans boucler)
-//   réglages (bascule)    Select (8)              M, Menu
+//   parcourir la barre    L2, R2 (6, 7)           Q, E — PageUp, PageDown
+//   du haut (le nom, les    et la croix dans la barre : gauche, droite
+//   onglets, la loupe,
+//   l'engrenage)
+//   les réglages          Select (8)              M, Menu
+//   (les ouvrir, les fermer)
 //   En direct (l'accueil) Start (9)               S
-//   le menu d'une partie  Home (16), ou le        Échap
-//   (la page de jeu)      bouton qu'on lui donne
-//                         (gamepad-preferences.js)
+//   la lettre d'avant,    L1, R1 (4, 5)           Maj + la lettre voulue
+//   d'après (une biblio-
+//   thèque, `#1040`)
+//   le menu d'une partie  Home (16), ou le        Échap, ou la touche réglée
+//   (la page de jeu ;     bouton qu'on lui donne  sur HOME
+//   l'ouvrir, le refermer) (gamepad-preferences.js)
 //
 // Ce que font A, B, X et Y selon l'écran :
 //   - les consoles : A ouvre la bibliothèque, où que soit la lumière (leurs réglages
@@ -45,12 +52,12 @@ import { padButtons } from "../engine/libs/gamepad-preferences.js";
 //   - la fiche d'un jeu : A lance le jeu (Jouer, Continuer, Reprendre — comme le
 //     bouton), B ferme le panneau ouvert, sinon éteint la lumière, sinon revient
 //     aux consoles ; Y ouvre les réglages du jeu, X la recherche ;
-//   - un panneau : A active, B le referme.
+//   - un panneau : A active, B le referme ; dans celui de la recherche, une lettre tapée va dans son champ (`typeTo`) ;
+//   - un réglage qui va s'enregistrer : X l'annule, le temps du décompte (`takeX`).
 // Les notifications n'ont plus de touche : elles restent sur la cloche.
 //
-// L1 et R1 (4, 5) ne font rien. Une croix tenue se répète (380 ms, puis toutes
-// les 110 ms). Chaque geste a son son (libs/sounds.js) : un déplacement, valider
-// (A), annuler (B). L1, R1, L3 et R3 sont libres.
+// Une croix tenue, L1 et R1 aussi, se répètent (380 ms, puis toutes les 110 ms). Chaque geste a son son (libs/sounds.js) : un déplacement, valider
+// (A), annuler (B). L3 et R3 sont libres.
 
 const stack = [];
 const root = () => document.documentElement;
@@ -88,6 +95,22 @@ export function pushScreenInput(handler) {
     };
 }
 
+// SEUL LE RETOUR CHANGE, le temps d'une ligne ouverte sur ses gestes (bricks/BandRow.jsx) : tout le reste va à l'écran du dessous. Rend de
+// quoi le retirer.
+export function pushScreenBack(back) {
+    const below = stack[stack.length - 1];
+    const entry = { get: () => ({ ...(below?.get() || {}), back }) };
+    stack.push(entry);
+
+    return () => {
+        const index = stack.indexOf(entry);
+
+        if (index >= 0) {
+            stack.splice(index, 1);
+        }
+    };
+}
+
 const top = () => stack.length ? stack[stack.length - 1].get() : {};
 
 // Ce qui se focalise : visible, actif, hors d'un calque inerte, et dans le
@@ -100,38 +123,132 @@ export const navigable = () => {
         .filter((element) => !element.disabled && element.offsetParent !== null && !element.closest("[inert]"));
 };
 
+// Ce qu'un conteneur montre vraiment : sans ce que couvrent ses bords (`scroll-padding`).
+const clearOf = (scroller, frame) => {
+    const style = getComputedStyle(scroller);
+
+    return { top: frame.top + (parseFloat(style.scrollPaddingTop) || 0), bottom: frame.bottom - (parseFloat(style.scrollPaddingBottom) || 0) };
+};
+
 // Faire défiler le conteneur (`data-scroller`) pour que l'élément choisi reste en vue.
 const reveal = (element, instant) => {
+    const file = element.closest("[data-slides]");
     const scroller = element.closest("[data-scroller]");
+
+    // UNE CARTE D'UNE FILE QUI DÉFILE DE CÔTÉ (bricks/Slides.jsx) : la file la montre en entier.
+    if (file) {
+        const box = element.getBoundingClientRect(), frame = file.getBoundingClientRect();
+        const left = box.left < frame.left + 4 ? box.left - frame.left - 4 : box.right > frame.right - 4 ? box.right - frame.right + 4 : 0;
+
+        if (left) {
+            file.scrollBy({ left, behavior: instant ? "auto" : "smooth" });
+        }
+    }
 
     if (!scroller) {
         return;
     }
     // Toute la ligne, pas seulement ce qui tient la lumière : l'interrupteur d'une SwitchRow ou le champ d'une TextRow
-    // sont sous leur titre, que la ligne amenée par le haut laissait sous l'en-tête du panneau (`#892`).
-    const box = (element.closest(".gf-row") || element).getBoundingClientRect(), frame = scroller.getBoundingClientRect();
+    // sont sous leur titre, que la ligne amenée par le haut laissait sous l'en-tête du panneau (`#892`). UNE LIGNE PLUS HAUTE QUE LA PLACE
+    // (un calendrier, sur un téléphone couché) ne se montre pas en entier : c'est alors ce qui tient la lumière.
+    const frame = scroller.getBoundingClientRect(), row = (element.closest(".gf-row") || element).getBoundingClientRect();
+    const box = row.height > frame.height * 0.8 ? element.getBoundingClientRect() : row;
     const margin = Math.min(box.height * 0.6, frame.height * 0.2);
     const behavior = instant ? "auto" : "smooth";
     // Le haut de l'élément reste toujours visible : sur un écran bas, une
     // jaquette plus haute que la place n'est jamais coupée par le haut.
     const edge = Math.min(margin, 16);
+    // CE QUI COUVRE LE HAUT DU CONTENEUR (`scroll-padding-top`) : la barre du haut, posée par-dessus une page — une ligne ne
+    // s'arrête pas dessous ; ni sous ce qui en couvre le bas (le décompte d'un enregistrement, bricks/save-countdown.jsx).
+    const { top, bottom } = clearOf(scroller, frame);
 
-    if (box.top < frame.top + edge) {
-        scroller.scrollBy({ top: box.top - frame.top - edge, behavior });
-    } else if (box.bottom > frame.bottom - margin) {
-        scroller.scrollBy({ top: Math.min(box.bottom - frame.bottom + margin, box.top - frame.top - edge), behavior });
+    if (box.top < top + edge) {
+        scroller.scrollBy({ top: box.top - top - edge, behavior });
+    } else if (box.bottom > bottom - margin) {
+        scroller.scrollBy({ top: Math.min(box.bottom - bottom + margin, box.top - top - edge), behavior });
     }
 };
 
-export const focusElement = (element, instant = false) => {
+// CE QUI VIENT DE S'OUVRIR À SA PLACE SE MONTRE EN ENTIER (bricks/BandRow.jsx, DropRow.jsx), au doigt aussi ; plus haut que l'écran, par son
+// haut. `last` : son dernier morceau, quand il en a deux (la ligne d'un choix, puis sa liste).
+export const revealWhole = (element) => {
+    const scroller = element?.closest("[data-scroller]");
+
+    if (!scroller) {
+        return;
+    }
+    const frame = scroller.getBoundingClientRect();
+    const whole = element.getBoundingClientRect();
+    const { top, bottom } = clearOf(scroller, frame);
+    const over = Math.min(whole.bottom - bottom + 16, whole.top - top - 8);
+
+    if (over > 0) {
+        scroller.scrollBy({ top: over, behavior: "smooth" });
+    }
+};
+// Le temps qu'un Fold s'ouvre (pieces.css, `.gf-fold`).
+export const FOLD_MS = 260;
+
+// AU DOIGT ET À LA SOURIS, la lumière ne se voit pas (`pointing` : onPointerDown, keyInput).
+export const pointing = () => root().classList.contains("pointing");
+
+// `still` : la lumière se pose sans que le conteneur défile.
+export const focusElement = (element, instant = false, still = false) => {
     if (!element) {
         return false;
     }
     element.focus({ preventScroll: true });
-    reveal(element, instant);
+    if (!still) {
+        reveal(element, instant);
+    }
 
     return true;
 };
+
+// LA LUMIÈRE REVIENT D'OÙ ELLE VENAIT quand un panneau s'en va (`#1048`) : la ligne ou le bouton d'où il s'est ouvert. Elle
+// s'éteignait, A n'ouvrait plus rien, et la croix repartait du haut de la page. Qui la pose ailleurs passe avant ; une page
+// qu'on a quittée entre-temps a la sienne ; une partie n'en a pas (Entrée y cliquerait le bouton du menu).
+let lastOpener = null;
+
+// CE QUI PART DE SA LISTE LÈGUE LA LUMIÈRE À SA VOISINE (bricks/BandRow.jsx) : un élément qu'on vient de retirer emporte la ligne d'où sa
+// question s'est ouverte. La lumière va à la voisine, tout de suite ou quand la question s'en va.
+const heirs = new WeakMap();
+export const bequeathLight = (leaving, heir) => {
+    heirs.set(leaving, heir);
+
+    if (leaving.contains(document.activeElement)) {
+        requestAnimationFrame(() => document.activeElement === document.body && heir?.isConnected && focusElement(heir, true));
+    }
+};
+const heirOf = (element) => {
+    for (let node = element; node; node = node.parentElement) {
+        if (heirs.has(node)) {
+            return heirs.get(node);
+        }
+    }
+
+    return null;
+};
+
+export function useLightBack() {
+    useEffect(() => {
+        // UNE QUESTION QUI EN SUIT UNE AUTRE s'ouvre quand rien n'a plus la lumière : elle revient d'où la première venait.
+        const opener = document.activeElement === document.body && lastOpener?.isConnected ? lastOpener : document.activeElement;
+        const { pathname } = window.location;
+        lastOpener = opener;
+
+        return () => {
+            requestAnimationFrame(() => {
+                const target = opener.isConnected ? opener : heirOf(opener);
+
+                if (document.activeElement === document.body && window.location.pathname === pathname && !navigationSuspended && !writable(target)
+                    && navigable().includes(target)) {
+                    focusElement(target, true);
+                }
+            });
+        };
+    }, []);
+}
 
 const resolve = (override) => {
     const custom = top().resolve?.(override);
@@ -143,8 +260,13 @@ const resolve = (override) => {
     return document.querySelector(`[data-key="${CSS.escape(override)}"]`);
 };
 
-// Un sélecteur natif ne s'ouvre pas à la manette : GAUCHE et DROITE y passent à
-// l'option suivante qui n'est pas grisée (l'événement `change` part comme au doigt).
+// CHOISIR UNE OPTION D'UN SÉLECTEUR, comme au doigt : l'événement `change` part (le `onChange` de React).
+export const chooseOption = (select, index) => {
+    select.selectedIndex = index;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+// GAUCHE et DROITE passent à l'option suivante qui n'est pas grisée, sans ouvrir la liste ; A l'ouvre (`activate`).
 export const cycleSelect = (select, step) => {
     const options = Array.from(select.options);
     let index = select.selectedIndex + step;
@@ -156,8 +278,7 @@ export const cycleSelect = (select, step) => {
     if (index < 0 || index >= options.length) {
         return false;
     }
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, options[index].value);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    chooseOption(select, index);
 
     return true;
 };
@@ -182,6 +303,11 @@ export const stepRange = (range, step) => {
 
     return true;
 };
+
+// UNE LIGNE FERMÉE QUI PASSE D'UNE VALEUR À LA SUIVANTE (SelectRow, `data-steps`) : GAUCHE et DROITE le lui demandent ; elle
+// l'annonce prise en l'arrêtant (`preventDefault`), sinon la croix en sort.
+export const STEP_EVENT = "gameflex-edge:step";
+const stepped = (element, step) => element?.dataset?.steps !== undefined && !element.dispatchEvent(new CustomEvent(STEP_EVENT, { detail: step, cancelable: true }));
 
 // UN PANNEAU QUI DÉFILE À LA CROIX : quand la commande suivante est loin sous le
 // bord (du texte entre les deux), ou qu'il n'y en a plus, HAUT et BAS font défiler
@@ -230,11 +356,33 @@ const leaveHeader = () => {
 // réglages), sans boucler ; un onglet reçoit la lumière, A l'ouvre. Bas rend la lumière à l'écran ; on y entre par HAUT
 // depuis le haut de l'écran (`enterHeader`), ou par L2 / R2. Les consoles et la bibliothèque, qui gardent HAUT et BAS
 // pour changer de page, y entrent par HAUT depuis leur première page (`#858`).
-const headerItems = () => Array.from(document.querySelectorAll(".topbar [data-nav]")).filter((element) => element.offsetParent !== null && !element.disabled);
+// PAR LEUR CENTRE : la lumière grossit le bouton qui l'a (`.btn.is-focus`, autour de son centre) — par son bord gauche,
+// un bouton allumé pourrait passer avant son voisin, et R2 reviendrait en arrière.
+const HEADER = ".topbar [data-nav]";
+const inHeader = (element) => Boolean(element?.closest?.(".topbar"));
+const headerItems = () => Array.from(document.querySelectorAll(HEADER)).filter((element) => element.offsetParent !== null && !element.disabled)
+    .map((element) => {
+        const box = element.getBoundingClientRect();
+
+        return { element, x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+    })
+    .sort((a, b) => (a.x - b.x) || (a.y - b.y))
+    .map(({ element }) => element);
+
+// L2 / R2 (Shell.jsx, Topbar) : le bouton suivant de l'en-tête, ou le précédent ; le premier (le dernier) en y entrant.
+export const stepHeader = (delta) => {
+    const items = headerItems();
+    const index = items.indexOf(document.activeElement);
+    const next = index < 0 ? items[delta > 0 ? 0 : items.length - 1] : items[index + delta];
+
+    if (next) {
+        focusHeader(next);
+    }
+};
 
 export const enterHeader = () => {
     const items = headerItems();
-    const target = items.find((element) => element.classList.contains("active") || element.getAttribute("aria-pressed") === "true") || items[0];
+    const target = items.find((element) => element.hasAttribute("aria-current") || element.getAttribute("aria-pressed") === "true") || items[0];
 
     if (target) {
         focusHeader(target);
@@ -262,7 +410,7 @@ const moveInHeader = (direction, current) => {
 export function move(direction) {
     const current = document.activeElement;
 
-    if (current?.closest?.(".topbar")) {
+    if (inHeader(current)) {
         moveInHeader(direction, current);
 
         return;
@@ -273,9 +421,14 @@ export function move(direction) {
         return;
     }
 
+    if ((direction === "left" || direction === "right") && stepped(current, direction === "right" ? 1 : -1)) {
+        return;
+    }
+
     // Au bout de ses options, la croix sort du sélecteur : vers la page suivante d'une liste — sinon elle resterait hors
-    // d'atteinte. (Le bouton d'un champ, FieldButton, est dessous : la croix vers le bas y mène.)
-    if (current?.tagName === "SELECT" && (direction === "left" || direction === "right") && current.closest("[data-nav-layer]")
+    // d'atteinte. (Le bouton d'un champ, FieldButton, est dessous : la croix vers le bas y mène.) ENTRE DEUX BOUTONS (`data-passes` : l'année
+    // d'un calendrier, entre le mois d'avant et celui d'après), elle passe de l'un à l'autre ; A l'ouvre.
+    if (current?.tagName === "SELECT" && current.dataset.passes === undefined && (direction === "left" || direction === "right") && current.closest("[data-nav-layer]")
         && cycleSelect(current, direction === "right" ? 1 : -1)) {
         return;
     }
@@ -283,8 +436,10 @@ export function move(direction) {
     if (current?.type === "range" && (direction === "left" || direction === "right") && stepRange(current, direction === "right" ? 1 : -1)) {
         return;
     }
-    // L'en-tête a sa propre navigation (moveInHeader) : l'algorithme de l'écran ne le vise pas.
-    const candidates = navigable().filter((element) => !element.closest(".topbar"));
+    // L'en-tête a sa propre navigation (moveInHeader) : l'algorithme de l'écran ne le vise pas. EN HAUT ET EN BAS, ON RESTE DANS
+    // SA COLONNE (`data-nav-zone` : le contenu d'une page, l'index de sa bande) ; on en change à gauche et à droite.
+    const zone = direction === "up" || direction === "down" ? current?.closest?.("[data-nav-zone]") : null;
+    const candidates = navigable().filter((element) => !inHeader(element) && (!zone || zone.contains(element)));
 
     if (!candidates.includes(current)) {
         focusElement(top().fallback?.() || candidates[0]);
@@ -330,14 +485,14 @@ export function move(direction) {
     }
 
     // Le conteneur qui défile : celui de l'élément en lumière, sinon celui de l'écran (ou du panneau
-    // du dessus) — depuis un onglet, BAS fait encore défiler une liste sans commande (En direct).
-    const own = horizontal ? null : current.closest("[data-scroller]");
+    // du dessus) — depuis un onglet, BAS fait encore défiler une liste sans commande (En direct). De côté, sa file (`data-slides`).
+    const own = current.closest(horizontal ? "[data-slides]" : "[data-scroller]");
     const scroller = horizontal ? null : own || scopeScroller();
 
-    // EN HAUT ET EN BAS, ON RESTE DANS CE QUI DÉFILE tant qu'il y a quelque chose dans la direction ; l'en-tête d'un
-    // panneau (son bouton de fermeture, fixe) ne vient qu'au bout. Sinon, le panneau défilé, le bouton fixe se retrouvait
-    // plus près que les lignes passées hors de vue, et la croix y sautait — vu le 2026-12-06 dans l'engrenage d'un jeu
-    // Steam, dont la description est longue.
+    // ON RESTE DANS CE QUI DÉFILE tant qu'il y a quelque chose dans la direction ; ce qui est fixe à côté ne vient qu'au bout.
+    // Sinon, il se retrouvait plus près que ce qui est passé hors de vue, et la croix y sautait : le bouton de fermeture d'un
+    // panneau défilé (vu le 2026-12-06 dans l'engrenage d'un jeu Steam, dont la description est longue), le retour d'une page
+    // sur un fil d'Ariane plus long que l'écran, dont le début n'était plus atteignable (2026-12-30).
     if (own && options.some((option) => own.contains(option.element))) {
         options.splice(0, options.length, ...options.filter((option) => own.contains(option.element)));
     }
@@ -380,11 +535,12 @@ export function move(direction) {
     focusElement(band[0].element);
 }
 
-const typing = (element) => element && (element.tagName === "TEXTAREA" || (element.tagName === "INPUT" && !["button", "checkbox", "radio"].includes(element.type)));
+export const typing = (element) => element && (element.tagName === "TEXTAREA" || (element.tagName === "INPUT" && !["button", "checkbox", "radio"].includes(element.type)));
 
 // LE CLAVIER À L'ÉCRAN (shell/Keyboard.jsx) : l'événement qui l'ouvre sur un champ, et les champs où il écrit — du texte,
-// pas une case, une glissière ou un fichier.
+// pas une case, une glissière ou un fichier. LA LISTE D'UN SÉLECTEUR (shell/SelectList.jsx) : le sien.
 export const KEYBOARD_EVENT = "gameflex-edge:keyboard";
+export const SELECT_EVENT = "gameflex-edge:select";
 const WRITABLE_TYPES = ["text", "password", "email", "search", "url", "tel", "number"];
 
 export const writable = (element) => Boolean(element) && !element.disabled && !element.readOnly
@@ -407,10 +563,16 @@ const activate = () => {
         return;
     }
 
-    // Un bouton, un lien, un interrupteur ou une case (à cocher, d'option), le choix d'un fichier :
-    // comme au doigt. L'étiquette d'un choix segmenté (ChoiceRow, bricks/ : la croix s'arrête sur elle, pas sur sa
-    // case) aussi — son clic de A (`detail` 0) choisit sa case ; sans elle, A n'y faisait rien.
-    if (current && current.matches("button, a, [role=button], input[type=checkbox], input[type=radio], input[type=file], label[data-nav]") && !current.disabled) {
+    // UN SÉLECTEUR OUVRE SA LISTE, CELLE DE GAMEFLEX (shell/SelectList.jsx, `#1035`) : le navigateur n'ouvre la sienne qu'au
+    // doigt et à la souris.
+    if (current?.tagName === "SELECT" && !current.disabled) {
+        window.dispatchEvent(new CustomEvent(SELECT_EVENT, { detail: current }));
+
+        return;
+    }
+
+    // Un bouton, un lien, un interrupteur ou une case, le choix d'un fichier : comme au doigt.
+    if (current && current.matches("button, a, [role=button], input[type=checkbox], input[type=radio], input[type=file]") && !current.disabled) {
         current.click();
     }
 };
@@ -426,14 +588,19 @@ const toScreenOr = (name, event, detail) => {
     }
 };
 
-export const BAR_EVENTS = { tab: "gameflex-edge:tab", settings: "gameflex-edge:settings", home: "gameflex-edge:home" };
+export const BAR_EVENTS = { tab: "gameflex-edge:tab", menu: "gameflex-edge:menu", home: "gameflex-edge:home" };
 
-const back = () => {
+// RETOUR : la manette, le clavier, et le bouton d'Android sur l'accueil (setup/host.js). Faux : l'écran n'a rien derrière lui.
+export const back = () => {
+    const goBack = top().back;
     playSound("back");
 
-    if (!leaveHeader()) {
-        top().back?.();
+    if (leaveHeader()) {
+        return true;
     }
+    goBack?.();
+
+    return Boolean(goBack);
 };
 const switchTab = (delta) => {
     playSound("move");
@@ -441,7 +608,7 @@ const switchTab = (delta) => {
 };
 const selectButton = () => {
     playSound("enter");
-    toScreenOr("select", BAR_EVENTS.settings);
+    toScreenOr("select", BAR_EVENTS.menu);
 };
 const startButton = () => {
     playSound("enter");
@@ -453,15 +620,33 @@ const yButton = () => {
         top().y();
     }
 };
+// X, LE TEMPS D'UN DÉCOMPTE QUI S'ANNULE (bricks/save-countdown.jsx) : il l'emporte sur l'écran, qui garde tous ses autres gestes. Rend de quoi le lui rendre.
+let takenX = null;
+export const takeX = (gesture) => {
+    takenX = gesture;
+
+    return () => {
+        takenX = takenX === gesture ? null : takenX;
+    };
+};
 const xButton = () => {
-    if (top().x) {
-        playSound("enter");
-        top().x();
+    const gesture = takenX || top().x;
+
+    if (gesture) {
+        playSound(takenX ? "back" : "enter");
+        gesture();
     }
 };
 const step = (direction) => {
     playSound("move");
     move(direction);
+};
+// L1 et R1 : la lettre d'avant ou d'après, là où une liste les a (la bibliothèque d'une console).
+const letterButton = (delta) => {
+    if (top().letter) {
+        playSound("move");
+        top().letter(delta);
+    }
 };
 
 // LE CURSEUR DE LA SOURIS SE CACHE QUAND IL NE SERT PAS (le porteur, 2026-12-07, `#864`) : trois secondes sans bouger,
@@ -521,6 +706,26 @@ function onKeyDown(event) {
         return;
     }
 
+    // UNE LETTRE TAPÉE OÙ UN CHAMP ATTEND (`typeTo` : le panneau de la recherche) S'Y ÉCRIT, au lieu d'être un raccourci —
+    // « super mario » ouvrait En direct, et « metroid » le menu (`#1018`). C'est l'action qui y met le curseur (`#905`) : le
+    // navigateur écrit la touche dans le champ qui vient de le prendre.
+    const field = event.key.length === 1 && event.key !== " " ? top().typeTo?.() : null;
+
+    if (field) {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+
+        return;
+    }
+
+    // MAJ + UNE LETTRE VA À ELLE, là où une liste les a : une lettre seule est déjà un raccourci (M, S, X, Y, Q, E).
+    if (event.shiftKey && /^[a-z]$/i.test(event.key) && top().toLetter) {
+        playSound("move");
+        top().toLetter(event.key.toUpperCase());
+
+        return;
+    }
+
     if (directions[event.key]) {
         event.preventDefault();
         step(directions[event.key]);
@@ -556,6 +761,7 @@ let padsSuspended = false;
 export const suspendPads = (on) => {
     padsSuspended = on;
 };
+export const padsListening = () => padsSuspended;
 // LA NAVIGATION SUSPENDUE PENDANT QU'ON JOUE (la page de jeu, screens/play/PlayShell.jsx) : la
 // manette ET le clavier vont au jeu, et plus rien n'a le focus — une touche Entrée du jeu
 // n'actionnerait pas un bouton de la page. Le menu ouvert, elle reprend.
@@ -681,17 +887,17 @@ const stickScroll = (pads, now) => {
 };
 
 const padTick = () => {
-    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+    const pads = connectedGamepads();
     const now = performance.now();
 
     if (padsSuspended || navigationSuspended || !stickScroll(pads, now)) {
         stickAt = 0;
     }
-    const actions = { 12: () => step("up"), 13: () => step("down"), 14: () => step("left"), 15: () => step("right"), 0: activate, 1: back, 2: xButton, 3: yButton, 6: () => switchTab(-1),
-        7: () => switchTab(1), 8: selectButton, 9: startButton };
+    const actions = { 0: activate, 1: back, 2: xButton, 3: yButton, 4: () => letterButton(-1), 5: () => letterButton(1), 6: () => switchTab(-1), 7: () => switchTab(1),
+        8: selectButton, 9: startButton, 12: () => step("up"), 13: () => step("down"), 14: () => step("left"), 15: () => step("right") };
 
     for (const pad of pads) {
-        // Lus comme partout (padButtons) : une manette dont on échange A/B et X/Y (#104) valide et revient échangée.
+        // Lus comme partout (padButtons) : le bouton d'un rôle (Home, M1, M2) ne navigue pas.
         const buttons = padButtons(pad);
 
         for (const index of Object.keys(actions)) {
@@ -715,7 +921,7 @@ const padTick = () => {
                 padState.set(id, now + 380);
                 setNavigatingPad(pad.index);
                 actions[index]();
-            } else if (Number(index) >= 12 && now >= held) {
+            } else if ((Number(index) >= 12 || index === "4" || index === "5") && now >= held) {
                 padState.set(id, now + 110);
                 actions[index]();
             }
@@ -727,12 +933,14 @@ const padTick = () => {
 // Une manette branchée fait paraître le bouton des raccourcis (Shell.jsx), à sa famille ;
 // la dernière débranchée le retire, si rien d'autre n'a servi depuis.
 const onPadConnected = (event) => {
-    setInputKind(padKind(event.gamepad));
-    startPads();
+    if (!isSessionPad(event.gamepad)) {
+        setInputKind(padKind(event.gamepad));
+        startPads();
+    }
 };
 
 const onPadDisconnected = () => {
-    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+    const pads = connectedGamepads();
 
     if (!pads.length && document.documentElement.dataset.input !== "keyboard") {
         setInputKind(keyboardUsed ? "keyboard" : null);
@@ -764,12 +972,11 @@ function onPointerDown(event) {
 // tout le launcher. Le clic qu'Entrée, Espace ou A produisent (`detail` 0) a déjà sonné ; un champ qu'on touche pour
 // écrire ne sonne pas ; la partie en cours non plus (la manette à l'écran n'est pas une navigation). L'interrupteur
 // des sons décide comme pour la manette (libs/sounds.js).
-const BACK_CONTROLS = '[data-sound="back"], .modal [data-role="cancel"]';
+const BACK_CONTROLS = '[data-sound="back"]';
 
 function onPointerClick(event) {
     const target = event.detail > 0 && !navigationSuspended && event.target instanceof Element ? event.target : null;
-    // La ligne d'un interrupteur se touche tout entière (SwitchRow) : c'est son interrupteur qui sonne.
-    const control = target && (target.closest("[data-nav]") || target.closest(".gf-row-switch")?.querySelector("[data-nav]"));
+    const control = target?.closest("[data-nav]");
 
     if (!control || control.disabled || control.getAttribute("aria-disabled") === "true" || typing(control) || control.tagName === "SELECT") {
         return;
@@ -796,6 +1003,23 @@ function onFocusIn(event) {
 
 function onFocusOut(event) {
     event.target.closest?.("[data-nav]")?.classList.remove("is-focus");
+}
+
+// CE QU'UN CHAMP A OUVERT (le clavier à l'écran, la liste d'un sélecteur) S'EN VA AVEC LUI : Home referme tout le menu d'une
+// partie (PlayShell.jsx), le panneau de ce champ compris.
+export function useGone(element, onGone) {
+    const ref = useRef(onGone);
+    ref.current = onGone;
+
+    useEffect(() => {
+        if (!element) {
+            return undefined;
+        }
+        const observer = new MutationObserver(() => !element.isConnected && ref.current());
+        observer.observe(document.body, { childList: true, subtree: true });
+
+        return () => observer.disconnect();
+    }, [element]);
 }
 
 export function installInput() {

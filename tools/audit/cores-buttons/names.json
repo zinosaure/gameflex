@@ -1,0 +1,108 @@
+{
+ "_": "Le nom que chaque console donne aux boutons de libretro, relevé le 2026-12-28. « déclaré » : le cœur le dit lui-même (run.sh). « source » : lu dans la source du cœur, qui ne le dit qu'avec une carte graphique ou un jeu.",
+ "nes": {
+  "core": "fceumm",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "SELECT": "Select", "START": "Start" }
+ },
+ "snes": {
+  "core": "snes9x",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "X": "X", "Y": "Y", "L": "L", "R": "R", "SELECT": "Select", "START": "Start" }
+ },
+ "gbc": {
+  "core": "gambatte",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "SELECT": "Select", "START": "Start" }
+ },
+ "gba": {
+  "core": "mgba",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "L": "L", "R": "R", "SELECT": "Select", "START": "Start" }
+ },
+ "nds": {
+  "core": "desmume",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "X": "X", "Y": "Y", "L": "L", "R": "R", "SELECT": "Select", "START": "Start" }
+ },
+ "n64": {
+  "core": "parallel_n64",
+  "from": "source : mupen64plus-core/src/plugin/emulate_game_controller_via_libretro.c",
+  "buttons": { "B": "A Button", "Y": "B Button", "L2": "Z Trigger", "L": "L Shoulder", "R": "R Shoulder", "START": "Start" }
+ },
+ "gc": {
+  "core": "dolphin",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "X": "X", "Y": "Y", "L2": "L", "R2": "R", "R": "Z", "START": "Start" }
+ },
+ "wii": {
+  "core": "dolphin",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "X": "1", "Y": "2", "START": "+", "SELECT": "-", "R2": "Shake Wiimote" }
+ },
+ "megadrive": {
+  "core": "genesis_plus_gx",
+  "from": "déclaré",
+  "buttons": { "Y": "A", "B": "B", "A": "C", "L": "X", "X": "Y", "R": "Z", "SELECT": "Mode", "START": "Start" }
+ },
+ "sms": {
+  "core": "genesis_plus_gx",
+  "from": "source : libretro/libretro.c (DEVICE_PAD2B, boutons 1 et 2)",
+  "buttons": { "B": "1", "A": "2", "START": "Start" }
+ },
+ "saturn": {
+  "core": "mednafen_saturn",
+  "from": "déclaré",
+  "buttons": { "B": "A Button", "A": "B Button", "R": "C Button", "Y": "X Button", "X": "Y Button", "L": "Z Button", "L2": "L Button", "R2": "R Button", "START": "Start Button" }
+ },
+ "dreamcast": {
+  "core": "flycast",
+  "from": "source : shell/libretro/libretro.cpp (MDT_SegaController)",
+  "buttons": { "B": "A", "A": "B", "Y": "X", "X": "Y", "L2": "L Trigger", "R2": "R Trigger", "START": "Start" }
+ },
+ "ngp": {
+  "core": "mednafen_ngp",
+  "from": "déclaré",
+  "buttons": { "B": "A", "A": "B", "START": "Option" }
+ },
+ "neogeo": {
+  "core": "fbalpha2012_neogeo",
+  "from": "source : src/burner/libretro/libretro.cpp (manette « Classic »)",
+  "buttons": { "B": "A", "A": "B", "Y": "C", "X": "D", "START": "Start", "SELECT": "Select" }
+ },
+ "pce": {
+  "core": "mednafen_pce_fast",
+  "from": "déclaré",
+  "buttons": { "A": "I", "B": "II", "Y": "III", "X": "IV", "L": "V", "R": "VI", "SELECT": "Select", "START": "Run" }
+ },
+ "lynx": {
+  "core": "handy",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B" }
+ },
+ "wswan": {
+  "core": "mednafen_wswan",
+  "from": "déclaré",
+  "buttons": { "A": "A", "B": "B", "START": "Start" }
+ },
+ "ps1": {
+  "core": "pcsx_rearmed",
+  "from": "déclaré",
+  "buttons": { "B": "Cross", "A": "Circle", "Y": "Square", "X": "Triangle", "L": "L1", "R": "R1", "L2": "L2", "R2": "R2", "L3": "L3", "R3": "R3", "SELECT": "Select", "START": "Start" }
+ },
+ "psp": {
+  "core": "ppsspp",
+  "from": "déclaré",
+  "buttons": { "B": "Cross", "A": "Circle", "Y": "Square", "X": "Triangle", "L": "L", "R": "R", "SELECT": "Select", "START": "Start" }
+ },
+ "xbox": {
+  "core": "xemu, au téléphone et sur le PC",
+  "from": "source : GlibcGuest.java (XEMU_KEYS), cmd/desktop/guest.go",
+  "buttons": { "B": "A", "A": "B", "Y": "X", "X": "Y", "L": "LB", "R": "RB", "L2": "LT", "R2": "RT", "L3": "LS", "R3": "RS", "SELECT": "Select", "START": "Start" }
+ },
+ "switch": {
+  "core": "Eden, au téléphone et sur le PC",
+  "from": "source : cemuhook_pads.go (setPadButton)",
+  "buttons": { "A": "A", "B": "B", "X": "X", "Y": "Y", "L": "L", "R": "R", "L2": "ZL", "R2": "ZR", "L3": "L3", "R3": "R3", "SELECT": "-", "START": "+" }
+ }
+}

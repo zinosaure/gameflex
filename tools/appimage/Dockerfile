@@ -3,7 +3,7 @@
 # par tools/appimage/build.sh, qui y assemble l'AppDir (assemble.sh). Le porteur l'a accordé le 2026-11-24 : « Oui, les
 # deux » (télécharger appimagetool et son runtime, construire ffmpeg depuis ffmpeg.org).
 #
-# Debian 12, comme l'image gameflex-retrogaming où se construit le programme : la même glibc.
+# Debian 12, comme l'image où se construit le programme (program.Dockerfile) : la même glibc.
 
 # ─── ffmpeg, statique, réduit à ce que l'encodeur du PC demande (shared/ffmpegenc) ─────────────────────────────────
 # L'image en NV12 ou BGRA par un tuyau → H264 (libx264) ; le son en PCM 16 bits → Opus (libopus) dans de l'Ogg. x264 et

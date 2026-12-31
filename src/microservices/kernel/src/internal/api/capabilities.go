@@ -44,18 +44,18 @@ func (server *Server) handleCapabilities(w http.ResponseWriter, r *http.Request)
 	declared["fullscreen"] = !inAppWebView && !consoleWindow
 	// LE CAST VERS LA TV, SUR TOUTES LES PLATEFORMES (le porteur, 2026-11-26 : « le cast to tv c'est toutes les
 	// plateformes qui utilise ») : la page le propose quand l'administration a l'identifiant du récepteur enregistré
-	// chez Google (`/api/v1/cast`). Il part du SDK Cast de Chrome. Les deux fenêtres de l'application, qui ne l'ont pas,
-	// suivent le lien réservé `gameflex://cast` (`castLink`, #124) : la WebView du téléphone caste par l'application
-	// (TvCast.java), la fenêtre du PC ouvre la page de cast dans le navigateur du système (window/main.js).
+	// chez Google (`/api/v1/cast`). Il part du SDK Cast de Chrome. La WebView du téléphone, qui ne l'a pas, suit le lien
+	// réservé `gameflex://cast` (`castLink`, #124) : elle caste par l'application (TvCast.java).
 	//
-	// SAUF À LA CONSOLE DE GAMEFLEX OS (chantier 93 ; le porteur, 2026-12-07 : « c'est toute la partie
-	// settings/this server/games qui doit être retiré pour la version OS et fe », « Google cast à retirer aussi ») : sa
-	// fenêtre, en mode console, se nomme aussi « GameFlexConsole/ » (window/main.js). Ce serveur, qu'elle a rejoint, la
-	// lui déclare comme le kernel de sa machine (`consoleWindow`, mobilekernel.go) : ni Catalogue, qui télécharge par
-	// un navigateur qu'elle n'a pas, ni cast (#865, #868).
+	// SAUF DANS LA FENÊTRE DU PC (`#979` ; le porteur, 2026-12-12, sur l'AppImage : « pas de google cast ») : l'AppImage
+	// et GameFlex OS, sa console comprise (chantier 93 ; le 2026-12-07 : « Google cast à retirer aussi sur la version FE
+	// et OS »). Elle se nomme « GameFlexDesktop/ » (window/main.js) ; ce serveur, qu'elle a rejoint, lui déclare comme le
+	// kernel de sa machine (mobilekernel.go) : ni cast, ni à la console de l'OS le Catalogue, qui télécharge par un
+	// navigateur qu'elle n'a pas (`consoleWindow`, #865, #868).
+	pcWindow := strings.Contains(r.UserAgent(), " GameFlexDesktop/")
 	declared["consoleWindow"] = consoleWindow
-	declared["castToTv"] = !consoleWindow
-	declared["castLink"] = !consoleWindow && (inAppWebView || strings.Contains(r.UserAgent(), " GameFlexDesktop/"))
+	declared["castToTv"] = !pcWindow
+	declared["castLink"] = !pcWindow && inAppWebView
 	_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": declared})
 }
 
@@ -96,6 +96,8 @@ func (server *Server) capabilities() map[string]any {
 		// SA CONFIGURATION SE RÈGLE DE LA PAGE (Réglages › Configuration du serveur, server_config.go, chantier 81) : un
 		// serveur seulement — le téléphone et le PC n'ont ni compose ni GPU des parties à choisir.
 		"serverConfig": true,
+		// CE SERVEUR DIT QU'UNE NOUVELLE VERSION EXISTE (`#1041`, server_update.go) ; les applications ont leur propre mise à jour.
+		"serverUpdate": true,
 		// LES SIGNALEMENTS S'ÉCRIVENT-ILS (Réglages › Journaux, log_settings.go) ?
 		// Lu à chaque demande : éteints, l'écran d'erreur d'un lancement ne
 		// propose plus « Signaler l'erreur ». Le téléphone ne le déclare pas :

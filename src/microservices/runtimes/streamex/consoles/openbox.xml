@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- LE GESTIONNAIRE DE FENÊTRES DES CONSOLES RÉCENTES, le même pour toutes : l'image streamex-bin le porte, chacune le prend.
+
+     UNE FENÊTRE N'A NI BARRE DE TITRE NI BORD (#1070). Un émulateur ouvre la sienne avant de la mettre en plein écran : le joueur d'un jeu
+     PS5 voyait une fenêtre de bureau nommée « Game ». Et ce bord clair passait pour l'image du jeu : l'écran de lancement s'effaçait sur du
+     noir. Toute noire, elle le laisse en place jusqu'à la première vraie image.
+
+     NI RACCOURCI, NI MENU : ce que le joueur presse va au jeu. Le réglage de Debian prend Alt+F4, Alt+Tab et le clic droit sur le fond. -->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <focus>
+    <focusNew>yes</focusNew>
+    <focusLast>yes</focusLast>
+    <followMouse>no</followMouse>
+  </focus>
+  <placement>
+    <policy>Smart</policy>
+    <center>yes</center>
+  </placement>
+  <desktops>
+    <number>1</number>
+    <popupTime>0</popupTime>
+  </desktops>
+  <keyboard/>
+  <mouse>
+    <context name="Client">
+      <mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+      <mousebind button="Middle" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+      <mousebind button="Right" action="Press"><action name="Focus"/><action name="Raise"/></mousebind>
+    </context>
+  </mouse>
+  <applications>
+    <application class="*">
+      <decor>no</decor>
+    </application>
+  </applications>
+</openbox_config>

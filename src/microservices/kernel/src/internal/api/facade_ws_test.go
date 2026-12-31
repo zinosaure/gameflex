@@ -228,7 +228,7 @@ func TestALaunchCommandAlwaysEnds(t *testing.T) {
 	push := facadeTestNext(t, connection, func(push facadeTestPush) bool { return push.Type == "launch" })
 	var step launchStep
 	_ = json.Unmarshal(push.Data, &step)
-	if step.Type != "failed" || step.Step != "session.requested" || !strings.Contains(step.Error, "unknown platform") {
+	if step.Type != "failed" || step.Step != "" || !strings.Contains(step.Error, "unknown platform") {
 		t.Fatalf("fin du lancement : %+v", step)
 	}
 }

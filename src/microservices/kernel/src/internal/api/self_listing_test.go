@@ -54,6 +54,37 @@ func listedRoms(t *testing.T, server *Server, consoleID string) []map[string]any
 	return answer.Data
 }
 
+// CE SERVEUR, SANS COMPTE (chantier 107) : la route publique répond sans jeton, avec l'en-tête réduit ; l'en-tête
+// entier reste derrière la connexion.
+func TestTheServerShowsItsPublicListingWithoutAnAccount(t *testing.T) {
+	server, _ := listingServer(t, "roms/nes/Metroid.nes", "roms/nes/Zelda.nes")
+	listedRoms(t, server, "nes")
+	router := server.retroRouter()
+
+	public := httptest.NewRecorder()
+	router.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/listing/public", nil))
+	var body struct {
+		Data map[string]any `json:"data"`
+	}
+	if public.Code != http.StatusOK || json.Unmarshal(public.Body.Bytes(), &body) != nil {
+		t.Fatalf("public = %d %s", public.Code, public.Body.String())
+	}
+	if consoles, _ := body.Data["consoles"].(map[string]any); consoles["nes"] != float64(2) {
+		t.Fatalf("consoles = %v", body.Data["consoles"])
+	}
+	for _, private := range []string{"sections", "updatedAt", "source", "scopes", "commit", storage.RomID("nes", "Metroid.nes")} {
+		if strings.Contains(public.Body.String(), private) {
+			t.Errorf("%q dans l'en-tête public : %s", private, public.Body.String())
+		}
+	}
+
+	whole := httptest.NewRecorder()
+	router.ServeHTTP(whole, httptest.NewRequest(http.MethodGet, "/listing", nil))
+	if whole.Code != http.StatusUnauthorized {
+		t.Fatalf("l'en-tête entier sans compte = %d", whole.Code)
+	}
+}
+
 // LES ÉCRANS D'ICI LISENT LE LISTING DE CE SERVEUR (chantier 15) : construit à
 // la première lecture, avec l'UUID de chaque jeu ; un fichier déposé à la main
 // n'y entre qu'au parcours — l'icône, qui ne refait que sa section.

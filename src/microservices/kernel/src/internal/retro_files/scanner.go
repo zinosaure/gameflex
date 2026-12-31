@@ -6,14 +6,16 @@ package retro_files
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"gameflex/consoles"
 	"gameflex/metadata"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 )
@@ -49,9 +51,9 @@ type RomEntry struct {
 	//
 	// `Files` ne le dit pas : il ne liste que la racine, et un jeu PSP ou PS2
 	// rangé dans son dossier n'y a qu'un `.iso` — ce que donne aussi un
-	// fichier libre. Les deux ne voyagent pourtant pas pareil : un pair sert
-	// un dossier ZIPPÉ (`serveDirectoryAsZip`), et c'est ce champ, publié dans
-	// son catalogue, qui dit à l'autre s'il doit le déplier (2026-10-10).
+	// fichier libre. Un navigateur télécharge pourtant le premier ZIPPÉ à la
+	// volée (`gamecopy.Download`), et la page le sait par ce champ
+	// (2026-10-10).
 	Folder bool `json:"folder,omitempty"`
 
 	// ── Origine (chantier 6) ────────────────────────────────────────
@@ -75,6 +77,9 @@ type RomEntry struct {
 	// Here — un jeu d'un serveur fédéré qui est DÉJÀ ICI, par son identifiant
 	// (la bibliothèque ou un disque interne ; chantier 53, #674).
 	Here bool `json:"here,omitempty"`
+	// Paused — sa copie dans la bibliothèque, arrêtée en route (issue #185) :
+	// ce qui en est déjà descendu.
+	Paused *gamecopy.Paused `json:"paused,omitempty"`
 	// MountID désigne le PARTAGE MONTÉ d'où il vient — le pendant de
 	// ServerID pour une ressource distante (SMB, WebDAV, kDrive).
 	//
@@ -108,9 +113,10 @@ type RomEntry struct {
 	// InstalledWith — le cœur de l'installation d'un jeu PC, que son correctif désigne (docker.PCInstalledCores) : tout
 	// lancement le prend, et la fiche le montre verrouillé. Absent : pas de correctif.
 	InstalledWith string `json:"installedWith,omitempty"`
-	// Ports — les ports qui acceptent ce jeu (catalogEntry.Ports, chantier 91) : le préréglage ne propose
-	// qu'eux. Absent : aucun port ne le joue.
-	Ports []string `json:"ports,omitempty"`
+	// Console, Ports — pour un jeu de « PC (Ports) » (`#1102`) : la console à qui il est, où sont ses sauvegardes et sa page des
+	// réglages, et les ports qui l'acceptent. Absents ailleurs.
+	Console string   `json:"console,omitempty"`
+	Ports   []string `json:"ports,omitempty"`
 
 	// Les disques et la série (chantier 49, pour le launcher), posés par la
 	// liste d'après les noms seulement (api/rom_groups.go). La règle et ses
@@ -134,86 +140,41 @@ func safeJoin(root string, segments ...string) (string, error) {
 	return joined, nil
 }
 
-// ScanConsoles lists the console folders present under root and how many
-// games (files or subfolders) each one contains.
-func ScanConsoles(root string) ([]ConsoleSummary, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []ConsoleSummary{}, nil
-		}
-		return nil, err
-	}
-
-	summaries := make([]ConsoleSummary, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() || IsHidden(entry.Name()) {
-			continue
-		}
-		children, err := os.ReadDir(filepath.Join(root, entry.Name()))
-		if err != nil {
-			continue
-		}
-		count := 0
-		for _, c := range children {
-			if !IsHidden(c.Name()) {
-				count++
-			}
-		}
-		summaries = append(summaries, ConsoleSummary{ID: entry.Name(), Count: count})
-	}
-	sort.Slice(summaries, func(i, j int) bool { return summaries[i].ID < summaries[j].ID })
-	return summaries, nil
-}
-
-// scanGameFolder reads one multi-file game's folder (e.g. a .cue + several
-// .bin tracks) — the RomEntry's Reference field is repurposed here as a
-// plain scratch holder for the folder name; catalog.go's scanConsoleEntries
-// (the only caller) reads it back out into Title, deriving the real
-// (Reference =) id itself afterward.
-func scanGameFolder(consoleID, consoleDir, folderName string) (RomEntry, error) {
-	folderPath := filepath.Join(consoleDir, folderName)
+// readGameFolder reads one multi-file game's folder (e.g. a .cue + several
+// .bin tracks). Its size comes apart (Sizes, catalog.go).
+func readGameFolder(consoleID, folderPath string) (catalogEntry, error) {
 	files, err := os.ReadDir(folderPath)
 	if err != nil {
-		return RomEntry{}, err
+		return catalogEntry{}, err
 	}
 
 	// Files starts empty, not nil: an EMPTY folder still serializes as
 	// "files": [] — a null list crashes the game list (the bench's
 	// "System Volume Information" trap, 2026-09-03).
-	rom := RomEntry{Reference: folderName, Files: []string{}}
+	game := catalogEntry{Title: filepath.Base(folderPath), Path: filepath.Base(folderPath), Files: []string{}, IsDir: true}
 	for _, f := range files {
-		if IsHidden(f.Name()) {
-			continue
+		// UN JEU PEUT ÊTRE ARBORESCENT : le premier cas réel est un jeu PS5 (2026-09-10), dont `Media/`, `sce_sys/` et
+		// `sce_module/` portent l'essentiel. `Files` ne liste que la racine : c'est ce qu'on voit en ouvrant le dossier, ce
+		// qui nomme le téléchargement, et ce qui décide de l'icône « un fichier / une collection ».
+		if !IsHidden(f.Name()) && !f.IsDir() {
+			game.Files = append(game.Files, f.Name())
 		}
-		// UN JEU PEUT ÊTRE ARBORESCENT. Le premier cas réel est un jeu PS5
-		// (2026-09-10) : `Media/`, `sce_sys/` et `sce_module/` portent
-		// l'essentiel des 3,2 Go, la racine ne tient que l'`eboot.bin`.
-		//
-		// `Files` ne liste toujours QUE la racine — c'est ce qu'on voit en
-		// ouvrant le dossier, ce qui nomme le téléchargement, et ce qui
-		// décide de l'icône « un fichier / une collection ». Mais la TAILLE
-		// doit être celle du jeu entier, sinon la bibliothèque annonce
-		// 30 Mo pour 3,2 Go.
-		if f.IsDir() {
-			rom.SizeBytes += treeSize(filepath.Join(folderPath, f.Name()))
-			continue
-		}
-		info, err := f.Info()
-		if err != nil {
-			continue
-		}
-		rom.Files = append(rom.Files, f.Name())
-		rom.SizeBytes += info.Size()
 	}
-	sort.Strings(rom.Files)
-	rom.Engine = storage.GameEngine(consoleID, storageEntries(files), func(sub string) ([]storage.Entry, error) {
+	sort.Strings(game.Files)
+	game.Engine = storage.GameEngine(consoleID, storageEntries(files), func(sub string) ([]storage.Entry, error) {
 		entries, err := os.ReadDir(filepath.Join(folderPath, sub))
 
 		return storageEntries(entries), err
 	})
+	// LES PORTS QUI ACCEPTENT CE JEU (chantiers 40, 72, 91) : un port le reconnaît à son identifiant et à sa version, et « PC (Ports) »
+	// le montre alors aussi.
+	if slices.Contains(consoles.PortSources(), consoleID) {
+		if port, ok := storage.PortOf(consoleID, folderPath); ok {
+			game.Ports = []string{port.Core}
+		}
+	}
 
-	return rom, nil
+	return game, nil
 }
 
 // storageEntries — un dossier lu sur le disque, à la forme que la règle
@@ -225,31 +186,4 @@ func storageEntries(entries []os.DirEntry) []storage.Entry {
 	}
 
 	return out
-}
-
-// treeSize additionne les fichiers d'une arborescence. Best-effort : un
-// sous-dossier illisible compte pour zéro plutôt que de faire disparaître le
-// jeu de la liste — une taille approximative reste jouable, une entrée
-// absente non.
-func treeSize(dir string) int64 {
-	var total int64
-	filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if entry.IsDir() {
-			if IsHidden(entry.Name()) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if IsHidden(entry.Name()) {
-			return nil
-		}
-		if info, err := entry.Info(); err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total
 }

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { connectedGamepads, gamepadDeviceId } from "./key-mapping.js";
-import { getPadPreferences, onPadPreferences } from "./gamepad-preferences.js";
+import { getPadPreferences, onPadPreferences, setPadNames } from "./gamepad-preferences.js";
 
 // UNE MANETTE PHYSIQUE EST-ELLE BRANCHÉE ? — une seule détection pour toute
 // l'application (2026-10-21).
@@ -32,6 +32,34 @@ const listeners = new Set();
 let pads = [];
 let padsSignature = "";
 
+// LE NOM BLUETOOTH D'UNE MANETTE (`#949`, issue #133 ; le porteur, 2026-12-24) : deux manettes du même modèle portent ici
+// le même nom. Une manette reconnue d'un geste (Réglages › Manettes › Manettes connectées) prend celui que la machine lui
+// donne dans Bluetooth, tant qu'elle reste connectée. Le navigateur la dit partie (`gamepaddisconnected`) : son lien part.
+// Au chargement de la page, la machine dit quelles connexions durent encore et leurs noms du moment
+// (`/api/v1/device/controllers`) : les autres liens partent. Jusque-là, aucun nom lié ne se montre, il pourrait être
+// celui de l'autre manette.
+let namesChecked = getPadPreferences().padNames.length === 0;
+
+if (!namesChecked) {
+    fetch("/api/v1/device/controllers").then((response) => response.json()).then((body) => {
+        const live = new Map((body?.success && Array.isArray(body.data) ? body.data : []).map((pad) => [pad.connection, pad.name]));
+        setPadNames(getPadPreferences().padNames.filter((link) => live.has(link.connection)).map((link) => ({ ...link, name: live.get(link.connection) })));
+    }).catch(() => setPadNames([])).finally(() => {
+        namesChecked = true;
+        refreshPads();
+    });
+}
+if (typeof window !== "undefined") {
+    window.addEventListener("gamepaddisconnected", (event) => {
+        const { padNames } = getPadPreferences();
+
+        if (padNames.some((link) => link.index === event.gamepad.index)) {
+            setPadNames(padNames.filter((link) => link.index !== event.gamepad.index));
+        }
+    });
+}
+const linkedName = (gamepad) => (namesChecked ? getPadPreferences().padNames.find((link) => link.index === gamepad.index && link.id === gamepad.id)?.name : null);
+
 function readPads() {
     const { padOrder, padsOff } = getPadPreferences();
     const ranks = new Map();
@@ -40,7 +68,7 @@ function readPads() {
         const rank = ranks.get(id) || 0;
         ranks.set(id, rank + 1);
 
-        return { key: `${id}#${rank}`, gamepad, index: gamepad.index, name: String(gamepad.id || "").replace(/\s*\(.*$/, "") || id };
+        return { key: `${id}#${rank}`, gamepad, index: gamepad.index, name: linkedName(gamepad) || String(gamepad.id || "").replace(/\s*\(.*$/, "") || id };
     });
     const position = (entry) => {
         const at = padOrder.indexOf(entry.key);
@@ -57,7 +85,7 @@ function readPads() {
 
 function refreshPads() {
     const next = readPads();
-    const signature = next.map((entry) => `${entry.key}:${entry.number}`).join("|");
+    const signature = next.map((entry) => `${entry.key}:${entry.number}:${entry.name}`).join("|");
     if (signature !== padsSignature) {
         padsSignature = signature;
         pads = next;
@@ -90,9 +118,6 @@ export const gamepadOfSeat = (slot) => {
 
     return pad ? pad.index : null;
 };
-
-// La manette numéro `number` de l'appareil, ou null.
-export const padNumbered = (number) => devicePads().find((entry) => entry.number === number) || null;
 
 function check() {
     refreshPads();

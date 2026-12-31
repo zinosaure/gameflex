@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"gameflex/consoles"
 	"gameflex/storage"
@@ -21,7 +22,8 @@ var ErrUnknownKind = errors.New("unknown image kind")
 // l'image déposée par l'administrateur (`manual`), toujours première, et la
 // fiche copiée d'un serveur fédéré (`server`, chantier 57). Le rétro passe
 // par libretro d'abord (ses noms No-Intro y sont exacts), les consoles
-// récentes par ce que porte le jeu, puis IGDB et SteamGridDB.
+// récentes par ce que porte le jeu, puis IGDB et SteamGridDB. Une jaquette et
+// un logo, seul un jeu Steam en porte (steam.go).
 const (
 	sourceEmbedded    = "embedded"
 	sourceLibretro    = "libretro"
@@ -41,10 +43,10 @@ var (
 	recentOrder = map[string][]string{
 		KindIcon:       {sourceEmbedded},
 		KindBackground: {sourceEmbedded, sourceIGDB, sourceSteamGridDB},
-		KindCover:      {sourceIGDB, sourceSteamGridDB, sourceLibretro},
+		KindCover:      {sourceEmbedded, sourceIGDB, sourceSteamGridDB, sourceLibretro},
 		KindScreenshot: {sourceIGDB, sourceLibretro},
 		KindTitle:      {sourceLibretro},
-		KindLogo:       {sourceSteamGridDB, sourceLibretro},
+		KindLogo:       {sourceEmbedded, sourceSteamGridDB, sourceLibretro},
 	}
 )
 
@@ -71,6 +73,31 @@ var (
 type Roots struct {
 	Server string
 	Game   string
+}
+
+// Of — la racine des métadonnées d'UN jeu : `Game`, sauf quand GameFlex ne peut rien écrire sur ce disque (`#1042` : un disque monté
+// en lecture seule, un disque NTFS branché au téléphone) et qu'il ne porte encore rien de ce jeu — le dossier du serveur, alors.
+// Aucune jaquette n'y arrivait, sans un mot, tant qu'on n'avait pas trouvé l'interrupteur. Ce que le disque porte déjà se lit
+// chez lui : branché ailleurs, il garde ses images.
+func (roots Roots) Of(consoleID, gamePath, reference string) string {
+	if roots.Game == roots.Server || canWrite(roots.Game) {
+		return roots.Game
+	}
+	if info, err := os.Stat(gameDirectory(roots.Game, consoleID, gamePath, reference)); err == nil && info.IsDir() {
+		return roots.Game
+	}
+
+	return roots.Server
+}
+
+// canWrite — GameFlex peut-il écrire ses métadonnées sous `root` ? Le système le dit, sans rien y écrire. Un test le remplace.
+var canWrite = func(root string) bool {
+	dir := filepath.Join(root, "metadata")
+	if _, err := os.Stat(dir); err != nil {
+		dir = root
+	}
+
+	return syscall.Access(dir, 2) == nil // W_OK
 }
 
 // Image — le fichier de l'image `kind` d'un jeu, à la largeur `width`, de la
@@ -134,8 +161,9 @@ func eachImageSource(ctx context.Context, roots Roots, accounts Accounts, consol
 		return "", ErrUnknownKind
 	}
 
-	metadataRoot := filepath.Join(roots.Game, "metadata")
-	gameDir := gameDirectory(roots.Game, consoleID, gamePath, reference)
+	gameRoot := roots.Of(consoleID, gamePath, reference)
+	metadataRoot := filepath.Join(gameRoot, "metadata")
+	gameDir := gameDirectory(gameRoot, consoleID, gamePath, reference)
 	name := GameName(gamePath)
 	try := func(source, file string, reduced bool) (string, bool) {
 		path, err := use(source, file, reduced)
@@ -237,9 +265,12 @@ func reducedCopy(original, kind string, width int) (string, error) {
 
 // GameName — le nom d'un jeu tel que les bases le connaissent : celui de son
 // image `.iso` quand il est rangé dans un dossier (« Final Fantasy XIII
-// (Europe) (En,Fr,De,Es,It) », virgules comprises), sinon son fichier ou son
-// dossier, sans extension.
+// (Europe) (En,Fr,De,Es,It) », virgules comprises) ; celui que Steam donne à un
+// jeu Steam ; sinon son fichier ou son dossier, sans extension.
 func GameName(gamePath string) string {
+	if name := steamName(gamePath); name != "" {
+		return name
+	}
 	if image := storage.GameISO(gamePath); image != "" {
 		return strings.TrimSuffix(filepath.Base(image), filepath.Ext(image))
 	}

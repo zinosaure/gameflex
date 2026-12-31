@@ -11,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"gameflex/emuparams"
+	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
+	"gameflex/metadata"
 	"gameflex/storage"
 	"gameflex/storage/installs"
 	"gameflex/storage/listing"
@@ -175,6 +178,56 @@ func TestThePCSourcesAreListedAndMarked(t *testing.T) {
 	}
 }
 
+// UN JEU INSTALLÉ CHANGE DE DISQUE (`#1065`) : une tâche suivie ; à sa fin il est au nouvel emplacement, et la bibliothèque le sait.
+func TestAnInstalledGameMovesFromItsSheet(t *testing.T) {
+	storageRoot, nuxbox := t.TempDir(), t.TempDir()
+	freshListing(t)
+	server := &Server{storageRoot: storageRoot}
+	withDisk(server, nuxbox)
+	pcInstallation(t, nuxbox, "Hades", "Hades", true)
+	router := installsRouter(server)
+	move := func(body string) (int, map[string]any) {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/storage/installs/pc/move", strings.NewReader(body)))
+		answer := map[string]any{}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
+
+		return recorder.Code, answer
+	}
+	for body, want := range map[string]string{
+		`{"name":"Hades","disk":"Nuxbox","to":"Gamebox"}`: "installs_disk_absent",
+		`{"name":"Absent","disk":"Nuxbox","to":""}`:       "not_found",
+		`{"name":"Hades","disk":"Nuxbox","to":"Nuxbox"}`:  "installed_there",
+	} {
+		if status, answer := move(body); status < http.StatusBadRequest || answer["errorCode"] != want {
+			t.Errorf("%s : %d %v, attendu %s", body, status, answer, want)
+		}
+	}
+	server.ensureSelf()
+	status, answer := move(`{"name":"Hades","disk":"Nuxbox","to":""}`)
+	data, _ := answer["data"].(map[string]any)
+	id, _ := data["downloadId"].(string)
+	if status != http.StatusAccepted || id == "" {
+		t.Fatalf("accepté : %d %v", status, answer)
+	}
+	steps, last, _, known := server.downloads.Subscribe(id, "")
+	if !known {
+		t.Fatal("la tâche ne se suit pas")
+	}
+	for step := range steps {
+		last = step
+	}
+	if last.Type != "done" {
+		t.Fatalf("la tâche : %+v", last)
+	}
+	if games := server.selfItems(listing.Roms, "pc"); len(games) != 1 || games[0].Name != "Hades" {
+		t.Fatalf("la bibliothèque de ce serveur : %+v", games)
+	}
+	if games := pcRomEntries(diskRoots(docker.InternalDisk{Name: "Nuxbox", Dir: nuxbox, Present: true})); len(games) != 0 {
+		t.Fatalf("l'ancien disque l'a encore : %+v", games)
+	}
+}
+
 // L'EMPLACEMENT DE STEAM (chantier 99) : rien de choisi avant sa première configuration ; un disque absent est refusé ;
 // choisi, Steam vit sous lui.
 func TestTheSteamPlaceIsChosenOnce(t *testing.T) {
@@ -305,5 +358,120 @@ func TestAnUnfinishedPCInstallationSaidGoodJoinsTheList(t *testing.T) {
 	}
 	if bare := byTitle["Sans raccourci"]; len(bare.InstalledOn) != 0 || len(bare.Unfinished) != 1 {
 		t.Fatalf("Sans raccourci, toujours inachevé : %+v", bare)
+	}
+}
+
+// L'INSTALLATION EN PLUSIEURS ÉTAPES (`#1103`), telle que sa page la propose : ce que sa source peut lancer ; son installateur puis ses mises à jour tant qu'on n'a rien
+// choisi ; les étapes de sa dernière installation ensuite, sans celles qui ne sont plus là.
+func TestTheStepsOfAPCInstallationAreOffered(t *testing.T) {
+	freshListing(t)
+	previous := paramsRoot
+	paramsRoot = t.TempDir()
+	t.Cleanup(func() { paramsRoot = previous })
+	server := &Server{storageRoot: t.TempDir()}
+	for _, name := range []string{"setup.exe", "updates/patch.exe", "Redist/PhysX.msi", "lisezmoi.txt"} {
+		writeSized(t, server.retroRomsRoot()+"/pc/Hades/"+name, 2)
+	}
+	router, reference := installsRouter(server), storage.RomID("pc", "Hades")
+	plan := func(query string) (int, pcInstallPlan) {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/storage/installs/pc/programs?"+query, nil))
+		var answer struct {
+			Data pcInstallPlan `json:"data"`
+		}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &answer)
+
+		return recorder.Code, answer.Data
+	}
+	code, first := plan("reference=" + reference)
+	if code != http.StatusOK || first.Several || first.Core != "" || strings.Join(first.Programs, " ") != "setup.exe Redist/PhysX.msi updates/patch.exe" || strings.Join(first.Steps, " ") != "setup.exe updates/patch.exe" {
+		t.Fatalf("rien de choisi : %d %+v", code, first)
+	}
+	wine := emuparams.Ref{ConsoleID: "pc", Emulator: "wine"}
+	if err := (emuparams.Store{Root: paramsRoot}).InstallPatch(wine, "", reference, "Hades", "", emuparams.Choices{}, []string{"Redist/PhysX.msi", "setup.exe", "parti.exe"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, kept := plan("reference=" + reference); code != http.StatusOK || !kept.Several || strings.Join(kept.Steps, " ") != "Redist/PhysX.msi setup.exe" ||
+		kept.Core != "Wine (streamex)" {
+		t.Fatalf("celles de sa dernière installation, et son émulateur : %d %+v", code, kept)
+	}
+	if code, _ := plan("reference=" + storage.RomID("pc", "Inconnu")); code != http.StatusNotFound {
+		t.Fatalf("un jeu inconnu : %d", code)
+	}
+	if code, _ := plan("source=Absent&reference=" + reference); code != http.StatusConflict {
+		t.Fatalf("un disque absent : %d", code)
+	}
+}
+
+// UN JEU PC DONT IL NE RESTE QUE L'INSTALLATION GARDE SA FICHE (`#1089`) : sa source partie, ses métadonnées se lisent encore, sur le serveur comme sur le disque où elles
+// étaient, pour lui et pour un ami, et ne passent pas pour orphelines. Sa source revenue, rien ne change ; désinstallé, il n'a plus de fiche.
+func TestAnInstalledPCGameKeepsItsSheetWithoutItsSource(t *testing.T) {
+	server, root := listingServer(t, "roms/pc/Hades/setup.exe", "roms/pc/Autre/setup.exe")
+	server.config.JWTSecret = facadeTestSecret
+	nuxbox := testDisk(t, "Nuxbox", true, "pc/Braid/setup.exe")
+	withDisks(server, nuxbox)
+	pcInstallation(t, root, "Hades", "Hades", true)
+	pcInstallation(t, root, "Braid", "Braid", true)
+	hades, braid := storage.RomID("pc", "Hades"), storage.RomID("pc", "Braid")
+	for path, title := range map[string]string{
+		filepath.Join(root, "metadata", "pc", hades):       "Hades, corrigé",
+		filepath.Join(nuxbox.Dir, "metadata", "pc", braid): "Braid, sur son disque",
+	} {
+		if err := os.MkdirAll(filepath.Join(path, "manual"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "manual", "source.json"), []byte(`{"title":"`+title+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router, admin := server.retroRouter(), statusToken(t, "gino", auth.RoleAdmin)
+	read := func(path string) (int, string) {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer "+admin)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+
+		return recorder.Code, recorder.Body.String()
+	}
+	kept := func(when string) {
+		t.Helper()
+		for reference, title := range map[string]string{hades: "Hades, corrigé", braid: "Braid, sur son disque"} {
+			if code, body := read("/pc/roms/" + reference + "/metadata"); code != http.StatusOK || !strings.Contains(body, title) {
+				t.Fatalf("%s, la fiche de « %s » : %d %s", when, title, code, body)
+			}
+		}
+	}
+	kept("la source là")
+
+	for _, source := range []string{filepath.Join(root, "roms", "pc", "Hades"), filepath.Join(nuxbox.Dir, "roms", "pc", "Braid")} {
+		if err := os.RemoveAll(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshListing(t)
+	kept("la source partie")
+	if gamePath, _, err := server.sheetGame(context.Background(), "pc", hades); err != nil || metadata.GameName(gamePath) != "Hades" {
+		t.Fatalf("le nom du jeu, d'après son installation : %q %v", gamePath, err)
+	}
+	orphans := listedOrphans(t, untilGamesRead(t, func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/pc/metadata/orphans", nil)
+		request.Header.Set("Authorization", "Bearer "+admin)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+
+		return recorder
+	}))
+	if len(orphans) != 0 {
+		t.Fatalf("leurs métadonnées passent pour orphelines : %+v", orphans)
+	}
+
+	// Jamais installé, ou désinstallé : personne ne l'a.
+	if err := os.RemoveAll(installs.InstalledDir(root, "pc", "Hades")); err != nil {
+		t.Fatal(err)
+	}
+	for _, reference := range []string{hades, storage.RomID("pc", "Inconnu")} {
+		if code, _ := read("/pc/roms/" + reference + "/metadata"); code != http.StatusNotFound {
+			t.Fatalf("un jeu que personne n'a : %d", code)
+		}
 	}
 }

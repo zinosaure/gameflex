@@ -155,19 +155,28 @@ func (file *ftpFile) Close() error {
 }
 
 // Open — le contenu d'un fichier, sur une connexion à lui.
-func (f *FTP) Open(p string) (io.ReadCloser, error) {
+func (f *FTP) Open(p string) (io.ReadCloser, error) { return f.OpenAt(p, 0) }
+
+// OpenAt — ce contenu à partir de `offset` (`REST`, storage.Resumer) : une copie interrompue reprend sans tout relire
+// (`#998`).
+func (f *FTP) OpenAt(p string, offset int64) (io.ReadCloser, error) {
 	conn, err := f.dial()
 	if err != nil {
 		return nil, err
 	}
-	response, err := conn.Retr(f.full(p))
+	// Tous les serveurs ne connaissent pas `SIZE` : la taille est alors celle de la liste.
+	size, err := conn.FileSize(f.full(p))
+	if err != nil {
+		size = -1
+	}
+	response, err := conn.RetrFrom(f.full(p), uint64(offset))
 	if err != nil {
 		_ = conn.Quit()
 
 		return nil, err
 	}
 
-	return &ftpFile{Response: response, conn: conn}, nil
+	return storage.WithSize(&ftpFile{Response: response, conn: conn}, size), nil
 }
 
 // Close — ferme la connexion des listes.

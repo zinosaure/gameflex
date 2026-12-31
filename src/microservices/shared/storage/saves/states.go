@@ -35,6 +35,18 @@ func HasSlot(tree, consoleID, reference string, slot int) bool {
 	return err == nil
 }
 
+// HasRetro — ce rangement a-t-il une sauvegarde de ce jeu rétro : un état, ou celle que le jeu écrit lui-même ?
+func HasRetro(tree, consoleID, reference string) bool {
+	for slot := 0; slot < storage.MaxSaveSlots; slot++ {
+		if HasSlot(tree, consoleID, reference, slot) {
+			return true
+		}
+	}
+	_, exists := OwnSave(tree, consoleID, reference)
+
+	return exists
+}
+
 // CopySlot — un emplacement d'un rangement à l'autre, sous la référence
 // `toReference` (celle du même jeu ici, quand une copie venue d'ailleurs le
 // range sous la sienne). Remplace ce que la destination avait à cet

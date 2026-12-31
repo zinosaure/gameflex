@@ -228,7 +228,8 @@ setup() {
     password=$(ask_password "Recovery" "$(get_setting GAMEFLEX_ROOT_USERNAME | sed 's/^$/root/')" "${GAMEFLEX_ROOT_PASSWORD:-}")
     profiles=${COMPOSE_PROFILES-$(ask "Recent consoles to download ($CONSOLES), separated by spaces" \
         "$(get_setting COMPOSE_PROFILES | tr ',' ' ')")}
-    # The built-in VPN: the UDP port to forward on your router to play away from home. Settings › VPN shows it.
+    # The built-in VPN: the UDP port to forward on your router to play away from home (Advanced settings ›
+    # Federation › VPN shows it).
     vpn_port=${GAMEFLEX_VPN_PORT:-$(ask "Port of the built-in VPN (UDP, to forward on your router to play away from home)" \
         "$(get_setting GAMEFLEX_VPN_PORT | sed 's/^$/10204/')")}
     case "$vpn_port" in

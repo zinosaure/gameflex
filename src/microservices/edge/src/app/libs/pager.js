@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BESIDE, FURTHER, SHOWN } from "./images.js";
 import { playSound } from "./sounds.js";
 
 // LE DÉFILEMENT VERTICAL, UNE PAGE PAR ÉCRAN — les consoles d'un onglet, les
@@ -23,6 +24,8 @@ const clampTo = (value, low, high) => Math.max(low, Math.min(high, value));
 const STIFFNESS = 120;
 const BOUNCE = 2.6;
 const WHEEL_QUIET_MS = 260;
+// Jusqu'où les images des pages d'après se préchargent, de part et d'autre.
+const REACH = 6;
 
 export function useVerticalPager({ count, onTarget, onSettle, dragEnabled = true }) {
     // L'hôte peut n'apparaître qu'après un chargement (la bibliothèque) : une
@@ -320,9 +323,16 @@ export function useVerticalPager({ count, onTarget, onSettle, dragEnabled = true
         visible.push(index);
     }
 
-    // À DEUX PAS de la page visée, hors des pages montées : celles dont l'écran prépare les images sans les montrer
-    // (le porteur, 2026-12-07, les transitions ; ConsolePreload, GamePreload).
-    const ahead = [target - 2, target + 2].filter((index) => index >= 0 && index <= last && !visible.includes(index));
+    // LES PAGES D'AVANCE, de proche en proche, la suivante d'abord : l'écran prépare leurs images sans les montrer (ConsolePreload, GamePreload).
+    // À deux pas, chargées et décodées (le porteur, 2026-12-07, les transitions) ; plus loin, dans le cache du navigateur (`#1088`).
+    const ahead = [];
 
-    return { hostRef, slideRef, visible, ahead, target, goTo, step, jump, state };
+    for (let distance = 2; distance <= REACH; distance++) {
+        ahead.push(...[target + distance, target - distance].filter((index) => index >= 0 && index <= last && !visible.includes(index)));
+    }
+    // À quel rang une page demande ses images (libs/images.js, `Rank`). Une croix tenue mène la cible plus loin que l'écran : une page encore montée
+    // reste une voisine.
+    const rankOf = (index) => (index === target ? SHOWN : visible.includes(index) || Math.abs(index - target) <= 2 ? BESIDE : FURTHER);
+
+    return { hostRef, slideRef, visible, ahead, rankOf, target, goTo, step, jump, state };
 }

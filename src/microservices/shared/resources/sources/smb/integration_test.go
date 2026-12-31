@@ -11,8 +11,8 @@ package smb
 //	    -e SMB_SIGNING=mandatory gameflex-bench-samba
 //	docker run --rm --network gf-smbnet \
 //	    -e GF_SMB_TEST_HOST=gf-smbtest -e GF_SMB_TEST_SIGNED_HOST=gf-smbsigned \
-//	    -v <dépôt>/src/microservices/shared:/shared:ro -w /shared/storage \
-//	    gameflex-gameflex-kernel:latest go test ./smb/
+//	    -v <dépôt>/src/microservices/shared:/shared:ro -w /shared/resources \
+//	    gameflex-gameflex-kernel:latest go test ./sources/smb/
 
 import (
 	"errors"

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"gameflex/consoles"
 )
@@ -49,6 +50,8 @@ type Game struct {
 	// (le label du jeton). Vide partout ailleurs.
 	Identity string
 	Size     int64
+	// Changed — la date de son dossier, pour un jeu-dossier d'un disque d'ici (Entry.ModTime).
+	Changed time.Time
 	// Engine — le moteur du jeu (GameEngine), "" s'il n'est pas reconnu ou
 	// pas lisible ici (un jeu emballé). Chantier 36.
 	Engine string
@@ -76,6 +79,16 @@ type Game struct {
 // Trié par console puis par titre. La racine illisible est une erreur ; un
 // dossier de console illisible est sauté, et dit au journal.
 func ScanConvention(source Source, base string) ([]Game, error) {
+	return scanConvention(source, base, true)
+}
+
+// ScanUnweighed — les mêmes, sans la taille des jeux-dossiers : ajouter ce que pèse chacun de leurs fichiers est de loin le
+// plus long. Elle vient à part, pour un disque d'ici (storage/foldersize).
+func ScanUnweighed(source Source, base string) ([]Game, error) {
+	return scanConvention(source, base, false)
+}
+
+func scanConvention(source Source, base string, weigh bool) ([]Game, error) {
 	entries, err := source.List(base)
 	if err != nil {
 		return nil, err
@@ -84,7 +97,7 @@ func ScanConvention(source Source, base string) ([]Game, error) {
 	kind := KindOf(source)
 	var found []Game
 	for _, entry := range entries {
-		if !entry.Dir || isHidden(entry.Name) || !consoles.Exists(entry.Name) {
+		if !entry.Dir || isHidden(entry.Name) || !consoles.Exists(entry.Name) || consoles.ShowsOthers(entry.Name) {
 			continue
 		}
 		consoleID := entry.Name
@@ -100,7 +113,9 @@ func ScanConvention(source Source, base string) ([]Game, error) {
 				continue
 			}
 			if child.Dir {
-				found = append(found, folderGame(source, kind, consoleID, joinPath(consoleDir, child.Name)))
+				game := folderGame(source, kind, consoleID, joinPath(consoleDir, child.Name), weigh)
+				game.Changed = child.ModTime.UTC()
+				found = append(found, game)
 
 				continue
 			}
@@ -163,7 +178,7 @@ func TreeSize(source Source, dir string) int64 {
 // Le kDrive ne donne pas la taille d'un dossier (0) : il faut le parcourir —
 // quatorze listages, six secondes, pour celui-là. Le scan d'une ressource se
 // fait en fond.
-func folderGame(source Source, kind, consoleID, dir string) Game {
+func folderGame(source Source, kind, consoleID, dir string, weigh bool) Game {
 	game := Game{
 		Console: consoleID,
 		// LE NOM DU DOSSIER, TEL QUEL : titleOf retirerait une « extension »
@@ -189,12 +204,16 @@ func folderGame(source Source, kind, consoleID, dir string) Game {
 			continue
 		}
 		if entry.Dir {
-			game.Size += TreeSize(source, joinPath(dir, entry.Name))
+			if weigh {
+				game.Size += TreeSize(source, joinPath(dir, entry.Name))
+			}
 
 			continue
 		}
 		game.Files = append(game.Files, entry.Name)
-		game.Size += entry.Size
+		if weigh {
+			game.Size += entry.Size
+		}
 		if !consoles.Accepts(consoleID, entry.Name) {
 			continue
 		}

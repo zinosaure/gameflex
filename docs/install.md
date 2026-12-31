@@ -95,9 +95,10 @@ COMPOSE_PROFILES=ps3,switch
 docker compose pull
 ```
 
-The names are `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc` (Windows games) and `steam`. The images hold no
-emulator: once signed in, download each console's emulator from **Settings › Consoles** (see
-[Organize your library](library.md#3-get-the-emulators)). Retro consoles need no extra image; their cores also come from **Settings › Consoles**.
+The names are `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc` (Windows games) and `steam`.
+The images hold no emulator: once signed in, download each console's emulator from **Advanced settings › Consoles**
+(see [Organize your library](library.md#3-get-the-emulators)). Retro consoles need no extra image; their cores also
+come from **Advanced settings › Consoles**.
 
 ### 6. Create your administrator account
 
@@ -109,14 +110,17 @@ make GameFlex reachable from the Internet.
 `root`, with the password of `.env`, stays as a recovery account: it signs in from this computer or
 its home network only, plays no game, and only creates administrator accounts (if you lose yours).
 
-To open GameFlex on another device of your network, a phone or a tablet, **Settings › Invite**
-shows its address and a QR code to scan with the device's camera. Each person signs in with their
-own account: create it in **Settings › Members**, with a password you give, or with **By an invitation
+To open GameFlex on another device of your network, a phone or a tablet, type this computer's address in its
+browser, such as `http://192.168.1.50:10200`. Each person signs in with their
+own account: create it in **Advanced settings › People › Members**, with a password you give, or with **By an invitation
 link** on, which gives a link where the person chooses their own.
 
-An administrator can suspend an account there (**Suspension**): it can no longer sign in until the suspension is lifted,
-and nothing is deleted. Each person can also deactivate their own account in **Settings › Profile**, under **Danger**,
-with their password, and reactivate it by signing in again.
+An administrator can suspend an account there (**Suspension**): it can no longer sign in until the suspension is
+lifted, and nothing is deleted. Each person can also deactivate their own account in **My account › Security**, under
+**Deactivate my account**, with their password, and reactivate it by signing in again.
+
+Someone who forgot their password asks an administrator: on their page of **Members**, **Reset the password** gives a link
+where they choose a new one. It is shown only once.
 
 ## What you should see
 
@@ -125,7 +129,9 @@ with their password, and reactivate it by signing in again.
   (`gameflex-retrogaming` only keeps its image at hand: after a reboot it stays stopped, and that is
   fine.)
 - The sign-in page opens, and then the GameFlex home page.
-- Your library folder now holds `roms/`, `bios/`, `cores/`, `saves/` and the other folders.
+- Your library folder now holds `roms/`, `bios/`, `cores/`, `saves/` and the other folders, with one sub-folder per
+  console in the first three.
+- The first page, **Get started**, gives the three steps to your first game: an emulator, a game, play.
 
 Next: [organize your library](library.md).
 
@@ -137,7 +143,7 @@ Next: [organize your library](library.md).
 | A service keeps restarting | Read its log: `docker compose logs gameflex-kernel` (or `gameflex-edge`, `gameflex-credential`, `gameflex-gateway`, `gameflex-remoteplay`). |
 | The page does not open from another device | A firewall blocks port 10200 on this computer. |
 | The game page stays black, or says it cannot connect | The video goes through UDP ports 9201 to 9300: let them through the firewall. If this computer has several network cards, set `GAMEFLEX_ICE_INTERFACE`. |
-| A console says it is not installed | Download its image: `./launch.sh consoles <name>`, or step 5. |
+| A console says it is not installed | Download its image: `./launch.sh consoles <name>`, or step 5. For an administrator, the console's **Emulators**, in **Advanced settings › Consoles**, give the command. |
 | A recent console has no controller | `/dev/uinput` is missing: load the `uinput` module (see *Before you start*). |
 
 ## Reference
@@ -157,16 +163,15 @@ All settings live in `.env`.
 | `GAMEFLEX_VPN_PORT` | no | `10204` | The UDP port of the built-in VPN, the one you forward on your router to play away from home. `launch.sh` asks for it; after a change, run `./launch.sh`. |
 | `GAMEFLEX_ICE_INTERFACE` | no | every physical interface | The network interfaces the video may use, such as `eth0`, separated by commas. Empty, Docker bridges and VPN tunnels (`wg0`, `tun0`) are skipped. |
 | `GAMEFLEX_ROOT_USERNAME` | no | `root` | The recovery account's user name. |
-| `GAMEFLEX_STAGING` | no | | `1` marks a test server: GameFlex writes *staging* next to its name, and **Settings › Downloads** gives the files this server builds (in `/downloads`) instead of the GitHub Release. Leave empty for a normal server. |
+| `GAMEFLEX_STAGING` | no | | `1` marks a test server: GameFlex writes *staging* next to its name, and **About › Downloads** gives the files this server builds (in `/downloads`) instead of the GitHub Release. Leave empty for a normal server. |
 | `COMPOSE_PROFILES` | no | none | The recent consoles whose images you want, separated by commas: `ps3`, `ps4`, `ps5`, `switch`, `switch2`, `wiiu`, `xbox`, `xbox360`, `pc`, `steam`. |
 | `GAMEFLEX_NAME` | no | `gameflex` | The name of the containers (`gameflex-kernel`…). Change it only to run a second GameFlex on the same computer, which then also needs other ports: `GAMEFLEX_PORT`, and the fixed ports in `docker-compose.yml`. |
 
-What can change while GameFlex runs is set in GameFlex itself, by an administrator, in **Settings › Server
-configuration**: the server's name (what federated servers, the local network discovery and authenticator apps show),
-the graphics card games run on when the machine has several (its PCI address, such as `0000:03:00.0`;
-`ls /dev/dri/by-path` lists them), the controllers of a game on each console (from 1 to 8 for a recent console, up
-to its controller ports for a retro one), and how many games of each recent console run at once. A new value applies
-from the next game.
+What can change while GameFlex runs is set in GameFlex itself, by an administrator. In **Advanced settings › Server ›
+Settings**: the server's name (what federated servers, the local network discovery and authenticator apps show), and the
+graphics card games run on when the machine has several (pick it by its name). In **Advanced settings › Consoles**, the
+console, **Availability and games**: the controllers of a game (from 1 to 8 for a recent console, up to its controller ports
+for a retro one), and how many of its games run at once. A new value applies from the next game.
 
 ### Volumes
 
@@ -193,7 +198,7 @@ Docker on this computer. Run GameFlex on a machine you trust, and don't expose p
 | `10201` | TCP | the server, for the game containers | nobody: this computer only |
 | `10202`, `10205` | TCP | the video gateway and Remote Play | nobody on the Internet: never forward them on your router. If you firewall this computer, let the web container reach them |
 | `9001`–`9100` | TCP | the running games | nobody on the Internet: never forward them on your router |
-| `10204` (`GAMEFLEX_VPN_PORT`) | UDP | the built-in VPN (nothing listens until you turn it on in **Settings › VPN**) | the Internet: forward it on your router, once you turn the VPN on |
+| `10204` (`GAMEFLEX_VPN_PORT`) | UDP | the built-in VPN (nothing listens until you turn it on in **Advanced settings › Federation › VPN**) | the Internet: forward it on your router, once you turn the VPN on |
 
 ### The compose file
 
@@ -348,7 +353,7 @@ services:
     # Recent consoles: one image each, downloaded only when you ask for it,
     # for example `docker compose --profile ps3 pull`. These never run on their
     # own: GameFlex starts them for each game. They hold no emulator: download
-    # it from Settings › Consoles › <console>, into cores/<console>/.
+    # it from Advanced settings › Consoles, into cores/<console>/.
     gameflex-ps3:
         image: zinosaure/gameflex-ps3:${GAMEFLEX_VERSION:-latest}
         profiles: [ "ps3" ]
@@ -450,8 +455,8 @@ GAMEFLEX_VERSION=latest
 GAMEFLEX_PORT=10200
 
 # The UDP port of the built-in VPN, to forward on your router to play away from
-# home (an administrator turns the VPN on in Settings › VPN). After a change:
-# ./launch.sh
+# home (an administrator turns the VPN on in Advanced settings › Federation ›
+# VPN). After a change: ./launch.sh
 GAMEFLEX_VPN_PORT=10204
 
 # The network interfaces the video may use, such as eth0 or enp5s0, separated by

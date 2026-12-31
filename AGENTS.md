@@ -22,7 +22,7 @@ behalf.
 - **Ask before anything that changes the machine beyond this folder:** installing Docker, loading a
   kernel module, opening firewall or router ports, using `sudo`.
 - **Do not expose GameFlex to the Internet** unless the person asks. To play away from home, offer
-  the built-in VPN first (an administrator turns it on in **Settings › VPN**, see
+  the built-in VPN first (an administrator turns it on in **Advanced settings › Federation › VPN**, see
   [docs/remote-access.md](docs/remote-access.md)): it opens a single UDP port, `GAMEFLEX_VPN_PORT`
   (10204 by default). If they want a reverse proxy instead, follow their setup. Never publish port
   10201.
@@ -90,7 +90,7 @@ behalf.
 |---|---|
 | Start | `./launch.sh` |
 | Add recent consoles | `./launch.sh consoles ps3 switch` |
-| Play away from home (VPN) | the person turns it on in **Settings › VPN** (ask first: they forward UDP `GAMEFLEX_VPN_PORT`, 10204 by default, on their router) |
+| Play away from home (VPN) | the person turns it on in **Advanced settings › Federation › VPN** (ask first: they forward UDP `GAMEFLEX_VPN_PORT`, 10204 by default, on their router) |
 | Update | `./launch.sh update` |
 | Stop (data stays) | `./launch.sh stop` |
 | What runs | `./launch.sh status` |
@@ -112,8 +112,8 @@ behalf.
 | Common problems | the *If something goes wrong* tables of each guide |
 | The library on disk | `GAMEFLEX_LIBRARY` in `.env`: `roms/<console>/`, `bios/<console>/`, `cores/<console>/`, `saves/`, `logs/` |
 
-After the person copies files into the library by hand, GameFlex needs a refresh: **Settings ›
-Rescan everything** in the web page.
+After the person copies files into the library by hand, GameFlex needs a refresh: **Advanced settings › Server ›
+Settings › Rescan everything** in the web page.
 
 ## Change the code
 

@@ -4,16 +4,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"gameflex/consoles"
 )
 
-// QUEL PORT JOUE CE JEU ? (chantiers 40, 72, 91)
+// QUEL PORT JOUE CE JEU ? (chantiers 40, 72, 91 ; `#1102`)
 //
-// Un port est un cœur de la console du jeu (consoles/ports.go) : il reconnaît
-// les jeux-dossiers qu'il accepte à leur identifiant et à leur version
-// (consoles.Port.Titles). Le préréglage d'un jeu ne propose un port que s'il
-// l'accepte (grisé sinon). Un fichier n'est jamais joué par un port : la
+// Un port reconnaît les jeux-dossiers qu'il accepte, rangés chez leur console,
+// à leur identifiant et à leur version (consoles.PortTitle) : « PC (Ports) » ne
+// montre que ceux-là. Un fichier n'est jamais joué par un port : la
 // reconnaissance d'une ROM par sa taille et son SHA-1 servait les ports rétro,
 // retirés le 2026-11-23 (le porteur : pas de jeux rétro).
 
@@ -46,13 +46,8 @@ func portOfTitle(from, dir string) (consoles.Port, bool) {
 		return consoles.Port{}, false
 	}
 	for _, port := range knownPorts() {
-		if port.From != from {
-			continue
-		}
-		for _, title := range port.Titles {
-			if title.TitleID == param.TitleID && title.Version == param.ContentVersion {
-				return port, true
-			}
+		if slices.Contains(port.Titles, consoles.PortTitle{From: from, TitleID: param.TitleID, Version: param.ContentVersion}) {
+			return port, true
 		}
 	}
 

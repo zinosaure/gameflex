@@ -7,6 +7,357 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-31
+
+**This version, in short:**
+
+- a new interface, the same on a phone, a computer and a TV, and a game menu that keeps the game in view;
+- federation set up with a 6-digit code: play on a friend's server with your own account there, or twin two servers;
+- a first launch that shows the way, on a server, a PC, a phone or GameFlex OS;
+- PC games installed from any screen, in one or several steps;
+- on every console, the on-screen controller has its buttons, and A is A whatever your controller;
+- saves that survive a full disk or a power cut, and retro games that run locked in.
+
+**Updating from 0.24 or earlier: set up federation again.** Twins and federated accounts are not kept (see *Removed* below). Everything else is: accounts, settings, saves,
+controllers and library.
+
+### Added
+
+- **Give GameFlex the look you like.** **My account › Preferences › Appearance** changes the font, the colours (monochrome is one of them), the
+  spacing, the slope of the bands and the shape of titles and buttons, or shows the settings as big titles instead of bands. Everything changes as
+  you press. It is kept with your account: each player has their own, on every device.
+- **A new server shows how to start.** With no game yet, the first page gives the three steps to an administrator: install an
+  emulator, add a game, play. **Add a game** gives the folder on the machine that runs GameFlex and the one of each console, and
+  GameFlex creates them all. It also leads to the games you already keep elsewhere: a disk, a network share, another GameFlex server. A
+  member reads who can add games.
+- **Install the emulator and play, in one go.** When a game's emulator is missing, the launch screen used to lead to its settings
+  page. An administrator now presses one button: it comes down from its official source, and the game starts. A missing BIOS leads to the
+  page that names the files, with the folder to put them in.
+- **A game you copy shows up by itself.** Copied, renamed or removed in the library folder or on another disk, a game follows in
+  GameFlex a few seconds later, in the pages already open too, and so do BIOS files, emulators and patches. A game being copied waits
+  for the end of its copy. **Rescan everything** stays for a network share that another machine writes to. See
+  [Organize your library](docs/library.md#4-check-that-they-show-up).
+- **Usage data.** **My account › My usage data** shows your play time, your sessions, the games and consoles you played and the data received, between two days chosen on a calendar (or since the beginning), with each session's start and end. The games you joined, and those you only watched, have their own count. A game played on a federated server counts there, and the page reads it with your account there. Administrators see the whole server and each member in **Advanced settings › People › Usage data**, and a member's page leads to theirs; both can be erased. They also choose what the server keeps (games played, joined, watched, data received): what is off is not written. It all lives in its own database, `usage.db`, apart from the accounts. Games count from this version on. See [Organize your library](docs/library.md#see-how-much-you-play).
+- **A mouse on the screen to install PC games.** While you install a PC game from a phone or a tablet, or in Steam opened from the settings, the virtual controller is
+  a mouse: a stick on the left moves the pointer, two buttons on the right click. **Mouse mode**, under **Controllers** in the game menu, turns it on or off in any
+  PC or Steam game, and **My account › Preferences › Gamepads** arranges it. A touch on the picture still clicks right there. See
+  [Controllers](docs/controllers.md#a-real-controller).
+- **Type in a PC game's window.** An installer asks where to put a game, a launcher asks for a name: touch the field and your phone's keyboard opens, the picture moving
+  up so that you see what you write. With a controller, a click in the field opens GameFlex's keyboard. On a computer, just type: the letters are now the ones on
+  your keys, whatever your keyboard, accents included.
+- **Install a PC game in several steps.** Some games need more than their setup program: a component first, an update or an expansion after. In **Games to
+  install**, turn on **Install in several steps** and choose what to run, in order, among the programs and scripts of the game's folder or disc image
+  (`.exe`, `.msi`, `.bat`, `.cmd`). GameFlex runs them one after the other, says which one is running, then starts the game. When a program is done and
+  nothing follows, **Session** in the game menu goes to the next step. Your steps are kept for the next time. See [Consoles](docs/consoles.md#recent-consoles).
+- **A protected PlayStation game says what it is missing.** Without its `.sbi` file, some European games stayed on "The game is loading" without a word; the launch screen now tells you.
+- **Update the retro emulators.** An emulator stayed at the version of the day it was installed, and nothing said that a newer one existed.
+  **Advanced settings › Consoles › Retrogaming › Update all** now says how many have one and takes them all; **Update**, under an emulator, takes
+  only that one. The version you had stays aside: **Go back to the previous version** brings it back when a game runs worse. Nothing updates by
+  itself. On a server, on a PC and on a phone. See [Organize your library](docs/library.md#3-get-the-emulators).
+- **A recent console that is not on your server says how to install it.** Its games asked for a BIOS file, then an emulator, and only
+  then said that the console was not installed. They now say it first, and an administrator is shown the command to run.
+- **Lists open with a controller.** On a list (a language, a console, an emulator), A did nothing: only left and right changed it. On
+  GameFlex OS, even the mouse could not open one. A, or **Enter** on a keyboard, now unfolds its choices, with a search when there are
+  many. See [Controllers](docs/controllers.md#a-real-controller).
+- **My saves shows what your retro games save themselves.** The save on a cartridge or a memory card had no page: it could not be set aside
+  before a risky moment, nor sent to another server. It now sits above the game's slots, with the same backup, copy, restore and delete.
+  A memory card that is still empty no longer counts as a save, on the game's page either: a PlayStation game you had only started once
+  offered **Continue**. See [Storage](docs/storage.md#my-saves).
+- **The PC app and GameFlex OS say what the machine can do.** On their home screen, **About › This device** gives its processor, memory and
+  graphics card, and whether it can run the recent consoles; **How it works** explains the folders, the first install and federated servers. See
+  [GameFlex on a Linux PC](docs/appimage.md#the-home-screen).
+- **GameFlex FE has a home screen too.** It still opens on your library; **My account › Preferences › App home** shows its version, updates it
+  (that page left the preferences for it) and describes the device.
+- **An installed PC game moves to another disk.** Its page (**Advanced settings › Consoles › PC and Steam › Installed games**) has a
+  **Game location**: choose the disk, then **Move**. The game keeps its saves and its settings, does not start until the copy is done, and
+  stays where it was if you cancel. See [Consoles](docs/consoles.md#recent-consoles).
+
+### Changed
+
+- **A new interface, in bands.** **My account**, **Advanced settings** and **About** are behind the gear, at the top right, as bands of
+  colour: open one, its pages are there, and a page keeps the band it came from. The side panels are gone, and a
+  question now comes from the bottom of the screen. The screens of the consoles and the games stay as they were. With a controller,
+  **Select** opens the settings and brings you back, **Start** leads to **Live**. See [Controllers](docs/controllers.md#a-real-controller).
+- **The menu of a game is a row of icons at the bottom of the screen**: the session, the controllers, the stream, the sound, and the one
+  that leaves the game or turns the console off. It is the same on a phone held upright or sideways, on a computer and on a TV, and the
+  game stays in view. What another player asks you is a band at the top of the game, answered without opening the menu. See
+  [Controllers](docs/controllers.md#the-game-menu).
+- **Federation, set up with a 6-digit code.** Twinning two servers (**Federate my content**, for administrators) and playing on a friend's server with your own account there (**Federate my account**, for every user) are now two separate things. Each is set up with a 6-digit code that works once, for 5 minutes, typed with the server's address: no more one-time passwords, durations or invitation links. Each federated account is its own entry, shown under its display name, and a connection can ask for **My federation PIN** before every game. The Android app, the PC app and GameFlex OS do all of it too, twinning in both directions. See [Share with friends: federation](docs/federation.md).
+- **Federation needs both servers up to date.** Twinning two servers or adding a federated account now needs both to be up to date. An older server is refused before it sees the code, and the page says which of the two to update. A server updated later on one side only is marked with a cross in your lists, and opening it says the same; its games come back once both are up to date. See [Share with friends: federation](docs/federation.md#if-something-goes-wrong).
+- **Manage your server from another one, with your own account.** In **Federate my account**, **This server can administer me** (off by default, for administrator accounts) lets you manage your server from the server that uses the connection: members, consoles, federation, logs, all under your own account, so every change is yours. It also changes later on the page of the connection, and your federation PIN is asked at every opening when the connection requires it. A federated account no longer does it without that switch. See [Share with friends: federation](docs/federation.md#manage-your-server-from-another-one).
+- **Join the games in progress on a friend's server.** **Live**, on a server you explore, shows its games under your account there: **Join** while a controller is free, **Watch** otherwise or if you prefer. A server that no longer accepts your connection now says **Sign-in required** and leads to your account there, and one that does not answer says so, instead of looking like nobody is playing; its games come back on their own once it answers.
+- **One home screen for every device.** The Android app now opens on the same home screen as the PC app and GameFlex OS, with what a phone can
+  do: it follows a controller, shows a plugged-in disk by itself, and still works while the server is stopped. The app no longer freezes for a
+  moment while its server starts. It needs an Android System WebView from late 2020 or newer; on an older one, a small window starts the server and
+  updates the app. See [GameFlex on Android](docs/android.md#the-home-screen).
+- **A is A, on every console.** An Xbox controller has its A at the bottom, a Nintendo one on the right, and GameFlex read them all by
+  place: A did B on a Super Nintendo with an Xbox controller, or on a Switch with a Nintendo one. In a game, each letter now does the
+  console's, on PC and Steam too; the other consoles, and PlayStation controllers, keep the buttons' places. It replaces **Swap A/B and
+  X/Y**, which reversed the controller everywhere at once, the pages of GameFlex included: there, the bottom button always confirms. A
+  controller that says it is another model shows where its A is. The rows of **My account › Preferences › Gamepads** now show what each
+  button does, and buttons you set yourself are kept. See [Controllers](docs/controllers.md#a-real-controller).
+- **The Android apps fill the whole screen.** GameFlex MB and GameFlex FE left a black strip next to the camera; the picture and the colours now go
+  up to the edges, and the texts stay clear of the camera. In a game held upright, the picture starts just below it.
+- **Leave a game with Home, it goes on in a small window.** In GameFlex MB, only a game running on the phone did; a game from a server now does too, and
+  so does GameFlex FE. The window shows the game alone; touch it to come back. In Chrome, put the game in full screen first. See
+  [GameFlex on Android](docs/android.md#play-on-the-phone).
+- **Mouse mode with a controller: the left stick and the usual buttons.** In a PC or Steam game, the left stick now moves the mouse (it was the right one), the
+  bottom button left-clicks and the top one right-clicks (they were R3 and L3), the right button and Select are Escape, and Start is Enter. The right
+  stick scrolls and the D-pad sends the arrow keys. The other buttons stay with the game. See [Controllers](docs/controllers.md#a-real-controller).
+- **What you unfold has an outline**, so you can see where it ends and where the next line starts.
+- **The update of a PC game can be a script.** Its `updates` folder only took `.exe` files; it now takes `.msi`, `.bat` and `.cmd` files too.
+- **The on-screen buttons of a game have the sound.** At the bottom right of a game played by touch: rewind and fast forward on a retro
+  console, full screen, the on-screen controller, the sound and the light stats, your microphone too when someone can hear you. The touchpad of
+  a PS4 or a PS5 is in the game menu, under **Controllers**, and the phone's temperature and battery end the light stats. All the measures at once
+  are a single column on the left, one per line, and the on-screen controller works under them.
+- **A row opens where it is.** In a list (members, saves, disks, federated servers…), what you can do with an item unfolds under it, without
+  leaving the list.
+- **Every line reads the same way.** Its title, its value under it in colour, then what it is for; the right edge only has an icon that says what
+  the line does.
+- **A setting has to be opened to be changed.** A choice, a switch, a set of boxes, a number or a slider is folded on its line, and an icon says
+  which it is. Press it, and it opens where it is, each choice with its explanation. A thumb scrolling the page no longer changes a setting by
+  accident.
+- **An update shows how far it is, and can be cancelled.** In the Android app, GameFlex FE, the PC app and GameFlex OS, the bottom of the screen gives the
+  version, what has come down and the time left. Close it and the download goes on, on the **Update** line; reload the page and it is found again; **Cancel**
+  stops it and keeps the version you have. A download that is cut can be tried again from there.
+- **What saves by itself gives you two seconds to change your mind.** Each switch, choice or slider was sent on its own, with a message each time. A
+  countdown at the bottom of the screen now says how many changes will be saved and in how many milliseconds, starts again when you change something else,
+  anywhere on the page, and **Cancel** (**X** on a controller) puts them all back. You can keep going while it runs, and leaving the page saves at once. Under **My account ›
+  Preferences**, **Application** and **Appearance** still act immediately.
+- **You can tell what saves by itself.** A small lightning mark follows the name of a setting that is kept without a button. In a
+  form with a button, nothing is saved before you press it, switches and choices included. A line that asks a question before acting ends
+  with a question mark, and one that deletes something with a bin.
+- **Saves are pictures to slide through.** Each slot shows its picture, how long you had played and when you saved. The games in progress, your
+  latest games and your favorites are there the same way. In **My saves** and **My usage data**, each game has its cover.
+- **Your play time is a chart.** Three big numbers, your time day by day, week by week or month by month, and the share of each console. The
+  same numbers can be read as a table.
+- **A game starts without an intro.** The three seconds of the GameFlex logo before every game are gone. While a game gets ready, its own
+  picture lights up band by band, one for each step.
+- **A code has a cell for each digit**, whether you read it or type it, and the last digit sends it.
+- **Games copied from a twinned server resume, and take half the room.** A game was packed into an archive to travel, then unpacked: a PS5 game took twice its size on your disk, and any cut lost everything. It now comes down file by file, straight to its place, each file checked on arrival. A cut resumes where it was, by itself or when you start the same download again, even after a restart; the game's line says how much is already there, and **Delete what was downloaded** frees that room. The Android app, the PC app and GameFlex OS copy the same way, and now lend games stored as folders too; so do games copied from your own network shares. See [Share with friends: federation](docs/federation.md#use-their-catalog).
+- **Search for a game on all your servers, or only some.** The search (the magnifier at the top) now looks on your own server and on every server of your federated accounts at once, and shows each server's games as soon as it answers. Its filters choose the servers and the consoles to search, before you type, and your browser remembers them. Each game shows its cover. The same search, on **Settings**, finds a page by its name, and a console's by its own (PS5, PlayStation). The Android app, the PC app and GameFlex OS search the same way. See [Organize your library](docs/library.md#find-a-game).
+- **The settings are three lists.** **My account** is yours: your profile, your saves, favorites and usage data, your security, this device's preferences (controllers, application) and the federation of your account. **Advanced settings**, for administrators, is the server: its consoles, its federation, its members and usage data, its settings and disks, then its plug-ins, logs and cache; in the Android app, the PC app and GameFlex OS, **App home**, the screen that starts and sets up this machine's server, moved there. **About** says what this server runs, and has its downloads. The guides give the new paths.
+- **The settings follow the server you explore.** Its name shows under **GameFlex** at the top left, and the gear opens its lists: **My account** is your account there, with your saves, your favorites and your usage data on it; the home screen lists those favorites, and adding one of its games to your favorites keeps it there. **Advanced settings** is its remote administration, and **About** what it says about itself. **Switch server**, under your name in **My account**, goes from one server to another, and brings you home. See [Share with friends: federation](docs/federation.md#play-on-a-friends-server-federate-your-account).
+- **No Google Cast in the PC app and GameFlex OS.** Their window has no cast sender: **Send to the TV** and **Advanced settings › Optional › Plug-ins › Google Cast** are gone there. Chrome and the Android app keep them.
+- **Each server chooses its stream resolutions, console by console.** **Advanced settings › Consoles**, a console, **Availability and games** has **Stream resolutions**, from 360p to 4K (2160p). By default a console offers 540p to 1440p, as before; 360p and 4K are there to turn on. The stream settings of a game only offer what its server allows for its console, a federated server's games included, and a choice your browser kept that the server no longer offers plays at the nearest smaller size. Remote Play keeps 540p to 1080p. See [Controllers](docs/controllers.md#picture-quality).
+- **Edit the layout shows the on-screen controller exactly where a game does.** It was drawn in a frame of the page, narrower than the screen, so a button placed there landed somewhere else in a game. It is now at the bottom of the screen, from edge to edge, with its settings above it; in landscape it takes the whole screen, and the menu button in the corner opens the settings. See [Controllers](docs/controllers.md#the-on-screen-controller).
+- **Retro games start at the console's resolution.** **Console's resolution**, the new first choice of a retro console, streams the picture at the size the console draws it (doubled when it is small), without raising the emulator's internal resolution. It is the default for retro games; a resolution your browser already kept for a console stays yours.
+- **Consoles without games are hidden by default.** **My account › Preferences › Application › Show consoles with no games** starts off; a device where you already set it keeps your choice.
+- **Steam games have their pictures.** A Steam game only had its name. Its sheet now shows the cover, the background and the logo Steam keeps for it, and its release date, publisher and genres when IGDB is set up; like any other game, an administrator can correct them. See [Consoles](docs/consoles.md#steam).
+- **Ask for the controller from the game menu.** When every controller of a game is held by one other player (a Remote Play game has only one), **Ask for the controller**, under **Controllers**, asks them, as their line in **Players** does. With several players, it points to **Players**.
+- **A game your browser downloads resumes after a cut.** Its link worked only once: a game cut near the end failed, or started over. A game made of a
+  single file now picks up where it was, for a day, whether it comes from your server, a federated one or a network share. A game stored as a folder
+  still arrives as an archive, from the Android app and the PC app too, and an archive that breaks on the way fails instead of passing for whole. See
+  [Organize your library](docs/library.md#download-a-game).
+- **The search puts the game you mean first.** Accents, punctuation and the order of the words no longer matter, a number is found in
+  digits or in Roman numerals ("final fantasy 7"), and so are initials ("ff7", "gta 5"). The games as they were released come before
+  hacks, demos and damaged copies: in a large library, "mario" used to stop before any Super Mario. On a computer, the letters you type go
+  straight to its field, and every list of the settings now searches the same way. See
+  [Organize your library](docs/library.md#find-a-game).
+- **The graphics card of the games is chosen by its name.** **Advanced settings › Server › Settings › Identity** asked for its PCI
+  address; it now lists the cards of the machine.
+- **A game this device cannot run says so.** Its **Play** button was greyed out without a word; it now reads **Not on this device**, or
+  **Restricted access** for a member of a phone or a PC, where only its administrator plays.
+- **Big numbers are easier to read**: a console with 10,783 games said 10783.
+- **The free space is shown.** Under the server's folder in **Advanced settings › Server › Settings**, and under each disk in **Advanced
+  settings › Server › Disk extension**.
+- **On the virtual Xbox controller, LT and RT are above LB and RB**, as on a real one. Each button still does what it says, and a layout you
+  saved keeps its places.
+- **Each player chooses the virtual controller of a PC or Steam game.** PlayStation 5, the new default, Xbox or Nintendo Switch: **Layout**, in
+  the game's **Preset**, is kept in your browser for this game, on a friend's server too. The game itself still sees an Xbox controller, and
+  shows its buttons: ✕ is A, ○ is B. See [Controllers](docs/controllers.md#a-real-controller).
+- **A game no longer starts on its emulator's window.** On the recent consoles, the launch screen could give way for a second or two to a title bar,
+  a white window with menus, or a menu above the console. It now stays until the game shows its first picture.
+- **In a browser, Fullscreen and Orientation last as long as the tab.** They were kept for good, and still read **On** on your next visit while the
+  screen had not changed: a browser only grants them to a press. In the same tab, they now come back at your first press after a reload or a detour
+  by another app, and turn off when you leave full screen yourself. The Android app still keeps its orientation.
+- **Full screen in a game says when the browser refuses it.** A browser never grants it to a controller: the setting read **On** and nothing happened. A
+  message now asks for a touch, a click or a key, and the next one gives it. It also comes back at your first touch after a detour by another app, and
+  leaving a game no longer turns off the one you had chosen in your preferences.
+- **The bar at the top says which server you are on.** Under **GameFlex**: **Main**, your own server, or the name of the federated server you are
+  exploring. A green shield after it means that the server answers, a red cross that it stopped, within seconds.
+- **The next games and consoles are there before you reach them.** While you look at one, GameFlex fetches the pictures of the six on each side, of
+  the game that **Library** will open and of the console that each other tab will show. A picture your browser already has shows at once, and the
+  server confirms it afterwards: far from home, opening a library took a second and a half, and now a fifth of a second. The data saver of your
+  device keeps it to the closest two.
+- **Your latest games are on the first page.** **Live** lists the last five, before your favorites, with when you played them and for how long: one
+  press opens their page. It follows what the server keeps of its players' games.
+- **L1 and R1 jump to the previous and next letter** in the games of a console, and hold to go through the alphabet; on a keyboard, **Shift**
+  and a letter go to it.
+- **A star on the game's page keeps it in your favorites**, next to its settings, by touch or with the mouse.
+- **A state can be saved while friends play.** A server refused it as soon as someone else was playing, the Android app and the PC app never
+  did. Saving is now always possible, everywhere; loading a state and cheats need you to be alone, because the game would change under the
+  others.
+- **A server says when a new version exists.** The Android app, the PC app and GameFlex OS already did. For administrators only, an orange mark
+  on **About** leads to **This server**, with the command to run and what changes. It looks on GitHub once a day at
+  most, and **Advanced settings › Server › Settings › Look for new versions** turns it off. See [Update](docs/update.md).
+- **An administrator is told before the storage is full**, among the notifications of **Live**: when less than a twentieth of GameFlex's disk is
+  left, and less than 50 GB. The line opens the cache, which can be emptied.
+- **The games of a read-only disk get their covers.** Their pictures and sheets now go in the server's folder by themselves; they could not be
+  written on the disk, and nothing said so.
+- **The login page says what to do about a forgotten password**: an administrator can give a link to choose a new one.
+- **Sign out of GameFlex OS, and leave a player account on the TV.** Signing out led straight back to the administrator's account. The machine
+  now opens on the account that signed in last, restarts included, and on the sign-in page once you have signed out. A player finds there what
+  they may set, and nothing else: the controllers, the network, restarting and turning off (**My account › Preferences › This machine**). See
+  [GameFlex OS](docs/os.md#accounts-on-the-tv).
+- **A Raspberry Pi 4 says when a stream is too big for it.** Above 720p, its picture skips frames. On its own screen, the sizes above now show
+  in orange, with the reason, in **Stream settings** and in the menu of a game; **Detect the network** stops at 720p there.
+- **In the settings, the consoles that have games come first**, then the others.
+- **Sizes are written in your language**: 176,3 Mo in French, 176.3 MB in English, on every page. The performance panel wrote them in French for
+  everyone.
+- **The launch screen only says what helps.** The name of the container, the file and "256x224 @ 60.1" are gone; they still go with a report.
+- **Home closes the game menu too.** It opened it, and only B closed it, one screen at a time. Home now closes the menu and everything it
+  opened, and gives the game back. See
+  [Controllers](docs/controllers.md#the-game-menu).
+- **Pages open faster away from home.** A server sent its page and its lists of games as they are; they now travel compressed: four times
+  less for the page, eight times less for the 10,000 games of a console. A phone that serves other devices does the same. Your browser also
+  keeps the page until the next version instead of asking for it at every opening, and a settings page shows at once what it knew, then reads
+  it again.
+- **Adding a server takes less typing.** Its address already starts with `https://`, and your username is filled in.
+
+### Removed
+
+- **The buttons of each PC or Steam game.** In its **Preset**, a game could give a key, a click or another button to each button of the controller
+  and to its sticks. A controller's buttons are now set in one place, **My account › Preferences › Gamepads**, for every game that shows the same
+  virtual controller, PC and Steam included; **Mouse mode** stays in the game menu. What you had set for a game, and the layout chosen for a PC
+  game before this version, are not kept: every game starts with the PlayStation 5 controller.
+- **Join a server, on the home screen of the Android app, the PC app and GameFlex OS.** GameFlex FE and your server are now two separate things: a home screen sets up this machine's server, and another server is played from GameFlex itself, with a federated account (**My account › Federation › Add a federated account**). The list of servers you joined is not kept.
+- **Federated servers in the console of GameFlex OS and the PC app.** That page joined a server the old way, which this version removes. Add a federated account in GameFlex itself instead (**My account › Federation › Add a federated account**); an administrator twins servers in **Advanced settings › Federation**.
+- **Twins and federated accounts made before this version.** Federation changed shape and is not compatible with older versions: updating removes your twins and your federated accounts, on both sides: the federated accounts you added, the connections that let another server or a GameFlex FE play with your account, and the lists of federated accounts kept by GameFlex FE. The accesses given to a phone stay. Twin again and add your accounts again with a 6-digit code, once both servers are up to date. Everything else (accounts, settings, saves, controllers, library) is kept.
+
+### Fixed
+
+- **The key that closes the game menu stays in the menu.** On the recent consoles, PC and Steam, Escape and Backspace closed the menu and also reached the
+  game: a setup program asked whether to give up, a game opened its own menu.
+- **A request lost on the way no longer leaves a page in error.** A phone that goes from Wi-Fi to its mobile network could lose one, and the page said that the game
+  list could not be loaded until you reloaded it. GameFlex now asks again.
+- **An installed PC game keeps its sheet when its setup files are gone.** Deleting or renaming its folder in the library, once it was installed, took away its title, its pictures
+  and its preset, and **Metadata without a game** offered to delete them. They now stay with the installed game.
+- **An installation you cancel says so.** It ended with "The game stopped by itself"; it now says that the installation is not finished. Start it again to go on
+  with the same emulator.
+- **The launch screen covers the whole page.** When you installed a PC game or opened Steam from the settings, on a computer or a phone held sideways, the
+  coloured band on the left stayed over it.
+- **Fullscreen tells the truth.** Asked with a controller, a browser refused it without a word while the menu said **On**; the game now asks you to touch the
+  screen, and gives the browser's own reason when it has another one. In the Android apps, which are always full screen, the menu said **Off**.
+- **Coming back to the Android app no longer reloads its page.** The first time you came back from another app, it could ask whether to leave the page, in the
+  middle of a game.
+- **The keyboard no longer covers what you type in the Android apps**, such as the PIN asked before a game on a friend's server.
+- **Remote Play works with a console protected by a login passcode.** A PS4 or PS5 whose account asks for four digits never showed its
+  picture: the page waited for minutes without a word. The launch screen now asks for them, before every game, on a server, in the Android
+  app, the PC app and on GameFlex OS; GameFlex does not keep them. A console that never answers ends the game in less than a minute, instead
+  of leaving you waiting. In the Android app, the PC app and on GameFlex OS, turning the console off now closes the game's page, as on a
+  server: it stayed on its last picture. See [Remote Play](docs/remote-play.md#play).
+- **GameFlex finds the saves of your PC, Wii U and Switch 2 games.** For a PC or a Wii U game, **See its saves**, in **My favorites** and on the
+  game's page in **Advanced settings**, said there were none even when **My saves** had them. The saves of the Switch 2 showed nowhere: they
+  are now in **My saves**, with the same backup, copy, restore and delete. An Xbox game leads to the disk of the console, which holds the
+  saves of all its games, and a console whose saves GameFlex does not read yet (Xbox 360, Steam) says so. See
+  [Storage](docs/storage.md#my-saves).
+- **The Android app no longer asks whether to leave the page when a game starts.** The question covered the first seconds of every game
+  started in the app, and answering it wrong left the game.
+- **Play starts the copy you are looking at.** When a game sits on two disks and you hide one of them (**My account › Preferences › Application › Disks**),
+  its page shows the other copy, but the game still started from the hidden disk.
+- **An extracted PlayStation 3 or Xbox 360 game starts.** A game kept as a folder (`PS3_GAME/`, or `default.xex` for the Xbox 360) was in the
+  library, then **Play** refused it, with a message about something else. A PS4, PS5, Wii U or Xbox game kept one folder too deep was refused
+  in the same way. When nothing in a game can start, the launch screen now says so.
+- **Copying a game no longer freezes GameFlex.** While a large game was being copied to one of its disks, every page of the server stayed on
+  "Loading…" until the end of the copy, for everyone. A page now waits one second at most for a busy or sleeping disk, then shows what it
+  knew, and follows as soon as the disk has answered. The same goes for a memory card or a USB disk in the Android app, whose pages also
+  open faster: each game's page used to read the whole library again. Starting a game of a recent console no longer reads all the others.
+- **Each console's on-screen controller has its own buttons.** On the Nintendo 64, A did nothing and B did A; the GameCube had no X, Y nor R
+  trigger; the Dreamcast, the Saturn and the Neo Geo had A and B reversed; the Mega Drive had two X buttons, and an A that did C. Each now
+  has its console's buttons, checked against what every emulator declares, the Master System, the Wii, the Neo Geo Pocket and the PC Engine
+  too. In the Android app and the PC app, +, −, ZL and ZR of the Switch, and the triggers of the Xbox, did nothing. A layout you saved for
+  the Mega Drive keeps its places; the consoles that now have their own controller start from its default layout.
+- **Controllers your browser does not know.** On a PC and on GameFlex OS, a controller of another brand (GameSir, 8BitDo in Bluetooth…)
+  arrived with its buttons in another order: its D-pad did nothing, Select moved in the header and Home opened the wrong menu. They now
+  work like the others.
+- **Lending your controller no longer costs you your saves.** In a retro game, once the controller was back in your hands, **Saves**, cheat codes,
+  the disc and rewind did nothing until you reloaded the page, without a word. And who took the seat another player had just left, in a
+  full game, read "Connection failed" every minute, with a controller that never vibrated.
+- **Playing in the browser of the computer that runs the server.** The controllers a game of a recent console creates for itself were taken
+  for yours: four controllers nobody had plugged in, the on-screen one hidden, and what you pressed in a PC, Steam or PS5 game reached
+  the menus of GameFlex too. The page no longer sees them.
+- **The GameCube and the Wii can be set up on a new server again.** Since the end of 2026, their emulator needs a newer system than the one
+  the games of a server ran on: installing it was refused, and a new server had neither console. That system is now up to date.
+- **GameCube, Wii and PSP: nothing to copy by hand anymore.** Their emulators read files of their own, next to the BIOS files, that you had
+  to find and copy: without them, a Wii showed nothing. They now come with the emulator, on a server, in the Android app, the PC app and on
+  GameFlex OS. Already installed? Delete it and install it again to get them. See [Consoles](docs/consoles.md).
+- **PSP games can be sharp, and heavy ones run at full speed.** On a server, in the PC app and on GameFlex OS, the processor drew them, always
+  at the size of the console's small screen. The graphics card now does, at the resolution you pick in the game's settings: in 1080p, *God of War:
+  Ghost of Sparta* goes from 33 to 60 frames per second, for a seventh of the processor. A machine without a graphics card plays them as before,
+  and your save states still load.
+- **The PSP's own windows can be read.** To save or to load, the console opens a window of its own: its letters were missing, or showed as
+  grey boxes, on a server, in the PC app and on GameFlex OS.
+- **The PC app and GameFlex OS share their retro emulators.** They announced them as a phone's: no server nor other PC could take one from
+  them, and they found none on your other disks.
+- **A PlayStation 2 game says that it needs a BIOS.** Without one, it stopped on "retro_load_game returned false". The launch screen now says it, and
+  leads an administrator to the folder to put it in, under any name. When an emulator, a game or the graphics card stops a retro game from
+  starting, the page now says which, in your language.
+- **The PC app says when an emulator is too recent for your system.** It was installed, and its games never started.
+- **Going back gives the highlight back.** After a page, the search or the menu of a game, nothing was highlighted and the D-pad started again
+  from the top of the page.
+- **A cheat code you already have says so.** Added during a game, a code that is already in the game's list joined the other without a word,
+  under the name it had there. It is now refused, as in the settings.
+- **Times are right in every time zone.** In the usage data, "last played" was off by the difference with UTC, one hour in France in winter;
+  on the PC app and GameFlex OS, so were the dates of your account: connections, members, sessions. A day chosen in the usage data is now a day
+  where you are.
+- **The on-screen keyboard shows in a full-screen game.** In a web browser, typing with a controller during a full-screen game opened a
+  keyboard nobody could see.
+- **"State saved" means it is on the disk.** What a program writes can stay in memory for up to 30 seconds: a device unplugged right after
+  a game, such as a TV box on GameFlex OS, could find the first save of that game empty. Your saves, your settings and your paired
+  consoles now reach the disk before GameFlex says so.
+- **A full disk no longer costs you a save.** A save state that could not be written could leave neither the new one nor the old one, and
+  **Save the state when leaving** ended the game all the same, without a word. The old state now stays, the game goes on, and GameFlex
+  says why. It also says when the save a game writes itself cannot be kept, and keeps it as soon as there is room again.
+- **Two controllers on one device no longer block the save states nor the cheats.** A server only allows them when one person plays, but it
+  counted controllers. With a friend playing from their own device, what is refused is now greyed out, with the reason.
+- **A save that does not load says why, in your language.** Loading an empty slot from a button of the controller showed a message for
+  developers, with a path of the server; the save chosen to start a game was skipped without a word.
+- **Covers and console backgrounds emptied by a power cut come back.** An empty file counted as a picture, for good.
+- **The path under a page's title shows names only.** Opened from a link or reloaded, some settings pages showed a word of their
+  address there, such as "external" or "ps1".
+- **Moving the sticks of the on-screen controller no longer throws them out of place.** In **Edit the layout**, in landscape, a stick jumped to the side at the first touch and could not go back to where it was; so did the touchpad of the PS4 and PS5 in portrait.
+- **A group of on-screen buttons moves as a whole.** In **Edit the layout**, dragging a chosen group, such as the D-pad, moved only the button you touched.
+- **The size of the PS4 and PS5 touchpad applies to its width too, in landscape.** In a game, the size set in **Edit the layout** only changed its height.
+- **Two Bluetooth controllers of the same model can be told apart in GameFlex.** The name given to a controller in **Bluetooth**, on GameFlex OS or the PC app, only showed on the machine's own pages. **My account › Preferences › Gamepads › Connected controllers** now has **Recognize a controller**: press one of its buttons, and the controller takes that name until it disconnects (see [Controllers](docs/controllers.md#several-controllers-on-one-device)).
+- **The page that creates the administrator account looks like the other settings pages.** It was a narrow form in the middle of the screen; it now has their width, and a description under each field.
+- **A federated account on the Android app, the PC app or GameFlex OS sees their games.** They opened their library only to a twinned server: an account of theirs, added to GameFlex FE or as a federated account, was refused there. They now serve it as a server does, and say so when the account is suspended or deactivated. A twinned Android app also lends its emulators to another one.
+- **The search finds the games of your internal disks.** It only looked in the server's own folder, so a library kept on disks found nothing but PC games.
+- **A code of the other kind says so.** Typing the code of **Federate my account** to join a server (or a server's code to add a federated account) said the server was not waiting for a code. It now says which page to open on that server.
+- **A game that is refused is no longer a breakdown to report.** A wrong PIN, a game already running elsewhere, too many games on the server or an emulator to install showed **Report the error**, and the recent consoles without their emulator an untranslated step. The screen now says why the game does not start; reporting stays for what really broke.
+- **A server that restarts no longer signs you out.** Opening GameFlex while its server was restarting, or without a network, erased your
+  session and asked for your password. The page now says that GameFlex is not answering, tries again by itself, and opens as soon as it
+  is back. In a page already open, a cross follows the server's name when it stops answering, and what could not be read is read again when
+  it returns.
+- **Changing your password, or signing out your other devices, no longer freezes the page.** The games in progress stopped updating there
+  until it was reloaded.
+- **A page that breaks says so.** It left a black screen with nothing to press. You can now reload it, report the error to an
+  administrator, or go back to the home screen.
+- **An archive that holds several copies of a game starts the right one.** Many Game Boy Advance and Master System archives hold every
+  region of a game, with damaged, modified or translated copies next to the good ones, and GameFlex started the largest file. It now starts
+  an unmodified copy, in the region of your language or the closest one, the verified one first. A game you already saved keeps its copy.
+  See [Organize your library](docs/library.md#1-add-your-games).
+- **A browser that cannot decode the games' video says so at once.** Some builds of Chromium, and Firefox before its video module is
+  installed, waited forever on "Starting…".
+- **The sign-in page says why you are there** when your session has ended.
+- **Full screen is greyed out where the browser refuses it.** On an iPhone, the switch turned on and did nothing; it now says how to get it.
+- **Root is no longer offered when you invite someone to a game**, since it no longer plays.
+- **A member's saves page opens at once.** It measured the saves of every account to show those of one.
+- **Smaller things.** The shapes of a PlayStation controller and its D-pad are drawn as on the virtual controller wherever a button is named. The
+  choice in use can be read under the light of the controller and the keyboard. Dates without a time follow your
+  language, and calendars start on Monday. The logo of a game is downloaded at the size it is shown. The browser's tab names the page. The
+  arrows between the pages of a list have a name for screen readers, and the path under a title is easier to touch. The **Preset** of a
+  PlayStation 3, Xbox, Wii U or Switch game no longer asks which BIOS to use: these consoles take all of theirs.
+
+### Security
+
+- **A retro game runs locked in.** A game is a file found on the Internet, read by an emulator that such a file can trick. It ran with
+  full rights in its container, on your network, with every account's saves at hand. It now has no rights and no network: it reads your
+  library, writes its own player's saves, and nothing else. Nothing to do, and nothing changes in a game. See
+  [Security](SECURITY.md#running-gameflex-safely).
+- **Another app of your phone can no longer act as you.** On the Android app and the PC app, a program running on the same device reached
+  GameFlex as its owner, without signing in. Only the page you signed in on does now. On GameFlex OS, the screen still opens on its owner.
+
 ## [0.24.2] - 2026-12-28
 
 ### Fixed

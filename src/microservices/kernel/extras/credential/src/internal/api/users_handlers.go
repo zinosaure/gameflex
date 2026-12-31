@@ -25,6 +25,29 @@ type meUpdateBody struct {
 	DisplayName     *string `json:"display_name"`
 	CurrentPassword *string `json:"current_password"`
 	NewPassword     *string `json:"new_password"`
+	// Appearance — l'apparence choisie (appearanceOf) ; `null` ou `{}`, celle d'un compte neuf ; absente, elle ne change pas.
+	Appearance json.RawMessage `json:"appearance"`
+}
+
+// appearanceMax — la taille d'une apparence, en octets : une dizaine de choix d'un mot.
+const appearanceMax = 1024
+
+// appearanceOf — L'APPARENCE DE L'INTERFACE, AU CHOIX DE CHAQUE JOUEUR (`#1073` ; le porteur, 2026-12-29 : « l'esthétique
+// de l'App on pourra le rajouter dans /account pour que chaque joueur modifie l'aspect comme il veut ») : un objet JSON que
+// la page écrit et relit (libs/appearance.js). CE SERVICE N'EN CONNAÎT PAS LES CHOIX : une interface neuve a les siens, et
+// une page qui lit un choix qu'elle ne connaît pas prend celui d'un compte neuf. Il n'en borne que la forme et la taille.
+// Rend ce qui s'écrit en base, nil pour celle d'un compte neuf ; faux, un refus.
+func appearanceOf(raw json.RawMessage) (any, bool) {
+	var look map[string]any
+	if len(raw) > appearanceMax || json.Unmarshal(raw, &look) != nil {
+		return nil, false
+	}
+	if len(look) == 0 {
+		return nil, true
+	}
+	written, err := json.Marshal(look)
+
+	return string(written), err == nil
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -163,11 +186,24 @@ func (server *Server) closeFirstLaunch(adminID int64) {
 }
 
 func (server *Server) handleMe(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	user := server.fetchUserResponse(principal.ID)
-	// LE RANG DE CETTE SESSION, pas celui du compte (chantier 73) : ouverte depuis un serveur fédéré, elle n'est
-	// administrateur que si son propriétaire l'a autorisé — la page du serveur ami lit ici s'il peut administrer.
+	user := server.ownAccount(principal.ID)
+	// LE RANG DE CETTE SESSION, pas celui du compte (chantier 73) : ouverte depuis un serveur fédéré, elle joue, sauf la
+	// session d'administration que sa connexion permet (remote_admin.go).
 	if principal.Federated {
 		user.RoleLevel = principal.RoleLevel
+		user.Appearance = nil // la page de là-bas a la sienne
+	}
+	// L'EXIGENCE DU CODE PIN DE SA CONNEXION, telle qu'elle est maintenant (chantier 107) : coupée dans Mes fédérations
+	// depuis l'ouverture de la session, l'écran du kiosque ne se ferme plus. Et si elle permet de m'administrer d'en face
+	// (le porteur, 2026-12-25), pour le menu de là-bas.
+	if principal.Federated && principal.Connection > 0 {
+		var required, allowed bool
+		var role int
+		if err := server.db.QueryRow(`SELECT t.pin_required, t.remote_admin = 1, u.role_level FROM account_tokens t JOIN users u ON u.id = t.user_id
+			WHERE t.id = ? AND t.user_id = ?`, principal.Connection, principal.ID).Scan(&required, &allowed, &role); err == nil {
+			administers := allowed && mayAdministerFromAfar(role)
+			user.PinRequired, user.RemoteAdmin = &required, &administers
+		}
 	}
 	respondItem(w, http.StatusOK, user)
 }
@@ -184,6 +220,14 @@ func (server *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, pri
 	updates := map[string]any{}
 	if body.DisplayName != nil {
 		updates["display_name"] = *body.DisplayName
+	}
+	if body.Appearance != nil {
+		look, ok := appearanceOf(body.Appearance)
+		if !ok {
+			respondErrorCode(w, http.StatusUnprocessableEntity, "bad_request", fmt.Sprintf("appearance must be a JSON object of at most %d bytes.", appearanceMax))
+			return
+		}
+		updates["appearance"] = look
 	}
 	// UN NOUVEAU MOT DE PASSE (chantier 55, le porteur : « ça reste, et pareil
 	// comme pour l'initialisation du mot de passe, il faut que ça soit sur les
@@ -220,7 +264,7 @@ func (server *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, pri
 		server.accountsChanged()
 	}
 	if !changingPassword {
-		respondItem(w, http.StatusOK, server.fetchUserResponse(principal.ID))
+		respondItem(w, http.StatusOK, server.ownAccount(principal.ID))
 		return
 	}
 
@@ -237,7 +281,7 @@ func (server *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, pri
 	respondItem(w, http.StatusOK, struct {
 		userResponse
 		AccessToken string `json:"access_token"`
-	}{server.fetchUserResponse(principal.ID), token})
+	}{server.ownAccount(principal.ID), token})
 }
 
 func (server *Server) handleLogout(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
@@ -270,13 +314,14 @@ func (server *Server) handleResolveUsers(w http.ResponseWriter, r *http.Request,
 // connection first (offline users included — the frontend overlays live
 // presence badges on top). Not admin-gated: any member can invite another.
 // Un compte suspendu ou désactivé n'y paraît plus (`#852` ; le porteur,
-// 2026-12-08 : « il n'apparaît plus tant qu'il est désactivé »).
+// 2026-12-08 : « il n'apparaît plus tant qu'il est désactivé »). NI ROOT
+// (`#1022`) : depuis le chantier 94, il ne fait que créer l'admin.
 func (server *Server) handleListMembers(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	rows, err := server.db.Query(
 		`SELECT id, username, display_name, last_login
 		 FROM users
-		 WHERE suspended_at IS NULL AND deactivated_at IS NULL
-		 ORDER BY last_login IS NULL, last_login DESC, username ASC`,
+		 WHERE role_level > ? AND suspended_at IS NULL AND deactivated_at IS NULL
+		 ORDER BY last_login IS NULL, last_login DESC, username ASC`, auth.RoleRoot,
 	)
 	if err != nil {
 		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
@@ -333,13 +378,13 @@ func (server *Server) handleListUsers(w http.ResponseWriter, r *http.Request, pr
 	}
 
 	// token_enabled=1 depuis le 2026-11-14 (chantier 53, P11) : le filtre des
-	// membres du launcher propose « avec une connexion active » (une connexion
-	// pas échue, chantier 90). Les connexions vivent dans leur table
+	// membres du launcher propose « avec une connexion active » (une connexion,
+	// chantier 90 ; sans échéance depuis le chantier 107). Les connexions vivent dans leur table
 	// (account_tokens.go) : il se joint ici, au serveur, pour la même raison que
 	// le rôle — la liste est paginée, et le compteur doit dire le total filtré.
 	// Les groupes de `search` se combinent en OU : ils restent entre parenthèses.
 	if r.URL.Query().Get("token_enabled") == "1" {
-		tokenClause := "id IN (SELECT user_id FROM account_tokens WHERE expires_at > '" + time.Now().UTC().Format(time.RFC3339) + "')"
+		tokenClause := "id IN (SELECT user_id FROM account_tokens)"
 		if where != "" {
 			where = "(" + where + ") AND " + tokenClause
 		} else {
@@ -683,14 +728,14 @@ func (server *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, p
 	// le nomme supprimé (server.deleted). Pas en silence : la fenêtre qui
 	// confirme la suppression le dit.
 	ownedByUser := []string{
-		"play_history", "controller_mappings", "key_mappings",
+		// Ses parties, dans leur propre base (database/usage.go).
+		"usage.play_history",
+		"controller_mappings", "key_mappings",
 		"key_positionings", "notification_preferences", "push_subscriptions",
 		// Ses jetons chez nos amis (chantier 20) : ses comptes là-bas, à lui.
 		"federated_accounts",
 		// Ses favoris (favorites.go).
 		"favorites",
-		// Les serveurs fédérés qu'il a éteints (hidden_servers.go).
-		"hidden_servers",
 		// Les disques internes qu'il a cachés (hidden_disks.go).
 		"hidden_disks",
 		// Sa double authentification (mfa.go).
@@ -754,6 +799,8 @@ func (server *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, p
 
 	slog.Info("user deleted", "user_id", id, "username", targetName, "by", principal.Username)
 	server.deleted.add(targetName, time.Now())
+	// Sa liste FE est partie avec lui : un serveur que plus personne n'y a, et qui n'est pas jumelé, part aussi.
+	server.forgetOrphanServers()
 	server.accountsChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -768,6 +815,18 @@ func (server *Server) fetchUserResponse(userID int64) userResponse {
 	if err != nil {
 		slog.Error("fetch user failed", "user_id", userID, "error", err)
 	}
+	return user
+}
+
+// ownAccount — un compte tel qu'il se lit lui-même (`/auth/me`, l'ouverture de sa session) : avec l'apparence qu'il a
+// choisie (`#1073`). Les listes de l'administrateur ne la portent pas.
+func (server *Server) ownAccount(userID int64) userResponse {
+	user := server.fetchUserResponse(userID)
+	var look sql.NullString
+	if err := server.db.QueryRow(`SELECT appearance FROM users WHERE id = ?`, userID).Scan(&look); err == nil && look.Valid {
+		user.Appearance = json.RawMessage(look.String)
+	}
+
 	return user
 }
 

@@ -21,17 +21,27 @@ package metadata
 // siens) : la règle, elle, est ici, une fois.
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 
+	"gameflex/libretro/discs"
+	"gameflex/storage"
 	"gameflex/storage/installs"
 	"gameflex/storage/saves"
 )
 
 // SaveKey — l'identifiant sous lequel une console range la sauvegarde de ce jeu : son `<gameid>` (GameKey) ; pour le PC,
-// le nom de ses dossiers (installs.PCGame, `#900`), celui du profil Windows que la partie monte.
+// le nom de ses dossiers (installs.PCGame, `#900`), celui du profil Windows que la partie monte ; pour un `.nup` de la
+// Switch 2, le titre qu'il dit (storage.NUPTitle, `#1081`), son `<gameid>` étant sa référence.
 func SaveKey(consoleID string, game LibraryGame) string {
 	if consoleID == "pc" {
 		return installs.PCGame(strings.TrimPrefix(game.RelPath, consoleID+"/"))
+	}
+	if consoleID == "switch2" {
+		if title := storage.NUPTitle(game.Path); title != "" {
+			return title
+		}
 	}
 
 	return GameKey(game.Path, game.Reference)
@@ -60,8 +70,23 @@ func NameSaves(tree string, games []saves.Game, library func(consoleID string) [
 	known := saves.Known(tree)
 	named := []saves.Named{}
 
+	own := map[string][]LibraryGame{}
+
 	for index, game := range games {
 		if game.ID == saves.XboxDisk {
+			continue
+		}
+		if saves.Retro(game.Console) {
+			if _, read := own[game.Console]; !read {
+				own[game.Console] = library(game.Console)
+			}
+			kept, _ := known(game.Console, game.ID)
+			games[index] = nameOwn(game, kept, own[game.Console])
+			if title := games[index].Title; title != "" {
+				named = append(named, saves.Named{Console: game.Console, Save: game.ID,
+					Game: saves.KnownGame{Title: title, ID: games[index].Reference, Path: games[index].Path, Copy: kept.Copy}})
+			}
+
 			continue
 		}
 		found, read := byConsole[game.Console]
@@ -99,4 +124,34 @@ func NameSaves(tree string, games []saves.Game, library func(consoleID string) [
 	_ = saves.Remember(tree, named...)
 
 	return games
+}
+
+// nameOwn — LE JEU DE CE QU'UN JEU RÉTRO A SAUVEGARDÉ LUI-MÊME (`#1012`, saves/retro.go) : celui que range sa référence, ou qu'une partie a
+// retenu (saves.NameWritten) ; sinon, pour une sauvegarde d'avant, celui dont le fichier porte son nom ou son identifiant (carries). Sans jeu
+// d'ici, le nom que le rangement ou la sauvegarde en garde.
+func nameOwn(save saves.Game, kept saves.KnownGame, library []LibraryGame) saves.Game {
+	save.Copy = kept.Copy
+	if save.Reference == "" {
+		save.Reference = kept.ID
+	}
+	at := slices.IndexFunc(library, func(game LibraryGame) bool { return save.Reference != "" && game.Reference == save.Reference })
+	if at < 0 && save.Reference == "" {
+		at = slices.IndexFunc(library, func(game LibraryGame) bool { return carries(game, save.ID) })
+	}
+	switch {
+	case at >= 0:
+		save.Title, save.Reference, save.Disk, save.Path = library[at].Title, library[at].Reference, library[at].Disk, library[at].RelPath
+	case kept.Title != "":
+		save.Title, save.Path = kept.Title, kept.Path
+	}
+
+	return save
+}
+
+// carries — le fichier de ce jeu porte-t-il cet identifiant : son propre nom (« Sonic.dsv » et « Sonic.nds »), le numéro d'un jeu PSP
+// (« [ULES-01045] »), le code d'un jeu GameCube ou Wii (« [RMCP01] ») ?
+func carries(game LibraryGame, id string) bool {
+	name := strings.TrimSuffix(filepath.Base(game.RelPath), filepath.Ext(game.RelPath))
+
+	return name == id || strings.Contains(name, "["+id) || slices.Contains(discs.SerialsIn(name), id)
 }

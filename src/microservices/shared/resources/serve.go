@@ -1,18 +1,16 @@
 package resources
 
 import (
-	"archive/zip"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"path"
 	"strconv"
-	"strings"
 	"time"
 
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 )
 
 // SERVIR UN ÉLÉMENT DEPUIS SES SOURCES (repris de gameflex-federation, api/disks.go). Un jeu, un BIOS, un cœur, un paquet
@@ -31,22 +29,10 @@ func PreferredSource(r *http.Request) int64 {
 // LocatorPath — le fichier d'une copie : son emplacement dans la source.
 func LocatorPath(copy Copy) string { return copy.Where.Path }
 
-// countingWriter — compte ce qui part, pour mesurer le débit d'une source.
-type countingWriter struct {
-	io.Writer
-	written int64
-}
-
-func (w *countingWriter) Write(data []byte) (int, error) {
-	n, err := w.Writer.Write(data)
-	w.written += int64(n)
-
-	return n, err
-}
-
 // Serve — sert l'élément depuis la première de ses copies qui répond ; faux s'il n'en a aucune (l'appelant répond
 // « introuvable » à sa façon). `file` rend le chemin du fichier à servir dans la source ; `fail` écrit une erreur au
-// format de l'appelant quand aucune copie n'a pu servir.
+// format de l'appelant quand aucune copie n'a pu servir. Un fichier se reprend (`Range`), un dossier part en archive
+// (gamecopy.Download).
 func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, copies []Copy, file func(Copy) string, fail func(status int, code, message string)) bool {
 	if len(copies) == 0 {
 		return false
@@ -57,55 +43,18 @@ func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, copies []Copy, f
 		if target == "" {
 			continue
 		}
+		w.Header().Set("X-GameFlex-Source", strconv.FormatInt(copy.Source, 10))
 		if r.Method == http.MethodHead {
-			writeHeaders(w, copy, target)
+			announce(w, copy, target)
 
 			return true
 		}
-		source, err := copy.Open()
-		if err != nil {
-			c.Failed(copy.Source, err)
-			lastErr = err
-
-			continue
-		}
-		opener, ok := source.(storage.Opener)
-		if !ok {
-			lastErr = errors.New("this resource cannot be read")
-
-			continue
-		}
-		started := time.Now()
-		if copy.Where.Dir && target == copy.Where.Path {
-			if _, err := source.List(target); err != nil {
-				c.Failed(copy.Source, err)
-				lastErr = err
-
-				continue
-			}
-			counter := &countingWriter{Writer: w}
-			writeHeaders(w, copy, target)
-			_ = zipFolder(counter, source, opener, target)
-			c.Served(copy.Source, counter.written, time.Since(started))
-
+		if lastErr = c.send(w, r, copy, target); lastErr == nil {
 			return true
 		}
-		in, err := opener.Open(target)
-		if err != nil {
-			c.Failed(copy.Source, err)
-			lastErr = err
-
-			continue
-		}
-		writeHeaders(w, copy, target)
-		written, err := io.Copy(w, in)
-		in.Close()
-		if err == nil {
-			c.Served(copy.Source, written, time.Since(started))
-		}
-
-		return true
+		c.Failed(copy.Source, lastErr)
 	}
+	w.Header().Del("X-GameFlex-Source")
 	message := "no source could serve it"
 	if lastErr != nil {
 		message += ": " + lastErr.Error()
@@ -115,102 +64,173 @@ func (c *Catalog) Serve(w http.ResponseWriter, r *http.Request, copies []Copy, f
 	return true
 }
 
-func writeHeaders(w http.ResponseWriter, copy Copy, target string) {
-	name := strings.ReplaceAll(path.Base(target), `"`, "")
-	w.Header().Set("X-GameFlex-Source", strconv.FormatInt(copy.Source, 10))
-	if copy.Where.Dir && target == copy.Where.Path {
+// announce — ce qu'on dit d'une copie sans la joindre (HEAD) : son nom, et sa taille d'après la dernière lecture de sa source.
+func announce(w http.ResponseWriter, copy Copy, target string) {
+	name := path.Base(target)
+	if copy.folder(target) {
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.zip"`)
+		w.Header().Set("Content-Disposition", gamecopy.Attached(name+".zip"))
 
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Disposition", gamecopy.Attached(name))
 	if copy.Where.Size > 0 && copy.Where.Android == "" {
 		w.Header().Set("Content-Length", strconv.FormatInt(copy.Where.Size, 10))
 	}
 }
 
-// zipFolder — le dossier d'un élément, zippé à la volée sans compression (des jeux déjà compressés pour la plupart).
-// L'erreur d'un fichier qui ne se lit pas revient : une archive tronquée ne doit pas passer pour entière.
-func zipFolder(w io.Writer, source storage.Source, opener storage.Opener, folder string) error {
-	archive := zip.NewWriter(w)
-	var walk func(dir string) error
-	walk = func(dir string) error {
-		entries, err := source.List(dir)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			child := path.Join(dir, e.Name)
-			if e.Dir {
-				if err := walk(child); err != nil {
-					return err
-				}
+// folder — `target`, le dossier de cette copie, et non un de ses fichiers.
+func (copy Copy) folder(target string) bool { return copy.Where.Dir && target == copy.Where.Path }
 
-				continue
-			}
-			name := strings.TrimPrefix(strings.TrimPrefix(child, folder), "/")
-			out, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
-			if err != nil {
-				return err
-			}
-			in, err := opener.Open(child)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(out, in)
-			in.Close()
-			if err != nil {
-				return err
-			}
-		}
-
-		return nil
+func (c *Catalog) send(w http.ResponseWriter, r *http.Request, copy Copy, target string) error {
+	source, err := copy.Open()
+	if err != nil {
+		return err
 	}
-	if err := walk(folder); err != nil {
-		slog.Warn("relais d'un dossier de jeu interrompu", "folder", folder, "error", err)
-		_ = archive.Close()
-
+	shelf, err := c.lent(source, copy, target)
+	if err != nil {
 		return err
 	}
 
-	return archive.Close()
+	return gamecopy.Download(w, r, shelf)
 }
 
-// Open — un élément lu depuis UNE ressource précise (l'import d'un jeu dans la bibliothèque, Réglages › Consoles ›
-// Jeux) : le fichier tel quel, ou le dossier zippé à la volée — l'appelant le déplie (importIntoLibrary). Faux si la
-// ressource ne le porte pas.
-func (c *Catalog) Open(section, consoleID, key string, source int64) (io.ReadCloser, Copy, error) {
-	for _, copy := range c.Candidates(section, consoleID, key, source) {
-		if copy.Source != source {
+// lent — `target`, chez la source ouverte de cette copie : prêt à partir, son transfert mesuré.
+func (c *Catalog) lent(source storage.Source, copy Copy, target string) (measuredShelf, error) {
+	shelf, err := gamecopy.FromSource(source, target, copy.folder(target), "res:"+strconv.FormatInt(copy.Source, 10))
+
+	return measuredShelf{Shelf: shelf, catalog: c, source: copy.Source}, err
+}
+
+// Shelf — UN JEU D'UNE RESSOURCE, FICHIER PAR FICHIER (gamecopy, `#998`) : la première de ses copies qui répond, celle de la
+// source `preferred` d'abord ; `only` : celle-là seule (l'import depuis une ressource précise). os.ErrNotExist quand aucune ne
+// le porte.
+func (c *Catalog) Shelf(consoleID, key string, preferred int64, only bool) (gamecopy.Shelf, error) {
+	err := os.ErrNotExist
+	for _, copy := range c.Candidates("roms", consoleID, key, preferred) {
+		if only && copy.Source != preferred {
 			continue
 		}
-		opened, err := copy.Open()
-		if err != nil {
-			c.Failed(copy.Source, err)
-
-			return nil, copy, err
+		shelf, opening := c.shelfOf(copy)
+		if opening == nil {
+			return shelf, nil
 		}
-		opener, ok := opened.(storage.Opener)
-		if !ok {
-			return nil, copy, errors.New("this resource cannot be read")
-		}
-		if !copy.Where.Dir {
-			in, err := opener.Open(copy.Where.Path)
-			if err != nil {
-				c.Failed(copy.Source, err)
-			}
-
-			return in, copy, err
-		}
-		reader, writer := io.Pipe()
-		go func() {
-			writer.CloseWithError(zipFolder(writer, opened, opener, copy.Where.Path))
-		}()
-
-		return reader, copy, nil
+		c.Failed(copy.Source, opening)
+		err = opening
 	}
 
-	return nil, Copy{}, os.ErrNotExist
+	return nil, err
+}
+
+// answeredLately — une source entendue depuis moins longtemps se passe d'essai : une copie demande ses fichiers un par un.
+const answeredLately = time.Minute
+
+// shelfOf — cette copie du jeu, si sa source répond : l'ouvrir ne la joint pas toujours (WebDAV, kDrive et FTP ne se
+// connectent qu'à la première demande), et la suivante ne prendrait pas le relais.
+func (c *Catalog) shelfOf(copy Copy) (gamecopy.Shelf, error) {
+	source, err := copy.Open()
+	if err != nil {
+		return nil, err
+	}
+	shelf, err := c.lent(source, copy, copy.Where.Path)
+	if err != nil {
+		return nil, err
+	}
+	if c.answering(copy.Source) {
+		return shelf, nil
+	}
+	if copy.Where.Dir {
+		_, err = source.List(copy.Where.Path)
+	} else {
+		_, err = shelf.Shelf.Stat(path.Base(copy.Where.Path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.answers(copy.Source)
+
+	return shelf, nil
+}
+
+func (c *Catalog) answering(source int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return time.Since(c.heard[source]) < answeredLately
+}
+
+func (c *Catalog) answers(source int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.heard[source] = time.Now()
+}
+
+// measuredShelf — CE QUE LA COPIE D'UN JEU APPREND DE SA SOURCE, comme tout transfert : le débit d'un gros fichier (Served),
+// une demande ou une lecture qui casse (Failed) : la suivante prend alors le relais. Pas de mesure à chaque petit fichier : le
+// catalogue se réécrit à chacune, et un jeu en a des milliers.
+type measuredShelf struct {
+	gamecopy.Shelf
+	catalog *Catalog
+	source  int64
+}
+
+// note — ce que la source vient de répondre ; un fichier qui n'existe pas n'est pas une panne.
+func (shelf measuredShelf) note(err error) error {
+	if err == nil {
+		shelf.catalog.answers(shelf.source)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		shelf.catalog.Failed(shelf.source, err)
+	}
+
+	return err
+}
+
+func (shelf measuredShelf) Manifest() (gamecopy.Manifest, error) {
+	manifest, err := shelf.Shelf.Manifest()
+
+	return manifest, shelf.note(err)
+}
+
+func (shelf measuredShelf) Stat(file string) (gamecopy.File, error) {
+	found, err := shelf.Shelf.Stat(file)
+
+	return found, shelf.note(err)
+}
+
+func (shelf measuredShelf) Open(file string, offset int64) (io.ReadCloser, error) {
+	body, err := shelf.Shelf.Open(file, offset)
+	if shelf.note(err) != nil {
+		return nil, err
+	}
+
+	return &measured{ReadCloser: body, shelf: shelf, started: time.Now()}, nil
+}
+
+type measured struct {
+	io.ReadCloser
+	shelf   measuredShelf
+	started time.Time
+	read    int64
+	failed  error
+}
+
+func (body *measured) Read(into []byte) (int, error) {
+	read, err := body.ReadCloser.Read(into)
+	body.read += int64(read)
+	if err != nil && !errors.Is(err, io.EOF) {
+		body.failed = err
+	}
+
+	return read, err
+}
+
+func (body *measured) Close() error {
+	if body.failed != nil {
+		_ = body.shelf.note(body.failed)
+	} else if body.read >= bigItem {
+		body.shelf.catalog.Served(body.shelf.source, body.read, time.Since(body.started))
+	}
+
+	return body.ReadCloser.Close()
 }

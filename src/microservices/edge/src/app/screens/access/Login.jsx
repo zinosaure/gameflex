@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ButtonSection } from "../../bricks/ButtonSection.jsx";
-import { firstLaunch, firstLaunchState, loginCode } from "../../libs/api.js";
-import { loadHostCapabilities } from "../../libs/capabilities.js";
+import { CodeRow } from "../../bricks/CodeField.jsx";
+import { consoleToken, firstLaunch, firstLaunchState, loginCode, returnToAppHome } from "../../libs/api.js";
+import { can, capabilities, loadHostCapabilities } from "../../libs/capabilities.js";
 import { useAuth } from "../../libs/data.jsx";
 import { useScreenInput } from "../../libs/input.js";
 import { Form, formContext, FormButton } from "../../ui/Forms.jsx";
@@ -13,12 +14,12 @@ import ReactivateStep from "./ReactivateStep.jsx";
 // jeton (`POST /api/v1/auth/login`, comme profile/auth/AuthContext.jsx). Ses deux champs sont ceux
 // de Skeleton, comme la connexion de la webapp (profile/auth/Login.jsx : sans libellé, l'indication
 // dans le champ). Son bouton est celui de tout formulaire (FormButton) : « ••• » tant qu'un des deux champs manque.
-// UNE CONSOLE NE DEMANDE RIEN (GameFlex OS, chantier 93) : quand l'hôte le déclare (`ownerSignIn`), la page de la machine
-// prend le jeton du propriétaire (GET /api/v1/device/token). LE PREMIER LANCEMENT NON PLUS (chantier 94) : tant qu'aucun
-// admin n'existe, une page locale entre sur root sans mot de passe, le temps de le créer (RootSetup.jsx). Le formulaire
-// ne paraît qu'ensuite.
-// LE CODE À LA PLACE DU MOT DE PASSE (`#914`) : un lien sous le champ du mot de passe le remplace par celui du code de
-// la double authentification, même formulaire, même bouton (`POST /api/v1/auth/login/code`). Après trois codes refusés,
+// UNE CONSOLE REPREND SA DERNIÈRE SESSION (GameFlex OS, chantier 93, puis `#975`) : sa page la demande d'abord à la machine (consoleToken). LE
+// PREMIER LANCEMENT NON PLUS NE DEMANDE RIEN (chantier 94) : tant qu'aucun admin n'existe, une page locale entre sur root sans mot de passe, le
+// temps de le créer (RootSetup.jsx). Le formulaire ne paraît qu'ensuite. DÉCONNECTÉE, la console garde un lien vers ce que tout le monde y règle :
+// ses manettes, son réseau, l'extinction (setup/).
+// LE CODE À LA PLACE DU MOT DE PASSE (`#914`) : un lien sous le champ du mot de passe le remplace par les six cases du code de
+// la double authentification (CodeRow), même formulaire, même bouton (`POST /api/v1/auth/login/code`). Après trois codes refusés,
 // la page revient au nom ; le service compte aussi ces échecs (l'attente d'aujourd'hui, et la fermeture au 20e).
 
 // codeTries — les codes refusés après lesquels la page revient au nom.
@@ -26,27 +27,29 @@ const codeTries = 3;
 
 export default function Login() {
     const { t } = useTranslation();
-    const { login, adopt } = useAuth();
+    const { login, adopt, expired } = useAuth();
     const [values, setValues] = useState({ username: "", password: "", code: "" });
     const form = formContext(values, setValues);
     const { username, password } = values;
     const [withCode, setWithCode] = useState(false);
     const [codeFailures, setCodeFailures] = useState(0);
-    const secret = withCode ? values.code.trim() : password;
-    const [error, setError] = useState("");
+    const secret = withCode ? values.code : password;
+    const ready = Boolean(username) && (withCode ? secret.length === 6 : Boolean(secret));
+    // UNE SESSION QUI NE VAUT PLUS DIT POURQUOI L'ON EST ICI (`#1020`) : le mot de passe changé ailleurs, un compte
+    // déconnecté, un jeton échu. La page revenait à la connexion sans un mot.
+    const [error, setError] = useState(expired ? t("common.errorCodes.sessionRefused") : "");
     const [pending, setPending] = useState(false);
     // LA DOUBLE AUTHENTIFICATION (chantier 80) : le bon mot de passe d'un compte qui l'a, ou à qui elle est imposée, rend
     // un second temps au lieu de la session (MfaStep.jsx). UN COMPTE QUE SON MEMBRE A DÉSACTIVÉ (`#853`) : après le mot de
     // passe et le code, la question « Réactiver mon compte ? » (ReactivateStep.jsx).
     const [challenge, setChallenge] = useState(null);
-    const [owner, setOwner] = useState(true);
+    const [opening, setOpening] = useState(true);
 
     useEffect(() => {
         let cancelled = false;
 
-        loadHostCapabilities().then(async (capabilities) => {
-            const answer = capabilities.ownerSignIn ? await fetch("/api/v1/device/token", { cache: "no-store" }).catch(() => null) : null;
-            const token = answer?.ok ? (await answer.json())?.token : null;
+        loadHostCapabilities().then(async () => {
+            const token = await consoleToken();
             const first = token ? null : await firstLaunchState();
             const session = token ? { access_token: token } : first?.item?.open ? (await firstLaunch()).item : null;
 
@@ -57,7 +60,7 @@ export default function Login() {
             if (session?.access_token) {
                 adopt(session);
             } else {
-                setOwner(false);
+                setOpening(false);
             }
         });
 
@@ -68,8 +71,7 @@ export default function Login() {
 
     useScreenInput({});
 
-    const switchMode = (event) => {
-        event.preventDefault();
+    const switchMode = () => {
         setWithCode(!withCode);
         setCodeFailures(0);
         setValues({ ...values, password: "", code: "" });
@@ -120,7 +122,7 @@ export default function Login() {
         }
     };
 
-    if (owner) {
+    if (opening) {
         return <main className="login" />;
     }
 
@@ -141,27 +143,25 @@ export default function Login() {
 
     return (
         <main className="login">
-            <form className="d-flex flex-column gap-3" onSubmit={submit}>
-                <h1 className="mb-0 fw-bold">GameFlex</h1>
-                <p className="text-body-secondary mb-2">{t("login.help")}</p>
+            <form onSubmit={submit}>
+                <h1>GameFlex</h1>
+                <p>{t("login.help")}</p>
                 <Form.Text name="username" context={form}
                     props={{ "data-nav": true, "data-key": "login-user", autoComplete: "username", placeholder: t("login.username"), "aria-label": t("login.username") }} />
                 {withCode ? (
-                    <Form.Text name="code" context={form}
-                        props={{ "data-nav": true, "data-key": "login-code", autoComplete: "one-time-code", inputMode: "numeric", placeholder: t("login.code"), "aria-label": t("login.code") }} />
+                    <CodeRow id="login-code" name="code" label={t("login.code")} context={form} />
                 ) : (
                     <Form.Password name="password" context={form}
                         props={{ "data-nav": true, "data-key": "login-password", autoComplete: "current-password", placeholder: t("login.password"), "aria-label": t("login.password") }} />
                 )}
-                <a href="#" role="button" className="small align-self-start" data-nav data-key="login-mode" onClick={switchMode}>
-                    {t(withCode ? "login.withPassword" : "login.withCode")}
-                </a>
+                <button type="button" className="gf-link" data-nav data-key="login-mode" onClick={switchMode}>{t(withCode ? "login.withPassword" : "login.withCode")}</button>
                 {/* Le refus, sans encadré (plus d'alerte, le porteur, 2026-11-16), dans le texte du bouton : la croix rouge, puis la
                     raison (`#917`). */}
-                <ButtonSection state={pending ? t("submit.state.pending") : username && secret ? t("submit.login.ready") : t(withCode ? "submit.loginCode.idle" : "submit.login.idle")}
+                <ButtonSection state={pending ? t("submit.state.pending") : ready ? t("submit.login.ready") : t(withCode ? "submit.loginCode.idle" : "submit.login.idle")}
                     reply={error ? { tone: "failed", text: error } : null}>
-                    <FormButton id="login-submit" label={t("login.submit")} isReplaced={Boolean(username || secret)} pending={pending} disabled={!username || !secret} />
+                    <FormButton id="login-submit" label={t("login.submit")} isReplaced={Boolean(username || secret)} pending={pending} disabled={!ready} />
                 </ButtonSection>
+                {can("consoleWindow") && <button type="button" className="gf-link" data-nav data-key="login-machine" onClick={() => returnToAppHome(capabilities())}>{t("login.machine")}</button>}
             </form>
         </main>
     );

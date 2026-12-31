@@ -1,6 +1,10 @@
 package consoles
 
-import "strings"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // LES RÉGLAGES DE FLUX CHOISIS AVANT DE LANCER — une seule table pour les
 // deux kernels (2026-10-11).
@@ -15,7 +19,12 @@ import "strings"
 //
 // 360p, RETIRÉ le 2026-10-26 (« de nos jours 540p est assez bien partout »),
 // revenu le 2026-11-06 (#636), RETIRÉ DE NOUVEAU le 2026-11-30 (le porteur :
-// « on ne fait plus de 360p ») : 540p est le bas de l'échelle.
+// « on ne fait plus de 360p »), REVENU le 2026-12-26 avec la 4K (chantier 108,
+// `#972`) : l'échelle est ce qu'un serveur PEUT proposer, et chaque console
+// propose ce que son administrateur y allume (StreamSizesOf ; le porteur,
+// 2026-12-25 : « On laisse le champ libre. L'admin rajoutera lui-même les
+// résolutions qu'il a envie »). Un Pi 4 se contente d'un 360p pour une
+// PlayStation, une NES y passe en 1440p.
 //
 // 480p A ÉTÉ RETIRÉ PARTOUT le 2026-09-20, sur décision de l'utilisateur.
 //
@@ -26,12 +35,152 @@ import "strings"
 // plateformes. Une entrée déjà enregistrée en « 480p » ne casse rien :
 // `StreamSize` ne la connaît pas, et la console garde sa géométrie d'époque.
 var streamSizes = map[string][2]int{
+	"360p":  {640, 360},
 	"540p":  {960, 540},
 	"720p":  {1280, 720},
 	"1080p": {1920, 1080},
 	// 1440p (le porteur, 2026-11-26 : « on devrait aussi proposer le flux 1440p et 120fps ») — le Remote Play s'arrête
 	// à 1080p (RemotePlayResolution).
 	"1440p": {2560, 1440},
+	// 4K (le porteur, 2026-12-25 : « Oui »), pour qui l'allume.
+	"2160p": {3840, 2160},
+}
+
+// ConsoleResolution — « RÉSOLUTION DE LA CONSOLE » (chantier 108 ; #161, le
+// porteur : « Résolution 1:1 de la console, même qualité image de la console
+// (sans changement de notre part) ») : l'image du cœur telle quelle, au rétro
+// seul. Le kernel ne pose alors aucune taille sur la partie : son canevas suit
+// le jeu (doublé jusqu'aux pixels du 720p, canvasFor), et le cœur garde sa
+// résolution interne. C'est le défaut du rétro (DefaultResolutionOf) ; une
+// console récente ne la propose pas : son émulateur ouvre l'écran qu'on lui
+// donne.
+const ConsoleResolution = "console"
+
+// streamScale — l'échelle dans son ordre, la taille de la console en tête :
+// l'ordre des interrupteurs de la page, et celui des tailles proposées.
+var streamScale = []string{ConsoleResolution, "360p", "540p", "720p", "1080p", "1440p", "2160p"}
+
+// defaultOffered — CE QU'UNE CONSOLE PROPOSE tant que l'administrateur n'y a
+// pas touché : l'échelle de la 0.24.1, de 540p à 1440p, la même sur toutes les
+// machines (le Pi compris : « On laisse le champ libre »). C'est aussi ce que
+// propose un serveur d'avant le chantier 108, qui ne dit pas ses tailles.
+var defaultOffered = []string{"540p", "720p", "1080p", "1440p"}
+
+// StreamScale — l'échelle entière, la taille de la console en tête.
+func StreamScale() []string {
+	return slices.Clone(streamScale)
+}
+
+// DefaultStreamSizes — ce qu'une console propose sans réglage : l'échelle de la
+// 0.24.1, et la taille de la console en tête pour le rétro.
+func DefaultStreamSizes(id string) []string {
+	if MethodOf(id) == MethodRetroGaming {
+		return append([]string{ConsoleResolution}, defaultOffered...)
+	}
+
+	return slices.Clone(defaultOffered)
+}
+
+// CheckStreamSizes — les tailles réglées pour une console, dans l'ordre de
+// l'échelle et sans doublon, ou ce qui ne va pas : une taille inconnue, la
+// taille de la console hors du rétro, aucune taille (une console en garde au
+// moins une).
+func CheckStreamSizes(id string, sizes []string) ([]string, error) {
+	chosen := map[string]bool{}
+	for _, size := range sizes {
+		label := strings.ToLower(strings.TrimSpace(size))
+		if !slices.Contains(streamScale, label) {
+			return nil, fmt.Errorf("%s: unknown size %q", id, size)
+		}
+		if label == ConsoleResolution && MethodOf(id) != MethodRetroGaming {
+			return nil, fmt.Errorf("%s: the console's resolution is for a retro console", id)
+		}
+		chosen[label] = true
+	}
+	var ordered []string
+	for _, label := range streamScale {
+		if chosen[label] {
+			ordered = append(ordered, label)
+		}
+	}
+	if len(ordered) == 0 {
+		return nil, fmt.Errorf("%s: one size at least", id)
+	}
+
+	return ordered, nil
+}
+
+// StreamSizesOf — ce qu'une console propose : les tailles réglées (`set`, déjà
+// passées par CheckStreamSizes), sinon DefaultStreamSizes.
+func StreamSizesOf(id string, set []string) []string {
+	if checked, err := CheckStreamSizes(id, set); err == nil {
+		return checked
+	}
+
+	return DefaultStreamSizes(id)
+}
+
+// StreamSizesTable — ce que propose chaque console de ce serveur (une console
+// Remote Play exceptée : elle garde les modes de la PlayStation), d'après les
+// tailles réglées (`set`) : ce que la fédération dit aux autres serveurs.
+func StreamSizesTable(set map[string][]string) map[string][]string {
+	table := map[string][]string{}
+	for _, console := range List() {
+		if console.Method != MethodRemotePlay {
+			table[console.ID] = StreamSizesOf(console.ID, set[console.ID])
+		}
+	}
+
+	return table
+}
+
+// DefaultResolutionOf — la taille d'un lancement sans choix : celle de la
+// console pour le rétro (chantier 108 ; le porteur, 2026-12-25 : « Oui c'est
+// ça »), 720p ailleurs (DefaultStreamResolution). Un choix déjà gardé dans un
+// navigateur reste le sien : seul le défaut change.
+func DefaultResolutionOf(id string) string {
+	if MethodOf(id) == MethodRetroGaming {
+		return ConsoleResolution
+	}
+
+	return DefaultStreamResolution
+}
+
+// OfferedResolution — LA TAILLE QU'UN LANCEMENT PREND, parmi celles que sa
+// console propose (`offered`, StreamSizesOf) : celle demandée si elle y est ;
+// rien de demandé (ou une taille inconnue, « 480p »), le défaut de la console ;
+// sinon la plus grande proposée en dessous, ou la plus petite. La taille de la
+// console qui n'est pas proposée compte pour 720p. La page fait le même calcul
+// (GameSettings.jsx, `offeredOf`) : ce qu'elle montre est ce qui part.
+func OfferedResolution(id, label string, offered []string) string {
+	label = strings.ToLower(strings.TrimSpace(label))
+	if !slices.Contains(streamScale, label) || (label == ConsoleResolution && MethodOf(id) != MethodRetroGaming) {
+		label = DefaultResolutionOf(id)
+	}
+	if len(offered) == 0 {
+		offered = DefaultStreamSizes(id)
+	}
+	if slices.Contains(offered, label) {
+		return label
+	}
+	if label == ConsoleResolution {
+		label = DefaultStreamResolution
+		if slices.Contains(offered, label) {
+			return label
+		}
+	}
+	_, height, _ := StreamSize(label)
+	below := ""
+	for _, size := range offered {
+		if _, candidate, known := StreamSize(size); known && candidate < height {
+			below = size
+		}
+	}
+	if below != "" {
+		return below
+	}
+
+	return offered[0]
 }
 
 // LE FLUX PAR DÉFAUT : 720p à 60 images par seconde, pour TOUTES les consoles —
@@ -161,13 +310,18 @@ func StreamBitrate(kbps int) int {
 
 // LE REMOTE PLAY S'ARRÊTE À 1080p ET 60 IMAGES PAR SECONDE : une PlayStation
 // n'ouvre que ses modes (de 540p à 1080p pour nous, 30 ou 60) et refuse la partie sinon
-// (« AvCap failed to initialize video »). Plus haut, elle prend son plus grand.
+// (« AvCap failed to initialize video »). Plus haut, elle prend son plus grand ;
+// plus bas (le 360p revenu à l'échelle des consoles, chantier 108), 540p : le
+// service du Remote Play ne le connaît pas.
 
-// RemotePlayResolution — StreamResolution, ramenée à 1080p au-delà.
+// RemotePlayResolution — StreamResolution, ramenée entre 540p et 1080p.
 func RemotePlayResolution(label string) string {
 	resolution := StreamResolution(label)
-	if _, height, _ := StreamSize(resolution); height > 1080 {
+	switch _, height, _ := StreamSize(resolution); {
+	case height > 1080:
 		return "1080p"
+	case height < 540:
+		return "540p"
 	}
 
 	return resolution

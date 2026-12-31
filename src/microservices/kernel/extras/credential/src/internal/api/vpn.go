@@ -45,7 +45,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"gameflex/credential/internal/auth"
 	"gameflex/credential/internal/config"
@@ -129,7 +128,7 @@ type vpnDevice struct {
 	Sent          int64   `json:"sent"`
 	// Access — l'accès qui l'a livré ; absent pour un appareil ajouté à la main.
 	Access *vpnDeviceAccess `json:"access,omitempty"`
-	// Refused — pourquoi il ne passe plus, son accès gardé : `account_suspended`, `account_deactivated`, `access_expired`.
+	// Refused — pourquoi il ne passe plus, son accès gardé : `account_suspended`, `account_deactivated`.
 	Refused string `json:"refused,omitempty"`
 }
 
@@ -176,19 +175,19 @@ func (server *Server) setVPNSetting(key, value string) error {
 	return err
 }
 
-// vpnPeers — les appareils, avec l'accès qui les porte et ce qui le refuse : le compte suspendu ou désactivé, la
-// connexion échue. Le jeton de catalogue n'échoit pas : on le révoque, et le tunnel part avec lui.
+// vpnPeers — les appareils, avec l'accès qui les porte et ce qui le refuse : le compte suspendu ou désactivé. Ni le
+// jeton de catalogue ni la connexion n'échoient : on les révoque, et le tunnel part avec eux.
 func (server *Server) vpnPeers() ([]vpnPeerRow, error) {
 	rows, err := server.db.Query(`SELECT p.id, p.label, p.public_key, p.address, p.created_at,
 			CASE WHEN p.federation_token_id IS NOT NULL THEN 'server' WHEN p.account_token_id IS NOT NULL THEN 'account' ELSE '' END,
 			COALESCE(f.label, a.label, ''), COALESCE(u.username, ''),
 			CASE WHEN u.suspended_at IS NOT NULL THEN 'account_suspended' WHEN u.deactivated_at IS NOT NULL THEN 'account_deactivated'
-			     WHEN a.expires_at IS NOT NULL AND a.expires_at <= ? THEN 'access_expired' ELSE '' END
+			     ELSE '' END
 		FROM vpn_peers p
 		LEFT JOIN federation_tokens f ON f.id = p.federation_token_id
 		LEFT JOIN account_tokens a ON a.id = p.account_token_id
 		LEFT JOIN users u ON u.id = a.user_id
-		ORDER BY p.id`, time.Now().UTC().Format(time.RFC3339))
+		ORDER BY p.id`)
 	if err != nil {
 		return nil, err
 	}

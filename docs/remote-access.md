@@ -35,7 +35,7 @@ GameFlex only: not the rest of your home network.
 
 ### 1. Turn it on
 
-Sign in as an administrator, open **Settings › VPN**, and choose **Built-in VPN**.
+Sign in as an administrator, open **Advanced settings › Federation › VPN**, and choose **Built-in VPN**.
 
 **Already running a VPN to your home** (on your router, a NAS…)? Leave it **Off**: GameFlex starts
 no VPN of its own, and your devices go through yours. Let them reach the address of GameFlex
@@ -50,9 +50,9 @@ Add `:port` only if your router forwards another outside port than the VPN's por
 
 ### 3. Forward one port on your router
 
-Forward **the VPN's UDP port**, `10204` unless you changed it (**Settings › VPN** shows it), to the
-address of your GameFlex computer (`GAMEFLEX_PUBLIC_HOST`). Nothing else: never forward `10200`,
-`10201` or the video ports.
+Forward **the VPN's UDP port**, `10204` unless you changed it (**Advanced settings › Federation › VPN** shows it), to
+the address of your GameFlex computer (`GAMEFLEX_PUBLIC_HOST`). Nothing else: never forward `10200`, `10201` or the
+video ports.
 
 To use another port, choose it before turning the VPN on:
 - on a server: `GAMEFLEX_VPN_PORT` in `.env` (`launch.sh` asks for it when it installs), then `./launch.sh`;
@@ -63,7 +63,7 @@ To use another port, choose it before turning the VPN on:
 
 **GameFlex OS, the GameFlex app on a PC (AppImage), the Android app and GameFlex FE on Android**
 ask your server for their tunnel by themselves, with the access they joined it with (a pairing code
-or an invitation). Turn on **Settings › This device's VPN** on the device, and open GameFlex once at
+or an invitation). Turn on **My account › Federation › This device's VPN** on the device, and open GameFlex once at
 home: the device gets its tunnel there. Away from home, it tries your server directly first, and goes
 through the VPN only when the server does not answer.
 
@@ -76,7 +76,7 @@ through the VPN only when the server does not answer.
 
 **Any other device** (an iPhone, a PC without GameFlex):
 
-1. In **Settings › VPN**, choose **Add a device**, and give it a name you will recognize (*Anna's
+1. In **Advanced settings › Federation › VPN**, choose **Add a device**, and give it a name you will recognize (*Anna's
    phone*).
 2. GameFlex shows its QR code and its configuration file, **only once**.
 3. On a phone or a tablet, install the WireGuard app (Android, iOS), tap **+**, then scan the QR
@@ -91,11 +91,11 @@ GameFlex at its home address, `http://<GAMEFLEX_PUBLIC_HOST>:10200`.
 
 From a phone on mobile data, with Wi-Fi off:
 
-- on a GameFlex device, **Settings › This device's VPN** shows your server *Through the VPN*;
+- on a GameFlex device, **My account › Federation › This device's VPN** shows your server *Through the VPN*;
 - in the WireGuard app, the tunnel shows a recent *handshake*;
 - the page opens, and a game shows its picture within a few seconds.
 
-In **Settings › VPN** on your server, the device shows its last connection.
+In **Advanced settings › Federation › VPN** on your server, the device shows its last connection.
 
 ## With an HTTPS proxy
 
@@ -145,9 +145,9 @@ game shows its picture within a few seconds.
 
 ## Keep it safe
 
-- **With the VPN,** only the devices you added reach GameFlex. When a device is lost or given away,
-  remove it in **Settings › VPN**. Removing the access a GameFlex device joined with also removes its
-  tunnel, and the tunnel of a suspended or deactivated account is refused.
+- **With the VPN,** only the devices you added reach GameFlex. When a device is lost or given away, remove it in
+  **Advanced settings › Federation › VPN**. Removing the access a GameFlex device joined with also removes its tunnel,
+  and the tunnel of a suspended or deactivated account is refused.
 - **With the proxy,** anyone can reach the sign-in page. After repeated failed sign-ins, GameFlex
   makes the next attempt wait, up to 15 minutes (*Too many failed sign-ins*).
 - **Use strong passwords**, for the administrator and every member.
@@ -157,7 +157,7 @@ game shows its picture within a few seconds.
   only, plays no game, and only creates administrator accounts. Lost its password?
   `./launch.sh reset-password` sets it back to the one in `.env`.
 - **Create accounts only for people you know**, and remove the ones you no longer need
-  (**Settings › Members**).
+  (**Advanced settings › People › Members**).
 - **Keep GameFlex up to date** (see [Update GameFlex](update.md)).
 - **HTTPS also unlocks** push notifications and the system share sheet (**Send link**), which
   browsers refuse on plain HTTP. Through the VPN, GameFlex stays on plain HTTP, as at home.
@@ -166,12 +166,12 @@ game shows its picture within a few seconds.
 
 | What you see | What to check |
 |---|---|
-| A GameFlex device shows the server *Unreachable*, or the WireGuard app never shows a handshake | The VPN's UDP port (shown in **Settings › VPN**) is forwarded to the right computer, and the **Public address** in **Settings › VPN** is your home's current one. Some providers share one public address between several homes (CGNAT): there, no port forwarding works; ask your provider for a public IPv4 address. |
-| A GameFlex device shows the server *No built-in VPN* | The server's **Settings › VPN** is not on **Built-in VPN**. |
-| A GameFlex device shows the server *Refused* | Its access was removed: join the server again. Or its account is suspended (an administrator lifts it in **Settings › Members**) or deactivated (its member signs in again to reactivate it). |
+| A GameFlex device shows the server *Unreachable*, or the WireGuard app never shows a handshake | The VPN's UDP port (shown in **Advanced settings › Federation › VPN**) is forwarded to the right computer, and the **Public address** in **Advanced settings › Federation › VPN** is your home's current one. Some providers share one public address between several homes (CGNAT): there, no port forwarding works; ask your provider for a public IPv4 address. |
+| A GameFlex device shows the server *No built-in VPN* | The server's **Advanced settings › Federation › VPN** is not on **Built-in VPN**. |
+| A GameFlex device shows the server *Refused* | Its access was removed: join the server again. Or its account is suspended (an administrator lifts it in **Advanced settings › People › Members**) or deactivated (its member signs in again to reactivate it). |
 | A GameFlex device shows the server *Unreachable* away from home, but the server's VPN works | The device has not reached the server since the VPN was turned on, so it has no tunnel yet: open GameFlex once at home. |
 | The tunnel is up, but the page does not open (WireGuard app) | You opened the home address, `http://<GAMEFLEX_PUBLIC_HOST>:10200`. |
-| **Settings › VPN** says *Another program already uses the port* | Another program on this computer listens on the VPN's UDP port: stop it, or choose another port (step 3). |
+| **Advanced settings › Federation › VPN** says *Another program already uses the port* | Another program on this computer listens on the VPN's UDP port: stop it, or choose another port (step 3). |
 | The page does not open from outside (proxy) | The domain points to your home, the proxy forwards to port 10200, and its certificate is valid. |
 | The page opens, but the game stays on *Connecting to the stream* (proxy) | UDP 9201–9300 is forwarded to the right computer. If it still fails on mobile data only, that network blocks direct connections: try another network, or the VPN. |
 | Signed out, or the menu does not react (proxy) | The proxy must let WebSockets through, and keep connections open. |

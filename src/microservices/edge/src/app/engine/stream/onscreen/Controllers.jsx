@@ -5,7 +5,8 @@ import { getHapticFeedback, useGamepadPreferences } from "../../libs/gamepad-pre
 import { DEFAULT_PAD_OPACITY, forgetPadOpacity, publishPadOpacity, usePadOpacity } from "./pad-opacity.js";
 import { logThrottled } from "../../../libs/log-store.js";
 import { CONTROLLER_PRESETS } from "../../controllers/presets.js";
-import TouchpadSurface from "./TouchpadSurface.jsx";
+import { currentLayout } from "../../controllers/former-mapping.js";
+import TouchpadSurface, { touchpadWidth } from "./TouchpadSurface.jsx";
 
 // Haptic feedback on virtual button press — navigator.vibrate is Android
 // Chrome only (iOS Safari has never implemented the Vibration API at all,
@@ -40,7 +41,12 @@ const DEFAULT_VIBERATION_DURATION = 15; // milliseconds
 // existent — et on n'emprunte à l'enregistrement que ce qu'il a le droit de
 // dire : où ils sont et quelle taille ils font. Un nom inconnu est ignoré, un
 // bouton absent de l'enregistrement garde sa place par défaut.
-function mergeSavedLayout(presetButtons, savedLayout) {
+//
+// L'éditeur (account/gamepads/layout/Controller.jsx) la lit de même : ce qu'il montre est ce que la partie dessine.
+export function mergeSavedLayout(controllerName, stored) {
+	const presetButtons = CONTROLLER_PRESETS[controllerName].buttons;
+	// Une disposition d'avant la 1.0.0 garde ses places, sous les noms d'aujourd'hui (former-mapping.js).
+	const savedLayout = currentLayout(stored, controllerName);
 	if (!Array.isArray(savedLayout) || savedLayout.length === 0) {
 		return presetButtons;
 	}
@@ -63,6 +69,29 @@ function mergeSavedLayout(presetButtons, savedLayout) {
 			...(saved.xl ? { xl: { ...button.xl, ...saved.xl } } : {}),
 		};
 	});
+}
+
+// JUSQU'OÙ L'ÉDITEUR POSE UN BOUTON, en fractions de sa colonne et de la bande : sa colonne, et une demi-colonne de plus
+// vers le milieu de l'écran (les sticks y sont, en paysage) ; un peu au-dessus de la bande (le pavé tactile y est, en
+// portrait) ; jamais au-delà d'un bord de l'écran. Bornés à la colonne, le stick et le pavé sautaient dedans au premier
+// toucher, sans pouvoir revenir à leur place.
+const COLUMN_REACH = 0.5;
+const TOP_REACH = 0.1;
+export const reachOf = (button) => ({
+	x: [button.column === "left" ? 0 : -COLUMN_REACH, button.column === "right" ? 1 : 1 + COLUMN_REACH],
+	y: [-TOP_REACH, 1],
+});
+export const within = ([low, high], value) => Math.min(high, Math.max(low, value));
+
+// LE PAS D'UN GROUPE : celui qu'on demande, réduit pour qu'aucun de ses boutons n'aille plus loin. Sans cela, la croix
+// poussée dans un coin en sortait par un côté, où plus rien ne la reprend.
+export function groupStep(members, positionOf, dx, dy) {
+	return members.reduce((step, member) => {
+		const at = positionOf(member);
+		const reach = reachOf(member);
+
+		return { dx: within(reach.x.map((edge) => edge - at.x), step.dx), dy: within(reach.y.map((edge) => edge - at.y), step.dy) };
+	}, { dx, dy });
 }
 
 // LE DESSIN DES BOUTONS, ET LUI SEUL (chantier 52, option A du porteur) : une page peut donner aux
@@ -110,8 +139,8 @@ function PlaceButton({
 	const floatRef = useRef(null);
 	const size = isLandscape ? button.xl.size : button.size;
 	// LE PAVÉ TACTILE DESSINÉ COMME UN BOUTON (la plateforme ne sait servir que son clic : la PS4 et la PS5 du téléphone,
-	// l'éditeur de disposition) a la forme de la surface — deux fois plus large que haut, coins arrondis, sans glyphe —,
-	// et non un disque (le porteur, 2026-11-17 : « Le touchpad n'est pas comme sur le serveur »).
+	// l'éditeur de disposition) a la forme de la surface — plus large que haut, coins arrondis, sans glyphe —,
+	// et non un disque (le porteur, 2026-11-17 : « Le touchpad n'est pas comme sur le serveur ») ; la même largeur aussi.
 	const padShape = button.name === "TOUCHPAD" && !analog;
 	const ringRadius = size * 0.6;
 	const thumbSize = size * 0.6;
@@ -148,15 +177,18 @@ function PlaceButton({
 
 	// Position drag (editable mode) — resolves the new x/y as a fraction of
 	// this button's own ColumnZone box (same coordinate space button.x/y
-	// already use), clamped to stay inside it.
+	// already use), within its reach (reachOf).
+	// `grabRef` : où le doigt l'a pris, depuis son centre — il suit le doigt sans sauter dessous.
+	const grabRef = useRef({ x: 0, y: 0 });
 	const updatePositionFromEvent = (e) => {
 		const zone = e.currentTarget.parentElement;
 		if (!zone) {
 			return;
 		}
 		const rect = zone.getBoundingClientRect();
-		const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-		const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+		const reach = reachOf(button);
+		const x = within(reach.x, (e.clientX - grabRef.current.x - rect.left) / rect.width);
+		const y = within(reach.y, (e.clientY - grabRef.current.y - rect.top) / rect.height);
 		onDrag?.(button.name, x, y);
 	};
 
@@ -212,7 +244,7 @@ function PlaceButton({
 				position: "absolute",
 				left: anchor ? `${anchor.x}px` : `${isLandscape ? button.xl.x * 100 : button.x * 100}%`,
 				top: anchor ? `${anchor.y}px` : `${isLandscape ? button.xl.y * 100 : button.y * 100}%`,
-				width: padShape ? size * 2 : size,
+				width: padShape ? touchpadWidth(button, isLandscape) : size,
 				height: size,
 				transform: "translate(-50%, -50%)",
 				display: "flex",
@@ -240,6 +272,8 @@ function PlaceButton({
 				if (editable) {
 					e.stopPropagation();
 					e.preventDefault();
+					const box = e.currentTarget.getBoundingClientRect();
+					grabRef.current = { x: e.clientX - (box.left + box.width / 2), y: e.clientY - (box.top + box.height / 2) };
 					onSelect?.(button.name);
 					setDragging(true);
 					try {
@@ -422,6 +456,20 @@ const PORTRAIT_PAD_LIFT = PORTRAIT_LIFT + 64 - 16;
 const LANDSCAPE_PAD_LIFT = 0;
 const PAD_BOTTOM = 20;
 const PAD_HEIGHT = 300;
+const padLiftOf = (isLandscape) => PAD_BOTTOM + (isLandscape ? LANDSCAPE_PAD_LIFT : PORTRAIT_PAD_LIFT);
+
+// LA HAUTEUR QU'ELLE OCCUPE, DEPUIS LE BAS DE L'ÉCRAN : sa marge, sa bande, et ce que ses boutons dépassent au-dessus
+// d'elle — en portrait, les gâchettes sont centrées sur son bord (30 à 38 px au-dessus), le pavé tactile un peu plus haut
+// (43 px). L'éditeur de disposition donne cette hauteur à sa surface (chantier 103) : la partie et lui lisent la même.
+export function padHeight(buttons, isLandscape) {
+	const above = buttons.map((button) => {
+		const at = isLandscape ? button.xl : button;
+
+		return at.size / 2 - at.y * PAD_HEIGHT;
+	});
+
+	return Math.ceil(padLiftOf(isLandscape) + PAD_HEIGHT + Math.max(0, ...above));
+}
 
 // LA ZONE DU STICK FLOTTANT (#758 ; le porteur, 2026-11-17, ses dessins dans
 // docs/reports/2026-11-17-menu-manette/zones/ : « Je t'ai rajouté les zone sticks sur les écrans. Ce qui sera différent
@@ -440,8 +488,7 @@ function floatingZones(buttons, { isLandscape, width, below, isSurface }) {
 	const boxes = buttons.map((button) => {
 		const at = isLandscape ? button.xl : button;
 		const x = (columnLeft[button.column] ?? 0) + at.x * PAD_COLUMN_WIDTH;
-		// Le pavé tactile est deux fois plus large que haut (TouchpadSurface.jsx).
-		const halfWidth = isSurface(button) ? at.size : at.size / 2;
+		const halfWidth = (isSurface(button) ? touchpadWidth(button, isLandscape) : at.size) / 2;
 
 		return { button, x, left: x - halfWidth, right: x + halfWidth, bottom: at.y * PAD_HEIGHT + at.size / 2 };
 	});
@@ -472,6 +519,16 @@ function floatingZones(buttons, { isLandscape, width, below, isSurface }) {
 		const from = (width * index) / sticks.length;
 		const to = (width * (index + 1)) / sticks.length;
 		const origin = columnLeft[stick.button.column] ?? 0;
+
+		// UN STICK QUI LAISSE L'IMAGE AU DOIGT (la souris à l'écran, presets.js) : couché, ses abords seulement, un quart de sa taille en plus de chaque côté ;
+		// debout, l'image est au-dessus de lui, et il prend sa moitié de l'écran.
+		if (stick.button.zone === "near") {
+			const { x, y, size } = isLandscape ? stick.button.xl : stick.button;
+			const reach = size * 0.75;
+
+			return [stick.button.name, [isLandscape ? { left: x * PAD_COLUMN_WIDTH - reach, width: 2 * reach, top: y * PAD_HEIGHT - reach, height: 2 * reach }
+				: { left: 0, width: width / 2, top: 0, bottom: -below }]];
+		}
 		const pieces = bands
 			.map((band) => ({ left: Math.max(band.left, from), right: Math.min(band.right, to), top: band.top }))
 			.filter((piece) => piece.right > piece.left)
@@ -497,7 +554,7 @@ const TOUCHPAD_ALONE_SIZE = { portrait: 120, landscape: 220 };
 // En portrait, sous la vidéo, la vue discrète quand elle est allumée, et la
 // ligne qui la suit : il n'y a qu'un demi-écran sous une manette clipsée
 // (#410). La hauteur de la vue n'est définie qu'à un endroit, sa constante
-// (STATS_STRIP_PORTRAIT_HEIGHT, FloatingPanel.jsx), que la page passe par
+// (STATS_STRIP_PORTRAIT_HEIGHT, screens/play/Stats.jsx), que la page passe par
 // --gameflex-stats-strip-height. La rangée du menu y remonte à sa hauteur :
 // app.css décale alors le pavé à droite de ses pastilles. En paysage, là où la
 // manette entière le met.
@@ -654,7 +711,7 @@ export default function ControllerLayout({
 	const token = readToken();
 	const layout = layoutOverride || internalLayout;
 	const drawn = canDrawButton ? layout.filter((b) => canDrawButton(b.name)) : layout;
-	const padLift = PAD_BOTTOM + (isLandscape ? LANDSCAPE_PAD_LIFT : PORTRAIT_PAD_LIFT);
+	const padLift = padLiftOf(isLandscape);
 	const floatZones = !editable && stripWidth ? floatingZones(drawn, {
 		isLandscape,
 		width: stripWidth,
@@ -700,7 +757,7 @@ export default function ControllerLayout({
 			}
 			const defaultSlot = (result.items || []).find((s) => s.is_default);
 			if (defaultSlot) {
-				setInternalLayout(mergeSavedLayout(CONTROLLER_PRESETS[name].buttons, defaultSlot.layout));
+				setInternalLayout(mergeSavedLayout(name, defaultSlot.layout));
 				if (typeof defaultSlot.opacity === "number") {
 					setFetchedOpacity(defaultSlot.opacity);
 				}
@@ -744,19 +801,22 @@ export default function ControllerLayout({
 		? { x: button.xl?.x ?? button.x, y: button.xl?.y ?? button.y }
 		: { x: button.x, y: button.y });
 
+	// Rounded for the same reason the panel rounds: a dragged group is a
+	// chain of deltas, and the drift compounds. A single button too — its
+	// position is what the panel's fields show.
+	const rounded = (value) => Math.round(value * 10000) / 10000;
+	const placed = (button, x, y) => {
+		const at = { x: rounded(x), y: rounded(y) };
+
+		return isLandscape ? { ...button, xl: { ...button.xl, ...at } } : { ...button, ...at };
+	};
+
 	const handleButtonDrag = (buttonName, x, y) => {
 		const dragged = layout.find((b) => b.name === buttonName);
 		const group = dragGroup && dragged?.group ? dragged.group : null;
 
 		if (!group) {
-			onLayoutChange?.(
-				layout.map((b) => {
-					if (b.name !== buttonName) {
-						return b;
-					}
-					return isLandscape ? { ...b, xl: { ...b.xl, x, y } } : { ...b, x, y };
-				}),
-			);
+			onLayoutChange?.(layout.map((b) => (b.name === buttonName ? placed(b, x, y) : b)));
 			return;
 		}
 
@@ -764,35 +824,13 @@ export default function ControllerLayout({
 		// a group keeps its shape, otherwise it is not a group, it is eight
 		// buttons that happened to be near each other.
 		const from = positionOf(dragged);
-		const members = layout.filter((b) => b.group === group);
+		const { dx, dy } = groupStep(layout.filter((b) => b.group === group), positionOf, x - from.x, y - from.y);
 
-		// CLAMPED so no member leaves the play area. Without this, dragging
-		// the d-pad into a corner pushes its far side off the surface, where
-		// nothing can be tapped and nothing can be dragged back — the group
-		// would have to be repaired one button at a time, or by reset.
-		let dx = x - from.x;
-		let dy = y - from.y;
-		for (const member of members) {
-			const at = positionOf(member);
-			dx = Math.min(Math.max(dx, -at.x), 1 - at.x);
-			dy = Math.min(Math.max(dy, -at.y), 1 - at.y);
-		}
+		onLayoutChange?.(layout.map((b) => {
+			const at = positionOf(b);
 
-		onLayoutChange?.(
-			layout.map((b) => {
-				if (b.group !== group) {
-					return b;
-				}
-				const at = positionOf(b);
-				// Rounded for the same reason the panel rounds: a dragged
-				// group is a chain of deltas, and the drift compounds.
-				const moved = {
-					x: Math.round((at.x + dx) * 10000) / 10000,
-					y: Math.round((at.y + dy) * 10000) / 10000,
-				};
-				return isLandscape ? { ...b, xl: { ...b.xl, ...moved } } : { ...b, ...moved };
-			}),
-		);
+			return b.group === group ? placed(b, at.x + dx, at.y + dy) : b;
+		}));
 	};
 	// ── Touch swipe across buttons ─────────────────────────────────────
 	// One finger can roll across the d-pad (down → down-right → right,

@@ -14,7 +14,7 @@ controller back.
 
 ## Add your console
 
-An administrator adds it once, in **Settings › Remote Play**:
+An administrator adds it once, in **Advanced settings › Consoles › Remote Play**:
 
 1. Press **Add a console**.
 2. **Console name:** any name, such as *Living room PS5*.
@@ -26,31 +26,30 @@ An administrator adds it once, in **Settings › Remote Play**:
    8-digit code: type it here while it is on screen.
 6. Press **Register the console**. GameFlex shows *Console registered.*
 
-The console's page, in the same place, shows its details, lets you change its **Background image**,
-and **Unlink this console**.
+The console's line, in the same place, opens on its details, its **Background image**, and **Unlink this console**.
 
 ## Play
 
-The **Remote Play** tab, at the top, shows each console with its state: **Online**, **Standby** or
-**Offline**.
+**Remote Play**, at the top of the screen, shows each console with its state: **Online**, **Standby** or **Offline**.
 
 - **Turn on** wakes it from rest mode.
-- **Play** starts the stream. The picture quality is in the console's settings: 720p at 60 frames
+- **Play** starts the stream. The picture quality is in the console's settings (the wrench next to its button): 720p at 60 frames
   per second by default, up to 1080p at 60 (the console's own modes), with an automatic bitrate that follows your
   network. It is kept in this browser only.
+- **A console protected by a login passcode** asks for it before the game starts: type its four digits on the launch
+  screen, the last one sends them. GameFlex does not keep them, so every game asks again, as the console does.
 - **Busy · Watch** looks on while someone else plays.
 
 One player holds the controller at a time; the others watch, and ask for it to play (see
 [Controllers and playing together](controllers.md)).
 
-**To finish,** **Quit the game** offers **Put the console to sleep, then quit**: you watch the
-console go to sleep, and the game ends by itself once it is off, as it does whenever the console is
-turned off. **Quit and leave the game running** leaves it on for the others.
+**To finish,** open the game menu, then **Turn off**. **Put the console to sleep** sends it to sleep: you watch it go, and the
+game ends by itself once it is off, as it does whenever the console is turned off. **Leave the console on** lets the others go on.
 
-**Share it with a friend's GameFlex:** your Remote Play consoles show on a server you give access to. Which
-ones it can play is set in that access's **Console access** (see
-[Choose the consoles of an access](federation.md#choose-the-consoles-of-an-access)). To play on it, they also need
-an account on your server.
+**Share it with a friend's GameFlex:** your Remote Play consoles show on the servers twinned with yours (see
+[Twin two servers](federation.md#twin-two-servers-federate-your-content)). To play on it, your friend needs an account
+on your server that includes the console (**Advanced settings › People › Members**), added on their side as a
+federated account (see [Play on a friend's server](federation.md#play-on-a-friends-server-federate-your-account)).
 
 ## Limitations
 
@@ -69,4 +68,5 @@ an account on your server.
 | *The console could not be registered.* | Type the PIN while the console still shows it (it expires), and check the PSN ID. |
 | **Turn on** does nothing | In the console's power-saving settings, let it stay connected to the Internet in rest mode. |
 | *The console just closed a session: try again in a few seconds.* | Wait a few seconds, then press **Play** again. |
+| *The console asks for its login passcode.* | Nobody typed it in time: press **Play** again, then type the four digits you use on the console. |
 | Black picture away from home | See [Play away from home](remote-access.md). |

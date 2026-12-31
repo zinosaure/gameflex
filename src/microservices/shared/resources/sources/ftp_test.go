@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gameflex/storage"
 )
 
-// ftpServer — un serveur FTP minimal sur `root` : USER/PASS, FEAT, TYPE, EPSV, LIST (format Unix), RETR, QUIT. Assez
-// pour le client du service, rien de plus.
+// ftpServer — un serveur FTP minimal sur `root` : USER/PASS, FEAT, TYPE, EPSV, LIST (format Unix), SIZE, REST, RETR, QUIT.
+// Assez pour le client du service, rien de plus.
 func ftpServer(t *testing.T, root string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -38,7 +40,10 @@ func serveFTP(conn net.Conn, root string) {
 	reply := func(format string, args ...any) { fmt.Fprintf(conn, format+"\r\n", args...) }
 	reply("220 prêt")
 	var data net.Listener
-	user := ""
+	user, from := "", int64(0)
+	path := func(argument string) string {
+		return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(argument, "-a "), "/")))
+	}
 	lines := bufio.NewScanner(conn)
 	for lines.Scan() {
 		command, argument, _ := strings.Cut(lines.Text(), " ")
@@ -59,8 +64,17 @@ func serveFTP(conn net.Conn, root string) {
 		case "EPSV":
 			data, _ = net.Listen("tcp", "127.0.0.1:0")
 			reply("229 passif (|||%d|)", data.Addr().(*net.TCPAddr).Port)
+		case "SIZE":
+			if info, err := os.Stat(path(argument)); err == nil && !info.IsDir() {
+				reply("213 %d", info.Size())
+			} else {
+				reply("550 inconnu")
+			}
+		case "REST":
+			_, _ = fmt.Sscan(argument, &from)
+			reply("350 repris à %d", from)
 		case "LIST", "RETR":
-			target := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(argument, "-a "), "/")))
+			target := path(argument)
 			if data == nil {
 				reply("425 pas de connexion de données")
 
@@ -84,8 +98,10 @@ func serveFTP(conn net.Conn, root string) {
 					fmt.Fprintf(channel, "%s 1 owner group %d Jan  1 00:00 %s\r\n", mode, size, e.Name())
 				}
 			} else if file, err := os.Open(target); err == nil {
+				_, _ = file.Seek(from, io.SeekStart)
 				_, _ = io.Copy(channel, file)
 				file.Close()
+				from = 0
 			}
 			channel.Close()
 			reply("226 fini")
@@ -129,8 +145,18 @@ func TestFTPListsAndReads(t *testing.T) {
 	}
 	content, _ := io.ReadAll(file)
 	file.Close()
-	if string(content) != "METROID" {
-		t.Fatalf("lecture : %q", content)
+	if string(content) != "METROID" || storage.SizeOf(file) != 7 {
+		t.Fatalf("lecture : %q, %d octets annoncés", content, storage.SizeOf(file))
+	}
+	// Une copie interrompue reprend où elle en était (`REST`, `#998`).
+	rest, err := source.OpenAt("roms/nes/Metroid.nes", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ = io.ReadAll(rest)
+	rest.Close()
+	if string(content) != "ROID" {
+		t.Fatalf("reprise : %q", content)
 	}
 
 	wrong, _ := NewFTP(FTPConfig{Name: "nas", Address: address, Username: "gino", Password: "faux"})

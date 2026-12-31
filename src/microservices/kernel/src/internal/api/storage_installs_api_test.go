@@ -22,8 +22,10 @@ func installsRouter(server *Server) http.Handler {
 	router.Delete("/storage/installs/{consoleId}", server.handleStorageInstallsDelete)
 	router.Get("/storage/installs/pc/pending", server.handleStoragePendingInstalls)
 	router.Get("/storage/installs/pc/places", server.handleStorageInstallsPlaces)
+	router.Get("/storage/installs/pc/programs", server.handlePCPrograms)
 	router.Post("/storage/installs/pc/portable", server.handlePCPortable)
 	router.Post("/storage/installs/pc/confirm", server.handlePCConfirmInstall)
+	router.Post("/storage/installs/pc/move", server.handlePCMove)
 
 	return router
 }

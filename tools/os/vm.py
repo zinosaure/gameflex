@@ -19,18 +19,19 @@ Les étapes, dans l'ordre :
     scroll:<n>        faire défiler la page de n crans (négatif : vers le haut) ;
     key:<touche>      appuyer une touche (noms de QEMU : ret, esc, tab, f11, a…) ;
     type:<texte>      taper un texte (minuscules, chiffres, « . », « : », « / », « - ») ;
-    pad:<bouton>      appuyer un bouton de la manette virtuelle (a, b, x, y, lb, rb, select, start, home, up, down,
-                      left, right) ;
+    pad:<bouton>      appuyer un bouton de la manette virtuelle (a, b, x, y, lb, rb, lt, rt, select, start, home, up,
+                      down, left, right) ;
     unplug:<nom>      débrancher le clavier (keyboard) ou la souris (tablet), comme on retire un vrai périphérique ;
     plug:<nom>        les rebrancher ;
     link:<down|up>    débrancher ou rebrancher le câble réseau de la machine (NetworkManager le voit comme un vrai câble :
                       le VPN et le fuseau horaire suivent ses changements). En première étape, la machine démarre sans.
 La machine n'a pas de clavier PS/2 (`i8042=off`) : ses seuls périphériques sont ceux que l'essai branche — GameFlex OS
 montre le QR de l'appairage quand il n'y en a plus aucun (#935).
-La manette virtuelle : une manette créée sur l'hôte (uinput, aux identifiants d'une manette Xbox 360) et donnée telle
-quelle à la machine (virtio-input-host) — le système la voit comme une manette branchée ; QEMU la garde pour lui seul
-(l'hôte ne reçoit pas ses appuis). Le journal du système part sur le port série : <dossier>/serie.log. La machine
-s'arrête après la dernière étape.
+La manette virtuelle : une manette créée sur l'hôte (uinput) et donnée telle quelle à la machine (virtio-input-host) — le
+système la voit comme une manette branchée ; QEMU la garde pour lui seul (l'hôte ne reçoit pas ses appuis).
+GAMEFLEX_PAD dit laquelle (PADS) : xbox, une manette Xbox 360 ; usb et bluetooth, deux manettes que le navigateur ne
+connaît pas, dans l'ordre des boutons de chacun de ces branchements (`#1032`). Le journal du système part sur le port
+série : <dossier>/serie.log. La machine s'arrête après la dernière étape.
 """
 import base64
 import fcntl
@@ -54,30 +55,43 @@ EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
 BUTTONS = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137, "select": 0x13a, "start": 0x13b,
            "home": 0x13c}
 HAT = {"left": (0x10, -1), "right": (0x10, 1), "up": (0x11, -1), "down": (0x11, 1)}
-STICKS = (0x00, 0x01, 0x03, 0x04)
+# LES MANETTES : leur nom, leurs identifiants, leurs boutons, leurs sticks (leur repos au milieu) et leurs gâchettes.
+#   xbox        le pilote xpad, onze boutons ; les gâchettes sur les axes 2 et 5 ;
+#   usb         le même branchement, d'une marque que Chromium n'a pas dans sa liste (GameSir) ;
+#   bluetooth   le pilote générique, les quinze boutons d'une manette pour Android (8BitDo) : BTN_C, BTN_Z, TL2 et TR2 en
+#               plus, le stick droit sur les axes 2 et 5, les gâchettes sur 9 et 10.
+#   session     celle qu'une partie PC crée sur la machine qui l'héberge (streamex, `#605`) : la page ne doit pas la lire.
+XPAD = [*BUTTONS.values(), 0x13d, 0x13e]
+PADS = {
+    "xbox": ("Xbox 360 Wireless Receiver (GameFlex OS test)", 0x045E, 0x028E, XPAD, (0x00, 0x01, 0x03, 0x04), (0x02, 0x05)),
+    "usb": ("GameSir (GameFlex OS test)", 0x3537, 0x1010, XPAD, (0x00, 0x01, 0x03, 0x04), (0x02, 0x05)),
+    "bluetooth": ("8BitDo (GameFlex OS test)", 0x2DC8, 0x6012, list(range(0x130, 0x13f)), (0x00, 0x01, 0x02, 0x05), (0x09, 0x0A)),
+    "session": ("streamex pad pc", 0x045E, 0x028E, XPAD, (0x00, 0x01, 0x03, 0x04), (0x02, 0x05)),
+}
 
 
 class Pad:
     """Une manette sur l'hôte, par uinput : ses boutons, deux sticks, deux gâchettes, une croix."""
 
-    def __init__(self):
+    def __init__(self, model):
+        name, vendor, product, buttons, sticks, triggers = PADS[model]
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        self.triggers = dict(zip(("lt", "rt"), zip(triggers, (0x138, 0x139) if 0x138 in buttons else (None, None))))
         for kind in (EV_KEY, EV_ABS, EV_SYN):
             fcntl.ioctl(self.fd, UI_SET_EVBIT, kind)
-        for code in list(BUTTONS.values()) + [0x13d, 0x13e]:
+        for code in buttons:
             fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
         absmax, absmin = [0] * 64, [0] * 64
-        for axis in STICKS:
+        for axis in sticks:
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
             absmin[axis], absmax[axis] = -32768, 32767
-        for axis in (0x02, 0x05):
+        for axis in triggers:
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
             absmax[axis] = 255
         for axis in (0x10, 0x11):
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
             absmin[axis], absmax[axis] = -1, 1
-        name = b"Xbox 360 Wireless Receiver (GameFlex OS test)"
-        device = struct.pack("80sHHHHi", name, 0x03, 0x045E, 0x028E, 0x0114, 0)
+        device = struct.pack("80sHHHHi", name.encode(), 0x03, vendor, product, 0x0114, 0)
         device += struct.pack("64i", *absmax) + struct.pack("64i", *absmin) + struct.pack("128i", *([0] * 128))
         os.write(self.fd, device)
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
@@ -101,6 +115,15 @@ class Pad:
             self.emit(EV_ABS, axis, value)
             time.sleep(0.15)
             self.emit(EV_ABS, axis, 0)
+        elif button in self.triggers:
+            # Une gâchette se tire : son axe monte et redescend, en trois dixièmes de seconde, et son bouton avec, quand elle en a un.
+            axis, code = self.triggers[button]
+            for down, values in ((1, range(0, 256, 15)), (0, range(240, -1, -15))):
+                for value in values:
+                    self.emit(EV_ABS, axis, value)
+                    if code and value == 120:
+                        self.emit(EV_KEY, code, down)
+                    time.sleep(0.01)
         else:
             self.emit(EV_KEY, BUTTONS[button], 1)
             time.sleep(0.15)
@@ -169,7 +192,7 @@ def main():
     variables = os.path.join(shots, "OVMF_VARS.fd")
     subprocess.run(["cp", "/usr/share/OVMF/OVMF_VARS_4M.fd", variables], check=True)
     qmp = "/tmp/qmp.sock"
-    pad = Pad() if any(step.startswith("pad:") for step in steps) else None
+    pad = Pad(os.environ.get("GAMEFLEX_PAD") or "xbox") if any(step.startswith("pad:") for step in steps) else None
     devices = ["-device", f"virtio-input-host-pci,evdev={pad.path}"] if pad else []
     # Le journal du système sur le port série, sans toucher à l'image : la ligne de commande du noyau reçoit son
     # complément par SMBIOS (systemd-stub le lit hors Secure Boot).

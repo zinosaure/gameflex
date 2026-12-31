@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"sort"
 	"strings"
 
 	"gameflex/consoles"
@@ -84,37 +83,4 @@ func (server *Server) handleSetConsoleSwitch(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	respondItems(w, http.StatusOK, list, newPagination(len(list), 1, allItems))
-}
-
-// accessEntry — un accès délivré, tel que le kernel le reçoit : ce qu'il laisse lancer.
-type accessEntry struct {
-	ID       int64    `json:"id"`
-	Consoles []string `json:"consoles"`
-	// RemoteAdmin — un administrateur venu par cet accès garde son rang (chantier 73).
-	RemoteAdmin bool `json:"remote_admin,omitempty"`
-}
-
-// accessesSnapshot — les accès délivrés et leurs consoles, pour la copie des kernels.
-func (server *Server) accessesSnapshot() ([]accessEntry, error) {
-	rows, err := server.db.Query(`SELECT id, consoles, remote_admin FROM federation_tokens ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	list := []accessEntry{}
-	for rows.Next() {
-		var (
-			entry   accessEntry
-			granted string
-		)
-		if err := rows.Scan(&entry.ID, &granted, &entry.RemoteAdmin); err != nil {
-			return nil, err
-		}
-		entry.Consoles = consoles.SplitGrants(granted)
-		sort.Strings(entry.Consoles)
-		list = append(list, entry)
-	}
-
-	return list, rows.Err()
 }

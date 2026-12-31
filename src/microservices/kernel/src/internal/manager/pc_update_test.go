@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gameflex/kernel/internal/catalog"
@@ -56,5 +57,39 @@ func TestAPCUpdateRunsInItsInstallationFromTheUpdatesFolder(t *testing.T) {
 	write(installs.InstalledDir(root, "pc", "setup_tool", docker.PCInstalledFile))
 	if _, err := pcUpdate(catalog.Game{RelPath: "setup_tool.exe"}, flat, place, "patch_1.1.exe"); !errors.Is(err, ErrUpdateNotFound) {
 		t.Fatalf("une source sans dossier n'a pas de mises à jour : %v", err)
+	}
+}
+
+// UNE INSTALLATION EN PLUSIEURS ÉTAPES (`#1103`) : des programmes de la source du jeu, dans l'ordre demandé, là où la partie les voit — dans son dossier, ou dans l'ISO
+// qu'il lance ; jamais un chemin d'ailleurs.
+func TestTheStepsOfAPCInstallationAreProgramsOfItsSource(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"Hades/setup_hades.exe", "Hades/updates/patch_1.1.exe", "Autre/setup.exe", "setup_tool.exe"} {
+		target := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte("MZ"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	game, gamePath := catalog.Game{RelPath: "Hades/setup_hades.exe"}, filepath.Join(root, "Hades", "setup_hades.exe")
+	if steps, err := pcSteps(game, gamePath, nil); err != nil || steps != nil {
+		t.Fatalf("sans étape, l'installateur seul : %q %v", steps, err)
+	}
+	steps, err := pcSteps(game, gamePath, []string{"updates/patch_1.1.exe", "setup_hades.exe"})
+	if err != nil || strings.Join(steps, " ") != "/opt/game/Hades/updates/patch_1.1.exe /opt/game/Hades/setup_hades.exe" {
+		t.Fatalf("les étapes, dans l'ordre demandé : %q %v", steps, err)
+	}
+	for _, step := range []string{"../Autre/setup.exe", "/etc/passwd", "absent.exe", ""} {
+		if _, err := pcSteps(game, gamePath, []string{"setup_hades.exe", step}); !errors.Is(err, ErrStepNotFound) {
+			t.Errorf("%q : %v", step, err)
+		}
+	}
+	if _, err := pcSteps(catalog.Game{RelPath: "setup_tool.exe"}, filepath.Join(root, "setup_tool.exe"), []string{"setup_tool.exe"}); !errors.Is(err, ErrStepNotFound) {
+		t.Errorf("une source seule n'a pas d'étapes : %v", err)
+	}
+	if got := docker.PCStepPath("Jeu", "Disque.iso", "Disque.iso/Redist/vcredist.exe"); got != "/opt/iso/Redist/vcredist.exe" {
+		t.Errorf("une étape de son ISO : %q", got)
 	}
 }

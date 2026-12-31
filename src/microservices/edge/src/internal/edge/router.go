@@ -96,6 +96,10 @@ func proxyTo(service domains.Service, target *url.URL) http.Handler {
 		// attendre dans un tampon du frontal.
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// Le navigateur est parti, une page quittée pendant qu'elle se chargeait : le service va bien.
+			if r.Context().Err() != nil {
+				return
+			}
 			slog.Warn("edge: service unreachable", "service", service.Service, "path", r.URL.Path, "error", err)
 			writeError(w, http.StatusBadGateway, service.Service+" is unreachable")
 		},

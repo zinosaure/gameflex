@@ -5,6 +5,8 @@ import { CLIENT, followShellDiscovery, searchShellDiscovery } from "../../libs/c
 import { useData } from "../../libs/data.jsx";
 import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from "../../libs/kernel-channel.js";
 import { useShareOrigin } from "./Invitation.jsx";
+import { ActionButton } from "../../bricks/ActionButton.jsx";
+import { CodeCells } from "../../bricks/CodeField.jsx";
 import { EmptyRow } from "../../bricks/EmptyRow.jsx";
 import { InfoRow } from "../../bricks/InfoRow.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
@@ -91,8 +93,8 @@ const leftText = (t, milliseconds) => {
         : t("pairing.leftSeconds", { seconds });
 };
 
-// LA FENÊTRE DU CODE (comme InvitationReveal) : ses six chiffres d'un seul tenant — copiés, ils se collent sans espace
-// (le porteur, 2026-11-30) —, le temps qui reste, ce serveur (son
+// LA FENÊTRE DU CODE (comme InvitationReveal) : ses six cases, les mêmes que celles où l'autre côté le tape — copiées, elles se
+// collent sans espace (le porteur, 2026-11-30) —, le temps qui reste, en traits qui s'éteignent, ce serveur (son
 // nom, celui que voient ses serveurs fédérés, et son adresse : l'autre côté vérifie qu'il vise le bon) ; puis
 // « Plus » › « Annuler le code ». Elle se ferme d'elle-même quand le sujet dit que le code a servi, expiré ou été
 // annulé — `onDone(texte, ton)` dit pourquoi.
@@ -101,6 +103,9 @@ export function PairingReveal({ created, pairing, onCancel, onDone }) {
     const origin = useShareOrigin();
     const serverName = useData().capabilities?.serverName || "";
     const [now, setNow] = useState(Date.now());
+    // Ce qu'il lui restait quand la page l'a montré : la barre part pleine.
+    const [whole] = useState(() => Math.max(1, Date.parse(created.expires_at) - Date.now()));
+    const left = Math.max(0, Date.parse(created.expires_at) - now);
     const seen = useRef(false);
     const finished = useRef(false);
 
@@ -128,39 +133,21 @@ export function PairingReveal({ created, pairing, onCancel, onDone }) {
     return (
         <>
             <Section title={t("pairing.code")} help={t("pairing.codeSectionHelp")} sense="modify">
-                <p className="display-4 font-monospace text-center mb-0" data-key="pr-code" aria-label={t("pairing.code")}>{created.code}</p>
-                <Note>{t("pairing.validFor", { left: leftText(t, Date.parse(created.expires_at) - now) })}</Note>
+                <div className="gf-code-time">
+                    <CodeCells id="pr-code" value={created.code} label={created.code} />
+                    <span className="gf-progress" style={{ "--v": `${Math.min(100, left / whole * 100)}%` }} aria-hidden="true"></span>
+                </div>
+                <Note>{t("pairing.validFor", { left: leftText(t, left) })}</Note>
             </Section>
             <Section title={t("fed.serverTitle")} help={t("pairing.serverHelp")} sense="info">
                 <Rows>
-                    <InfoRow icon="bi-hdd-network" label={serverName || t("fed.urlLabel")} value={serverName ? fact(t("fed.urlLabel"), origin) : origin} help={t("pairing.thisServerHelp")} />
+                    <InfoRow label={serverName || t("fed.urlLabel")} value={serverName ? fact(t("fed.urlLabel"), origin) : origin} help={t("pairing.thisServerHelp")} />
                 </Rows>
             </Section>
             <Section title={t("more")} help={t("pairing.moreHelp")} sense="modify">
-                <Rows>
-                    <NavRow id="pr-cancel" icon="bi-x-circle" label={t("pairing.cancel")} help={t("pairing.cancelHelp")} opens="action" onOpen={onCancel} />
-                </Rows>
+                <ActionButton id="pr-cancel" kind="other" label={t("pairing.cancel")} note={t("pairing.cancelHelp")} onClick={onCancel} />
             </Section>
         </>
-    );
-}
-
-// LES MODES ALTERNATIFS, SOUS LE MODE APPAIRAGE (chantier 106 ; le porteur, 2026-12-10 : « Puis dans la section "mode
-// alternatives" on retrouve par QR code et par Token ») : une ligne par mode, qui ouvre sa page enfant, avec son propre
-// formulaire. Un formulaire qui vit aussi dans un panneau (s'authentifier, l'engrenage d'un jeu) change de mode sur
-// place : `opens` « action », et la ligne du code d'appairage revient avec `onCode`. `helps` : l'aide de chaque ligne,
-// `{ code, qr, token }`, déjà traduite. Seuls les modes qui ont leur geste ont leur ligne.
-export function AlternativesSection({ prefix, helps, onCode = null, onQr = null, onToken = null, opens = undefined }) {
-    const { t } = useTranslation();
-
-    return (
-        <Section title={t("pairing.alternatives")} help={t("pairing.alternativesHelp")} sense="add">
-            <Rows>
-                {onCode && <NavRow id={`${prefix}-alt-code`} icon="bi-123" label={t("pairing.byCode")} help={helps.code || t("pairing.byCodeHelp")} opens={opens} onOpen={onCode} />}
-                {onQr && <NavRow id={`${prefix}-alt-qr`} icon="bi-qr-code" label={t("pairing.byQr")} help={helps.qr} opens={opens} onOpen={onQr} />}
-                {onToken && <NavRow id={`${prefix}-alt-token`} icon="bi-key" label={t("pairing.byToken")} help={helps.token} opens={opens} onOpen={onToken} />}
-            </Rows>
-        </Section>
     );
 }
 
@@ -182,26 +169,25 @@ export function LocalServersSection({ onChoose }) {
             <Section title={t("pairing.localTitle")} help={t("pairing.localHelp")} sense="modify">
                 <Rows>
                     {(servers || []).map((server) => (
-                        <NavRow key={`${server.instance}-${server.address}`} id={`pr-found-${server.address}-${server.instance}`} icon="bi-hdd-network"
+                        <NavRow key={`${server.instance}-${server.address}`} id={`pr-found-${server.address}-${server.instance}`}
                             label={server.name} help={counted[server.name] > 1 ? [fact(t("fed.urlLabel"), server.address), t("pairing.sameName")] : fact(t("fed.urlLabel"), server.link)}
-                            opens="action" onOpen={() => onChoose(server)} />
+                            opens="action" icon="bi-check-circle" onOpen={() => onChoose(server)} />
                     ))}
                     {servers && servers.length === 0 && <EmptyRow icon="bi-wifi-off" text={t("pairing.localEmpty")} />}
                     {servers === null && <EmptyRow icon="bi-wifi" text={t("pairing.localSearching")} />}
                 </Rows>
             </Section>
             <Section title={t("pairing.searchTitle")} help={t("pairing.searchHelp")} sense="modify">
-                <Rows>
-                    <NavRow id="pr-search" icon="bi-arrow-repeat" label={t("pairing.searchAgain")} help={t("pairing.searchAgainHelp")} opens="action"
-                        disabled={servers === null} onOpen={() => search()} />
-                </Rows>
+                <ActionButton id="pr-search" kind="other" label={t("pairing.searchAgain")} note={t("pairing.searchAgainHelp")} pending={servers === null} onClick={() => search()} />
             </Section>
         </>
     );
 }
 
-// Le refus d'un code, par son code : ceux du code d'appairage d'abord, puis ceux des invitations.
-export const pairingRefusal = (t, code, server = "") => t(`pairing.errors.${code}`, {
-    server,
-    defaultValue: t(`invitations.errors.${code || "serverUnreachable"}`, { server, defaultValue: t("fed.unreachable") }),
-});
+// Le refus d'un code, par son code : ceux du code d'appairage d'abord, puis ceux des invitations, puis ceux du kernel
+// (`kernelErrors`, libs/api.js : « Pas encore sur cet appareil » pour une route qu'il ne sert pas — sans eux, le téléphone
+// disait « le serveur ne répond pas », le porteur, 2026-12-23), puis les codes communs (`common.errorCodes` : un serveur
+// d'une autre version, chantier 107 — sans eux, il « ne répondait pas » non plus). Une liste de clés, la première qui
+// existe : un texte de secours calculé d'avance signalait une clé absente pour chaque refus propre au code.
+export const pairingRefusal = (t, code, server = "") => t([`pairing.errors.${code}`, `invitations.errors.${code}`, `kernelErrors.${code}`,
+    `common.errorCodes.${code}`, "invitations.errors.serverUnreachable"], { server });

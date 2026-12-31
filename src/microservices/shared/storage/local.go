@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gameflex/storage/folderwatch"
 )
 
 // LocalSource — un dossier de la machine. Le fournisseur par défaut : sur le
@@ -52,9 +54,13 @@ func (s *LocalSource) List(dir string) ([]Entry, error) {
 
 	entries := make([]Entry, 0, len(items))
 	for _, item := range items {
+		// Un jeu qu'on est en train de copier n'est pas encore là (`#1038`).
+		if folderwatch.Arriving(filepath.Join(target, item.Name())) {
+			continue
+		}
 		entry := Entry{Name: item.Name(), Dir: item.IsDir()}
 		if info, err := item.Info(); err == nil {
-			entry.Size = info.Size()
+			entry.Size, entry.ModTime = info.Size(), info.ModTime()
 		}
 		entries = append(entries, entry)
 	}

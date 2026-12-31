@@ -1,29 +1,34 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { CLIENT } from "../../libs/client.js";
 import { can, isOwnSession, useAuth, useData, usePlatforms } from "../../libs/data.jsx";
-import { enterHeader, focusElement, useScreenInput } from "../../libs/input.js";
+import { enterHeader, useScreenInput } from "../../libs/input.js";
 import { goDown, recalledGame } from "../../libs/memory.js";
-import { wakeDevice } from "../../libs/api.js";
+import { readToken, wakeDevice } from "../../libs/api.js";
 import { subscribeFederatedDevices } from "../../libs/kernel-channel.js";
 import { useDeviceStatus } from "../../engine/stream/remoteplay/hooks/use-device-status.js";
-import { federationSession, peerHost, peerOrigin, PLAY_BLOCK_LABELS, playBlock, useFederationSession } from "../../libs/federation.js";
-import { federatedAccountPath } from "../../settings/profile/Federation.jsx";
+import { federationSession, peerHost, peerOrigin, PLAY_BLOCK_LABELS, playBlock, unusableNotice, unusableServer, useFederationSession } from "../../libs/federation.js";
+import { federatedAccountPath } from "../../account/GameflexFe.jsx";
 import { federatedId } from "../../libs/federated-host.js";
-import { toast } from "../../shell/Shell.jsx";
+import { toast } from "../../shell/Toasts.jsx";
 import { streamingService } from "../../engine/stream/remoteplay/service/streaming.service.js";
-import { playPath } from "../../libs/play.js";
+import { playPath, stopSession } from "../../libs/play.js";
+import { PIN_REFUSALS, usePinLock } from "../../libs/federation-pin.js";
 import PlayLaunch from "../play/Launch.jsx";
+import { FURTHER, Rank } from "../../libs/images.js";
 import { useVerticalPager } from "../../libs/pager.js";
-import { recalledConsole, rememberConsole, rememberTab, tabById } from "../../libs/tabs.js";
+import { usePanel } from "../../libs/panel.js";
+import { recalledConsole, rememberConsole, rememberTab, tabById, TABS } from "../../libs/tabs.js";
 import { Topbar } from "../../shell/Shell.jsx";
 import { ICON_BUTTON, STATUS_DOT, useButton } from "../../libs/ui.js";
-import { ConsoleBanner, ConsolePreload, useVisual } from "./ConsoleVisual.jsx";
+import { ConsolePreload, useVisual } from "./ConsoleVisual.jsx";
+import { LibraryPreload } from "./HeroArt.jsx";
 import { deviceOrigin, RemoteDetails } from "./RemoteDetails.jsx";
-import SidePanel from "../../shell/SidePanel.jsx";
-import { StreamPanel, streamOf, streamSummaryOf } from "./GameSettings.jsx";
+import Start from "./Start.jsx";
+import { GearPage } from "./GearPage.jsx";
+import { streamOf, streamOptionsOf, StreamRow, StreamSettings } from "./GameSettings.jsx";
 import { withNetworkBitrate } from "../../engine/stream/shared/libs/network-probe.js";
-import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { Section } from "../../bricks/Section.jsx";
 import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
@@ -60,13 +65,19 @@ import { ITEM_SETTINGS_ICON } from "../../globals/icons.js";
 //     texte générique ») ; la mienne : « Reprendre » ;
 //   - hors d'atteinte : « Jouer », grisé (« si la console est hors d'atteinte. Alors le bouton est grisé »).
 // L'ENGRENAGE (« le bouton paramètres (info) permet de choisir le flux et de voir les informations de la console
-// seulement. Comme pour les game info mais avec moins d'information ») : RemotePanel, plus bas. Le flux y est celui
+// seulement. Comme pour les game info mais avec moins d'information ») : RemoteGear, plus bas. Le flux y est celui
 // de l'utilisateur, retenu dans ce navigateur pour CET appareil, comme celui d'un jeu pour sa console, et il part avec
 // la connexion (le porteur, 2026-11-16 : « le flux des Remote Play, même en fédération, se règle dans la fiche de la
 // console côté front. C'est l'utilisateur qui choisit. »).
 
+// Ce que l'écran du lancement montre d'une console Remote Play (libs/play.js, launchedGame) : son nom, son genre, sa grande image.
+const remoteGame = (plat) => ({ title: plat.name, consoleId: plat.console.id, consoleName: plat.console.name, device: true });
+
 // Le réveil attend au plus 30 s que la console se dise en ligne (WAKE_TIMEOUT_MS de RemotePlay.jsx).
 const WAKE_TIMEOUT_MS = 30_000;
+
+// Une bibliothèque se lit d'avance jusqu'à ce nombre de jeux ; au-delà, sa liste pèse des centaines de Ko et se lit quand on l'ouvre.
+const READ_AHEAD_GAMES = 2000;
 
 export default function Platforms({ tab }) {
     const { t } = useTranslation();
@@ -76,7 +87,7 @@ export default function Platforms({ tab }) {
     const params = useParams();
     const family = tabById(tab).family;
     const everything = usePlatforms();
-    const { libraryCountOf, refreshCounts, servers, showEmpty, sessions, capabilities, consoles } = useData();
+    const { libraryCountOf, refreshCounts, servers, showEmpty, sessions, capabilities, consoles, chosenServer } = useData();
     // L'ÉTAT EN DIRECT DES CONSOLES REMOTE PLAY D'ICI (le canal d'état du service, comme la webapp) : il passe devant la
     // liste lue au démarrage.
     const [live, setLive] = useState({});
@@ -120,7 +131,14 @@ export default function Platforms({ tab }) {
 
         return { ...plat.device, ...(live[plat.device.id] || {}) };
     };
-    const plats = showEmpty ? inTab : inTab.filter((plat) => plat.kind !== "console" || libraryCountOf(plat.console.id) !== 0);
+    const shownIn = (list) => (showEmpty ? list : list.filter((plat) => plat.kind !== "console" || libraryCountOf(plat.console.id) !== 0));
+    const plats = shownIn(inTab);
+    // LA CONSOLE QUE ROUVRIRA CHACUN DES AUTRES ONGLETS : ses images se préchargent aussi (`#1088`).
+    const beside = TABS.filter((entry) => entry.id !== tab).flatMap((entry) => {
+        const list = shownIn(everything.filter((plat) => plat.family === entry.family));
+
+        return list.find((plat) => plat.id === recalledConsole(entry.id)) || list[0] || [];
+    });
     const { user } = useAuth();
     const currentId = useRef(null);
     const platIds = plats.map((plat) => plat.id).join("|");
@@ -166,7 +184,7 @@ export default function Platforms({ tab }) {
                 rememberConsole(tab, plat.id);
 
                 if (params.id !== plat.id) {
-                    navigate(`/${tab}/${plat.id}`, { replace: true });
+                    navigate(`/${tab}/${plat.id}${window.location.search}`, { replace: true });
                 }
             }
         },
@@ -315,7 +333,7 @@ export default function Platforms({ tab }) {
     };
     const runRemote = (plat) => {
         const action = remoteAction(plat);
-        const back = { state: { back: `${location.pathname}${location.search}` } };
+        const back = { state: { back: `${location.pathname}${location.search}`, game: remoteGame(plat) } };
 
         if (action.kind === "resume") {
             navigate(playPath(action.session.id, { play: true }), back);
@@ -331,8 +349,9 @@ export default function Platforms({ tab }) {
     };
     const REMOTE_LABELS = { resume: "game.resume", watch: "rp.watchBusy", play: "game.play", waking: "rp.turningOn", wake: "rp.turnOn", unreachable: "game.play", ...PLAY_BLOCK_LABELS };
     // Les états où le bouton ne fait rien : il dit seulement pourquoi.
-    const REMOTE_INERT = ["waking", "unreachable", "consoleDisabled", "federationDisabled", "relayDisabled", "accessRestricted"];
-    const [panel, setPanel] = useState(null);
+    const REMOTE_INERT = ["waking", "unreachable", "consoleDisabled", "accessRestricted"];
+    // L'engrenage d'une console Remote Play, ouvert sur son écran (`?panel=gear`, puis `stream`).
+    const [panel, nav] = usePanel();
 
     // SE CONNECTER À UN APPAREIL D'ICI (chantier 52, P6) : la commande `launch` du kernel (streamingService
     // de la webapp, la même porte que sa page Remote Play — idempotente : une session qui tourne déjà pour
@@ -343,12 +362,14 @@ export default function Platforms({ tab }) {
     // Le kernel revalide le tout. L'écran du lancement le temps de la réponse (la console peut s'éveiller) ; Annuler
     // arrête la session qui en naîtrait.
     const [connecting, setConnecting] = useState(null);
+    const pinLock = usePinLock();
     const connectRun = useRef(null);
     const connect = async (plat) => {
         const device = deviceOf(plat);
         const run = { cancelled: false };
+        const shown = remoteGame(plat);
         connectRun.current = run;
-        setConnecting({ failure: null, conflict: null });
+        setConnecting({ game: shown, failure: null, conflict: null });
         let answer = null;
         let failure = null;
 
@@ -360,39 +381,80 @@ export default function Platforms({ tab }) {
             const opened = server ? await federationSession(server.id) : { ok: false };
 
             if (!opened.ok) {
-                setConnecting({ failure: { step: null, error: t("rp.wakeNoAccount") }, conflict: null });
+                setConnecting({ game: shown, failure: { step: null, error: t("rp.wakeNoAccount") }, conflict: null });
 
                 return;
             }
-            host = { serverId: server.id, origin: peerOrigin(server, opened.session), token: opened.session.token, username: opened.session.username };
+            host = { serverId: server.id, origin: peerOrigin(server, opened.session), token: opened.session.token, username: opened.session.username,
+                accountName: opened.session.displayName || "", pinRequired: Boolean(opened.session.pinRequired), serverName: server.serverHostname || server.hostname || "" };
         }
-        const stream = await withNetworkBitrate(streamOf(plat.id), host);
+        // « MON CODE PIN DE FÉDÉRATION » (chantier 107) : l'écran de lancement FERMÉ avant chaque connexion à l'appareil d'un
+        // serveur dont la connexion l'exige, et de nouveau tant que ce serveur le refuse (libs/federation-pin.js) ;
+        // abandonné, rien ne part.
+        let pin = null;
+
+        if (host?.pinRequired) {
+            pin = await pinLock.ask(host, false);
+
+            if (pin === null || run.cancelled) {
+                return;
+            }
+        }
+        const stream = await withNetworkBitrate(streamOf(plat.id, streamOptionsOf("resolution", true)), host);
 
         if (run.cancelled) {
             return;
         }
 
-        try {
-            answer = await streamingService.startSession(device.hostId, host ? host.username : user?.username, host, stream);
-        } catch (error) {
-            const result = error?.result;
-            failure = result?.activeSessionId
-                ? { conflict: { id: result.activeSessionId, title: result.activeSessionTitle } }
-                : { error: /(init|ctrl) rejected/.test(error?.message || "") ? t("rp.cooldown") : error?.message || null };
+        // LE CODE DE CONNEXION DE LA CONSOLE (`#1071` ; le porteur, 2026-12-28 : « Normalement on devrait avoir l'écran code pin
+        // car la PS5 est protégée par un code pin ») : elle le demande pendant le lancement, sur le même écran fermé, avec ses
+        // mots à elle. La page ne le retient pas : la partie suivante le redemande, comme la console.
+        const askPasscode = (refused) => pinLock.ask(host, refused, {
+            label: t("rp.passcodeLabel"), help: t("rp.passcodeHelp", { console: device.hostType || "PlayStation" }), refusal: t("rp.passcodeRefused"),
+        });
+
+        for (;;) {
+            try {
+                answer = await streamingService.startSession(device.hostId, host ? host.username : user?.username, host, stream, pin, { askPasscode });
+                failure = null;
+            } catch (error) {
+                const result = error?.result;
+
+                if (host && PIN_REFUSALS.has(result?.errorCode) && !run.cancelled) {
+                    pin = await pinLock.ask(host, result.errorCode === "pinRefused");
+
+                    if (pin === null || run.cancelled) {
+                        return;
+                    }
+                    continue;
+                }
+                failure = result?.activeSessionId
+                    ? { conflict: { id: result.activeSessionId, title: result.activeSessionTitle } }
+                    : { error: /(init|ctrl) rejected/.test(error?.message || "") ? t("rp.cooldown") : error?.message || null };
+            }
+            break;
         }
+        // Le lancement est fini : l'écran encore fermé sur un code (la console partie, le temps passé) se rouvre pour le dire.
+        pinLock.unlock(null);
         const data = answer?.data || {};
         const sessionId = data.id || data.sessionId || data.session_id || null;
 
         if (run.cancelled) {
+            // Annulée pendant l'attente, la partie née quand même s'arrête, comme celle d'un jeu (libs/play.js).
+            if (sessionId) {
+                stopSession("remoteplay", sessionId, host ? host.token : readToken(), host).catch(() => {});
+            }
+
             return;
         }
         if (!sessionId) {
-            setConnecting({ failure: failure?.conflict ? { step: null, error: null } : { step: null, error: failure?.error || answer?.errorMessage || null }, conflict: failure?.conflict || null });
+            setConnecting({ game: shown, failure: failure?.conflict ? { step: null, error: null } : { step: null, error: failure?.error || answer?.errorMessage || null },
+                conflict: failure?.conflict || null });
 
             return;
         }
         setConnecting(null);
-        navigate(playPath(host ? federatedId(host.serverId, sessionId) : sessionId, { play: true }), { state: { back: `${location.pathname}${location.search}` } });
+        navigate(playPath(host ? federatedId(host.serverId, sessionId) : sessionId, { play: true }), { state: { back: `${location.pathname}${location.search}`, game: shown } });
     };
 
     // LE GESTE PRINCIPAL d'une plateforme — celui de son bouton, et de A : la bibliothèque d'une console (sur le dernier
@@ -413,13 +475,17 @@ export default function Platforms({ tab }) {
 
     useScreenInput({
         // HAUT et BAS changent de console ; GAUCHE et DROITE ne font rien (« on passe que par des shortcuts »). HAUT sur la
-        // première console entre dans l'en-tête, au clavier comme à la croix (le porteur, 2026-12-07, `#858`).
+        // première console entre dans l'en-tête, au clavier comme à la croix (le porteur, 2026-12-07, `#858`). Sans console,
+        // la croix circule dans les lignes de l'écran (Start.jsx).
         direction: (direction) => {
+            if (!plats.length) {
+                return false;
+            }
             document.activeElement?.blur?.();
 
             if (direction === "up" && pager.target === 0) {
                 enterHeader();
-            } else if (plats.length && (direction === "up" || direction === "down")) {
+            } else if (direction === "up" || direction === "down") {
                 pager.step(direction === "down" ? 1 : -1);
             }
 
@@ -442,7 +508,7 @@ export default function Platforms({ tab }) {
         // Y : l'engrenage d'une console Remote Play, comme celui d'un jeu.
         y: () => {
             if (plat?.kind === "device") {
-                setPanel("remote");
+                nav.open("gear");
             }
         },
         back: () => {},
@@ -450,87 +516,104 @@ export default function Platforms({ tab }) {
 
 
     if (!plats.length) {
+        // LE SERVEUR EXPLORÉ NE RÉPOND PAS (chantier 107) : il n'a rien montré, ce n'est pas qu'il n'a rien.
+        const explored = chosenServer ? servers.find((server) => String(server.id) === chosenServer) : null;
+
+        // LE SERVEUR PRINCIPAL SANS JEU : par où commencer (Start.jsx), une page ; le reste, une phrase au milieu de l'écran.
+        if (inTab.length && !unusableServer(explored) && !chosenServer && !CLIENT) {
+            return <Start method={tab} tab={tab} />;
+        }
+
         return (
-            <main className="screen tabbed">
+            <main className="screen platforms">
                 <Topbar tab={tab} />
-                <div className="gbody">
-                    {inTab.length ? (
-                        <div className="py-4">
-                            <p className="mb-2">{t("platforms.noneWithGames")}</p>
-                            <p className="small text-body-secondary mb-0">{t("platforms.noneWithGamesHint")}</p>
-                        </div>
-                    ) : <p className="text-body-secondary py-4">{t(family === "remote" ? "rp.noneRegistered" : "platforms.noneInTab")}</p>}
-                </div>
+                <p className="gf-silence">
+                    {unusableServer(explored) ? unusableNotice(t, explored).message
+                        : !inTab.length ? t(family === "remote" ? "rp.noneRegistered" : "platforms.noneInTab")
+                            : <>{t("platforms.noneWithGames")}<small>{t("platforms.noneWithGamesHint")}</small></>}
+                </p>
             </main>
         );
     }
+    const geared = ["gear", "stream"].includes(panel) && plat?.kind === "device";
 
     return (
-        <main className="screen platforms">
-            <Topbar tab={tab} />
-            {/* TOUCHER L'IMAGE NE FAIT RIEN (le porteur, 2026-11-14, chantier 53, P12 : « Toucher l'image ne dois pas lancer
-                la console non plus. C'est pareil pour choix console. Seul le bouton doit ouvrir la page ») : un toucher sur
-                l'écran d'une console envoyait le réveil d'une console Remote Play. Le doigt fait défiler les consoles ;
-                seuls le bouton principal et l'engrenage agissent, et A à la manette. */}
-            <div className="pager" ref={pager.hostRef}>
-                {pager.visible.map((index) => (
-                    <section key={plats[index].id} className="pslide" ref={pager.slideRef(index)}>
-                        <Slide plat={plats[index]} device={deviceOf(plats[index])} />
-                    </section>
-                ))}
-            </div>
-            {pager.ahead.map((index) => <ConsolePreload key={plats[index].id} plat={plats[index]} />)}
-            {/* Le geste de la console affichée, fixé en bas à gauche : Bibliothèque. Ses réglages sont dans
-                Réglages › Administration › Consoles (le porteur, 2026-11-12) ; un appareil Remote Play a son bouton et son
-                engrenage. */}
-            <div className="pactions d-flex align-items-center justify-content-between gap-2">
-                {/* UN BOUTON PORTE SOIT UN TEXTE, SOIT UNE ICÔNE (le porteur, 2026-11-13, bricks/) : Bibliothèque,
-                    Jouer, Allumer sont des gestes, en texte ; la clé, une icône seule. */}
-                {plat?.kind === "console" ? (
-                    <>
-                        <button type="button" className={`${button("main")} w-50`} data-nav data-key="b-open" disabled={count === 0} onClick={() => openPlat(plat)}>
-                            {count === null ? t("console.library") : t("console.libraryCount", { count })}
-                        </button>
-                    </>
-                ) : plat?.kind === "device" ? (
-                    <>
-                        {/* Le bouton suit l'état de la console (remoteAction) ; la clé, ses informations et son flux. */}
-                        <button type="button" className={`${button("main")} w-50 text-truncate`} data-nav data-key="b-rp"
-                            disabled={REMOTE_INERT.includes(remoteAction(plat).kind)} onClick={() => runRemote(plat)}>
-                            {t(REMOTE_LABELS[remoteAction(plat).kind])}
-                        </button>
-                        <button type="button" className={`${ICON_BUTTON} ${button("round")}`} data-nav data-key="b-info" aria-haspopup="dialog"
-                            aria-label={t("gear.title")} title={t("gear.title")} onClick={() => setPanel("remote")}>
-                            <i className={`bi ${ITEM_SETTINGS_ICON}`}></i>
-                        </button>
-                    </>
-                ) : null}
-            </div>
-            {panel === "remote" && plat?.kind === "device" && (
-                <RemotePanel plat={plat} device={deviceOf(plat)} session={sessions.find((entry) => entry.id === plat.device.id) || null}
-                    onClose={() => {
-                        setPanel(null);
-                        // Refermé, l'écran revient au point neutre : A y fait le bouton de la console.
-                        document.activeElement?.blur?.();
-                    }} />
-            )}
-            {connecting && (
-                <div className="play">
-                    <PlayLaunch label={t("rp.connecting")} failure={connecting.failure} conflict={connecting.conflict}
-                        onConflict={() => {
-                            const other = connecting.conflict;
-                            setConnecting(null);
-                            navigate(playPath(other.id, { play: true }), { state: { back: `${location.pathname}${location.search}` } });
-                        }}
-                        onCancel={() => {
-                            if (connectRun.current) {
-                                connectRun.current.cancelled = true;
-                            }
-                            setConnecting(null);
-                        }} />
+        <>
+            <main className="screen platforms" inert={geared ? "" : undefined} style={geared ? { visibility: "hidden" } : undefined}>
+                {!geared && <Topbar tab={tab} />}
+                {/* TOUCHER L'IMAGE NE FAIT RIEN (le porteur, 2026-11-14, chantier 53, P12 : « Toucher l'image ne dois pas lancer
+                    la console non plus. C'est pareil pour choix console. Seul le bouton doit ouvrir la page ») : un toucher sur
+                    l'écran d'une console envoyait le réveil d'une console Remote Play. Le doigt fait défiler les consoles ;
+                    seuls le bouton principal et l'engrenage agissent, et A à la manette. */}
+                <div className="pager" ref={pager.hostRef}>
+                    {pager.visible.map((index) => (
+                        <section key={plats[index].id} className="pslide" ref={pager.slideRef(index)}>
+                            <Rank.Provider value={pager.rankOf(index)}>
+                                <Slide plat={plats[index]} device={deviceOf(plats[index])} />
+                            </Rank.Provider>
+                        </section>
+                    ))}
                 </div>
+                {/* CE QU'ON OUVRIRA PEUT-ÊTRE, préparé sans rien montrer : le jeu que montrera Bibliothèque, les consoles d'après, celle de chaque autre onglet. */}
+                {!connecting && (
+                    <>
+                        {plat?.kind === "console" && !chosenServer && count > 0 && count <= READ_AHEAD_GAMES && <LibraryPreload key={plat.id} consoleId={plat.console.id} />}
+                        {pager.ahead.map((index) => (
+                            <Rank.Provider key={plats[index].id} value={pager.rankOf(index)}>
+                                <ConsolePreload plat={plats[index]} />
+                            </Rank.Provider>
+                        ))}
+                        <Rank.Provider value={FURTHER}>{beside.map((other) => <ConsolePreload key={other.id} plat={other} />)}</Rank.Provider>
+                    </>
+                )}
+                {/* Le geste de la console affichée, fixé en bas à gauche : Bibliothèque. Ses réglages sont dans
+                    Réglages › Administration › Consoles (le porteur, 2026-11-12) ; un appareil Remote Play a son bouton et son
+                    engrenage. */}
+                <div className="pactions d-flex align-items-center justify-content-between gap-2">
+                    {/* UN BOUTON PORTE SOIT UN TEXTE, SOIT UNE ICÔNE (le porteur, 2026-11-13, bricks/) : Bibliothèque,
+                        Jouer, Allumer sont des gestes, en texte ; la clé, une icône seule. */}
+                    {plat?.kind === "console" ? (
+                        <>
+                            <button type="button" className={`${button("main")} w-50`} data-nav data-key="b-open" disabled={count === 0} onClick={() => openPlat(plat)}>
+                                {count === null ? t("console.library") : t("console.libraryCount", { count })}
+                            </button>
+                        </>
+                    ) : plat?.kind === "device" ? (
+                        <>
+                            {/* Le bouton suit l'état de la console (remoteAction) ; la clé, ses informations et son flux. */}
+                            <button type="button" className={`${button("main")} w-50 text-truncate`} data-nav data-key="b-rp"
+                                disabled={REMOTE_INERT.includes(remoteAction(plat).kind)} onClick={() => runRemote(plat)}>
+                                {t(REMOTE_LABELS[remoteAction(plat).kind])}
+                            </button>
+                            <button type="button" className={`${ICON_BUTTON} ${button("round")}`} data-nav data-key="b-info"
+                                aria-label={t("gear.title")} title={t("gear.title")} onClick={() => nav.open("gear")}>
+                                <i className={`bi ${ITEM_SETTINGS_ICON}`}></i>
+                            </button>
+                        </>
+                    ) : null}
+                </div>
+                {connecting && (
+                    <div className="play">
+                        <PlayLaunch game={connecting.game} label={t("rp.connecting")} failure={connecting.failure} conflict={connecting.conflict} lock={pinLock.lock} onUnlock={pinLock.unlock}
+                            onConflict={() => {
+                                const other = connecting.conflict;
+                                setConnecting(null);
+                                navigate(playPath(other.id, { play: true }), { state: { back: `${location.pathname}${location.search}` } });
+                            }}
+                            onCancel={() => {
+                                if (connectRun.current) {
+                                    connectRun.current.cancelled = true;
+                                }
+                                setConnecting(null);
+                                pinLock.unlock(null);
+                            }} />
+                    </div>
+                )}
+            </main>
+            {geared && (
+                <RemoteGear tab={tab} panel={panel} nav={nav} plat={plat} device={deviceOf(plat)} session={sessions.find((entry) => entry.id === plat.device.id) || null} />
             )}
-        </main>
+        </>
     );
 }
 
@@ -561,7 +644,9 @@ function Slide({ plat, device }) {
                     </div>
                 )}
                 {/* Une console expérimentale : son avertissement, toujours là, en petit (la manette n'ouvrait pas la bulle). */}
-                {plat.kind === "console" && plat.console.experimental && <p className="pnote small mt-2 mb-0">{t("console.experimentalNote")}</p>}
+                {plat.kind === "console" && plat.console.experimental && <p className="pnote small mt-2 mb-0">
+                    {t(plat.console.gamesOf ? "console.experimentalPortNote" : "console.experimentalNote")}
+                </p>}
                 {device && (
                     <div className="pline">
                         <span>
@@ -577,39 +662,40 @@ function Slide({ plat, device }) {
 
 // L'ENGRENAGE D'UNE CONSOLE REMOTE PLAY (le porteur, 2026-11-14, chantier 53, P12 : « le bouton paramètres (info) permet
 // de choisir le flux et de voir les informations de la console seulement. Comme pour les game info mais avec moins
-// d'information. ») — le panneau de l'engrenage d'un jeu, réduit :
-//   - en tête, sa grande image (ConsoleBanner) ;
-//   - « Réglages » et son lien « Réglages du flux » (`#889`, plus de tuiles), qui ouvre le panneau du flux d'un jeu
-//     (StreamPanel, GameSettings.jsx) : le choix de l'UTILISATEUR, retenu dans ce navigateur pour cet appareil (la clé
-//     de son écran, `plat.id`), qui part avec la connexion (`connect`, plus haut). Une console d'ici et une console d'un
-//     serveur fédéré se règlent de la même façon, par tout compte : plus de réglage au serveur, posé par un
-//     administrateur pour tout le monde (le porteur, 2026-11-16 : « C'est l'utilisateur qui choisit. ») ;
-//   - « Informations » : son type, son adresse, son état, qui y joue, d'où elle vient (RemoteDetails.jsx).
-function RemotePanel({ plat, device, session, onClose }) {
+// d'information. ») — les pages de l'engrenage d'un jeu (GearPage.jsx), réduites, sa grande image sur leur bande :
+//   - `gear` : « Réglages » et son lien « Réglages du flux » ; puis « Informations », son type, son adresse, son état, qui y
+//     joue, d'où elle vient (RemoteDetails.jsx) ;
+//   - `stream` : le flux d'un jeu (StreamSettings, GameSettings.jsx), le choix de l'UTILISATEUR, retenu dans ce navigateur pour
+//     cet appareil (la clé de son écran, `plat.id`), qui part avec la connexion (`connect`, plus haut). Une console d'ici et une
+//     console d'un serveur fédéré se règlent de la même façon, par tout compte (le porteur, 2026-11-16 : « C'est l'utilisateur
+//     qui choisit. »).
+function RemoteGear({ tab, panel, nav, plat, device, session }) {
     const { t } = useTranslation();
-    const [sub, setSub] = useState(null);
+    const { servers } = useData();
     const [, redraw] = useState(0);
-
-    const closeSub = () => {
-        setSub(null);
-        setTimeout(() => focusElement(document.querySelector('.npanel [data-key="rt-stream"]'), true), 0);
-    };
+    const visual = useVisual(plat);
+    const light = useRef(null);
+    const pages = [{ id: "gear", label: t("gear.title") }, { id: "stream", label: t("gear.stream") }];
+    const status = session ? t("rp.status.busy") : t(`rp.status.${device.status}`, { defaultValue: device.status || "" });
 
     return (
-        <>
-            <SidePanel label={plat.name} className="gear" firstKey="p-close" onClose={onClose}>
-                <ConsoleBanner plat={plat} />
-                {/* Le flux, une section et son lien comme dans l'engrenage d'un jeu (`#889`, plus de tuiles). */}
-                <Section title={t("gear.settings")} help={t("gear.settingsRemoteHelp")} sense="modify">
-                    <Rows>
-                        <NavRow id="rt-stream" icon="bi-broadcast" label={t("gear.stream")} value={streamSummaryOf(streamOf(plat.id), t)} onOpen={() => setSub("stream")} />
-                    </Rows>
-                </Section>
-                <RemoteDetails device={device} session={session} />
-            </SidePanel>
-            {sub === "stream" && (
-                <StreamPanel choiceKey={plat.id} remotePlay serverId={device.serverId || null} onClose={closeSub} onChanged={() => redraw((value) => value + 1)} />
+        <GearPage key={panel} tab={tab} pages={pages} page={panel} onPage={nav.swap} onBack={nav.close} light={panel === "gear" ? light.current : null}
+            band={{ image: visual, name: plat.name, facts: [deviceOrigin(device, servers, t), status] }}>
+            {panel === "stream" ? (
+                <StreamSettings choiceKey={plat.id} remotePlay serverId={device.serverId || null} onChanged={() => redraw((value) => value + 1)} />
+            ) : (
+                <>
+                    <Section title={t("gear.settings")} help={t("gear.settingsRemoteHelp")} sense="modify">
+                        <Rows>
+                            <StreamRow stream={streamOf(plat.id, streamOptionsOf("resolution", true))} onOpen={() => {
+                                light.current = "gt-stream";
+                                nav.open("stream");
+                            }} />
+                        </Rows>
+                    </Section>
+                    <RemoteDetails device={device} session={session} />
+                </>
             )}
-        </>
+        </GearPage>
     );
 }

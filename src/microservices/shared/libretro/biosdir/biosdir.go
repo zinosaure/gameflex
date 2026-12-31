@@ -53,6 +53,14 @@ var biosMirrorSubdir = map[string]string{
 	"dreamcast": "dc",
 }
 
+// Staged — cette console met-elle un BIOS en scène (Resolve) ? Un choix, un cœur qui ne lit qu'un miroir, ou une console qui en déclare ;
+// jamais celle dont le cœur lit son propre dossier (OwnFolder). Elle seule garde des compagnons (PersistCompanions).
+func Staged(consoleID, bios string) bool {
+	_, needsMirror := biosMirrorSubdir[consoleID]
+
+	return !OwnFolder(consoleID) && (bios != "" || needsMirror || len(consoles.BiosFor(consoleID)) > 0)
+}
+
 // biosCompanionCache — où vivent les fichiers que l'émulateur écrit à côté de
 // son BIOS, quand on ne peut pas les écrire à côté.
 //
@@ -161,9 +169,7 @@ func Resolve(biosRoot, savesRoot, tempParent, consoleID, bios string) (dir strin
 	// Le coût est celui que ce fichier accepte déjà pour la PS2 : quelques
 	// mégaoctets recopiés une fois par session, dans un dossier jeté à la fin
 	// (douze pour les vingt-quatre dumps d'une PS1 bien garnie).
-	_, needsMirror := biosMirrorSubdir[consoleID]
-	declaresBios := len(consoles.BiosFor(consoleID)) > 0
-	if bios == "" && !needsMirror && !declaresBios {
+	if !Staged(consoleID, bios) {
 		return biosRoot, "", bios, nil
 	}
 

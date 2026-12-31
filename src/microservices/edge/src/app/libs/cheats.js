@@ -4,8 +4,8 @@ import { serverName } from "./format.js";
 // UN CODE DE TRICHE SUR UNE LIGNE, BORNÉ (`#884`) : ses parties, une par ligne dans le champ, jointes par « + » comme dans
 // les .cht de RetroArch — aucun cœur ne coupe sur un retour à la ligne —, 255 octets au plus (snes9x le copie dans un
 // tampon de 256). Le serveur et le téléphone font de même (cheats.Code) : la page montre le code tel qu'il est appliqué.
-// Le panneau des codes de la partie (screens/play/Menu.jsx) et la page d'un jeu des Réglages (`#902`,
-// settings/consoles/games/Cheats.jsx) s'en servent tous deux.
+// Le panneau des codes de la partie (screens/play/menu/Cheats.jsx) et la page d'un jeu des Réglages (`#902`,
+// admin/consoles/games/Cheats.jsx) s'en servent tous deux.
 export const CHEAT_MAX = 255;
 export const cheatCode = (raw) => String(raw || "").split(/[\r\n]+/).map((part) => part.trim()).filter(Boolean).join("+");
 export const cheatRules = (t, field) => ({ [field]: (values) => (new TextEncoder().encode(cheatCode(values[field])).length > CHEAT_MAX

@@ -10,11 +10,9 @@ import {
 import { applyControllerRumbleToGamepads } from "../service/rumble.service";
 import { optimizeVideoForLowLatency } from "../../shared/webrtc-low-latency-sdp";
 import { createKeyboardHandler } from "../libs/keyboard-mapping";
-import {
-	PS5_BUTTON_MAP,
-	REMOTE_DIAGONALS,
-} from "../service/gamepad.service";
-import { getCachedKeyMapping, loadKeyMapping, MENU_BUTTON, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
+import { REMOTE_DIAGONALS } from "../service/gamepad.service";
+import { defaultMapping, effectiveMapping, MENU_BUTTON } from "../../../controllers/default-mapping.js";
+import { getCachedKeyMapping, loadKeyMapping, subscribeKeyMapping, gamepadDeviceId } from "../../../libs/key-mapping.js";
 import { logThrottled, debugTrace } from "../../../../libs/log-store";
 import {
 	AXIS_DEADZONE,
@@ -737,7 +735,7 @@ export function useStreamingConnection({
 
 	// SES TOUCHES (`#922` ; le porteur, 2026-12-09 : « le remapping doit être disponible pour toutes les plateformes ») :
 	// chaque manette est lue par sa correspondance pour la DualSense (Réglages › Manettes, ou le menu de la partie),
-	// suivie en direct ; une touche sans ligne garde la table fixe (PS5_BUTTON_MAP). Les noms de la manette virtuelle
+	// suivie en direct ; à défaut, la table par place de la DualSense (default-mapping.js). Les noms de la manette virtuelle
 	// (CROSS, SHARE, DPAD_UP) sont ceux qu'envoie la manette à l'écran, que la console comprend tels quels ; une
 	// diagonale part en ses deux directions. Les accords ne servent qu'aux diagonales de la croix : chacune de leurs
 	// touches y mène déjà seule.
@@ -766,13 +764,10 @@ export function useStreamingConnection({
 				entry.mapping = mapping;
 			});
 		}
-		const name = mappings.get(deviceId).mapping[String(buttonIndex)];
+		const name = effectiveMapping(mappings.get(deviceId).mapping, defaultMapping("dualsense"))[String(buttonIndex)];
 		// HOME ouvre le menu de la partie, il ne part pas à la console (engine/libs/key-mapping.js, MENU_BUTTON).
-		if (name === MENU_BUTTON) {
+		if (!name || name === MENU_BUTTON) {
 			return [];
-		}
-		if (!name) {
-			return PS5_BUTTON_MAP[buttonIndex] ? [PS5_BUTTON_MAP[buttonIndex]] : [];
 		}
 
 		return REMOTE_DIAGONALS[name] || [name];
@@ -1807,7 +1802,7 @@ export function useStreamingConnection({
 				onConnectionErrorRef.current(
 					t(
 						"streaming.connection.errors.noVideoData",
-						"No video signal received — the console may be off or the connection was lost",
+						"No video signal received: the console may be off or the connection was lost",
 					),
 				);
 			}

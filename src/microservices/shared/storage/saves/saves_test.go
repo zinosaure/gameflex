@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gameflex/consoles"
 )
 
 func write(t *testing.T, path, content string, modified time.Time) {
@@ -368,7 +370,7 @@ func TestRestoreFilesSwitchSavesUnderThisProfile(t *testing.T) {
 	switchDir := filepath.Join(principal, "streamex", "switch")
 	write(t, filepath.Join(switchDir, "nand", "system", "save", "8000000000000010", "su", "avators", "profiles.dat"),
 		profiles(0x6FD0DCCA511C514B, 0xCB4433B032A5AC30), monday)
-	if profile := SwitchProfile(principal); profile != "CB4433B032A5AC306FD0DCCA511C514B" {
+	if profile := SwitchProfile(principal, "switch"); profile != "CB4433B032A5AC306FD0DCCA511C514B" {
 		t.Fatalf("profil : %q", profile)
 	}
 	saves := filepath.Join("nand", "user", "save", "0000000000000000")
@@ -388,8 +390,52 @@ func TestRestoreFilesSwitchSavesUnderThisProfile(t *testing.T) {
 	if read(t, filepath.Join(principal, "sources", "local", "streamex", "switch", saves, "CB4433B032A5AC306FD0DCCA511C514B", "0100564024AEA000", "save.bin")) != "ici" {
 		t.Fatal("l'ancienne sauvegarde n'est pas dans local")
 	}
-	if SwitchProfile(t.TempDir()) != "" {
+	if SwitchProfile(t.TempDir(), "switch") != "" {
 		t.Fatal("un profil sans profiles.dat")
+	}
+}
+
+// LA SWITCH 2 RANGE COMME LA SWITCH, DANS SON DOSSIER ET SOUS SON PROFIL (`#1081`) : une sauvegarde venue d'ailleurs ne passe pas sous celui de la
+// Switch d'à côté.
+func TestSwitch2SavesLiveBesideTheSwitchOnes(t *testing.T) {
+	root := t.TempDir()
+	principal := filepath.Join(root, "gino")
+	profileFile := filepath.Join("nand", "system", "save", "8000000000000010", "su", "avators", "profiles.dat")
+	write(t, filepath.Join(principal, "streamex", "switch", profileFile), profiles(0x6FD0DCCA511C514B, 0xCB4433B032A5AC30), monday)
+	write(t, filepath.Join(principal, "streamex", "switch2", profileFile), profiles(0x66502B903EE7B4E3, 0x0C86288868D6851A), monday)
+	saves := filepath.Join("nand", "user", "save", "0000000000000000")
+	zelda := filepath.Join(principal, "streamex", "switch2", saves, "0C86288868D6851A66502B903EE7B4E3", "0400486024DEC000")
+	write(t, filepath.Join(zelda, "slot_00", "progress.sav"), "ici", monday)
+
+	games := Games(principal)
+	if len(games) != 1 || games[0].Console != "switch2" || games[0].ID != "0400486024DEC000" || !games[0].UpdatedAt.Equal(monday) {
+		t.Fatalf("la Switch 2 n'est pas listée : %+v", games)
+	}
+	write(t, filepath.Join(principal, "sources", "prod", "streamex", "switch2", saves, "AAAAAAAAAAAAAAAABBBBBBBBBBBBBBBB", "0400486024DEC000", "slot_00", "progress.sav"), "prod", tuesday)
+	if err := Restore(root, "gino", "prod", "switch2", "0400486024DEC000"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(zelda, "slot_00", "progress.sav")) != "prod" {
+		t.Fatal("la sauvegarde restaurée n'est pas sous le profil de la Switch 2 d'ici")
+	}
+	missing(t, filepath.Join(principal, "streamex", "switch", saves))
+}
+
+// AUCUNE CONSOLE RÉCENTE N'EST OUBLIÉE EN SILENCE (`#1081`) : la Switch 2, ajoutée au registre après cette table, y a manqué sept semaines, et ses
+// sauvegardes ne se voyaient nulle part. Une console nouvelle a son rangement ici, ou sa raison là.
+func TestEveryRecentConsoleHasItsSavesOrAReason(t *testing.T) {
+	without := map[string]string{
+		"xbox360": "la dev n'a aucune sauvegarde de Xenia pour relever son rangement",
+		"steam":   "un seul dossier pour tout le serveur, sous aucun compte (issue 84, en attente)",
+		"ports":   "ses jeux sont à d'autres consoles, leurs sauvegardes aussi",
+	}
+	for _, console := range consoles.List() {
+		if console.Method != consoles.MethodStreamex {
+			continue
+		}
+		if reason := without[console.ID]; (reason != "") == Supported(console.ID) {
+			t.Errorf("%s (%s) : son rangement est à écrire dans layouts, ou sa raison ici ; raison connue : %q", console.ID, console.Name, reason)
+		}
 	}
 }
 

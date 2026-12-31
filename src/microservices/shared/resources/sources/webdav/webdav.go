@@ -219,7 +219,11 @@ func (s *Source) List(dir string) ([]storage.Entry, error) {
 
 // Open — le contenu d'un fichier. C'est ce qui permet de LANCER un jeu qui
 // vit sur le partage, et non seulement de le voir dans la liste.
-func (s *Source) Open(name string) (io.ReadCloser, error) {
+func (s *Source) Open(name string) (io.ReadCloser, error) { return s.OpenAt(name, 0) }
+
+// OpenAt rend ce contenu à partir de `offset` (storage.Resumer) : une copie
+// interrompue reprend sans tout relire (`#998`).
+func (s *Source) OpenAt(name string, offset int64) (io.ReadCloser, error) {
 	target, err := s.resolve(name)
 	if err != nil {
 		return nil, err
@@ -230,6 +234,7 @@ func (s *Source) Open(name string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	s.authorize(request)
+	storage.AskFrom(request, offset)
 
 	response, err := s.client.Do(request)
 	if err != nil {
@@ -245,15 +250,13 @@ func (s *Source) Open(name string) (io.ReadCloser, error) {
 
 		return nil, ErrUnauthorized
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
 		response.Body.Close()
 
 		return nil, fmt.Errorf("webdav: GET %s: %s", target.Path, response.Status)
 	}
 
-	// La taille vient de la réponse : la demander séparément voulait dire
-	// lister le dossier parent avant chaque téléchargement.
-	return storage.WithSize(response.Body, response.ContentLength), nil
+	return storage.AnsweredFrom(response, offset)
 }
 
 // Put — écrire un fichier sur le partage.

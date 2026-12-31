@@ -1,10 +1,11 @@
-import { useConsoles } from "../../libs/data.jsx";
+import { isOwnSession, useConsoles } from "../../libs/data.jsx";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { SessionStream, OVERLAY_HIDDEN } from "../../engine/stream/shared/SessionStream.jsx";
+import { SessionStream } from "../../engine/stream/shared/SessionStream.jsx";
 import { useVoiceChat } from "../../engine/stream/shared/hooks/use-voice-chat.js";
 import { useRetrogamingInput } from "../../engine/stream/retrogaming/hooks/use-retrogaming-input.js";
 import { useStreamexInput } from "../../engine/stream/streamex/hooks/use-streamex-input.js";
+import { installsGames } from "../../engine/stream/streamex/pc-games.js";
 import { useRemotePlayInput } from "../../engine/stream/remoteplay/hooks/use-remoteplay-input.js";
 import { useTouchScreen } from "../../engine/stream/shared/hooks/use-touch-screen.js";
 import { rotationFallback, usePortraitViewport, rotationSurfaceStyle } from "../../engine/stream/shared/hooks/use-screen-rotation.js";
@@ -23,28 +24,33 @@ import { setPadSeats, usePhysicalGamepad } from "../../engine/libs/gamepad-prese
 import { useNames } from "../../libs/display-names.js";
 import { onDeviceFailed, recentDeviceFailure } from "../../engine/libs/device-stream.js";
 import { streamHostUsername } from "../../libs/server-base.js";
-import { requestFullscreen, exitFullscreen, isFullscreen, isMobileDevice, isTabletDevice } from "../../libs/device-detection.js";
+import { isFullscreen, isMobileDevice, isTabletDevice } from "../../libs/device-detection.js";
 import { PAD_LOOK } from "../../libs/pad-look.jsx";
 import { standbyConsole, stopSession, usePadActions } from "../../libs/play.js";
 import { can, offersTouchControls } from "../../libs/capabilities.js";
+import { gameFullscreen, offersFullscreen } from "../../libs/fullscreen.js";
 import { kernelTarget, useKernelChannel } from "../../libs/kernel-channel.js";
 import { wakeSockets } from "../../libs/open-socket.js";
 import { fetchCastSettings, getPublicSession, playedHost, tokenUsername } from "../../libs/api.js";
-import { focusElement, suspendNavigation, useScreenInput } from "../../libs/input.js";
-import PlayLaunch from "./Launch.jsx";
-import { Bell, useSessionNotifications } from "./Bell.jsx";
-import PlayNotices from "./Notices.jsx";
+import { padsListening, suspendNavigation, typing, useScreenInput } from "../../libs/input.js";
+import PlayLaunch, { useLeavingLaunch } from "./Launch.jsx";
+import { GameBands, useGameNotifications } from "./Bands.jsx";
 import { StatsPanel, StatsStrip, STATS_STRIP_HEIGHT } from "./Stats.jsx";
-import { loadStateNow, padControllerOf, PlayMenu, saveStateNow } from "./Menu.jsx";
+import { useTyping } from "./Typing.jsx";
+import { useGameMenu } from "./menu/Frame.jsx";
+import { PlayMenu } from "./menu/Menu.jsx";
+import { padControllerOf } from "./menu/Pads.jsx";
+import { loadStateNow, saveStateNow, stateRefusal } from "./menu/Saves.jsx";
 import { PICTURE_FILTERS, pictureFilterOf } from "../library/GameSettings.jsx";
 import NavRow from "../../bricks/NavRow.jsx";
 import { Rows } from "../../bricks/Rows.jsx";
 import { useConfirm } from "../../bricks/use-confirm.jsx";
 import ShaderSpinner from "../../engine/stream/onscreen/ShaderSpinner.jsx";
 import { TouchpadShownContext } from "../../engine/stream/onscreen/TouchpadSurface.jsx";
-import Skeleton from "../../skeleton/skeleton.js";
+import { closeSheets, sheetCount, useSheetCount } from "../../shell/Sheet.jsx";
+import { gameNotices } from "../../shell/Toasts.jsx";
 import { useButton } from "../../libs/ui.js";
-import { fact } from "../../libs/format.js";
+import { usePlayHistory } from "../../libs/play-history.js";
 
 // LA PAGE DE JEU — sa coquille (StreamingShell de la webapp, chantier 52) : la vidéo, l'écran du
 // lancement, la manette à l'écran, le menu et la sortie, au style du launcher. Le MOTEUR est celui de
@@ -68,15 +74,24 @@ const GAME_EXITED_REDIRECT_MS = 6000;
 const SOURCE_GONE_REDIRECT_MS = 25_000;
 // Le child injoignable aussi longtemps, le canal du kernel ouvert : la partie est finie (#911).
 const AUTHORITY_GONE_MS = 12_000;
-// Une intro tenue au-delà se dit « en attente de l'image du jeu » (#520).
-const INTRO_HELD_SAY_MS = 6000;
+// Une attente au-delà se dit « en attente de l'image du jeu » (#520).
+const HELD_SAY_MS = 6000;
+// Le temps de lire ce qui n'a pas pu se sauver, et pourquoi (`#1028`).
+const REFUSAL_MS = 12_000;
+// Les touches du clavier dont le menu se sert (libs/input.js, onKeyDown) : réglées sur HOME, elles gardent ce sens-là quand il
+// est ouvert.
+const MENU_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " ", "Escape", "Backspace"]);
+// CE QU'UN ÉMULATEUR DIT AU JOUEUR, quand sa partie en dépend (engine.Notice du moteur rétro), et ses mots : sous « Le jeu se
+// charge », là où l'on attend une image qui ne viendra pas. Pas d'avis une fois le jeu à l'écran : l'émulateur juge au numéro
+// du jeu, et une copie corrigée de sa protection, qui n'a besoin de rien, l'aurait à chaque partie.
+const CORE_NOTICES = { "missing-sbi": "play.missingSbi" };
 
 // CE QUE LA PAGE ATTEND, DÉRIVÉ de ce qu'elle sait déjà, jamais rangé : la première ligne vraie gagne,
 // la plus décisive est donc posée d'abord. « live » : plus rien d'attendu côté page — l'image manque
 // seule, et c'est elle qu'on dit attendre.
-export function sessionPhase({ ended, gameExited, authorityOpen, authorityAnswered, claiming, platformConnected, videoSilent, stalling }) {
+export function sessionPhase({ ended, gameExited, notInstalled, authorityOpen, authorityAnswered, claiming, platformConnected, videoSilent, stalling }) {
     if (ended && gameExited) {
-        return "gameExited";
+        return notInstalled ? "notInstalled" : "gameExited";
     }
     if (ended) {
         return "ending";
@@ -107,6 +122,9 @@ export function sessionPhase({ ended, gameExited, authorityOpen, authorityAnswer
 
 // EN SPECTATEUR, LES ÉTAPES SONT DÉJÀ ACQUISES : il arrive sur une partie qui tourne. La dernière est
 // celle qui est en cours pour lui — l'attache du flux.
+// L'emplacement de M1 et M2 quand leur réglage n'en nomme pas.
+const QUICK_SLOT = 1;
+
 const WATCH_LAUNCH_STEPS = [
     "session.requested", "session.ready", "game.loaded",
     "core.required", "core.resolved", "core.loaded", "bios.required",
@@ -117,13 +135,14 @@ const WATCH_LAUNCH_STEPS = [
 // L'AIGUILLAGE PAR PLATEFORME — une seule forme pour les trois (useStreamingInput de la webapp). La
 // partie du téléphone (`device`) fait du rétro : le même hook la pilote.
 function useStreamingInput({ screenRef, session, context, t, options = {} }) {
-    const { isWatching, drivesPad, childSlot, onConnectionError, onProgress, onPadPress } = options;
+    const { isWatching, drivesPad, childSlot, onConnectionError, onProgress, onNotice, onSaveRefused, onStateRefused, onPadPress } = options;
 
     switch (session.platform) {
         case "device":
         case "retrogaming":
             // eslint-disable-next-line react-hooks/rules-of-hooks -- une partie, une plateforme : PlayShell est remonté par partie (key={session.id})
-            return useRetrogamingInput({ screenRef, session, context, t, options: { isWatching, childSlot, onConnectionError, onProgress, onPadPress } });
+            return useRetrogamingInput({ screenRef, session, context, t,
+                options: { isWatching, childSlot, onConnectionError, onProgress, onNotice, onSaveRefused, onStateRefused, onPadPress } });
         case "streamex":
             // eslint-disable-next-line react-hooks/rules-of-hooks -- une partie, une plateforme : PlayShell est remonté par partie (key={session.id})
             return useStreamexInput({ screenRef, session, t, options: { isWatching, drivesPad, onPadPress } });
@@ -180,12 +199,12 @@ function stopForEveryone(session, token) {
 // child, qui distribue les manettes) ni les entrées de la plateforme, elle ne se présente pas à la passerelle sous un
 // nom, et son menu se réduit à l'information, au son, au plein écran, au lien pour regarder, à la vidéo et à Quitter.
 // `hostName` : le serveur fédéré qui la tient, pour le dire.
-export default function PlayShell({ user, token, session, notices, setTerminateReason, onTerminate, reportPlaying, reportIdle, onWatchingChange, leaveRef, backRef, wantsPlay, onPlayIntentSent,
+export default function PlayShell({ user, token, session, game, setTerminateReason, onTerminate, reportPlaying, reportIdle, onWatchingChange, leaveRef, backRef, wantsPlay, onPlayIntentSent,
     launchSteps = [], launchId = null, watchOnly = false, hostName = "" }) {
     const { t } = useTranslation();
     const button = useButton();
-    // Ce que le moteur attend de Skeleton (`context.toast.open`), servi par les avis de la page (Play.jsx).
-    const context = notices.context;
+    // Les avis de toute l'interface, dans les mots que le moteur emploie (`context.toast.open`).
+    const context = gameNotices;
 
     // UNE PARTIE DU TÉLÉPHONE n'a pas d'autorité à attendre : elle EST l'autorité. Elle est à son
     // propriétaire ; les autres y arrivent en spectateurs (2026-10-23).
@@ -267,12 +286,12 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     const departedTimers = useRef(new Map());
     useEffect(() => () => departedTimers.current.forEach(clearTimeout), []);
     const playersRef = useRef([]);
-    // LES NOTIFICATIONS DE LA PARTIE ET LA CLOCHE (Bell.jsx) ; le son suit celui de la partie (posé plus bas, une fois
-    // ses réglages lus).
+    // CE QUE LES AUTRES FONT DANS LA PARTIE, ET CE QU'ILS DEMANDENT (Bands.jsx) ; le son suit celui de la partie (posé plus bas, une
+    // fois ses réglages lus).
     const soundRef = useRef(true);
-    const notifications = useSessionNotifications(soundRef);
-    const notify = notifications.push;
-    // MA DEMANDE DE MANETTE EN COURS : sa réponse (ou son silence) devient une notification.
+    const notifications = useGameNotifications(soundRef);
+    const { tell } = notifications;
+    // MA DEMANDE DE MANETTE EN COURS : sa réponse (ou son silence) devient un avis.
     const outgoingRef = useRef(null);
     useEffect(() => () => clearTimeout(outgoingRef.current?.timer), []);
 
@@ -295,17 +314,16 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
 
     // LES JALONS DU CONTENEUR (#191), à la suite de ceux du kernel : une liste, du clic à l'image.
     const [childSteps, setChildSteps] = useState([]);
-    // LA PREMIÈRE IMAGE, et celle du JEU (chantier 35) : la passerelle envoie d'abord l'intro, et dit
-    // où en est ce spectateur ; une passerelle qui ne dit rien a envoyé le jeu.
+    const [coreNotice, setCoreNotice] = useState(null);
+    // LA PREMIÈRE IMAGE, et celle du JEU (gatewaystreams/hold.go) : tant que la partie ne montre rien, la passerelle envoie
+    // l'image de l'origine, et dit où en est ce spectateur ; une passerelle qui ne dit rien a envoyé le jeu.
     const [sawPicture, setSawPicture] = useState(false);
-    const [introLive, setIntroLive] = useState(false);
-    const introToldRef = useRef(false);
+    const [gameLive, setGameLive] = useState(false);
+    const phaseToldRef = useRef(false);
     const [gameLoading, setGameLoading] = useState(false);
-    const [introPhase, setIntroPhase] = useState(null);
+    const [waitPhase, setWaitPhase] = useState(null);
     const [slowStart, setSlowStart] = useState(false);
     const [heldLong, setHeldLong] = useState(false);
-    // Le flux de la partie, pour le fond de l'écran d'attente de qui la rejoint.
-    const [shellStream, setShellStream] = useState(null);
     const noteChildStep = useCallback((step, detail) => {
         setChildSteps((previous) => [...previous, { step, detail, state: "done" }]);
     }, []);
@@ -313,32 +331,31 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     const gatewayStepSaidRef = useRef(false);
 
     useEffect(() => {
-        if (!sawPicture || introLive) {
+        if (!sawPicture || gameLive) {
             return undefined;
         }
         const timer = setTimeout(() => {
-            if (!introToldRef.current) {
-                setIntroLive(true);
+            if (!phaseToldRef.current) {
+                setGameLive(true);
             }
         }, 2500);
 
         return () => clearTimeout(timer);
-    }, [sawPicture, introLive]);
+    }, [sawPicture, gameLive]);
 
     useEffect(() => {
-        if (introPhase !== "hold") {
+        if (waitPhase !== "hold") {
             setHeldLong(false);
 
             return undefined;
         }
-        const timer = setTimeout(() => setHeldLong(true), INTRO_HELD_SAY_MS);
+        const timer = setTimeout(() => setHeldLong(true), HELD_SAY_MS);
 
         return () => clearTimeout(timer);
-    }, [introPhase]);
+    }, [waitPhase]);
 
-    // CE QUE L'INTRO TENUE DIT (#520, #521) : un démarrage en minutes, le jeu qui se charge, ou
-    // l'image du jeu qu'on attend.
-    const introStep = introPhase !== "hold" ? null : slowStart ? "game.loadingSlow" : gameLoading ? "game.loading" : heldLong ? "game.waitingPicture" : null;
+    // CE QUE L'ATTENTE DIT (#520, #521) : un démarrage en minutes, le jeu qui se charge, ou l'image du jeu qu'on attend.
+    const waitStep = waitPhase !== "hold" ? null : slowStart ? "game.loadingSlow" : gameLoading ? "game.loading" : heldLong ? "game.waitingPicture" : null;
 
     // Tout ce qui ENVOIE suit cette réponse-là ; avant que le child ait parlé, jouer, c'est piloter.
     // Une manette de l'appareil qui tient un siège suffit (chantier 84) : la manette 1 a pu rendre le sien.
@@ -354,6 +371,12 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             childSlot,
             onPadPress,
             onProgress: noteChildStep,
+            onNotice: (code) => setCoreNotice(CORE_NOTICES[code] || null),
+            // L'état demandé au départ ne se charge pas : le jeu commence du début, et rien ne disait pourquoi.
+            onStateRefused: (refusal) => context.toast.open(stateRefusal(refusal, "play.states.loadFailed", t), { variant: "error", duration: REFUSAL_MS }),
+            // LA SAUVEGARDE QUE LE JEU ÉCRIT N'A PAS PU SE GARDER (`#1028`) : le joueur l'apprend tant qu'il peut encore faire de
+            // la place ; l'hôte réessaie de lui-même.
+            onSaveRefused: (detail) => context.toast.open(`${t("play.saveRefused")} ${detail}`, { variant: "error", duration: REFUSAL_MS }),
             // « Personne ne joue encore » est un état NORMAL pour qui regarde : le flux de la plateforme
             // échoue tant que personne n'a pris la manette.
             onConnectionError: (reason) => {
@@ -373,6 +396,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     // (le porteur, 2026-12-07 : « on a toujours le touchpad qui s'affiche sur l'écran quand celui-ci n'est pas un
     // touchscreen »).
     const fingerScreen = matchMedia("(any-pointer: coarse)").matches;
+    // LA SOURIS D'UNE INSTALLATION (`#1100`) reste sous le doigt même une manette branchée : une manette clipsée n'a pas toujours de sticks.
+    const mouseByFinger = fingerScreen && installsGames(session);
 
     // Le canal de la session mène la connexion de la plateforme ; ses rappels lisent `input` par une
     // référence (il est refait à chaque rendu, le canal ne doit jamais se reconnecter pour ça).
@@ -446,55 +471,58 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         if (before) {
             for (const username of presents) {
                 if (!before.has(username) && username !== user?.username) {
-                    const slot = players.find((player) => player.username === username)?.slot;
-                    notify({ title: t("play.notifications.joined"),
-                        subtitle: (nameOf) => (slot ? [nameOf(username), fact(t("facts.place"), t("play.players.place", { slot, max: maxPlayers }))] : nameOf(username)) });
+                    tell((name) => t("play.notifications.joined", { name }), { username });
                 }
             }
             for (const username of before) {
                 if (!presents.has(username) && username !== user?.username) {
-                    notify({ title: t("play.notifications.left"), subtitle: (nameOf) => nameOf(username) });
+                    tell((name) => t("play.notifications.left", { name }), { username });
                 }
             }
         }
 
         onWatchingChange?.(watching);
-    }, [onWatchingChange, user?.username, notify, t]);
+    }, [onWatchingChange, user?.username, tell, t]);
 
     // « TOUJOURS LÀ ? » — la question du child à qui n'a rien touché depuis vingt-neuf minutes.
     // Toucher n'importe quoi y répond : la question s'en va, et le battement part tout de suite ; le bouton est pour qui
-    // a les mains ailleurs. SANS RÉPONSE (`lost`), l'onglet regarde : l'avis dit pourquoi à qui revient, et rend la
-    // manette d'un appui, tant que la partie n'est pas finie (cinq minutes sans joueur).
-    const afkNoticeRef = useRef(null);
-    const closeAfkNotice = useCallback(() => {
+    // a les mains ailleurs. SANS RÉPONSE (`lost`), l'onglet regarde : la bande dit pourquoi à qui revient, et rend la
+    // manette d'un appui, tant que la partie n'est pas finie (cinq minutes sans joueur). `afk` : Bands.jsx.
+    const [afk, setAfk] = useState(null);
+    const closeAfk = useCallback(() => {
         onNextActivity(null);
-        context.toast.close(afkNoticeRef.current);
-        afkNoticeRef.current = null;
-    }, [context]);
+        setAfk(null);
+    }, []);
     const handleChildAfk = useCallback((message) => {
-        closeAfkNotice();
+        closeAfk();
         if (message.lost) {
-            afkNoticeRef.current = context.toast.open(t("play.afkLost"), {
-                variant: "confirm", confirmLabel: t("play.join"), onConfirm: () => childSocketRef.current?.intent("join"),
-            });
+            setAfk({ lost: true });
 
             return;
         }
-        const seconds = Math.max(Math.round((message.graceMs || 60000) / 1000), 1);
-        afkNoticeRef.current = context.toast.open(t("play.afk", { seconds }), { variant: "confirm", confirmLabel: t("play.afkHere"), onConfirm: markActivity });
+        setAfk({ until: Date.now() + (message.graceMs || 60000) });
         onNextActivity(() => {
-            closeAfkNotice();
+            closeAfk();
             beatRef.current?.(true);
         });
-    }, [closeAfkNotice, context, t]);
-    // La manette revenue par un autre chemin (le menu, le bouton sous l'image) : l'avis n'a plus d'objet. La page quittée non plus.
+    }, [closeAfk]);
+    const answerAfk = (yes) => {
+        if (!afk?.lost) {
+            markActivity();
+
+            return;
+        }
+        closeAfk();
+        yes && childSocketRef.current?.intent("join");
+    };
+    // La manette revenue par un autre chemin (le menu, le bouton sous l'image) : la bande n'a plus d'objet. La page quittée non plus.
     useEffect(() => {
         if (childSlot != null) {
-            closeAfkNotice();
+            closeAfk();
         }
 
         return () => onNextActivity(null);
-    }, [childSlot, closeAfkNotice]);
+    }, [childSlot, closeAfk]);
 
     // LA COMPILATION DES SHADERS (chantier 50) : la rafale en cours, poussée par la partie ; la roue en haut à gauche.
     const [shaders, setShaders] = useState({ compiling: false, count: 0 });
@@ -502,13 +530,28 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         setShaders({ compiling: Boolean(message.compiling), count: Number(message.count) || 0 });
     }, []);
 
-    // LA RÉPONSE À MA DEMANDE, une notification : « Demande pour récupérer la manette 3/4 — François a refusé ».
-    const settleOutgoing = useCallback((subtitle) => {
-        const outgoing = outgoingRef.current;
-        clearTimeout(outgoing?.timer);
+    // LE CHAMP DE TEXTE qui a le curseur dans la fenêtre d'un jeu PC (`#1101`, Typing.jsx), poussé par la partie.
+    const [textField, setTextField] = useState(null);
+
+    // L'ÉTAPE EN COURS D'UNE INSTALLATION QUI EN A PLUSIEURS (`#1103`), poussée par la partie : un avis quand elle commence, le bureau restant vide un instant entre
+    // deux ; le menu la dit et passe à la suivante. UNE INSTALLATION QUI N'A PAS DONNÉ DE JEU se dit à la fin de la partie, à la place de « Le jeu s'est arrêté ».
+    const [installStep, setInstallStep] = useState(null);
+    const [notInstalled, setNotInstalled] = useState(false);
+    const handleInstallStep = useCallback((message) => {
+        setInstallStep(message.number > 0 ? message : null);
+        setNotInstalled(Boolean(message.failed));
+
+        if (message.number > 0) {
+            context.toast.open(t("play.install.started", message), { variant: "info", duration: 6000 });
+        }
+    }, [context, t]);
+
+    // LA RÉPONSE À MA DEMANDE, un avis : « François a gardé sa manette ». `phrase` : un texte, ou une fonction du nom de `username`.
+    const settleOutgoing = useCallback((phrase, options) => {
+        clearTimeout(outgoingRef.current?.timer);
         outgoingRef.current = null;
-        notify({ title: outgoing ? t("play.notifications.asked", { slot: outgoing.slot, max: outgoing.max }) : t("play.notifications.askedAny"), subtitle });
-    }, [notify, t]);
+        tell(phrase, options);
+    }, [tell]);
 
     const handleChildResult = useCallback((message) => {
         // LA VOIX a son propre résultat (use-voice-chat.js) : jamais un refus de manette.
@@ -518,11 +561,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             return;
         }
         if (message.status === "received") {
-            if (outgoingRef.current?.to === message.from) {
-                settleOutgoing((nameOf) => t("play.notifications.accepted", { name: nameOf(message.from) }));
-            } else {
-                notify({ title: t("play.notifications.received"), subtitle: (nameOf) => t(message.lent ? "play.handover.lentToYou" : "play.handover.receivedFrom", { name: nameOf(message.from) }) });
-            }
+            settleOutgoing((name) => t(message.lent ? "play.handover.lentToYou" : "play.handover.receivedFrom", { name }), { username: message.from, tone: "success" });
 
             return;
         }
@@ -545,18 +584,18 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         // Un refus du détenteur : le mien sur l'autre appareil, ou celui de la personne à qui je l'ai demandée.
         if (message.status === "denied") {
             if (message.move) {
-                notify({ title: t("play.notifications.moveTitle"), subtitle: t("play.handover.moveDenied") });
+                tell(t("play.handover.moveDenied"), { tone: "warning" });
             } else {
                 const to = outgoingRef.current?.to;
-                settleOutgoing(to ? (nameOf) => t("play.notifications.refused", { name: nameOf(to) }) : t("play.handover.denied"));
+                settleOutgoing(to ? (name) => t("play.notifications.refused", { name }) : t("play.handover.denied"), { username: to, tone: "warning" });
             }
 
             return;
         }
         // « abandoned » n'est pas un refus : le monde a bougé. Un refus dit pourquoi quand le child l'a nommé.
         const reasons = { "already playing in another session": "play.handover.playsElsewhere", "no slot available": "play.handover.noSlot" };
-        settleOutgoing(t(message.status === "abandoned" ? "play.handover.claimFailed" : reasons[message.reason] || "play.handover.denied"));
-    }, [context, t, user?.username, notify, settleOutgoing]);
+        settleOutgoing(t(message.status === "abandoned" ? "play.handover.claimFailed" : reasons[message.reason] || "play.handover.denied"), { tone: "warning" });
+    }, [context, t, user?.username, tell, settleOutgoing]);
 
     const childSocket = useChildSessionWs({
         sessionId: childSessionId,
@@ -566,6 +605,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         onResult: handleChildResult,
         onAfk: handleChildAfk,
         onShaders: handleChildShaders,
+        onTextField: setTextField,
+        onInstallStep: handleInstallStep,
         onConnect: () => {
             setFacadeOpen(true);
             setAuthorityDown(false);
@@ -573,6 +614,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         onDisconnect: () => {
             setFacadeOpen(false);
             setAuthorityDown(true);
+            setTextField(null);
             platformConnectedRef.current = false;
             if (childSlot != null) {
                 rejoinRef.current = true;
@@ -611,14 +653,10 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         // MA DEMANDE À UN JOUEUR : sans réponse avant que le child ne l'oublie (HandoverTTL, 30 s), « n'a pas donné suite ».
         if (action === "request-handover" && message.to && message.to !== user?.username) {
             clearTimeout(outgoingRef.current?.timer);
-            const slot = playersRef.current.find((player) => player.username === message.to)?.slot ?? "?";
             const to = message.to;
-            outgoingRef.current = {
-                to, slot, max: roster.maxPlayers || "?",
-                timer: setTimeout(() => settleOutgoing((nameOf) => t("play.notifications.noAnswer", { name: nameOf(to) })), 31000),
-            };
+            outgoingRef.current = { to, timer: setTimeout(() => settleOutgoing((name) => t("play.notifications.noAnswer", { name }), { username: to, tone: "warning" }), 31000) };
         }
-    }, [childSocket, user?.username, roster.maxPlayers, settleOutgoing, t]);
+    }, [childSocket, user?.username, settleOutgoing, t]);
 
     // LA VOIX DE LA PARTIE (chantier 71) : un compte qui joue ou regarde, jamais le spectateur sans compte (la file ne le
     // connaît pas). Un geste refusé se dit en toast.
@@ -628,10 +666,13 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     // siège, cette manette n'en a pas et n'attend pas — elle en demande un ; le child la place, ou la met en attente. Une
     // demande à la fois par manette, jusqu'à l'état suivant du child.
     const askedPadsRef = useRef(new Set());
+    // LE DERNIER APPUI, et d'où il vient : le doigt, la souris (Typing.jsx) ou une manette (`#1101`).
+    const lastPressRef = useRef({ at: 0, by: null });
     useEffect(() => {
         askedPadsRef.current.clear();
     }, [childPads, childWaiting]);
     padPressRef.current = (number) => {
+        lastPressRef.current = { at: performance.now(), by: "pad" };
         const pads = childPads || [];
         if (!pads.length || pads.some((entry) => entry.pad === number) || childWaiting.includes(number) || askedPadsRef.current.has(number)) {
             return;
@@ -734,7 +775,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         isSoundEnabled: true,
         // LE PLEIN ÉCRAN SUIT CE QUI EST DÉJÀ (le porteur, 2026-11-16 : « Si on est déjà en Fullscreen alors on le reste. Si
         // on ne l'est pas alors ça ne le viens pas automatiquement ») : l'état du navigateur à l'ouverture de la partie. Un
-        // `false` posé d'office faisait sortir l'effet du plein écran ci-dessous (exitFullscreen) dès le montage, et une
+        // `false` posé d'office faisait sortir l'effet du plein écran ci-dessous dès le montage, et une
         // partie lancée depuis un launcher en plein écran (Réglages › Application) le quittait.
         isFullscreen: isFullscreen(),
         isChromeCasting: castSender(can("castLink")).casting(),
@@ -752,7 +793,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         // menu lit et écrit dans leur seule source (engine/libs/gamepad-preferences.js, #758). Les recopier ici, lus au
         // montage puis réécrits, annulait un choix fait dans Réglages › Manettes depuis.
         // La manette à l'écran se cache par défaut quand une vraie est branchée ; le menu la rend.
-        isControllerVisible: drivesPad && !hasPhysicalGamepad,
+        isControllerVisible: drivesPad && (!hasPhysicalGamepad || mouseByFinger),
         // LE PAVÉ TACTILE, AFFICHÉ OU CACHÉ À PART (le porteur, 2026-12-09 : « on peut avoir la manette virtuelle en hide
         // et le touchpad en show. Et vice versa ») : caché, il ne fait que disparaître — il répond toujours au doigt
         // (TouchpadSurface.jsx). Une vraie manette branchée le cache avec la manette à l'écran.
@@ -761,15 +802,15 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         isFastForwarding: false,
         // La PS1 démarre avec sa manette d'origine (décision du 2026-10-11).
         isDualShockController: false,
-        // Un jeu PC démarre sans le mode souris : le stick droit reste un stick.
-        isMouseMode: false,
+        // Un jeu PC démarre sans le mode souris : le stick droit reste un stick. Pour installer, la souris d'office (`#1100`).
+        isMouseMode: installsGames(session),
         // Le filtre de l'image d'un jeu rétro (#929), que le panneau Vidéo du menu change.
         pictureFilter: chosenPictureFilter(session.consoleId),
     });
     const switchesStore = switchesStoreRef.current;
     const switches = useSyncExternalStore(switchesStore.subscribe, switchesStore.getSnapshot);
     soundRef.current = Boolean(switches.isSoundEnabled);
-    useAdaptiveQuality({ screenRef, mode: switches.videoQuality, quality: { streams: switches.videoStreams, current: switches.videoCurrent, want: switches.videoWant }, paused: !introLive });
+    useAdaptiveQuality({ screenRef, mode: switches.videoQuality, quality: { streams: switches.videoStreams, current: switches.videoCurrent, want: switches.videoWant }, paused: !gameLive });
 
     usePictureInPictureOnHide(screenRef);
 
@@ -819,6 +860,10 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         return () => reportIdle();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [kernelPrivateReady]);
+    // L'historique de la partie (chantier 109, libs/play-history.js) : avec un compte chez son serveur, dès le canal prêt ;
+    // sa partie, celle d'un autre une manette en main, ou regardée.
+    usePlayHistory(session, kernelPrivateReady && !watchOnly && Boolean(token),
+        isOwnSession(session, user?.username) ? "owner" : isWatching ? "spectator" : "player");
     // Le socket, pour un résultat qui doit répondre par une autre intention (handleChildResult, chantier 65).
     const childSocketRef = useRef(null);
     childSocketRef.current = childSocket;
@@ -827,12 +872,12 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     // manette : les deux se cachent alors, le pavé restant sous le doigt.
     useEffect(() => {
         if (drivesPad) {
-            switchesStore.setValues({ isControllerVisible: !hasPhysicalGamepad, isTouchpadVisible: !hasPhysicalGamepad });
+            switchesStore.setValues({ isControllerVisible: !hasPhysicalGamepad || mouseByFinger, isTouchpadVisible: !hasPhysicalGamepad });
         }
-    }, [drivesPad, hasPhysicalGamepad, switchesStore]);
+    }, [drivesPad, hasPhysicalGamepad, mouseByFinger, switchesStore]);
 
-    // LA DEMANDE DE MANETTE adressée à celui qui la tient : le propriétaire PRÊTE (#274), un invité DONNE. Plus de fenêtre
-    // par-dessus le jeu (chantier 68) : une notification, la cloche le temps qu'elle vaut, la réponse depuis le menu.
+    // LA DEMANDE DE MANETTE adressée à celui qui la tient : le propriétaire PRÊTE (#274), un invité DONNE. Une bande en haut du jeu le temps
+    // qu'elle vaut (Bands.jsx), et sa réponse aussi dans le menu, à la manette.
     // MON AUTRE APPAREIL DEMANDE MA PLACE (chantier 65) : la libérer, ou la garder ; sans réponse en 15 s, gardée. Une
     // demande d'un autre joueur s'éteint avec celle du child (HandoverTTL) : son silence n'est pas un refus envoyé.
     const incomingRef = useRef(null);
@@ -840,9 +885,9 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         const request = slotRequests[0];
         const open = incomingRef.current;
 
-        // Retirée (le demandeur est parti, la place a changé de main) : la notification ne se répond plus.
+        // Retirée (le demandeur est parti, la place a changé de main) : elle ne se répond plus.
         if (open && (!request || request.from !== open.from)) {
-            notifications.settle(open.id, { state: "expired" });
+            notifications.drop(open.id);
             incomingRef.current = null;
         }
         if (!request || isWatching || incomingRef.current) {
@@ -850,21 +895,15 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         }
         const moves = request.from === user?.username;
         const lending = myRole === "owner";
-        const id = notify({
-            asks: true,
-            title: t(moves ? "play.notifications.moveAsked" : lending ? "play.notifications.lendAsked" : "play.notifications.giveAsked"),
-            subtitle: moves ? t("play.notifications.otherDevice") : (nameOf) => nameOf(request.from),
+        const id = notifications.ask({
+            from: request.from,
             expiresAt: moves ? Date.now() + 15000 : request.expiresAt,
-            confirm: {
-                title: t(moves ? "play.notifications.moveAsked" : lending ? "play.handover.lendTitle" : "play.handover.giveTitle"),
-                message: t(moves ? "play.handover.movePrompt" : lending ? "play.handover.lendPrompt" : "play.handover.givePrompt", { name: nameOf(request.from) }),
-                confirmLabel: t(moves ? "play.handover.release" : lending ? "play.handover.lend" : "play.handover.give"),
-                cancelLabel: t("play.handover.keep"),
+            band: {
+                title: (names) => t(moves ? "play.notifications.moveAsked" : lending ? "play.notifications.lendAsked" : "play.notifications.giveAsked", { name: names(request.from) }),
+                help: t(moves ? "play.notifications.moveHelp" : lending ? "play.notifications.lendHelp" : "play.notifications.giveHelp"),
             },
-            onConfirm: () => {
-                sessionSend({ type: "cedeslot" });
-                inputRef.current?.onSlotGiveaway?.();
-            },
+            confirm: { confirmLabel: t(moves ? "play.handover.release" : lending ? "play.handover.lend" : "play.handover.give"), cancelLabel: t("play.handover.keep") },
+            onConfirm: () => sessionSend({ type: "cedeslot" }),
             onCancel: () => sessionSend({ type: "slotrequestdenied" }),
             onExpire: moves ? () => sessionSend({ type: "slotrequestdenied" }) : null,
         });
@@ -872,18 +911,20 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [slotRequests, isWatching]);
 
-    // LE PLEIN ÉCRAN DE LA SESSION — l'image et ce qui est posé dessus, pas le document ni la <video>.
+    // LE PLEIN ÉCRAN DE LA SESSION — l'image et ce qui est posé dessus, pas le document ni la <video>. Demandé à la manette, qu'un navigateur
+    // ne tient pas pour un geste, il vient au premier toucher, et un avis le dit ; refusé pour une autre raison, il la dit, et l'interrupteur s'éteint (`#1094`).
     useEffect(() => {
         if (!shellRef.current) {
             return;
         }
-        if (switches.isFullscreen) {
-            if (!isFullscreen()) {
-                requestFullscreen(shellRef.current).catch(() => {});
+        gameFullscreen(switches.isFullscreen, shellRef.current, (said, reason) => {
+            context.toast.open(t(`play.fullscreen.${said}`, { reason }), { variant: said === "failed" ? "error" : "info" });
+
+            if (said === "failed") {
+                switchesStore.setValues({ isFullscreen: isFullscreen() });
             }
-        } else if (isFullscreen()) {
-            exitFullscreen().catch(() => {});
-        }
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [switches.isFullscreen]);
 
     // L'ORIENTATION EST CELLE DES RÉGLAGES (Réglages › Application, #406 ; le menu de la partie la règle aussi, #758) : la
@@ -1017,7 +1058,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     }, [travelling]);
 
     // Le relevé des performances, À CHAQUE RENDU (il contient un hook) ; ouvert par le panneau ou la vue discrète.
-    const statsResult = input.onMonitoringResource(switches.isResourceMonitoringVisible || switches.isCompactStatsVisible, isHandheld);
+    const statsResult = input.onMonitoringResource(switches.isResourceMonitoringVisible || switches.isCompactStatsVisible);
 
     // LA FIN, montrée un instant, puis la sortie — celle de « Quitter ».
     useEffect(() => {
@@ -1062,6 +1103,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     const phase = sessionPhase({
         ended: sessionEnded,
         gameExited,
+        notInstalled,
         // Sans jeton, aucune autorité à attendre : il n'y a rien à lui demander.
         authorityOpen: facadeOpen || watchOnly,
         authorityAnswered: kernelPrivateReady || watchOnly,
@@ -1070,7 +1112,9 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         videoSilent,
         stalling: input.isStalling,
     });
-    const controller = kernelPrivateReady ? input.controller() : null;
+    // LE MODE SOURIS D'UN JEU PC OU STEAM fait de la manette dessinée une souris (`#1100`).
+    const drawnMouse = switches.isMouseMode && input.extraProps?.mouseMode?.drawn(() => writing.open("button"));
+    const controller = kernelPrivateReady ? { ...input.controller(), ...(drawnMouse && { Component: drawnMouse, touchpad: false }) } : null;
     // La manette dessinée a un pavé tactile (la PS4 et la PS5 : `touchpad`, rendu par la plateforme) : il a son interrupteur.
     const hasTouchpad = Boolean(controller?.touchpad);
 
@@ -1107,8 +1151,14 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         const ends = onQuit === "kill" && ownerHere;
         const freezes = onQuit === "pause" && ownerHere && !isWatching && (session.platform === "retrogaming" || session.platform === "device");
 
-        if (save && !isWatching && input.saveOnQuit) {
-            await input.saveOnQuit();
+        // L'ÉTAT N'A PAS PU S'ÉCRIRE : ON NE PART PAS (`#1028`). La partie s'arrêtait quand même, et ce que le joueur croyait
+        // sauvé était perdu sans un mot. Le panneau reste : il éteint l'interrupteur, ou fait de la place.
+        const refusal = save && !isWatching && input.saveOnQuit ? await input.saveOnQuit() : null;
+
+        if (refusal) {
+            context.toast.open(`${t("play.quit.saveFailed")} ${refusal.detail}`, { variant: "error", duration: REFUSAL_MS });
+
+            return;
         }
         quitHandledRef.current = true;
 
@@ -1124,46 +1174,28 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         onTerminate(to);
     };
 
-    // ── LE MENU ET LA SORTIE (#408, #409 ; décision 3 du porteur) ──────────────────────────────────
-    // `panels` : les panneaux ouverts, du menu à ses sous-panneaux — un tableau, la croix sert celui du dessus.
-    // Refermer un sous-panneau rend la lumière à l'entrée qui l'avait ouvert (`returns`, en pile).
-    const [panels, setPanels] = useState([]);
-    const returnsRef = useRef([]);
-    const openPanel = useCallback((panel) => {
-        returnsRef.current.push(document.activeElement?.dataset?.key || null);
-        setPanels((open) => [...open, panel]);
-    }, []);
-    const closePanel = useCallback(() => {
-        const key = returnsRef.current.pop();
-        setPanels((open) => open.slice(0, -1));
-        requestAnimationFrame(() => {
-            const back = key && document.querySelector(`.npanel [data-key="${CSS.escape(key)}"]`);
-
-            if (back) {
-                focusElement(back, true);
-            }
-        });
-    }, []);
-    const closeMenu = useCallback(() => {
-        returnsRef.current = [];
-        setPanels([]);
-    }, []);
-    const openMenu = useCallback(() => setPanels((open) => (open.length ? open : ["menu"])), []);
+    // ── LE MENU ET LA SORTIE (#408, #409 ; menu/Frame.jsx) ── `menu` : fermé (null), sur ses icônes, ou dans un panneau. UNE DEMANDE DE
+    // MANETTE EN ATTENTE : il s'ouvre sur les manettes, où elle se répond.
+    const { menu, go: goMenu, open: showMenu, close: closeMenu } = useGameMenu();
+    const askedRef = useRef(false);
+    askedRef.current = notifications.requests.length > 0;
+    const openMenu = useCallback(() => showMenu(askedRef.current ? "pads" : null), [showMenu]);
     // LE MENU OUVERT NE MET PLUS LA PARTIE EN PAUSE (le porteur, 2026-12-07, `#871` : « on retire l'option de mettre
     // l'émulateur en pause quand on ouvre le menu. C'est mieux surtout quand on joue à plusieurs sur le réseau ça ne
     // bloque personne »). En pause, le moteur n'émettait plus rien : au bout de 6 à 8 s la page relançait l'image, rendait
     // la place d'un joueur, et à 25 s quittait la partie. Seul « Quitter en pause » fige encore la partie (quit).
-    // QUITTER : un panneau du menu, son choix et son bouton (Menu.jsx, QuitPanel, `#918`) ; son bouton quitte (`quit`).
+    // QUITTER : un panneau du menu, une ligne par façon de partir (menu/Leave.jsx) ; `quit` part.
     // D'autres jouent : un autre compte tient une manette, ou la mienne est prêtée.
     const me = session.me?.username || user?.username;
     const othersPlay = broadcastPlayers.some((player) => player.username !== me || (player.lentTo && player.lentTo !== me));
+    // À PLUSIEURS, UN ÉTAT SE SAUVE MAIS NE SE CHARGE PAS, ET AUCUN CODE NE S'APPLIQUE (`#1042`) : la partie changerait sous les
+    // autres. Le moteur le refuse, au serveur comme au téléphone et au PC ; le menu grise ces gestes, avec la raison (`#1028`). Une
+    // manette prêtée ne compte pas : sa place reste la mienne.
+    const needsSolo = (session.platform === "retrogaming" || session.platform === "device") && broadcastPlayers.some((player) => player.username !== me);
     // LE RETOUR ARRIÈRE OUVRE LE MENU SUR CE PANNEAU (Play.jsx, #840 ; `#918`, le porteur, 2026-12-09, issue #102 : « A »,
     // plus aucune fenêtre sur ce chemin) pour qui joue ; qui regarde part sans question, comme pour `beforeunload` plus
     // haut.
-    const openQuit = useCallback(() => {
-        returnsRef.current = [];
-        setPanels(["menu", "quit"]);
-    }, []);
+    const openQuit = useCallback(() => goMenu({ icon: "power", path: [] }), [goMenu]);
     useEffect(() => {
         if (!backRef) {
             return undefined;
@@ -1175,12 +1207,10 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         };
     }, [backRef, drivesPad, isWatching, openQuit]);
 
-    // UN PANNEAU OUVERT SUSPEND LE JEU, UNE PARTIE EN COURS SUSPEND LA NAVIGATION (#407, #408) : tant
-    // qu'il y en a un, la croix, A et B le servent et le jeu n'entend rien (chaque plateforme relâche ce
-    // qu'elle tenait, libs/game-input.js) ; sans panneau et la manette en main, la navigation du launcher
-    // se tait et plus rien n'a le focus. Une question qui demande la manette (« X demande votre
-    // manette ») compte comme un panneau, et une fenêtre de Skeleton (la sortie) aussi.
-    const overlays = panels.length + Skeleton.useOverlayCount();
+    // LE MENU OUVERT SUSPEND LE JEU, UNE PARTIE EN COURS SUSPEND LA NAVIGATION (#407, #408) : tant qu'il l'est, la croix, A et
+    // B le servent et le jeu n'entend rien (chaque plateforme relâche ce qu'elle tenait, libs/game-input.js) ; sans lui et la
+    // manette en main, la navigation du launcher se tait et plus rien n'a le focus. Une question au bas de l'écran compte aussi.
+    const overlays = (menu ? 1 : 0) + useSheetCount();
     const playing = drivesPad && overlays === 0;
     useEffect(() => {
         suspendNavigation(playing);
@@ -1189,6 +1219,9 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             document.activeElement?.blur?.();
         }
     }, [playing]);
+    // CE QUI S'ÉCRIT DANS UN CHAMP DU JEU (`#1101`, Typing.jsx) : après l'effet ci-dessus, qui ôte le focus de la page.
+    const writing = useTyping({ keyboard: input.extraProps?.keyboard, textField, active: playing, press: lastPressRef, screenRef, handheld: isHandheld,
+        turned: Boolean(rotateSurface && isPortraitViewport) });
     // LE JEU NE REPREND LA MANETTE QU'UNE FOIS TOUT LÂCHÉ : le B qui referme le menu est encore enfoncé
     // quand il se ferme, et partait au jeu comme un appui (vu en partie le 2026-11-13 : le A de la SNES).
     useEffect(() => {
@@ -1221,44 +1254,57 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         suspendNavigation(false);
     }, []);
 
-    // L'écran de la page : B referme le panneau du dessus (SidePanel le sert) ; les gestes de la barre
-    // du launcher n'ont rien à faire ici.
+    // L'écran de la page : le menu ouvert sert B (menu/Frame.jsx) ; les gestes de la barre du launcher n'ont rien à faire ici.
     useScreenInput({ back: () => {}, switchTab: () => {}, select: () => {}, start: () => {} });
 
     // HOME OUVRE LE MENU, SUR TOUTES LES CONSOLES (le porteur, 2026-12-07, `#880`) ; la manette n'envoie plus Home au jeu.
     // Sur le Remote Play, Home ouvre d'abord une fenêtre, sans titre (le porteur : « enlève le titre Bouton Home ») : PS
     // appuie le bouton PS de la console, Menu ouvre le menu — deux lignes, plus de tuiles (`#889`).
+    // ET IL LE REFERME (`#1031` ; le porteur, 2026-12-28 : « le bouton Home doit ouvrir le menu et aussi le fermer ») : le
+    // menu et tout ce qu'il a ouvert, une question en cours comprise (sans y répondre) ; la fenêtre du Remote Play de même.
+    // Une fenêtre qui n'est pas de lui (« X demande votre manette ») attend sa réponse.
     const askHome = useConfirm();
+    const homeAsks = useRef(false);
     const pressGuide = input.extraProps?.pressGuide;
     const onHome = useCallback(() => {
+        if (menuRef.current || homeAsks.current) {
+            closeSheets();
+            closeMenu();
+
+            return;
+        }
+        if (sheetCount() > 0) {
+            return;
+        }
         if (!pressGuide) {
             openMenu();
 
             return;
         }
+        homeAsks.current = true;
         askHome({
             choice: true,
+            onClose: () => {
+                homeAsks.current = false;
+            },
             body: (pick) => (
-                <div className="text-start">
-                    <Rows>
-                        <NavRow id="ph-ps" icon="bi-playstation" tone="indigo" label={t("play.homeChoice.ps")} help={t("play.homeChoice.psHelp")} opens="action"
-                            onOpen={() => pick(pressGuide)} />
-                        <NavRow id="ph-menu" icon="bi-list" tone="slate" label={t("play.homeChoice.menu")} help={t("play.homeChoice.menuHelp")} opens="action"
-                            onOpen={() => pick(openMenu)} />
-                    </Rows>
-                </div>
+                <Rows>
+                    <NavRow id="ph-ps" label={t("play.homeChoice.ps")} help={t("play.homeChoice.psHelp")} opens="action" icon="bi-controller" onOpen={() => pick(pressGuide)} />
+                    <NavRow id="ph-menu" label={t("play.homeChoice.menu")} help={t("play.homeChoice.menuHelp")} opens="action" icon="bi-list" onOpen={() => pick(openMenu)} />
+                </Rows>
             ),
         });
-    }, [askHome, pressGuide, openMenu, t]);
-    const panelsRef = useRef(panels);
-    panelsRef.current = panels;
+    }, [askHome, pressGuide, openMenu, closeMenu, t]);
+    const menuRef = useRef(menu);
+    menuRef.current = menu;
 
     // ÉCHAP OUVRE LE MENU au clavier — pris avant tout le monde et gardé : il ne part plus au jeu. Avant tout
     // le monde pour de bon : posé dès le rendu (useLayoutEffect, avant les effets des entrées du moteur et du
     // test des touches, qui écoutent aussi la fenêtre en capture), et arrêté net (stopImmediatePropagation).
-    // Le menu ouvert, il le referme (la navigation du launcher : Retour).
+    // Le menu ouvert, il le referme (la navigation du launcher : Retour) ; une question ouverte aussi, sans y répondre.
     // UNE TOUCHE RÉGLÉE SUR HOME (`#946`, issue #130), seule ou en accord, fait de même par le même chemin : elle ouvre le
-    // menu comme le bouton Home (`onHome`) et n'atteint pas le jeu, sur les trois plateformes. La correspondance est celle
+    // menu comme le bouton Home (`onHome`) et n'atteint pas le jeu, sur les trois plateformes ; elle le referme aussi
+    // (`#1031`), sauf une touche dont le menu se sert (MENU_KEYS) ou qui s'écrit dans un champ. La correspondance est celle
     // du clavier pour la manette virtuelle de la partie (`padControllerOf`), lue une fois ici.
     const padController = padControllerOf(session);
     useEffect(() => {
@@ -1273,12 +1319,10 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                 return;
             }
             held.add(event.code);
-            if (panelsRef.current.length > 0) {
-                return;
-            }
             const home = Boolean(padController) && menuInputHeld(getCachedKeyMapping(getKeyboardDeviceId(), padController), held, event.code);
+            const open = Boolean(menuRef.current) || sheetCount() > 0;
 
-            if (event.key !== "Escape" && !home) {
+            if (open ? !home || padsListening() || typing(document.activeElement) || MENU_KEYS.has(event.key) : event.key !== "Escape" && !home) {
                 return;
             }
             event.preventDefault();
@@ -1307,7 +1351,8 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     // manette, la prendre) restent.
     const overlayTextVisible = useIdleVisibility(true);
     const overlayTextStyle = { opacity: overlayTextVisible ? 1 : 0, transition: "opacity 300ms ease" };
-    const isPadVisible = Boolean(drivesPad && switches.isControllerVisible && controller?.Component);
+    // Un clavier ouvert (`#1101`) : la manette dessinée et les ronds lui laissent la place.
+    const isPadVisible = Boolean(drivesPad && switches.isControllerVisible && controller?.Component && !writing.covered);
     // Le voyage dans le temps à l'écran (chantier 69) : ce que le cœur sait faire (`timeTravelProps`), pour le
     // propriétaire qui joue ; les deux s'excluent, comme dans le menu d'avant.
     const ownerPlays = myRole === "owner" && !isWatching && (session.platform === "retrogaming" || session.platform === "device");
@@ -1328,12 +1373,11 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         key: "pw-mic", icon: voice.you.mic ? "bi-mic-fill" : "bi-mic-mute", label: t("play.voice.mic"), on: Boolean(voice.you.mic),
         toggle: () => voice.toggleMic(!voice.you.mic),
     } : null;
-    // LES RACCOURCIS DU DOIGT (`#841` ; le porteur, 2026-12-07 : « des nouvelles icônes (pour activer/désactiver) à côté des
-    // fast-forward et rewind pour : fullscreen, son, micro, manette à l'écran, performance compact », puis « ces boutons
-    // shortcuts ne sont pas utiles quand une manette est connectée ou quand on stream sur un écran télé. On ne peut les
-    // atteindre que quand l'écran est tactile », puis « Remplace le bouton son par micro […] le son on peut coupé par le
-    // telephone directement tandis que le micro non ») : le plein écran, la manette à l'écran et la vue discrète des
-    // mesures, les mêmes bascules que le menu ; le son reste au menu (le téléphone a ses touches), sa place est au micro.
+    // LES RACCOURCIS DU DOIGT (`#841`), ET EUX SEULS (le porteur, 2026-12-30 : « Enlève les boutons Save et load. Il ne faut avoir
+    // que : Remind (quand c'est possible), Forward (quand c'est possible), fullscreen, manette virtuelle visible, mute/unmute et
+    // stats discret ») : le retour et l'avance rapides, le plein écran, la manette à l'écran, le son du jeu — le micro à côté, quand
+    // quelqu'un peut l'entendre — et la vue discrète des mesures, les mêmes bascules que le menu. Sauver et charger d'un geste restent à
+    // M1 et M2 d'une manette, le pavé tactile est dans « Manettes », la chaleur et la batterie de l'appareil dans la vue discrète.
     // LA RÈGLE, UNE FOIS : L'ÉCRAN, ET LUI SEUL (`#904` ; le porteur, 2026-12-08 : « la règle c'est de les afficher quand
     // l'écran c'est un touchscreen et ne pas les afficher quand ça ne l'est pas. L'affichage ne dépend pas de la manette
     // connectée ou pas. Mais de l'écran », puis « Ça reste sur l'écran car l'écran du téléphone est un touchscreen ») : un
@@ -1347,7 +1391,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     const travelOnScreen = byFinger;
     // LES BASCULES, définies une fois : ces ronds au doigt, et les boutons Home, M1 et M2 d'une manette (#105, plus bas).
     const toggles = {
-        fullscreen: can("fullscreen") && (() => switchesStore.setValues({ isFullscreen: !switches.isFullscreen })),
+        fullscreen: offersFullscreen() && (() => switchesStore.setValues({ isFullscreen: !switches.isFullscreen })),
         pad: drivesPad && !isWatching && controller?.Component && (() => switchesStore.setValues({ isControllerVisible: !switches.isControllerVisible })),
         compact: !watchOnly && (() => switchesStore.setValues({ isCompactStatsVisible: !switches.isCompactStatsVisible, isResourceMonitoringVisible: false })),
     };
@@ -1359,28 +1403,34 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         key: "pw-pad", icon: "bi-controller", label: t("play.pad.label"), on: Boolean(switches.isControllerVisible),
         toggle: toggles.pad,
     };
-    // LE PAVÉ TACTILE À L'ÉCRAN, À CÔTÉ (le porteur, 2026-12-09 : « rajouter le bouton show/hide touchpad dans le menu
-    // Manette et dans les boutons de l'écran ») : la même bascule que sa ligne du menu.
-    const touchpadButton = byFinger && drivesPad && !isWatching && hasTouchpad && {
-        key: "pw-touchpad", icon: "bi-hand-index", label: t("play.touchpad.label"), on: Boolean(switches.isTouchpadVisible),
-        toggle: () => switchesStore.setValues({ isTouchpadVisible: !switches.isTouchpadVisible }),
+    const soundButton = byFinger && can("pageAudio") && {
+        key: "pw-sound", icon: switches.isSoundEnabled ? "bi-volume-up" : "bi-volume-mute", label: t("play.sound.label"), on: Boolean(switches.isSoundEnabled),
+        toggle: () => switchesStore.setValues({ isSoundEnabled: !switches.isSoundEnabled }),
     };
     const compactButton = byFinger && toggles.compact && {
         key: "pw-compact", icon: "bi-speedometer2", label: t("play.stats.compact"), on: Boolean(switches.isCompactStatsVisible),
         toggle: toggles.compact,
+    };
+    // SAUVER ET CHARGER D'UN GESTE (chantier 111 ; `#1042`) : M1 et M2 d'une manette, dans le premier emplacement qu'on remplit soi-même
+    // (#auto s'écrit en partant) ou celui que leur réglage nomme, sans confirmation. Charger demande d'être seul (`needsSolo`).
+    const states = ownerPlays && input.extraProps?.saves;
+    const quickStates = {
+        save: states && ((slot = QUICK_SLOT) => saveStateNow(states, slot, context, t)),
+        load: states && ((slot = QUICK_SLOT) => loadStateNow(states, slot, context, t)),
     };
     // AUCUN BOUTON PAR-DESSUS L'IMAGE SUR GAMEFLEX OS (le porteur, 2026-12-07, `#870` : « Sur l'os, il faut enlever les
     // bouton sur l'écran du streaming. Comme fast-forward et backwards et autres qu'on va rajouter ») : la fenêtre en
     // kiosque le déclare (`consoleWindow`) ; on y joue à la manette, tout passe par le menu. SAUF SUR UN ÉCRAN TACTILE
     // (le porteur, 2026-12-08 : « les boutons s'affichent dans le menu quand on n'est pas sur du touchscreen. Quand on est
     // sur du touchscreen on revoit les boutons des 2 côtés ») : la règle d'une seule place (`offersTouchControls`).
-    const leftButtons = !offersTouchControls() ? [] : [...(travelOnScreen ? timeTravel : []), fullscreenButton, micButton, padButton, touchpadButton, compactButton].filter(Boolean);
+    const leftButtons = !offersTouchControls() ? [] : [...(travelOnScreen ? timeTravel : []), fullscreenButton, padButton, soundButton, micButton, compactButton].filter(Boolean);
 
     // LES BOUTONS HOME, M1 ET M2 D'UNE MANETTE (#105 ; le porteur, 2026-12-09 : « c'est des boutons à action aussi ») :
     // l'action que Réglages › Manettes leur donne, à l'appui, le menu fermé — Home ouvre le menu par défaut (`onHome`, la
     // fenêtre PS / Menu sur le Remote Play). Les bascules sont celles des ronds et du menu ; la sauvegarde et le chargement
     // rapides, ceux des sauvegardes d'état du menu, sans confirmation (« pouvoir sauvegarder juste en cliquant dessus »).
-    // Une action que la partie n'a pas (le retour rapide d'une PS5, la souris d'une console) le dit. Revenir à l'accueil
+    // Une action que la partie n'a pas (le retour rapide d'une PS5, la souris d'une console) le dit. LE MENU OUVERT, SEUL
+    // CELUI DU MENU AGIT : il le referme (`#1031`). Revenir à l'accueil
     // (`#946`, issue #130 ; le porteur, 2026-12-10 : « retour accueil (quitte le jeu et laisse tourner la session) ») : le
     // départ de « Quitter et laisser la partie tourner », vers l'accueil, sans rien sauver ni demander.
     const padActions = {
@@ -1391,12 +1441,15 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         ...toggles,
         mic: micButton?.toggle,
         mouse: session.platform === "streamex" && input.extraProps?.mouseMode && (() => switchesStore.setValues({ isMouseMode: !switches.isMouseMode })),
-        save: ownerPlays && input.extraProps?.saves && ((slot) => saveStateNow(input.extraProps.saves, slot, context, t)),
-        load: ownerPlays && input.extraProps?.saves && ((slot) => loadStateNow(input.extraProps.saves, slot, context, t)),
+        ...quickStates,
     };
-    usePadActions(overlays === 0, (action) => {
+    usePadActions((action) => {
         const [name, slot] = action.split(":");
         const run = padActions[name];
+
+        if (overlays > 0 && name !== "menu") {
+            return;
+        }
 
         if (!run) {
             context.toast.open(t("gamepads.buttons.unavailable"), { variant: "error" });
@@ -1404,19 +1457,11 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
             return;
         }
         run(slot === undefined ? undefined : Number(slot));
-    }, padController);
-    // LA CHALEUR ET LA BATTERIE DE L'APPAREIL QU'ON TIENT, parmi les ronds qu'on déplie : dans l'application seulement
-    // (un navigateur n'en a pas).
-    const devicePower = !isHandheld ? [] : [
-        { value: statsResult?.device?.temperatureCelsius, unit: "°", icon: "bi-thermometer-half", label: "play.stats.temperature" },
-        { value: statsResult?.device?.batteryPercent, unit: "%",
-            icon: statsResult?.device?.batteryPercent >= 80 ? "bi-battery-full" : statsResult?.device?.batteryPercent >= 30 ? "bi-battery-half" : "bi-battery",
-            label: "play.stats.battery" },
-    ].filter(({ value }) => typeof value === "number" && Number.isFinite(value));
+    }, { controllerName: padController, navigating: overlays > 0 });
     // Les ronds qu'on déplie (`#926`) : repliés au départ ; le retour ou l'avance rapide allumé les garde allumés (`stays` ;
     // `#886` : « Seul exception pour les rewind et fast-forward »).
     const [buttonsOpen, setButtonsOpen] = useState(false);
-    const moreButtons = leftButtons.length + devicePower.length > 0;
+    const moreButtons = leftButtons.length > 0;
     const fading = useFadingButtons(playing && !leftButtons.some(({ stays, on }) => stays && on));
     // REPLIÉS EN S'ESTOMPANT (le porteur, 2026-12-09, en recette : « il faut que ça se replie automatiquement quand on fade
     // out. C'est pour éviter de cacher la vue ») : estompés, il ne reste que le chevron et le menu.
@@ -1426,9 +1471,14 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
         }
     }, [fading.faded]);
 
-    // L'écran du lancement couvre la page jusqu'à l'image du JEU et la manette prête ; un spectateur
-    // (pas de lancement) attend l'image seule — il n'aura jamais de manette.
-    const launchShown = (launchId || isWatching) && !(sawPicture && introLive && (kernelPrivateReady || !launchId));
+    // L'écran du lancement couvre la page jusqu'à l'image du JEU et la manette prête ; un spectateur (pas de lancement) attend
+    // l'image seule — il n'aura jamais de manette. QUI REVIENT À UNE PARTIE QUI NE MONTRE ENCORE RIEN l'a aussi (`waitPhase`).
+    // LE JEU VU UNE FOIS, IL NE REVIENT PLUS : une négociation reprise (un réseau qui change) garde la partie à l'écran.
+    const gameArrived = sawPicture && gameLive && (kernelPrivateReady || !launchId);
+    const gameSeen = useRef(false);
+    gameSeen.current = gameSeen.current || gameArrived;
+    const launchShown = !gameSeen.current && Boolean(launchId || isWatching || (waitPhase && waitPhase !== "live"));
+    const [launchPresent, launchLeaves] = useLeavingLaunch(launchShown);
 
     // LE RACCOURCI SE DIT, une fois, à qui joue avec une manette — quand le jeu est à l'écran.
     const gamepadTipRef = useRef(false);
@@ -1441,14 +1491,16 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
     }, [hasPhysicalGamepad, drivesPad, launchShown]);
 
     return (
-        <div ref={shellRef} className={`play ${switches.isFullscreen ? "fullscreen" : ""}`} style={{
+        <div ref={shellRef} className={`play ${switches.isFullscreen ? "fullscreen" : ""} ${menu ? "gf-menu" : ""} ${menu?.path ? "gf-menu-in" : ""} ${launchPresent ? "gf-launching" : ""}`} style={{
             // La vue discrète sous la vidéo, en portrait : le pavé tactile seul descend d'autant (Controllers.jsx).
             "--gameflex-stats-strip-height": isPortraitLayout && switches.isCompactStatsVisible ? `${STATS_STRIP_HEIGHT}px` : "0px",
+            // Debout et en plein écran, l'image commence sous la caméra, qui en cacherait un morceau ; couché, elle est dans la bande noire du côté.
+            paddingTop: isPortraitLayout ? "env(safe-area-inset-top)" : null,
             ...rotationSurfaceStyle(rotateSurface, isPortraitViewport),
         }}>
                 <SessionStream
+                    style={writing.picture}
                     sessionId={childSessionId}
-                    t={t}
                     screenRef={screenRef}
                     fillHeight
                     // L'AUTHENTIFICATION décide du canal d'entrée, jamais le rôle : renégocier au changement
@@ -1458,22 +1510,21 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                     // La voix : la page d'un compte la négocie ; « Entendre les autres » coupé, ses voix se taisent ici.
                     voice={!watchOnly && Boolean(viewerUsername)}
                     voicesMuted={!voice.hearing}
-                    launch={launchId}
                     muted={!switches.isSoundEnabled}
                     onVideoSilent={setVideoSilent}
                     onQuality={(state) => {
                         switchesStore.setValues({ videoStreams: state.streams, videoCurrent: state.current, videoWant: state.want });
 
-                        if (!introToldRef.current) {
-                            setIntroLive(true);
+                        if (!phaseToldRef.current) {
+                            setGameLive(true);
                         }
                     }}
-                    onIntro={(introAt, game, expect) => {
-                        introToldRef.current = true;
-                        setIntroPhase(introAt);
-                        setIntroLive(introAt === "live");
-                        setGameLoading(introAt === "hold" && game === "loading");
-                        setSlowStart(introAt === "hold" && expect === "minutes");
+                    onPhase={(at, loading, expect) => {
+                        phaseToldRef.current = true;
+                        setWaitPhase(at);
+                        setGameLive(at === "live");
+                        setGameLoading(at === "hold" && loading === "loading");
+                        setSlowStart(at === "hold" && expect === "minutes");
                     }}
                     onViewerReady={() => {
                         setViewerReady(true);
@@ -1491,27 +1542,22 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                         ...input.gatewayProps,
                         // Le filtre de l'image (#929) : le rétro seulement, les autres flux arrivent à la taille du jeu.
                         pictureFilter: session.platform === "retrogaming" ? switches.pictureFilter : "sharp",
-                        onFirstVideoTrack: (...args) => {
-                            setShellStream(screenRef.current?.videoElement?.srcObject || null);
-                            input.gatewayProps?.onFirstVideoTrack?.(...args);
-                        },
                         onFirstPicture: (...args) => {
                             setSawPicture(true);
                             input.gatewayProps?.onFirstPicture?.(...args);
                         },
                     }}
-                    showOverlay={phase !== "live" && !launchShown}
-                    connectingLabel={phase === "live" ? OVERLAY_HIDDEN : t(`play.phase.${phase}`)}
                 >
                     {/* Sous la vidéo, en portrait : la vue discrète, puis la marque (le porteur, 2026-11-03 et
                         2026-11-10). Une surface tournée est un paysage : la vidéo y prend tout. */}
                     {isPortraitLayout && (
-                        <>
+                        <div className="play-under">
                             {switches.isCompactStatsVisible && <StatsStrip stats={statsResult} session={session} layout="portrait" />}
                             <div className="text-center text-white text-opacity-50 small py-1 pe-none">{t("play.brand")}</div>
-                        </>
+                        </div>
                     )}
                 </SessionStream>
+                {writing.field}
 
                 {/* LES PERFORMANCES : le panneau en haut, sur un voile ; en paysage, la vue discrète en haut — dans la
                     colonne centrale quand la manette à l'écran est là (le haut de L2/R2 sortirait de l'écran). */}
@@ -1551,7 +1597,7 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                         <PadLookContext.Provider value={PAD_LOOK}>
                             <TouchpadShownContext.Provider value={Boolean(switches.isTouchpadVisible)}>
                                 {isPadVisible && controller.Component}
-                                {drivesPad && !switches.isControllerVisible && fingerScreen && controller?.Component && (
+                                {drivesPad && !switches.isControllerVisible && !writing.covered && fingerScreen && controller?.Component && (
                                     <TouchpadOnlyContext.Provider value={isPortraitLayout ? "portrait" : "landscape"}>{controller.Component}</TouchpadOnlyContext.Provider>
                                 )}
                             </TouchpadShownContext.Provider>
@@ -1582,14 +1628,13 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                     (bottom: 15px et right: 15px). Le bouton le plus à droite c'est le le menu et celui à gauche c'est un bouton
                     […] qui va afficher les autres bouton », puis, le dessin vu, « les chevrons devaient être : chevron-left quand
                     c'est plié et chevron-right quand c'est déplié ») : le menu, qu'un appui ouvre, et à sa gauche le chevron
-                    qui déplie les autres — les raccourcis du doigt (le retour et l'avance rapides, le plein écran, le micro, la
-                    manette à l'écran, la vue discrète des mesures), la chaleur et la batterie de l'appareil qu'on tient. Le
+                    qui déplie les autres, les raccourcis du doigt (`leftButtons`, plus haut). Le
                     chevron n'est là que s'il y a quelque chose à déplier ; déplié, la ligne le reste jusqu'au chevron, ou
                     jusqu'à ce qu'ils s'estompent. Ils s'estompent à 25 % trois secondes après le dernier appui sur eux, et
                     seul un appui sur eux les rallume (useFadingButtons). Home à la manette et Échap au clavier ouvrent le
                     menu sans eux. Le menu est premier dans la page : la ligne part du coin vers la gauche (`row-reverse`,
                     launcher.css), les autres viennent donc dans l'ordre inverse de leur place à l'écran. */}
-                <div className="play-buttons" data-faded={fading.faded ? "true" : "false"} {...fading.handlers}>
+                {!writing.covered && <div className="play-buttons" data-faded={fading.faded ? "true" : "false"} {...fading.handlers}>
                     <button type="button" className="play-btn" data-nav data-key="pw-menu" aria-label={t("play.menu.open")} title={t("play.menu.open")} onClick={openMenu}>
                         <i className="bi bi-list"></i>
                     </button>
@@ -1600,18 +1645,12 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                             <i className={`bi ${buttonsOpen ? "bi-chevron-right" : "bi-chevron-left"}`}></i>
                         </button>
                     )}
-                    {buttonsOpen && [...devicePower].reverse().map(({ value, unit, icon, label }) => (
-                        <div key={label} className="play-btn play-power" title={t(label)} aria-label={`${t(label)} ${Math.round(value)}${unit}`}>
-                            <i className={`bi ${icon}`}></i>
-                            <span className="fw-semibold">{Math.round(value)}{unit}</span>
-                        </div>
-                    ))}
                     {buttonsOpen && [...leftButtons].reverse().map(({ key, icon, label, on, toggle }) => (
                         <button key={key} type="button" className="play-btn" data-nav data-key={key} aria-pressed={on} aria-label={label} title={label} onClick={toggle}>
                             <i className={`bi ${icon}`}></i>
                         </button>
                     ))}
-                </div>
+                </div>}
                 {/* LE RETOUR OU L'AVANCE RAPIDE ALLUMÉ DEPUIS LE MENU, AU MILIEU DE L'ÉCRAN (`#881` ; le porteur : « rajouter le
                     texte du genre "Appuyer sur une touche pour revenir à la normale" au centre de l'écran ») : pas quand ses
                     boutons sont à l'écran, où le bouton enfoncé le dit. */}
@@ -1623,26 +1662,18 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                     </div>
                 )}
 
-                {launchShown && (
-                    <PlayLaunch
-                        label={t(launchId ? "play.launching" : "play.connecting")}
-                        steps={[...(launchId ? [...launchSteps, ...childSteps] : WATCH_LAUNCH_STEPS), ...(introStep ? [{ step: introStep }] : [])]}
-                        backdrop={launchId ? { launch: { streamId: launchId, username: viewerUsername } } : (shellStream ? { stream: shellStream } : null)}
-                        onCancel={cancelLaunch}
-                    />
-                )}
-                {/* L'INTRO TENUE, par tout autre chemin (#520) : la même ligne, seule, par-dessus la vidéo. */}
-                {!launchShown && !(launchId || isWatching) && introStep && (
-                    <div className="play-launch pe-none" style={{ background: "none" }}>
-                        <div className="play-line"><span className="fw-semibold">{t(`streaming.connection.step.${introStep}`)}</span></div>
-                    </div>
+                {launchPresent && (
+                    <PlayLaunch game={game} label={t(launchId ? "play.launching" : "play.connecting")} done={launchLeaves} onCancel={cancelLaunch}
+                        steps={[...(launchId ? [...launchSteps, ...childSteps] : WATCH_LAUNCH_STEPS), ...(waitStep ? [{ step: waitStep, detail: coreNotice && t(coreNotice) }] : [])]} />
                 )}
 
-                <PlayNotices notices={notices} />
-                <Bell visible={notifications.bellVisible && !panels.includes("menu")} onOpen={openMenu} />
+                {!launchShown && <GameBands notifications={notifications} nameOf={nameOf} afk={afk} onAfk={answerAfk} phase={phase} onlyAfk={Boolean(menu)} />}
 
-                {panels.includes("menu") && (
+                {menu && (
                     <PlayMenu
+                        menu={menu}
+                        onGo={goMenu}
+                        onClose={closeMenu}
                         session={session}
                         user={user}
                         input={input}
@@ -1654,14 +1685,12 @@ export default function PlayShell({ user, token, session, notices, setTerminateR
                         departed={departed}
                         notifications={notifications}
                         loan={childLoan}
+                        installStep={installStep}
                         context={context}
-                        panels={panels}
-                        openPanel={openPanel}
-                        closePanel={closePanel}
-                        closeMenu={closeMenu}
                         onQuit={quit}
                         quitStore={quitStore}
                         othersPlay={othersPlay}
+                        needsSolo={needsSolo}
                         watchOnly={watchOnly}
                         hostName={hostName}
                         voice={voice}

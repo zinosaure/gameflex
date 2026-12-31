@@ -57,17 +57,31 @@ type Account struct {
 	Blocked bool `json:"blocked"`
 }
 
-// TokenState — une connexion vers le compte : la génération de son jeton (régénéré, elle change ; révoquée, elle part
-// de la liste) et son échéance — zéro pour une connexion « jusqu'à déconnexion » (chantier 100), qui arrive sans.
+// TokenState — une connexion vers le compte : la génération de son jeton (révoquée, elle part de la liste),
+// l'exigence de « Mon code PIN de fédération » avant chaque lancement (chantier 107), et « Ce serveur peut
+// m'administrer » (le porteur, 2026-12-25) : ses sessions d'administration valent tant qu'il est allumé. Sans échéance :
+// elle vaut tant qu'elle est là.
 type TokenState struct {
-	Generation string    `json:"generation"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	Generation  string `json:"generation"`
+	PinRequired bool   `json:"pin_required"`
+	RemoteAdmin bool   `json:"remote_admin"`
 }
 
-// tokenValid — une connexion de cette génération vaut-elle encore, maintenant ? Sans échéance, tant qu'elle est là.
-func tokenValid(tokens []TokenState, generation string, now time.Time) bool {
+// tokenOf — la connexion de cette génération, si elle est encore là.
+func tokenOf(tokens []TokenState, generation string) (TokenState, bool) {
 	for _, token := range tokens {
-		if generation != "" && token.Generation == generation && (token.ExpiresAt.IsZero() || now.Before(token.ExpiresAt)) {
+		if generation != "" && token.Generation == generation {
+			return token, true
+		}
+	}
+
+	return TokenState{}, false
+}
+
+// tokensRetired — une connexion de `before` est-elle partie de `after` (révoquée) ?
+func tokensRetired(before, after []TokenState) bool {
+	for _, token := range before {
+		if _, present := tokenOf(after, token.Generation); !present {
 			return true
 		}
 	}
@@ -75,16 +89,13 @@ func tokenValid(tokens []TokenState, generation string, now time.Time) bool {
 	return false
 }
 
-// tokensRetired — une connexion de `before` est-elle partie, régénérée ou raccourcie dans `after` ? Passer à « jusqu'à
-// déconnexion » ne raccourcit rien ; en revenir à une échéance, si.
-func tokensRetired(before, after []TokenState) bool {
-	kept := make(map[string]time.Time, len(after))
-	for _, token := range after {
-		kept[token.Generation] = token.ExpiresAt
-	}
+// adminsRetired — une connexion de `before` qui administrait ne le fait-elle plus dans `after` (coupée, ou révoquée) ?
+func adminsRetired(before, after []TokenState) bool {
 	for _, token := range before {
-		until, present := kept[token.Generation]
-		if !present || (!until.IsZero() && (token.ExpiresAt.IsZero() || until.Before(token.ExpiresAt))) {
+		if !token.RemoteAdmin {
+			continue
+		}
+		if kept, present := tokenOf(after, token.Generation); !present || !kept.RemoteAdmin {
 			return true
 		}
 	}
@@ -102,6 +113,9 @@ type Change struct {
 	// ou raccourcie : les sessions qu'elle avait ouvertes depuis un autre
 	// serveur tombent (FederatedValid dit lesquelles), les autres restent.
 	TokenRetired []string
+	// AdminRetired — les comptes dont une connexion n'administre plus (le porteur, 2026-12-25 : l'interrupteur coupé, la
+	// connexion révoquée) : ses sessions d'administration tombent (AdminValid dit lesquelles).
+	AdminRetired []string
 	// Revoked — les comptes dont la génération des sessions a avancé (chantier
 	// 55) : les canaux d'une génération plus ancienne tombent, celui d'un jeton
 	// neuf reste. Son nom → la nouvelle génération.
@@ -123,8 +137,8 @@ type Change struct {
 
 // Empty — rien à couper.
 func (change Change) Empty() bool {
-	return len(change.Deleted) == 0 && len(change.Demoted) == 0 && len(change.TokenRetired) == 0 && len(change.Revoked) == 0 &&
-		len(change.GamesEnded) == 0 && len(change.Erased) == 0
+	return len(change.Deleted) == 0 && len(change.Demoted) == 0 && len(change.TokenRetired) == 0 && len(change.AdminRetired) == 0 &&
+		len(change.Revoked) == 0 && len(change.GamesEnded) == 0 && len(change.Erased) == 0
 }
 
 // Store — la copie des comptes.
@@ -132,14 +146,8 @@ type Store struct {
 	mu     sync.RWMutex
 	ready  bool
 	byName map[string]Account
-	now    func() time.Time
-	// accesses, disabled — les consoles de chaque accès délivré, et celles coupées pour tout le serveur (chantier 66),
-	// arrivées avec les comptes.
-	accesses map[int64][]string
+	// disabled — les consoles coupées pour tout le serveur (chantier 66), arrivées avec les comptes.
 	disabled []string
-	// adminAccesses — les accès délivrés qui laissent administrer (chantier 73) : une session venue par l'un d'eux, avec
-	// le jeton d'un administrateur, garde son rang. Accordé accès par accès, jamais pour tout le serveur.
-	adminAccesses map[int64]bool
 
 	// OnChange — appelé après chaque liste qui retire quelque chose.
 	OnChange func(Change)
@@ -152,7 +160,7 @@ type Store struct {
 
 // New — une copie vide : tout jeton valide passe jusqu'à la première liste.
 func New() *Store {
-	return &Store{byName: map[string]Account{}, now: time.Now}
+	return &Store{byName: map[string]Account{}}
 }
 
 // Ready — une liste est-elle arrivée ?
@@ -192,6 +200,9 @@ func (store *Store) Replace(list []Account, deleted ...string) Change {
 				if tokensRetired(before.Tokens, after.Tokens) {
 					change.TokenRetired = append(change.TokenRetired, name)
 				}
+				if adminsRetired(before.Tokens, after.Tokens) {
+					change.AdminRetired = append(change.AdminRetired, name)
+				}
 				if after.SessionGeneration > before.SessionGeneration {
 					if change.Revoked == nil {
 						change.Revoked = map[string]int{}
@@ -229,14 +240,16 @@ func (store *Store) Replace(list []Account, deleted ...string) Change {
 // compte supprimé puis recréé sous ce nom a un autre identifiant, et les
 // jetons de l'ancien ne sont pas à lui (#601) —, le rang est le sien (une
 // rétrogradation mord tout de suite), et une session ouverte par jeton suit
-// son jeton — jamais administrateur. Le service d'identité met `sub` dans
-// tout jeton qu'il signe.
+// son jeton, au rang de joueur (chantier 107) ; sa session d'administration
+// (`admin`) suit « Ce serveur peut m'administrer », au rang du compte (le
+// porteur, 2026-12-25). Le service d'identité met `sub` dans tout jeton qu'il
+// signe.
 //
 // `generation` est celle des sessions que porte le jeton (chantier 55) : plus
 // ancienne que celle du compte, la session a été coupée. Plus récente, elle
 // passe : seul le service d'identité signe, et le jeton neuf d'un appareil qui
 // vient de couper les autres peut arriver ici avant la liste qui le dit.
-func (store *Store) Admit(username, subject, fed string, access int64, generation, claimedRole int) (int, bool) {
+func (store *Store) Admit(username, subject, fed string, admin bool, generation, claimedRole int) (int, bool) {
 	store.mu.RLock()
 	defer store.mu.RUnlock()
 
@@ -256,18 +269,47 @@ func (store *Store) Admit(username, subject, fed string, access int64, generatio
 	if generation < account.SessionGeneration {
 		return 0, false
 	}
+	// UNE CONNEXION JOUE (chantier 107) : sa session, au rang de joueur, quel que soit le compte. Sa session
+	// d'administration (le porteur, 2026-12-25 : « Ce serveur peut m'administrer ») garde le rang du compte tant que
+	// l'interrupteur est allumé et que le compte administre ; sinon elle ne passe plus. Jamais root (rang 0).
 	if fed != "" {
-		if !tokenValid(account.Tokens, fed, store.now()) {
+		token, valid := tokenOf(account.Tokens, fed)
+		if !valid {
 			return 0, false
 		}
-		if store.adminAccesses[access] {
-			return account.RoleLevel, true
+		if !admin {
+			return RoleUser, true
+		}
+		if !token.RemoteAdmin || account.RoleLevel != RoleAdmin {
+			return 0, false
 		}
 
-		return RoleUser, true
+		return account.RoleLevel, true
+	}
+	if admin {
+		return 0, false
 	}
 
 	return account.RoleLevel, true
+}
+
+// AdminValid — la connexion de génération `fed` de ce compte permet-elle encore de l'administrer d'ailleurs ? Avant
+// toute liste : oui. Les coupures d'un interrupteur coupé (AdminRetired) ne ferment que les canaux des sessions
+// d'administration qu'elle ne porte plus.
+func (store *Store) AdminValid(username, fed string) bool {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	if !store.ready {
+		return true
+	}
+	account, known := store.byName[username]
+	if !known {
+		return false
+	}
+	token, valid := tokenOf(account.Tokens, fed)
+
+	return valid && token.RemoteAdmin && account.RoleLevel == RoleAdmin
 }
 
 // FederatedValid — la connexion de génération `fed` de ce compte vaut-elle encore ? Avant toute liste : oui. Les
@@ -281,7 +323,27 @@ func (store *Store) FederatedValid(username, fed string) bool {
 	}
 	account, known := store.byName[username]
 
-	return known && tokenValid(account.Tokens, fed, store.now())
+	if !known {
+		return false
+	}
+	_, valid := tokenOf(account.Tokens, fed)
+
+	return valid
+}
+
+// PinRequired — la connexion de génération `fed` de ce compte exige-t-elle « Mon code PIN de fédération » avant un
+// lancement ? Tant qu'aucune liste n'est arrivée, ou pour une connexion qu'elle ne nomme pas, oui : seul le service des
+// comptes en juge alors (la porte des lancements le lui demande), et un code exigé ne se saute jamais.
+func (store *Store) PinRequired(username, fed string) bool {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	if !store.ready {
+		return true
+	}
+	token, known := tokenOf(store.byName[username].Tokens, fed)
+
+	return !known || token.PinRequired
 }
 
 // DisplayName — le nom affiché de ce compte, vide tant qu'aucune liste n'est arrivée ou pour un compte qu'elle ne nomme
@@ -313,19 +375,6 @@ func (store *Store) Grants(username string) (grants []string, known bool) {
 	return account.Consoles, true
 }
 
-// AccessGrants — ce que l'accès délivré `id` laisse lancer (chantier 66). `known` faux tant qu'aucune liste n'est
-// arrivée (la promesse de internal/auth : tout passe) ; un accès que la liste ne nomme pas — révoqué — n'ouvre rien.
-func (store *Store) AccessGrants(id int64) (grants []string, known bool) {
-	store.mu.RLock()
-	defer store.mu.RUnlock()
-
-	if !store.ready {
-		return nil, false
-	}
-
-	return store.accesses[id], true
-}
-
 // DisabledConsoles — les consoles coupées pour tout le serveur (chantier 66) ; vide avant la première liste.
 func (store *Store) DisabledConsoles() []string {
 	store.mu.RLock()
@@ -348,27 +397,11 @@ func (store *Store) ConsoleDisabled(consoleID string) bool {
 	return false
 }
 
-// SetRights — les accès et les consoles coupées d'une liste (chantier 66), et les accès qui laissent administrer (chantier 73).
-func (store *Store) SetRights(accesses []Access, disabled []string) {
-	byID := make(map[int64][]string, len(accesses))
-	admins := map[int64]bool{}
-	for _, access := range accesses {
-		byID[access.ID] = access.Consoles
-		if access.RemoteAdmin {
-			admins[access.ID] = true
-		}
-	}
+// SetDisabled — les consoles coupées d'une liste (chantier 66).
+func (store *Store) SetDisabled(disabled []string) {
 	store.mu.Lock()
-	store.accesses, store.disabled, store.adminAccesses = byID, append([]string{}, disabled...), admins
+	store.disabled = append([]string{}, disabled...)
 	store.mu.Unlock()
-}
-
-// Access — un accès délivré, tel que le service d'identité le décrit : ce qu'il laisse lancer.
-type Access struct {
-	ID       int64    `json:"id"`
-	Consoles []string `json:"consoles"`
-	// RemoteAdmin — un administrateur venu par cet accès garde son rang (chantier 73).
-	RemoteAdmin bool `json:"remote_admin"`
 }
 
 // Follow — se tenir à la liste du service d'identité : ouvrir son canal,
@@ -424,7 +457,6 @@ func (store *Store) follow(ctx context.Context, url, secret string) bool {
 			Type             string    `json:"type"`
 			Accounts         []Account `json:"accounts"`
 			Deleted          []string  `json:"deleted"`
-			Accesses         []Access  `json:"accesses"`
 			DisabledConsoles []string  `json:"disabledConsoles"`
 		}
 		if json.Unmarshal(raw, &message) != nil {
@@ -441,7 +473,7 @@ func (store *Store) follow(ctx context.Context, url, secret string) bool {
 		if message.Type != "accounts" {
 			continue
 		}
-		store.SetRights(message.Accesses, message.DisabledConsoles)
+		store.SetDisabled(message.DisabledConsoles)
 		change := store.Replace(message.Accounts, message.Deleted...)
 		received = true
 		if !change.Empty() {

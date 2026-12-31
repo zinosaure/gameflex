@@ -183,41 +183,6 @@ func New(options Options) (*Service, error) {
 	}, nil
 }
 
-// TokenForOwner — un jeton d'identité pour le compte du propriétaire (voir
-// ownerAccount).
-//
-// Frappé PAR LE SERVICE et non par l'hôte, pour une raison qu'on a apprise à
-// nos dépens : ce service lit la claim `sub` (l'identifiant de la ligne) et va
-// chercher l'utilisateur en base. Un jeton signé à côté, qui ne porte que le
-// nom, se fait rejeter par /api/v1/auth/me — et la page retombe sur un écran de
-// connexion, sur un appareil qui n'a personne à qui demander un mot de passe
-// (2026-09-01).
-//
-// Les deux claims sont donc remplies par le même code que côté serveur : ce
-// jeton est un vrai jeton de compte, et le nom qu'il porte est celui de la
-// base.
-func (service *Service) TokenForOwner() (string, error) {
-	var (
-		id   int64
-		name string
-		role int
-	)
-	if err := service.DB.QueryRow(ownerAccount).Scan(&id, &name, &role); err != nil {
-		return "", fmt.Errorf("embed: no owner account: %w", err)
-	}
-	// UN PROPRIÉTAIRE DÉSACTIVÉ OU SUSPENDU N'A PAS DE JETON (`#978`) : la console qui le reprenait au démarrage voyait
-	// son jeton refusé, revenait à la connexion, le reprenait, et tournait en rond. Refusé ici, la page montre la
-	// connexion : son mot de passe le réactive (Login.jsx).
-	var off int
-	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE id = ? AND (deactivated_at IS NOT NULL OR suspended_at IS NOT NULL)`,
-		id).Scan(&off); err != nil || off > 0 {
-		return "", fmt.Errorf("embed: the owner account %s cannot sign in (deactivated, suspended or unreadable): %v", name, err)
-	}
-
-	// À la génération de ses sessions (chantier 55), comme tout jeton du service.
-	return service.api.SessionToken(id)
-}
-
 // ownerAccount — le compte du propriétaire de l'appareil : SON compte
 // administrateur, le premier créé.
 //
@@ -233,46 +198,22 @@ func (service *Service) TokenForOwner() (string, error) {
 // compte de se désactiver (`#853`).
 const ownerAccount = api.OwnerAccountQuery
 
-// FederationServer — un serveur enregistré, JETON COMPRIS.
+// FederationServer — une ligne du registre des serveurs, JETONS COMPRIS (api.FederationServer) : un jumelage, ou
+// l'entrée d'un compte fédéré avec les comptes d'ici qui l'ont dans leur liste FE (Accounts).
 //
-// Le jeton ne sort jamais par l'API d'administration : c'est délibéré, il
-// ouvre le catalogue de quelqu'un d'autre. Mais il faut bien que quelque
-// chose l'utilise, et sur le téléphone ce quelque chose est le kernel, dans
-// le même processus.
-type FederationServer struct {
-	ID       int64  `json:"id"`
-	Link     string `json:"link"`
-	Token    string `json:"token"`
-	Hostname string `json:"hostname"`
-	Identity string `json:"identity"`
-	// RelayedBy — un serveur qu'un ami nous relaie (chantier 83) : le nom de cet ami ; vide pour un pair direct. Posé
-	// par l'hôte, jamais rangé dans la base.
-	RelayedBy string `json:"relayedBy,omitempty"`
-}
+// Les jetons ne sortent jamais par l'API d'administration : c'est délibéré, ils ouvrent le catalogue de quelqu'un
+// d'autre. Mais il faut bien que quelque chose les utilise, et sur le téléphone ce quelque chose est le kernel, dans le
+// même processus.
+type FederationServer = api.FederationServer
 
-// FederationServers rend les serveurs enregistrés. Une base sans
-// la table rend une liste vide plutôt qu'une erreur.
+// FederatedAccountEntry — un compte d'ici dans la liste FE d'un serveur, et son accès là-bas
+// (api.FederatedAccountEntry).
+type FederatedAccountEntry = api.FederatedAccountEntry
+
+// FederationServers — tout le registre (chantier 107) : les jumelages et les entrées des listes FE, ce que le kernel
+// du serveur lit par `/internal/federation/servers`.
 func (service *Service) FederationServers() ([]FederationServer, error) {
-	rows, err := service.DB.Query(
-		`SELECT id, link, token, hostname, identity FROM federation_servers ORDER BY id`,
-	)
-	if err != nil {
-		return nil, nil
-	}
-	defer rows.Close()
-
-	servers := []FederationServer{}
-	for rows.Next() {
-		var server FederationServer
-		if err := rows.Scan(
-			&server.ID, &server.Link, &server.Token, &server.Hostname, &server.Identity,
-		); err != nil {
-			return nil, fmt.Errorf("embed: read federation servers: %w", err)
-		}
-		servers = append(servers, server)
-	}
-
-	return servers, rows.Err()
+	return service.api.FederationRegistry()
 }
 
 // MetadataAccounts — les comptes des services de métadonnées (IGDB, SteamGridDB), EN CLAIR, pour le kernel du
@@ -486,8 +427,12 @@ func (service *Service) RoleOf(token string) (int, error) {
 // ErrTokenRefused — ce jeton de compte ne vaut pas (ou plus) ici.
 var ErrTokenRefused = api.ErrTokenRefused
 
-// ErrAccessRefused — le serveur qui ouvre la session ne présente aucun accès délivré valable (chantier 66).
-var ErrAccessRefused = api.ErrAccessRefused
+// ErrAccountSuspended, ErrAccountDeactivated — le compte de ce jeton est suspendu, ou désactivé (`#852`, `#853`) : des
+// ErrTokenRefused aussi, à tester avant lui.
+var (
+	ErrAccountSuspended   = api.ErrAccountSuspended
+	ErrAccountDeactivated = api.ErrAccountDeactivated
+)
 
 // TokenAccount — le compte d'un jeton : son nom, comment il s'affiche, ce qu'il
 // peut lancer (`*`, `retro`, des identifiants).
@@ -495,20 +440,22 @@ type TokenAccount struct {
 	Username    string
 	DisplayName string
 	Consoles    []string
-	// ExpiresAt — l'échéance de la connexion ; zéro pour « jusqu'à déconnexion » (chantier 100).
-	ExpiresAt time.Time
+	// PinRequired — ses parties demandent le code PIN de fédération du compte (le porteur, 2026-12-23).
+	PinRequired bool
+	// Generation — la génération de la connexion : celle que porte la session, et que VerifyConnectionPin reçoit.
+	Generation string
 }
 
 func tokenAccount(account api.TokenAccount) TokenAccount {
 	return TokenAccount{
 		Username: account.Username, DisplayName: account.DisplayName,
-		Consoles: account.Grants, ExpiresAt: account.ExpiresAt,
+		Consoles: account.Grants, PinRequired: account.PinRequired, Generation: account.Generation,
 	}
 }
 
 // OpenFederatedSession — une session au nom du compte de ce jeton, pour son
-// propriétaire qui joue ici depuis son serveur : jamais administrateur, pas
-// plus longue que le jeton. ErrTokenRefused s'il ne vaut pas.
+// propriétaire qui joue ici depuis son serveur : jamais administrateur.
+// ErrTokenRefused s'il ne vaut pas.
 // Caller — qui présente le jeton (#781, #787) : le nom, le compte et le genre qu'il déclare, l'adresse vue.
 type Caller = api.TokenCaller
 
@@ -538,6 +485,7 @@ var (
 type (
 	ThrottledError = api.ThrottledError
 	Redeemed       = api.Redeemed
+	Twin           = api.Twin
 	VPNTunnel      = api.VPNTunnel
 )
 
@@ -545,14 +493,37 @@ type (
 // (chantier 60) : refusé sans rien compter.
 var ErrPairingClosed = api.ErrPairingClosed
 
+// ErrPairingOtherKind — un code d'appairage présenté quand c'est l'autre sorte qui attend le sien (`#159`).
+var ErrPairingOtherKind = api.ErrPairingOtherKind
+
+// ErrTwinRequired — un serveur a échangé un code de serveur sans apporter sa moitié du jumelage (chantier 107).
+var ErrTwinRequired = api.ErrTwinRequired
+
 // RedeemInvitation — un autre serveur échange une invitation de ce téléphone
 // contre son jeton, une seule fois (invitations.go) ; `from` est son nom, que
 // la fenêtre d'un code d'appairage montre, `caller` ce qu'il est (`server`,
 // `phone`, `client` : gardé avec l'accès, chantier 100), `vpnKey` la clé publique WireGuard de l'appareil, pour que
-// l'accès livre aussi son tunnel (chantier 101), ou rien.
-func (service *Service) RedeemInvitation(code, kind, from, address, caller, vpnKey string) (Redeemed, error) {
-	return service.api.RedeemInvitation(code, kind, from, address, caller, vpnKey)
+// l'accès livre aussi son tunnel (chantier 101), ou rien. `twin` : la moitié du jumelage qu'apporte un serveur
+// (chantier 107, GameFlex EX) — obligatoire pour lui.
+func (service *Service) RedeemInvitation(code, kind, username, from, address, caller, vpnKey string, twin Twin) (Redeemed, error) {
+	return service.api.RedeemInvitation(code, kind, username, from, address, caller, vpnKey, twin)
 }
+
+// VerifyConnectionPin — une partie lancée par une session fédérée de génération `generation` peut-elle partir : le code
+// PIN de fédération, si sa connexion l'exige (pin.go). Comme au serveur, pour le kernel du téléphone.
+func (service *Service) VerifyConnectionPin(username, generation, pin string) error {
+	return service.api.VerifyConnectionPin(username, generation, pin)
+}
+
+// Les verdicts du code PIN de fédération (pin.go).
+var (
+	ErrPinRequired  = api.ErrPinRequired
+	ErrPinRefused   = api.ErrPinRefused
+	ErrNoConnection = api.ErrNoConnection
+)
+
+// PinBlockedError — trop de codes faux : la connexion attend.
+type PinBlockedError = api.PinBlockedError
 
 // PairingFrame — les modes découverte et les codes vivants (chantier 60), comme
 // la trame `pairing` du serveur les porte : jamais la valeur d'un code.
@@ -566,31 +537,35 @@ func (service *Service) OnPairingChanged(callback func(frame []byte)) {
 	service.api.OnPairingChanged(callback)
 }
 
-// ErrCatalogTokenRefused — un jeton de catalogue inconnu ou révoqué.
+// ErrCatalogTokenRefused — un jeton inconnu ou révoqué.
 var ErrCatalogTokenRefused = api.ErrCatalogTokenRefused
 
-// VerifyCatalogToken — le nom et les portées derrière un jeton de catalogue émis ici (« Accès délivrés »), ou
-// ErrCatalogTokenRefused : la règle du serveur (`/internal/federation/verify`), sans le plan interne. Le kernel du
-// téléphone garde sa surface fédérée avec (`#756`).
-func (service *Service) VerifyCatalogToken(token string) (label, scopes string, err error) {
-	return service.api.VerifyCatalogToken(token)
-}
+// VerifiedToken — ce qu'un jeton ouvre ici (api.VerifiedToken).
+type VerifiedToken = api.VerifiedToken
 
-// VerifyCatalogAccess — de même, avec les consoles que cet accès laisse lancer (chantier 66) : le téléphone les dit à
-// l'ami avec son listing.
-func (service *Service) VerifyCatalogAccess(token string) (label, scopes string, consoles []string, err error) {
-	return service.api.VerifyCatalogAccess(token)
-}
-
-// CatalogRelay — le relais de la fédération par cet accès (chantier 83) : son porteur peut-il nous relayer, et les
-// serveurs fédérés qu'on lui relaie.
-func (service *Service) CatalogRelay(token string) (allowed bool, relayed []int64, err error) {
-	return service.api.CatalogRelay(token)
+// VerifyFederationToken — CE QU'OUVRE UN JETON PRÉSENTÉ À CE TÉLÉPHONE : un jumelage, un accès délivré, ou la
+// connexion à un de ses comptes (chantier 107) ; ErrCatalogTokenRefused pour un refus. La règle du serveur
+// (`/internal/federation/verify`), sans le plan interne : le kernel du téléphone garde avec elle la route de la
+// fédération (`gameflex/federation`).
+func (service *Service) VerifyFederationToken(token string) (VerifiedToken, error) {
+	return service.api.VerifyFederationToken(token)
 }
 
 // DisabledConsoles — les consoles coupées pour tout l'appareil (chantier 66).
 func (service *Service) DisabledConsoles() ([]string, error) {
 	return service.api.DisabledConsoles()
+}
+
+// CloseSessionHistory — LES LIGNES DE L'HISTORIQUE QU'UNE PAGE A LAISSÉES OUVERTES (chantier 109, usage.go) : à la fin
+// d'une partie, celles de sa session ; au démarrage, celles de toutes les parties qui ne tournent plus
+// (CloseStoppedHistory). Le `/internal/history/close` du serveur, sans le plan interne.
+func (service *Service) CloseSessionHistory(sessionID string) (int64, error) {
+	return service.api.CloseSessionHistory(sessionID)
+}
+
+// CloseStoppedHistory — au démarrage du kernel du téléphone : les parties d'avant ne tournent plus.
+func (service *Service) CloseStoppedHistory(running []string) (int64, error) {
+	return service.api.CloseStoppedHistory(running)
 }
 
 // ErrNoFederatedAccount — ce membre n'a pas collé de jeton pour ce serveur.
@@ -602,15 +577,45 @@ func (service *Service) FederatedAccountToken(username string, serverID int64) (
 	return service.api.FederatedAccountToken(username, serverID)
 }
 
+// FederatedAccess — l'accès d'un membre chez un serveur de sa liste FE (chantier 107).
+type FederatedAccess = api.FederatedAccess
+
+// ErrOtherAccount — se reconnecter à une entrée avec un autre compte de là-bas : chaque compte est sa propre entrée.
+var ErrOtherAccount = api.ErrOtherAccount
+
+// AddFederatedAccount — RAJOUTER UN COMPTE FÉDÉRÉ à la liste de ce membre (chantier 107) : son entrée au registre,
+// telle qu'il la connaît (son identifiant, son code), ce que le kernel du serveur demande à
+// `POST /internal/federation/accounts`.
+func (service *Service) AddFederatedAccount(username, link, hostname, identity string, access FederatedAccess) (FederationServer, error) {
+	return service.api.AddFederatedAccount(username, link, hostname, identity, access)
+}
+
 // SetFederatedAccountToken — le garder, vérifié chez l'ami par le kernel.
-func (service *Service) SetFederatedAccountToken(username string, serverID int64, token string) error {
-	return service.api.SetFederatedAccountToken(username, serverID, token)
+func (service *Service) SetFederatedAccountToken(username string, serverID int64, access FederatedAccess) error {
+	return service.api.SetFederatedAccountToken(username, serverID, access)
 }
 
 // ForgetFederatedAccountToken — l'oublier.
 func (service *Service) ForgetFederatedAccountToken(username string, serverID int64) error {
 	return service.api.ForgetFederatedAccountToken(username, serverID)
 }
+
+// PendingTwin, DropPendingTwin, CompleteTwin, Untwin, ForgetTwin — le jumelage de GameFlex EX (chantier 107), ce que
+// le kernel d'un serveur demande aux routes internes `/internal/federation/twins…` : notre moitié en attente, retirée
+// si l'échange est refusé ; l'autre rangé avec son jeton ; le jumelage retiré d'ici, ou par l'autre avec notre jeton.
+func (service *Service) PendingTwin(link string) (int64, string, error) {
+	return service.api.PendingTwin(link)
+}
+
+func (service *Service) DropPendingTwin(id int64) error { return service.api.DropPendingTwin(id) }
+
+func (service *Service) CompleteTwin(pending int64, link, token, hostname, identity string) (int64, error) {
+	return service.api.CompleteTwin(pending, link, token, hostname, identity)
+}
+
+func (service *Service) Untwin(id int64) (bool, error) { return service.api.Untwin(id) }
+
+func (service *Service) ForgetTwin(token string) (bool, error) { return service.api.ForgetTwin(token) }
 
 // OnAccountsChanged — `callback` après chaque changement d'un compte ou de
 // son jeton : le kernel du téléphone coupe ce qui ne vaut plus.

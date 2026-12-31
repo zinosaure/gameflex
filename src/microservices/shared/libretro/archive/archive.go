@@ -1,6 +1,6 @@
 // Package archive — un jeu rangé en `.zip`, la forme sous laquelle circulent les cartouches et les bornes d'arcade : lequel de
-// ses fichiers est le jeu (Game), et ce qu'on donne au cœur pour une partie (Stage), au serveur comme au téléphone, à la
-// manière des BIOS (biosdir) et des disques (discs).
+// ses fichiers est le jeu (Game), lequel jouer quand elle en tient plusieurs copies (Copies, Best), et ce qu'on donne au cœur pour
+// une partie (Stage), au serveur comme au téléphone, à la manière des BIOS (biosdir) et des disques (discs).
 package archive
 
 import (
@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,8 +23,8 @@ func Is(name string) bool {
 }
 
 // Game — le jeu que contient une archive : le plus gros de ses fichiers, ce qui l'accompagne (un `.txt`, un `.nfo`) étant
-// bien plus petit ; nil quand elle n'en a aucun. C'est aussi lui qui fait la clé du jeu (metadata.GameKey) : une autre règle
-// ici, et un jeu perdrait ses fiches et ses codes.
+// bien plus petit ; nil quand elle n'en a aucun. C'EST LUI QUI FAIT LA CLÉ DU JEU (metadata.GameKey), quelle que soit la copie qu'on
+// joue : une autre règle ici, et un jeu perdrait ses fiches et ses codes.
 func Game(files []*zip.File) *zip.File {
 	var game *zip.File
 	for _, file := range files {
@@ -33,6 +34,58 @@ func Game(files []*zip.File) *zip.File {
 	}
 
 	return game
+}
+
+// partMention — « (Side A) », « (Disc 2) », « (Track 01) » : les parties d'un même jeu, pas ses copies.
+var partMention = regexp.MustCompile(`(?i)[(\[](?:disc|disk|cd|side|track|tape|part|strip)\b`)
+
+// Copies — LES COPIES D'UN JEU QUE TIENT UNE ARCHIVE (`#1057`) : ses régions, ses révisions, des copies retouchées ou abîmées. Vide
+// quand elle n'en tient qu'une ; quand une fiche ou un nom en fait les parties d'un seul jeu ; et à l'arcade, où l'archive est le jeu.
+func Copies(files []*zip.File, consoleID string) []*zip.File {
+	extensions := consoles.ExtensionsFor(consoleID)
+	if slices.Contains(extensions, "zip") {
+		return nil
+	}
+	copies := []*zip.File{}
+	for _, file := range files {
+		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(file.Name), "."))
+		if slices.ContainsFunc(sheets, func(kind []string) bool { return slices.Contains(kind, ext) }) || partMention.MatchString(file.Name) {
+			return nil
+		}
+		if !file.FileInfo().IsDir() && slices.Contains(extensions, ext) {
+			copies = append(copies, file)
+		}
+	}
+	if len(copies) < 2 {
+		return nil
+	}
+
+	return copies
+}
+
+// Best — la copie à jouer, pour un joueur de cette langue (consoles.CompareCopies) ; à égalité, la plus grosse, puis la première, comme
+// Game.
+func Best(copies []*zip.File, language string) *zip.File {
+	best := copies[0]
+	for _, file := range copies[1:] {
+		order := consoles.CompareCopies(filepath.Base(file.Name), filepath.Base(best.Name), language)
+		if order < 0 || (order == 0 && file.UncompressedSize64 > best.UncompressedSize64) {
+			best = file
+		}
+	}
+
+	return best
+}
+
+// Named — le fichier de ce nom ; nil quand l'archive ne l'a pas (plus).
+func Named(files []*zip.File, name string) *zip.File {
+	for _, file := range files {
+		if name != "" && file.Name == name {
+			return file
+		}
+	}
+
+	return nil
 }
 
 // Stage — CE QU'ON DONNE AU CŒUR D'UN JEU RANGÉ EN ARCHIVE : `path`, ce qu'il ouvre, et `dir`, le dossier à jeter après la
@@ -45,8 +98,9 @@ func Game(files []*zip.File) *zip.File {
 //   - À L'ARCADE, LE `.zip` EST LE JEU (arcade) : le registre le déclare parmi les extensions de la console, ses fichiers sont
 //     les puces de la borne, et le cœur les y cherche une par une.
 //
-// `reads` : les extensions que le cœur dit lire (SystemInfo.ValidExtensions).
-func Stage(gamePath, consoleID, systemDir, scratchDir string, reads []string) (path, dir string, err error) {
+// `reads` : les extensions que le cœur dit lire (SystemInfo.ValidExtensions). `chosen` : le nom, dans l'archive, de la copie à
+// jouer (metadata.PlayedCopy) ; vide, ou partie depuis, le jeu (Game).
+func Stage(gamePath, consoleID, systemDir, scratchDir string, reads []string, chosen string) (path, dir string, err error) {
 	switch {
 	case !Is(gamePath):
 		return gamePath, "", nil
@@ -54,17 +108,17 @@ func Stage(gamePath, consoleID, systemDir, scratchDir string, reads []string) (p
 		return arcade(gamePath, consoleID, systemDir, scratchDir)
 	}
 
-	return unpack(gamePath, scratchDir, reads)
+	return unpack(gamePath, scratchDir, reads, chosen)
 }
 
 // unpack — le jeu déplié, et ses autres disques, zippés chacun à part (« Jeu (Side A).zip », « Jeu (Side B).zip »). Chaque
 // archive a son dossier, qui porte son nom : le moteur y retrouve les disques comme dans une bibliothèque rangée en dossiers
 // (discs.Stage). Un disque illisible manque, il n'empêche pas de jouer.
-func unpack(gamePath, scratchDir string, reads []string) (path, dir string, err error) {
+func unpack(gamePath, scratchDir string, reads []string, chosen string) (path, dir string, err error) {
 	if dir, err = scratch(scratchDir); err != nil {
 		return "", "", err
 	}
-	if path, err = extract(gamePath, dir, reads); err != nil {
+	if path, err = extract(gamePath, dir, reads, chosen); err != nil {
 		_ = os.RemoveAll(dir)
 
 		return "", "", err
@@ -72,7 +126,7 @@ func unpack(gamePath, scratchDir string, reads []string) (path, dir string, err 
 	siblings, _ := discs.Siblings(gamePath)
 	for _, disc := range siblings {
 		if disc != gamePath {
-			_, _ = extract(disc, dir, reads)
+			_, _ = extract(disc, dir, reads, "")
 		}
 	}
 
@@ -81,7 +135,7 @@ func unpack(gamePath, scratchDir string, reads []string) (path, dir string, err 
 
 // extract — le jeu d'une archive, dans un dossier de `dir` : son fichier, sous son propre nom, dont le cœur tire celui de ses
 // sauvegardes ; ou tous, quand l'un d'eux décrit les autres (sheet), et c'est lui qui se lance.
-func extract(archivePath, dir string, reads []string) (string, error) {
+func extract(archivePath, dir string, reads []string, chosen string) (string, error) {
 	opened, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return "", err
@@ -93,7 +147,10 @@ func extract(archivePath, dir string, reads []string) (string, error) {
 	}
 	described := sheet(opened.File, reads)
 	if described == "" {
-		game := Game(opened.File)
+		game := Named(opened.File, chosen)
+		if game == nil {
+			game = Game(opened.File)
+		}
 		if game == nil {
 			return "", errors.New("no files found inside zip")
 		}

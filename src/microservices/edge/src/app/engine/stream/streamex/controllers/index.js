@@ -42,9 +42,8 @@ export const CONSOLE_PADS = {
 	// leur image mappe comme celle de la Xbox 360 (profiles.go les range
 	// sous la même manette).
 	ports: XboxPad,
-	// LA CONSOLE PC (chantier 97) n'a pas de ligne ici : sa partie annonce toujours la manette que son préréglage dessine
-	// dans `pad` (xbox360, switch2, ps5 : leurs dessins ci-dessus), et le jeu voit toujours une Xbox 360
-	// (pc_controller.go) ; ce que chaque bouton lui envoie se mappe par jeu (pad-mapping.js).
+	// LES JEUX PC ET STEAM (chantiers 97 et 98) n'ont pas de ligne ici : leur partie porte dans `pad` la manette que le joueur
+	// choisit (xbox360, switch2, ps5 : leurs dessins ci-dessus), et le jeu entend toujours une Xbox 360 (pc-games.js).
 	// La Wii U emprunte la manette de la Switch, et ce n'est pas un
 	// à-peu-près : son GamePad porte les MÊMES boutons (A/B/X/Y aux mêmes
 	// positions, L/R, ZL/ZR, +/-, deux sticks cliquables), et surtout
@@ -71,47 +70,9 @@ export const CONSOLE_PAD_LABELS = {
 	wiiu: "Wii U (GamePad)",
 };
 
-// Gamepad API standard-layout index → this console's profile button id.
-// Lived as a private GAMEPAD_ORDER const inside each pad component, which is
-// also where the polling lived — see use-streamex-physical-input.js for why
-// both had to leave. Keyed by console so the hook can be mounted by the
-// session, not by the drawing.
-//
-// Index 16, the standard layout's "guide" button (PS / Home / Xbox), is in no
-// table: by default it is the controller's Home role, which opens the game
-// menu on every console (#880, #105, engine/libs/gamepad-preferences.js
-// PAD_ROLE_DEFAULTS) and never reaches the emulator. The PS button of the PS4/PS5 is
-// the one drawn on screen (PlayStation4.jsx); the PS3 has none (the owner,
-// 2026-12-07: "pour la PS3 ça devrait même être interdit").
-const STANDARD_FACE_TO_DPAD = ["dup", "ddown", "dleft", "dright"];
-
-// Les deux SEULS ordres qui existent, écrits une fois.
-//
-// Ils étaient recopiés par console — cinq tableaux pour deux contenus — et
-// c'est ce genre de table qu'on oublie d'allonger : la PS5 n'y était pas, et
-// une manette physique branchée sur une session PS5 n'envoyait rien (le
-// 2026-09-10, en même temps que trois autres listes du même acabit côté
-// serveur). Une console qui partage le vocabulaire d'une autre partage
-// désormais la MÊME constante, et l'oubli se voit.
-const DUALSHOCK_ORDER = [
-	"cross", "circle", "square", "triangle",
-	"l1", "r1", "l2", "r2",
-	"select", "start", "l3", "r3",
-	...STANDARD_FACE_TO_DPAD,
-];
-
-// La Switch, la Wii U et la Xbox déclarent les mêmes identifiants (vérifié
-// fichier contre fichier : switch.json, wiiu.json, xbox.json).
-const ABXY_ORDER = [
-	"a", "b", "x", "y",
-	"l", "r", "zl", "zr",
-	"minus", "plus", "lstick", "rstick",
-	...STANDARD_FACE_TO_DPAD,
-];
-
-// LES NOMS DU DESSIN VERS LE PROFIL, par console (`#922`) : la table de chaque manette dessinée, celle par laquelle la
-// correspondance d'une manette physique (des noms de la manette virtuelle : CROSS, LB, DPAD_UP) trouve les boutons du
-// profil (use-streamex-physical-input.js). Les mêmes consoles que CONSOLE_PADS, avec le même dessin.
+// LES NOMS DU DESSIN VERS LE PROFIL, par console (`#922`) : la table de chaque manette dessinée, celle par laquelle ce que
+// fait une manette physique (des noms de la manette virtuelle : CROSS, LB, DPAD_UP ; engine/controllers/default-mapping.js)
+// trouve les boutons du profil (use-streamex-physical-input.js). Les mêmes consoles que CONSOLE_PADS, avec le même dessin.
 export const CONSOLE_PROFILE_NAMES = {
 	switch: SWITCH_NAMES,
 	switch2: SWITCH_NAMES,
@@ -122,16 +83,4 @@ export const CONSOLE_PROFILE_NAMES = {
 	xbox360: XBOX_NAMES,
 	ports: XBOX_NAMES,
 	wiiu: SWITCH_NAMES,
-};
-
-export const CONSOLE_GAMEPAD_ORDER = {
-	switch: ABXY_ORDER,
-	switch2: ABXY_ORDER,
-	ps3: DUALSHOCK_ORDER,
-	ps4: DUALSHOCK_ORDER,
-	ps5: DUALSHOCK_ORDER,
-	xbox: ABXY_ORDER,
-	xbox360: ABXY_ORDER,
-	ports: ABXY_ORDER,
-	wiiu: ABXY_ORDER,
 };

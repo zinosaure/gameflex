@@ -111,61 +111,9 @@ func (server *Server) handleRetroStreamWS(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// The granted identity/role — derived from the verified token and the
-	// session record, NOT from firstMsg.Username/Type. Defaults to
-	// anonymous spectate (the one role that never required a login);
-	// start/join below either upgrade it or reject outright.
-	username := "anonymous"
-	if authedUsername != "" {
-		username = authedUsername
-	}
-
-	childPath := "/session"
-
-	switch firstMsg.Type {
-	case "start":
-		// "start" is the OWNER's connection: it saves, loads, pauses and
-		// ends the game. A verified identity is required here; WHICH identity
-		// may own the session is the CHILD's call (chantier 4) — it verifies
-		// the token forwarded below and checks it against its own queue. The
-		// owner never changes: lending the pad keeps their place (#274).
-		//
-		// The kernel used to check its own copy instead — the spawn owner, or
-		// for a child-managed session nothing at all: right after a handover
-		// the new holder dials as owner while the copy still names the
-		// previous one ("not authorized to own this session" for a handover
-		// that had just succeeded, 2026-08-25), so the check was dropped for
-		// those sessions — and with it, any signed-in account could take the
-		// owner's connection (found 2026-10-08). The child, which knows,
-		// decides now.
-		if authedUsername == "" {
-			_ = ws.WriteMessage(websocket.TextMessage, mustMarshalRetro(retroStreamMessage{Type: "error", Error: "not authorized to own this session"}))
-			return
-		}
-	case "join":
-		if authedUsername == "" {
-			_ = ws.WriteMessage(websocket.TextMessage, mustMarshalRetro(retroStreamMessage{Type: "error", Error: "must be logged in to join"}))
-			return
-		}
-		// TOUJOURS LE NOM AUTHENTIFIÉ. Un « join » marqué `guest` gardait le
-		// nom que le client envoyait : n'importe quel utilisateur connecté
-		// prenait des places sous des noms inventés (relevé le 2026-09-15).
-		// La manette locale supplémentaire qui s'en servait a disparu le
-		// 2026-09-08 ; les manettes invitées (#125) auront leur propre modèle.
-		username = authedUsername
-		// No "already playing" downgrade and no "session is full" here: a
-		// seat is the queue's to give — it asks the kernel before giving one
-		// (P1) — and this connection is only the joiner's transport.
-		// The child names each joiner port after its player (playerleft/
-		// playerjoined) — relayed via the dial URL.
-		childPath = "/session/join?username=" + url.QueryEscape(username)
-		if firstMsg.ViewerID != "" {
-			childPath += "&viewerId=" + url.QueryEscape(firstMsg.ViewerID)
-		}
-	case "spectate":
-		childPath = "/session/spectate?username=" + url.QueryEscape(username)
-	default:
-		_ = ws.WriteMessage(websocket.TextMessage, mustMarshalRetro(retroStreamMessage{Type: "error", Error: "expected a start, join, or spectate message"}))
+	childPath, username, refusal := retroDoor(firstMsg, authedUsername)
+	if refusal != "" {
+		_ = ws.WriteMessage(websocket.TextMessage, mustMarshalRetro(retroStreamMessage{Type: "error", Error: refusal}))
 		return
 	}
 
@@ -288,6 +236,47 @@ func (server *Server) handleRetroStreamWS(w http.ResponseWriter, r *http.Request
 		"browser_close_code", closeCode,
 		"browser_read_timeout", timeout)
 
+}
+
+// retroDoor — LA PORTE DU CHILD QU'UNE CONNEXION OUVRE, et sous quel nom : `authed`, celui de son jeton VÉRIFIÉ, vide sans jeton ; jamais
+// celui que dit son message. Ou la raison d'un refus.
+//
+//   - « start » : la connexion du PROPRIÉTAIRE, qui sauvegarde, charge, met en pause et finit la partie. Il faut un compte ; LEQUEL
+//     possède la partie, c'est le child qui le sait (chantier 4) : il vérifie le jeton qu'on lui transmet. Le noyau comparait à sa
+//     propre copie, en retard juste après un passage de manette (« not authorized to own this session » pour qui venait de la
+//     recevoir, 2026-08-25) ; le contrôle retiré, n'importe quel compte prenait la partie d'un autre (2026-10-08).
+//   - « join » : un compte, sous son nom. Un « join » marqué `guest` gardait le nom que le client envoyait, et prenait des places sous
+//     des noms inventés (2026-09-15). La place, elle, est à la file du child.
+//   - « spectate » : ouvert à tous ; sans jeton, personne.
+func retroDoor(first retroStreamMessage, authed string) (childPath, username, refusal string) {
+	switch first.Type {
+	case "start":
+		if authed == "" {
+			return "", "", "not authorized to own this session"
+		}
+
+		return "/session", authed, ""
+	case "join":
+		if authed == "" {
+			return "", "", "must be logged in to join"
+		}
+		// Le child nomme chaque place d'après son joueur (playerjoined, playerleft).
+		childPath = "/session/join?username=" + url.QueryEscape(authed)
+		if first.ViewerID != "" {
+			childPath += "&viewerId=" + url.QueryEscape(first.ViewerID)
+		}
+
+		return childPath, authed, ""
+	case "spectate":
+		username = "anonymous"
+		if authed != "" {
+			username = authed
+		}
+
+		return "/session/spectate?username=" + url.QueryEscape(username), username, ""
+	}
+
+	return "", "", "expected a start, join, or spectate message"
 }
 
 // managerRetroRecord — small wrapper so the relay's lookup can be written

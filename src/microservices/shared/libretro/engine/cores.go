@@ -8,9 +8,8 @@ import "runtime"
 
 // hwRenderConsoles — les consoles pour lesquelles le rendu matériel a été
 // construit ET essayé. Accepter la demande de n'importe quel cœur a déjà
-// pendu une session PSP : PPSSPP demande le rendu matériel, annonce une
-// taille maximale de 0x0, et la boucle n'a pas survécu à son FBO vide. Les
-// consoles hors liste rendent en logiciel, comme elles l'ont toujours fait.
+// pendu une session : les consoles hors liste rendent en logiciel, comme
+// elles l'ont toujours fait.
 var hwRenderConsoles = map[string]bool{
 	"n64": true,
 	"ps2": true,
@@ -23,25 +22,21 @@ var hwRenderConsoles = map[string]bool{
 	// démarrait donc jamais (2026-12-27). Les deux autres cœurs de la console
 	// ne le demandent pas. Au téléphone il reste refusé : pas éprouvé.
 	"saturn": runtime.GOOS != "android",
-}
-
-// hwRenderAndroidConsoles — accordées EN PLUS sur Android, où le contexte est
-// GLES (acceptHWRender n'y prend que lui).
-var hwRenderAndroidConsoles = map[string]bool{
-	// PPSSPP. Sa version Android n'a pas de rendu logiciel : sans contexte,
-	// elle tournait à 60 images par seconde… d'images vides
-	// (`données=false`), là où LibretroDroid lui donne GLES (mesuré le
-	// 2026-10-11). Sur le serveur, il reste en logiciel, qui y marche : en
-	// OpenGL de bureau par EGL, il échoue à `glewInit()` puis tombe en
-	// SIGSEGV en créant ses shaders — la pendaison racontée plus haut, sous
-	// une autre forme, et toujours vraie le même jour.
+	// PPSSPP. Sur Android il n'a pas de rendu logiciel, et rendait des images
+	// vides (2026-10-11). Ailleurs, il tombait en chargeant ses fonctions
+	// OpenGL, faute d'un écran (gl_context/glx.go), et la PSP restait en
+	// 480x272 agrandi jusqu'au 2026-12-28 (`#1061`).
 	"psp": true,
 }
 
-// HWRenderAllowed — le rendu matériel est-il accordé à cette console ?
-func HWRenderAllowed(consoleID string) bool {
-	return hwRenderConsoles[consoleID] || (runtime.GOOS == "android" && hwRenderAndroidConsoles[consoleID])
-}
+// softwareConsoles — celles dont le cœur a aussi son propre rendu logiciel : sans carte graphique (gl_context.HasCard), il joue avec
+// lui, au lieu de ne pas démarrer.
+var softwareConsoles = map[string]bool{"psp": runtime.GOOS != "android"}
+
+// softwareVariables — CE QU'UN CŒUR DOIT S'ENTENDRE DIRE quand il rend en logiciel. PPSSPP s'y rabat de lui-même, mais son option disait
+// le contraire : il ne prenait alors que le coin de la planche de ses polices, et les fenêtres de la PSP, celles des sauvegardes
+// d'abord, montraient des rectangles à la place du texte (`#422`).
+var softwareVariables = map[string]string{"ppsspp_software_rendering": "enabled"}
 
 // latePortRegistrationCores — les cœurs qui SEGFAULT si on leur enregistre
 // les ports de manette avant retro_init, et à qui il faut donc parler après

@@ -63,8 +63,8 @@ func ReadConsoleDefaults(root, consoleID string) (ConsoleDefaults, error) {
 	return defaults, nil
 }
 
-// WriteConsoleDefaults — écrit le fichier d'un coup (un `.part` renommé), ou le
-// supprime quand plus rien n'est enregistré. Il prend le propriétaire de son
+// WriteConsoleDefaults — écrit le fichier (WriteFile), ou le supprime quand
+// plus rien n'est enregistré. Il prend le propriétaire de son
 // dossier, comme tout ce que le kernel écrit dans une bibliothèque.
 func WriteConsoleDefaults(root, consoleID string, defaults ConsoleDefaults) error {
 	path, err := ConsoleDefaultsPath(root, consoleID)
@@ -86,11 +86,7 @@ func WriteConsoleDefaults(root, consoleID string, defaults ConsoleDefaults) erro
 	if err != nil {
 		return err
 	}
-	temporary := path + ".part"
-	if err := os.WriteFile(temporary, encoded, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, path); err != nil {
+	if err := WriteFile(path, encoded, 0o644); err != nil {
 		return err
 	}
 	AdoptParentOwner(path)

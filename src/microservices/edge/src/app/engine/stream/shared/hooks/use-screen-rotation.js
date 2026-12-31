@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { can } from "../../../../libs/capabilities.js";
 import { isPortrait } from "../../../../libs/device-detection.js";
+import { shortenedByKeyboard } from "../../../../libs/layout.js";
 
 // L'écran est-il debout ? Un appareil tenu droit est toute la raison d'être
 // de la rotation, et il cesse de l'être dès qu'on le tourne pour de bon — on
-// surveille donc, on ne lit pas une fois.
+// surveille donc, on ne lit pas une fois. Une page raccourcie par un clavier
+// n'a pas été tournée.
 export function usePortraitViewport() {
     const [portrait, setPortrait] = useState(() => isPortrait());
 
     useEffect(() => {
-        const check = () => setPortrait(isPortrait());
+        const check = () => shortenedByKeyboard() || setPortrait(isPortrait());
         window.addEventListener("resize", check);
         window.addEventListener("orientationchange", check);
 

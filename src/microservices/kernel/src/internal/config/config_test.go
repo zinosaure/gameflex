@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // LES RÉGLAGES DE LA PAGE (chantier 81) : nettoyés, ou refusés avec la raison.
 func TestTheLiveSettingsAreCheckedBeforeTheyApply(t *testing.T) {
@@ -49,6 +52,29 @@ func TestARetroConsoleTakesAtMostItsControllerPorts(t *testing.T) {
 	}
 	for _, wrong := range []map[string]int{{"ps1": 5}, {"nes": 3}, {"psp": 2}} {
 		if _, err := (Live{Players: wrong}).Normalized(); err == nil {
+			t.Errorf("Normalized(%v) : refus attendu", wrong)
+		}
+	}
+}
+
+// LES TAILLES DU FLUX D'UNE CONSOLE (chantier 108) : rangées dans l'ordre de l'échelle ; une liste égale au défaut ne
+// se garde pas ; une console que le registre ne connaît plus se perd sans refuser le reste ; une taille inconnue, la
+// taille de la console hors du rétro et une liste vide sont refusées.
+func TestTheStreamSizesOfAConsole(t *testing.T) {
+	got, err := Live{StreamSizes: map[string][]string{
+		"ps1": {"540p", "360p"}, "snes": {"console", "540p", "720p", "1080p", "1440p"}, "retiree": {"720p"},
+	}}.Normalized()
+	if err != nil {
+		t.Fatalf("Normalized() = %v", err)
+	}
+	if len(got.StreamSizes) != 1 || fmt.Sprint(got.StreamSizes["ps1"]) != "[360p 540p]" {
+		t.Errorf("StreamSizes = %v ; attendu seulement ps1 [360p 540p]", got.StreamSizes)
+	}
+	if sizes := fmt.Sprint(got.StreamSizesOf("snes")); sizes != "[console 540p 720p 1080p 1440p]" {
+		t.Errorf("StreamSizesOf(snes) = %s", sizes)
+	}
+	for _, wrong := range []map[string][]string{{"ps5": {"console"}}, {"nes": {"480p"}}, {"nes": {}}} {
+		if _, err := (Live{StreamSizes: wrong}).Normalized(); err == nil {
 			t.Errorf("Normalized(%v) : refus attendu", wrong)
 		}
 	}

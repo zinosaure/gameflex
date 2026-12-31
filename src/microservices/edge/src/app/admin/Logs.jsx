@@ -1,0 +1,98 @@
+// Route : /admin/logs — LES JOURNAUX (storage/Logs.jsx de la webapp) : ceux de cette machine, un par jour et par
+// partie, en listing d'abord (chantier 81) : la recherche par nom, l'intervalle de jours (`q`, `from`, `to`, `page` dans
+// l'adresse) ; un journal s'ouvre sur sa page (logs/view/Log.jsx) ; ses réglages ont la leur (logs/Settings.jsx) ; « Danger »
+// supprime ceux que le filtre laisse voir — jamais tout le dossier.
+import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { deleteLog, fetchLogs } from "../libs/api.js";
+import { can, useData } from "../libs/data.jsx";
+import { fact, formatSize, writtenDay } from "../libs/format.js";
+import { toast } from "../shell/Toasts.jsx";
+import SettingsPage, { useQueryState, useSettingsNavigation } from "../settings/SettingsPage.jsx";
+import { DateRangeRow } from "../bricks/DateRangeRow.jsx";
+import { DangerSection } from "../bricks/DangerSection.jsx";
+import { GuideSection } from "../bricks/GuideSection.jsx";
+import { Listing, matching } from "../bricks/Listing.jsx";
+import NavRow from "../bricks/NavRow.jsx";
+import { Rows } from "../bricks/Rows.jsx";
+import { Section } from "../bricks/Section.jsx";
+
+export const LOGS = "/admin/logs";
+
+// « 20261112 » → « 2026-11-12 », pour le comparer à un champ de date.
+const dayOf = (value) => (value ? value.replaceAll("-", "") : null);
+
+// Le chemin d'un journal dans l'adresse : chaque segment encodé, les « / » gardés (la route est une étoile).
+const logPath = (path) => `${LOGS}/view/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+export default function Logs() {
+    const { t, i18n } = useTranslation();
+    const { open } = useSettingsNavigation();
+    const { capabilities } = useData();
+    const [logs, setLogs] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [read, update] = useQueryState({ q: "", from: "", to: "", page: "1" });
+    const search = read("q");
+    const from = read("from");
+    const to = read("to");
+
+    useEffect(() => {
+        fetchLogs().then((answer) => {
+            if (!answer.ok) {
+                toast(answer.errorMessage || t("logs.loadFailed"), "danger");
+            }
+            setLogs(answer.data?.logs || []);
+            setLoading(false);
+        });
+    }, [t]);
+
+    const matches = matching(search);
+    const floor = dayOf(from);
+    const ceiling = dayOf(to);
+    const filtered = logs.filter((log) => matches(log.path)
+        && (!log.day || ((!floor || log.day >= floor) && (!ceiling || log.day <= ceiling))));
+
+    const removeAll = async () => {
+        const results = await Promise.all(filtered.map((log) => deleteLog(log.path)));
+        const deleted = results.filter((answer) => answer.ok).length;
+        const failedCount = results.length - deleted;
+        if (failedCount) {
+            toast(t("logs.deletedPartial", { deleted, failed: failedCount }), "warning");
+        } else {
+            toast(t("logs.deletedMany", { count: deleted }), "success");
+        }
+        const gone = new Set(filtered.filter((_, index) => results[index].ok).map((log) => log.path));
+        setLogs((current) => current.filter((log) => !gone.has(log.path)));
+    };
+
+    return (
+        <SettingsPage title={t("settings.items.logs.label")}>
+            <Section title={t("logs.listTitle")} help={t("logs.listHelp")} sense="modify">
+                <Listing items={filtered} overall={logs.length} loading={loading} search={search} onSearch={(q) => update({ q, page: 1 })} placeholder={t("logs.searchLog")}
+                    page={Number(read("page")) || 1} onPage={(page) => update({ page })}
+                    found={t("logs.logsFound", { count: filtered.length })} empty={t(logs.length ? "logs.noMatch" : "logs.noLogs")} noMatch={t("logs.noMatch")}
+                    filterCount={from || to ? 1 : 0}
+                    filters={[{ key: "dates", title: t("logs.filterDates"), help: t("logs.filterDatesHelp"),
+                        rows: <DateRangeRow id="lg-dates" from={from} to={to} onChange={(start, end) => update({ from: start, to: end, page: 1 })} /> }]}
+                    render={(log) => (
+                        <NavRow key={log.path} id={`lg-open-${log.path}`} label={log.name} onOpen={() => open(logPath(log.path), `lg-open-${log.path}`, { log })}
+                            help={[fact(t("facts.date"), [writtenDay(log.day, i18n.language), (log.session || "").replace(/^(\d\d)(\d\d)(\d\d)$/, "$1:$2:$3")].filter(Boolean).join(", ")), fact(t("game.size"), formatSize(log.sizeBytes))]} />
+                    )} />
+            </Section>
+            {/* SES RÉGLAGES, SUR LEUR PROPRE ROUTE (logs/Settings.jsx) : ce qui modifie, en orange. Un hôte qui ne les sert pas
+                n'a pas la ligne (une capacité : la seule exception à « désactiver plutôt que cacher »). */}
+            {can(capabilities, "logSettings") && (
+                <Section title={t("logs.settingsSection")} help={t("logs.settingsSectionHelp")} sense="modify">
+                    <Rows>
+                        <NavRow id="lg-settings" label={t("logs.settingsTitle")} help={t("logs.settingsRowHelp")} onOpen={() => open(`${LOGS}/settings`, "lg-settings")} />
+                    </Rows>
+                </Section>
+            )}
+            {/* Rien d'affiché : grisée, et pourquoi (ce que la liste dit déjà). */}
+            <DangerSection id="lg-all" label={t("logs.deleteAll")} help={!loading && !filtered.length ? t(logs.length ? "logs.noMatch" : "logs.noLogs") : t("logs.deleteAllHelp")}
+                question={t("logs.deleteAllConfirm", { count: filtered.length })} disabled={loading || !filtered.length} onConfirm={removeAll} />
+            <GuideSection guides={[["storage", "logs"], ["troubleshooting", "find-out-what-happened"]]} />
+        </SettingsPage>
+    );
+}
+

@@ -27,7 +27,10 @@
 # refait pas de raccourci laisse le jeu installé tel qu'il était ;
 # GAMEFLEX_PC_UPDATE, une mise à jour (correctif A) : ce programme du dossier
 # updates de la source s'exécute dans l'installation à la place de
-# l'installateur, puis le jeu se lance — le même chemin qu'une réinstallation.
+# l'installateur, puis le jeu se lance — le même chemin qu'une réinstallation ;
+# GAMEFLEX_PC_STEPS, une installation en plusieurs étapes (`#1103`, choisie avant
+# de la lancer) : les programmes à exécuter l'un après l'autre à la place de
+# l'installateur, un chemin par ligne, ceux d'une ISO sous /opt/iso.
 #
 # UNE ISO SE LIT SANS ÊTRE DÉBALLÉE (le porteur, 2026-12-05 : « Il me faut la
 # possibilité de rajouter des iso comme jeux pour la place et aussi il y a des
@@ -395,6 +398,14 @@ resolution=${STREAMEX_RESOLUTION:-1280x720}
 # ou le plus grand, propose C:. E: est le second disque, pour un
 # installateur qui ne veut pas du disque système.
 game_file="$WINEPREFIX/.gameflex-game"
+# Posé tant qu'une installation n'a pas donné de jeu : sa date dit quels raccourcis elle a créés (installer_shortcut).
+installing="$WINEPREFIX/.gameflex-installing"
+# Celui que l'installateur du jeu a créé, noté dès qu'il a fini, pour une installation interrompue après lui.
+game_shortcut="$WINEPREFIX/.gameflex-shortcut"
+# Le début du programme d'installation en cours, un de plus à chaque étape.
+step_started="$WINEPREFIX/.gameflex-step"
+# Posé par streamex quand le joueur passe à l'étape suivante (adapter.json, l'outil install_steps).
+next_step="$WINEPREFIX/.gameflex-next"
 
 # launch <arguments de wine…> — le jeu : par Wine, ou par Proton avec ses
 # correctifs du jeu — protonfixes ne s'applique qu'au verbe de Steam pour un jeu,
@@ -435,30 +446,61 @@ windows_running() {
         END { exit !found }'
 }
 
-# installer_started_the_game <marqueur> <programme> — L'INSTALLATEUR A LANCÉ LE JEU (la case « Lancer le jeu » de sa
-# dernière page) : il s'est fermé, son raccourci existe, et ce que ce raccourci lance tourne. L'installation est
-# finie ; sans cela, elle attendrait la fin du jeu, et une partie fermée avant la laisserait inachevée (le porteur,
-# 2026-12-09 : « le jeu est lancé après l'installation mais il n'est pas dans la liste »).
-installer_started_the_game() {
-    local shortcut target
-    ! windows_running "C:\\GameFlex-Setup\\$2" || return 1
-    shortcut=$(installer_shortcut "$1") || return 1
-    target=$(python3 /opt/pc/lnk-target.py "$shortcut" 2>/dev/null | head -n 1)
-    [ -n "$target" ] && windows_running "$target"
+# watch_text_fields — LE CLAVIER DU JOUEUR S'OUVRE QUAND UN CHAMP DE TEXTE A LE CURSEUR (`#1101` ; le porteur, 2026-12-31) :
+# cmd/textfield, un programme Windows posé dans le préfixe, le dit dans la sortie du jeu, et la page ouvre un clavier. Il entre dans le
+# bureau du jeu une fois celui-ci ouvert : `proton waitforexitandrun` attend d'abord que tout programme Windows soit fini, lui compris.
+# Wine le tient pour un des siens : il n'empêche ni le jeu ni une installation de finir, et part avec le dernier programme.
+watch_text_fields() {
+    cp -f /opt/pc/textfield.exe "$WINEPREFIX/drive_c/windows/gameflex-textfield.exe" || return 0
+    (
+        for _ in $(seq 120); do
+            if windows_running 'C:\windows\system32\explorer.exe /desktop=GameFlex'; then
+                wine 'C:\windows\gameflex-textfield.exe' GameFlex
+                break
+            fi
+            sleep 0.5
+        done
+    ) 9>&- &
 }
 
-install_game() {
-    local since="$WINEPREFIX/.gameflex-installing" shortcut="" source="$WINEPREFIX/drive_c/GameFlex-Setup"
-    touch "$since"
-    local doing=installing
-    [ -z "${GAMEFLEX_PC_UPDATE:-}" ] || doing=updating
-    echo "[pc] $doing the game: $exe"
-    rm -f "$WINEPREFIX/dosdevices/z:" "$source"
+# setup_running <programme> — le programme d'installation tourne-t-il encore ? Sa ligne de commande, ou celle de ce qui
+# le mène (cmd pour un .bat, msiexec pour un .msi, un installateur qui se continue ailleurs), nomme son chemin ; celle
+# du bureau aussi, qui ne compte pas.
+setup_running() {
+    ps -eo args= 2>/dev/null | WANTED="C:\\GameFlex-Setup\\$1" awk '
+        BEGIN { wanted = tolower(ENVIRON["WANTED"]) }
+        { line = tolower($0); if (index(line, wanted) && !index(line, "/desktop=gameflex")) found = 1 }
+        END { exit !found }'
+}
 
-    local preparation_status=0
+# installer_started_the_game <programme> — L'INSTALLATEUR A LANCÉ LE JEU (la case « Lancer le jeu » de sa dernière
+# page) : il s'est fermé, et ce que lance son raccourci tourne, ou le jeu déjà installé (une mise à jour, une étape
+# après l'installateur du jeu). Il est fini ; sans cela, on attendrait la fin du jeu, et une partie fermée avant
+# laisserait l'installation inachevée (le porteur, 2026-12-09 : « le jeu est lancé après l'installation mais il n'est
+# pas dans la liste »).
+installer_started_the_game() {
+    local made target
+    ! setup_running "$1" || return 1
+    target=$(head -n 1 "$game_file" 2>/dev/null)
+    [ -z "$target" ] || ! windows_running "$target" || return 0
+    for made in "$(installer_shortcut "$step_started")" "$(installer_shortcut "$installing")"; do
+        [ -n "$made" ] || continue
+        target=$(python3 /opt/pc/lnk-target.py "$made" 2>/dev/null | head -n 1)
+        [ -z "$target" ] || ! windows_running "$target" || return 0
+    done
+    return 1
+}
+
+# run_installer <programme> [arguments…] — UN PROGRAMME D'INSTALLATION, dans le bureau de la partie, jusqu'à sa fin :
+# tout ce qu'il a lancé s'est fermé, il a lancé le jeu, ou le joueur passe à la suite (`next_step`). Rend une erreur
+# quand sa source n'a pas pu se préparer.
+run_installer() {
+    local path=$1 source="$WINEPREFIX/drive_c/GameFlex-Setup"
+    shift
+    rm -f "$source" "$next_step"
     (
-        installer_folder=$(dirname -- "$exe")
-        program=$(basename -- "$exe")
+        installer_folder=$(dirname -- "$path")
+        program=$(basename -- "$path")
         staging=""
         trap 'rm -f -- "$source"; if [ -n "$staging" ]; then rm -rf -- "$staging"; fi' EXIT
         if [[ "$installer_folder" != "$iso_root" && "$installer_folder" != "$iso_root/"* ]]; then
@@ -466,7 +508,7 @@ install_game() {
             # montage de la bibliothèque. Les archives restent sur leur disque,
             # accessibles par les liens voisins.
             staging=$(mktemp -d "${TMPDIR:-/tmp}/gameflex-setup.XXXXXXXX") || exit 1
-            cp --reflink=auto -- "$exe" "$staging/$program" || exit 1
+            cp --reflink=auto -- "$path" "$staging/$program" || exit 1
             chmod u+rw -- "$staging/$program" || exit 1
             shopt -s dotglob nullglob
             for entry in "$installer_folder"/*; do
@@ -477,44 +519,106 @@ install_game() {
         fi
         ln -s -- "$installer_folder" "$source" || exit 1
         cd "$source" || exit 1
+        # Un paquet .msi s'ouvre par le programme de Windows fait pour lui ; un script (.bat, .cmd), Wine le confie à cmd,
+        # dans une fenêtre du bureau et dans ce dossier.
+        run=("C:\\GameFlex-Setup\\$program")
+        case "$program" in *.[mM][sS][iI]) run=(msiexec /i "${run[0]}") ;; esac
         # La fin de l'installation : tout ce qu'elle a lancé s'est fermé, ou l'installateur a lancé le jeu — arrêté
         # alors, pour que GameFlex le relance lui-même, avec son émulateur et ses réglages (plus bas).
-        wine explorer /desktop=GameFlex,"$resolution" "C:\\GameFlex-Setup\\$program" "$@" 9>&- &
+        watch_text_fields
+        wine explorer /desktop=GameFlex,"$resolution" "${run[@]}" "$@" 9>&- &
         desktop=$!
         while kill -0 "$desktop" 2>/dev/null; do
             sleep 2
-            if installer_started_the_game "$since" "$program"; then
-                echo "[pc] the installer started the game: the installation is over, GameFlex starts the game itself"
-                wineserver -k 9>&- || :
-                break
+            if [ -e "$next_step" ]; then
+                echo "[pc] the player goes on without waiting for $program"
+            elif installer_started_the_game "$program"; then
+                echo "[pc] the installer started the game: the installation is over"
+            else
+                continue
             fi
+            wineserver -k 9>&- || :
+            break
         done
         wait "$desktop" 2>/dev/null || :
         wineserver --wait 9>&- || :
-    ) || preparation_status=$?
-    ln -s / "$WINEPREFIX/dosdevices/z:"
-    if [ "$preparation_status" -ne 0 ]; then
-        rm -f "$since"
-        echo "[pc] ERROR: cannot prepare the installer source" >&2
-        exit 1
+        rm -f "$next_step"
+    )
+}
+
+# not_installed <pourquoi> — l'installation n'a pas donné de jeu : la partie finit, et la page le dit (adapter.json,
+# install_steps).
+not_installed() {
+    echo "[pc] ERROR: $1" >&2
+    echo "[pc] not installed"
+    exit 1
+}
+
+# install_game [arguments…] — L'INSTALLATION : l'installateur du jeu, une mise à jour, ou plusieurs programmes l'un après
+# l'autre (GAMEFLEX_PC_STEPS, `#1103`), chacun dans la même installation. Chaque étape se dit dans la sortie, que
+# streamex lit pour la page (adapter.json, install_steps). Les arguments vont à l'installateur du jeu seul.
+#
+# LE JEU EST CE QUE LANCE LE RACCOURCI DE SON INSTALLATEUR ($exe) : un composant posé avant lui, une extension posée
+# après, créent parfois le leur. S'il n'en crée pas (annulé), il n'y a pas de jeu, quoi que les autres aient posé. Sans
+# lui parmi les étapes, le premier raccourci de l'installation. L'installation se date du début de cet installateur (sauf
+# reprise) : le kernel (docker.ConfirmPCInstall) ne prend pas non plus le raccourci d'un composant posé avant lui.
+#
+# UNE INSTALLATION SANS JEU (interrompue, annulée) SE REPREND : ce qu'elle a posé reste, et l'on peut ne relancer que
+# les étapes qui manquent.
+install_game() {
+    local doing=installing number=0 shortcut="" own="" fresh="" failed="" step arguments=()
+    local steps=("$exe")
+    [ -z "${GAMEFLEX_PC_UPDATE:-}" ] || doing=updating
+    [ -z "${GAMEFLEX_PC_STEPS:-}" ] || mapfile -t steps <<< "$GAMEFLEX_PC_STEPS"
+    if [ ! -f "$installing" ] || [ -f "$game_file" ]; then
+        fresh=1
+        touch "$installing"
+        rm -f "$game_shortcut"
     fi
-    shortcut=$(installer_shortcut "$since")
-    rm -f "$since"
-    if [ -z "$shortcut" ] && [ -f "$game_file" ]; then
-        echo "[pc] the installer made no new shortcut: the installed game stays $(head -n 1 "$game_file")"
-        return 0
+    rm -f "$WINEPREFIX/dosdevices/z:"
+    for step in "${steps[@]}"; do
+        number=$((number + 1)) arguments=()
+        [ "${#steps[@]}" -eq 1 ] || echo "[pc] step $number/${#steps[@]}: $(basename -- "$step")"
+        # Le nom qu'une ISO donne à un fichier dépend de son montage.
+        [[ "$step" != "$iso_root/"* ]] || step=$(in_image "$iso_root" "${step#"$iso_root/"}")
+        echo "[pc] $doing the game: $step"
+        if [ "$step" = "$exe" ]; then
+            own=1 arguments=("$@")
+            [ -z "$fresh" ] || touch "$installing"
+        fi
+        touch "$step_started"
+        if [ ! -f "$step" ] || ! run_installer "$step" "${arguments[@]}"; then
+            failed=1
+            break
+        fi
+        if [ "$step" = "$exe" ]; then
+            shortcut=$(installer_shortcut "$step_started")
+            [ -z "$shortcut" ] || printf '%s\n' "$shortcut" > "$game_shortcut"
+        fi
+    done
+    rm -f "$step_started"
+    [ "${#steps[@]}" -eq 1 ] || echo "[pc] steps over"
+    ln -s / "$WINEPREFIX/dosdevices/z:"
+    [ -z "$failed" ] || not_installed "cannot prepare the installer source"
+
+    shortcut=$(cat "$game_shortcut" 2>/dev/null)
+    # Une étape suivante a pu refaire autrement le raccourci du jeu.
+    if [ ! -f "$shortcut" ] && { [ -n "$shortcut" ] || [ -z "$own" ]; }; then
+        shortcut=$(installer_shortcut "$installing")
+    fi
+    if [ -z "$shortcut" ] && [ ! -f "$game_file" ]; then
+        not_installed "the installer made no shortcut, the installed game cannot be found (not supported yet)"
     fi
     if [ -z "$shortcut" ]; then
-        echo "[pc] ERROR: the installer made no shortcut, the installed game cannot be found (not supported yet)" >&2
-        exit 1
-    fi
-    if ! python3 /opt/pc/lnk-target.py "$shortcut" > "$game_file.new"; then
+        echo "[pc] the installer made no new shortcut: the installed game stays $(head -n 1 "$game_file")"
+    elif python3 /opt/pc/lnk-target.py "$shortcut" > "$game_file.new"; then
+        mv -f "$game_file.new" "$game_file"
+        echo "[pc] installed: $(head -n 1 "$game_file"), from $(basename "$shortcut")"
+    else
         rm -f "$game_file.new"
-        echo "[pc] ERROR: $(basename "$shortcut") names no program to launch" >&2
-        exit 1
+        not_installed "$(basename "$shortcut") names no program to launch"
     fi
-    mv -f "$game_file.new" "$game_file"
-    echo "[pc] installed: $(head -n 1 "$game_file"), from $(basename "$shortcut")"
+    rm -f "$installing" "$game_shortcut"
 }
 
 if [ "$installer" = 1 ]; then
@@ -541,10 +645,12 @@ if [ "$installer" = 1 ]; then
     [ -n "$workdir" ] || workdir=${target%\\*}
     cd "$(wine winepath -u "$workdir" 2>/dev/null)" || exit 1
     echo "[pc] $emulator_version: $target, installed${exe:+ by $(basename "$exe")}, in a ${resolution} desktop"
+    watch_text_fields
     launch explorer /desktop=GameFlex,"$resolution" "$target" "${game[@]:2}"
 fi
 
 exec 9>&-
 cd "$(dirname "$exe")" || exit 1
 echo "[pc] $emulator_version: $exe in a ${resolution} desktop"
+watch_text_fields
 launch explorer /desktop=GameFlex,"$resolution" "$exe" "$@"

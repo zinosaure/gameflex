@@ -36,7 +36,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -45,8 +44,11 @@ import (
 	"gameflex/consoles"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/libretro/biosdir"
+	"gameflex/libretro/nightly"
 	"gameflex/logfile"
 	"gameflex/storage"
+	"gameflex/storage/saves"
 )
 
 // maxReportBytes — un signalement décrit un écran d'étapes, pas un fichier.
@@ -251,7 +253,7 @@ func markChoices(sections []consoleSection, section string) {
 			row := &sections[index].Items[item]
 			switch {
 			case section == listing.Bios:
-				if !streamex {
+				if !streamex && !biosdir.OwnFolder(sections[index].ConsoleID) {
 					row.Choose = "bios"
 				}
 			case row.Package == "server":
@@ -346,7 +348,7 @@ func coresSectionsWith(present map[string][]listing.Item, more func(consoleID st
 func (server *Server) handleStorageCores(w http.ResponseWriter, r *http.Request) {
 	sections := server.coresSections(r.Context())
 	markChoices(sections, listing.Cores)
-	writeJSON(w, http.StatusOK, map[string]any{"consoles": sections})
+	writeJSON(w, http.StatusOK, map[string]any{"consoles": sections, "notInstalled": server.notInstalled(r.Context())})
 }
 
 // handleStorageCoreDownload — POST /api/v1/retrogaming/storage/cores {consoleId, core}.
@@ -390,16 +392,12 @@ func (server *Server) handleStorageCoreDownload(w http.ResponseWriter, r *http.R
 	// UN CŒUR PRÉSENT NE S'ÉCRASE PAS (#143).
 	//
 	// Ce bouton visait `latest/` du buildbot et remplaçait le fichier sans
-	// rien demander. Or « le dernier » n'est pas « celui qui marche » : le
-	// dolphin de nightly exige `GLIBCXX_3.4.32` quand les deux images de
-	// session fournissent `3.4.30`, si bien qu'un remplacement rend la console
-	// injouable — et l'ancien fichier, lui, n'existe plus.
-	//
-	// Épingler l'adresse était le geste évident (c'est ce que #137 a fait pour
-	// xemu), mais il n'est pas disponible ici : libretro ne publie **que**
-	// `latest/` — les répertoires datés répondent 404, et son index est un
-	// navigateur JavaScript sans listage à lire. La seule protection qui ne
-	// dépend pas d'eux est donc celle-ci : refuser, et dire quoi faire.
+	// rien demander. Or « le dernier » n'est pas « celui qui marche » : un
+	// dolphin de nightly a exigé une bibliothèque C++ plus récente que celle de
+	// l'image de session (`#196`), si bien qu'un remplacement rendait la console
+	// injouable — et l'ancien fichier, lui, n'existait plus : libretro ne publie
+	// que `latest/`. Le mettre à jour est un geste à part, qui garde l'ancien
+	// (core_updates.go).
 	//
 	// Même règle et même mot que pour un rapatriement depuis un pair, qui
 	// refuse déjà par un 409 : un seul comportement à apprendre.
@@ -408,8 +406,14 @@ func (server *Server) handleStorageCoreDownload(w http.ResponseWriter, r *http.R
 	// un serveur qui a la version Linux sans la version Android descend
 	// celle qui manque, et rien d'autre.
 	if linuxErr == nil && androidErr == nil {
-		writeErrorCode(w, http.StatusConflict, "already_installed", "ce cœur existe déjà : le supprimer d'abord pour en reprendre une version — "+
-			"« le dernier » du buildbot n'est pas toujours celui qui marche")
+		writeErrorCode(w, http.StatusConflict, "already_installed", "ce cœur existe déjà : le mettre à jour, ou le supprimer d'abord")
+
+		return
+	}
+
+	// SES FICHIERS D'ABORD (`#1059`) : une panne ici laisse l'émulateur à reprendre, au lieu d'en installer un qui n'affiche rien.
+	if err := server.installSystemFiles(r.Context(), body.Core); err != nil {
+		writeErrorCode(w, http.StatusBadGateway, "download_failed", err.Error())
 
 		return
 	}
@@ -421,18 +425,8 @@ func (server *Server) handleStorageCoreDownload(w http.ResponseWriter, r *http.R
 		var err error
 		written, err = downloadCore(r.Context(), coreBuildbotURL(body.Core), target)
 		if err != nil {
-			// UNE INCOMPATIBILITÉ N'EST PAS UNE PANNE. Le fichier est arrivé
-			// entier ; il est seulement trop récent pour l'image de session.
-			// 412 plutôt que 502, et le message part tel quel à l'écran —
-			// l'écran affiche `errorMessage`, donc l'administrateur lit quelle
-			// version le cœur exige et laquelle la machine fournit, au lieu
-			// d'un « échec ».
-			if errors.Is(err, errCoreIncompatible) {
-				writeErrorCode(w, http.StatusPreconditionFailed, "storage_failed", err.Error())
-
-				return
-			}
-			writeErrorCode(w, http.StatusBadGateway, "storage_failed", err.Error())
+			status, code := coreRefusal(err)
+			writeErrorCode(w, status, code, err.Error())
 
 			return
 		}
@@ -445,12 +439,9 @@ func (server *Server) handleStorageCoreDownload(w http.ResponseWriter, r *http.R
 	if androidErr != nil {
 		androidWritten, err := downloadAndroidCore(r.Context(), coreAndroidBuildbotURL(body.Core), androidTarget)
 		switch {
-		case err != nil && linuxErr == nil && errors.Is(err, errCoreIncompatible):
-			writeErrorCode(w, http.StatusPreconditionFailed, "download_failed", "version Android : "+err.Error())
-
-			return
 		case err != nil && linuxErr == nil:
-			writeErrorCode(w, http.StatusBadGateway, "download_failed", "version Android : "+err.Error())
+			status, code := coreRefusal(err)
+			writeErrorCode(w, status, code, "version Android : "+err.Error())
 
 			return
 		case err != nil:
@@ -461,6 +452,30 @@ func (server *Server) handleStorageCoreDownload(w http.ResponseWriter, r *http.R
 	}
 
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// installSystemFiles — les fichiers qu'un cœur lit à côté des BIOS (biosdir.InstallSystemFiles), rendus au propriétaire de la
+// bibliothèque comme tout ce que le noyau y écrit (`#146`).
+func (server *Server) installSystemFiles(ctx context.Context, core string) error {
+	root := server.retroBiosRoot()
+	folder, err := biosdir.InstallSystemFiles(ctx, core, root, func(phase string, done, total int64) {
+		facade.ReportPhase(ctx, phase, done, total)
+	})
+	if uid, gid, ok := storage.Owner(root); ok && folder != "" {
+		storage.GiveTree(folder, uid, gid)
+	}
+
+	return err
+}
+
+// completeCore — les mêmes, pour un cœur venu d'un ami ou d'un disque : il est déjà en place, et sans Internet il joue sans eux.
+func (server *Server) completeCore(ctx context.Context, section, core string) {
+	if section != listing.Cores {
+		return
+	}
+	if err := server.installSystemFiles(ctx, core); err != nil {
+		slog.Warn("émulateur importé sans ses fichiers", "core", core, "error", err)
+	}
 }
 
 // handleStorageCoreDelete — DELETE /api/v1/retrogaming/storage/cores?consoleId=&core=
@@ -510,6 +525,7 @@ func (server *Server) handleStorageCoreDelete(w http.ResponseWriter, r *http.Req
 
 			return
 		}
+		nightly.Forget(target)
 		removed = true
 	}
 	if !removed {
@@ -626,6 +642,8 @@ func downloadCoreFor(ctx context.Context, url, target, platform string, verify f
 	defer os.Remove(archive.Name())
 	defer archive.Close()
 
+	// Une barre par fichier : ceux de l'émulateur, sa version Linux, sa version Android.
+	facade.ReportPhase(ctx, "download", 0, response.ContentLength)
 	size, err := io.Copy(facade.ProgressWriter(ctx, archive, response.ContentLength), response.Body)
 	if err != nil {
 		return 0, fmt.Errorf("téléchargement interrompu : %w", err)
@@ -645,7 +663,12 @@ func downloadCoreFor(ctx context.Context, url, target, platform string, verify f
 		}
 		// LE CONTRÔLE D'ABI EST ICI, et nulle part ailleurs : c'est le seul
 		// chemin par lequel un cœur du buildbot entre sur ce disque.
-		return extractCore(entry, target, verify, nil)
+		written, err := extractCore(entry, target, verify, nil)
+		if err == nil {
+			nightly.Stamp(target, response.Header)
+		}
+
+		return written, err
 	}
 
 	return 0, errors.New("archive sans bibliothèque")
@@ -678,10 +701,10 @@ func fitsOnDisk(dir string, size uint64) error {
 //
 // `verify` est appelé sur le fichier TEMPORAIRE, avant le renommage : c'est le
 // seul moment où l'on peut refuser sans avoir rien installé. `nil` quand il n'y
-// a rien à vérifier — les jeux et les BIOS passent par ici aussi (voir
-// `expandZipInto`), et un contrôle d'ABI n'aurait aucun sens sur une ROM.
+// a rien à vérifier — les BIOS et les correctifs d'un jumeau passent par ici
+// aussi (voir `expandZipInto`), et un contrôle d'ABI n'y aurait aucun sens.
 //
-// `progress` reçoit chaque morceau écrit, en octets (la décompression d'un jeu, `#867`) ; `nil` pour un cœur.
+// `progress` reçoit chaque morceau écrit, en octets (la décompression, `#867`) ; `nil` pour un cœur.
 func extractCore(entry *zip.File, target string, verify func(string) error, progress func(int64)) (int64, error) {
 	source, err := entry.Open()
 	if err != nil {
@@ -950,58 +973,23 @@ func writeLogError(w http.ResponseWriter, err error) {
 // Sauvegardes (saves)
 // =========================================================================
 
-// userSaves — le dossier d'un joueur, vu de loin.
+// handleStorageSaves — GET /api/v1/retrogaming/storage/saves?user=…, le dossier d'un joueur, vu de loin.
 //
 // De LOIN, volontairement : le joueur gère ses sauvegardes une par une dans
 // « Mes sauvegardes ». Ici, l'administrateur voit de la place occupée par un
 // compte, et n'a que deux gestes — l'emporter, ou la reprendre.
-type userSaves struct {
-	Username   string    `json:"username"`
-	Files      int       `json:"files"`
-	SizeBytes  int64     `json:"sizeBytes"`
-	ModifiedAt time.Time `json:"modifiedAt"`
-	// Deleting — un effacement tourne en fond pour ce compte. Sans ce mot,
-	// l'écran montrerait une taille intacte pendant les minutes que dure la
-	// suppression, et on cliquerait une seconde fois en croyant que rien ne
-	// s'est passé.
-	Deleting bool `json:"deleting,omitempty"`
-}
-
-// handleStorageSaves — GET /api/v1/retrogaming/storage/saves.
 func (server *Server) handleStorageSaves(w http.ResponseWriter, r *http.Request) {
-	root := server.retroSavesRoot()
-	entries, err := os.ReadDir(root)
-	if err != nil && !os.IsNotExist(err) {
-		writeErrorCode(w, http.StatusInternalServerError, "storage_failed", err.Error())
+	username := r.URL.Query().Get("user")
+	dir, err := server.saveUserDir(username)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "storage_failed", err.Error())
 
 		return
 	}
+	usage := saves.UsageOf(dir)
+	usage.Deleting, _ = server.savesDeletions.state(username)
 
-	users := []userSaves{}
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		user := userSaves{Username: entry.Name()}
-		_ = filepath.Walk(filepath.Join(root, entry.Name()),
-			func(_ string, info os.FileInfo, walkErr error) error {
-				if walkErr != nil || info == nil || info.IsDir() {
-					return nil //nolint:nilerr
-				}
-				user.Files++
-				user.SizeBytes += info.Size()
-				if info.ModTime().After(user.ModifiedAt) {
-					user.ModifiedAt = info.ModTime().UTC()
-				}
-
-				return nil
-			})
-		user.Deleting, _ = server.savesDeletions.state(entry.Name())
-		users = append(users, user)
-	}
-	sort.Slice(users, func(i, j int) bool { return users[i].SizeBytes > users[j].SizeBytes })
-
-	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+	writeJSON(w, http.StatusOK, usage)
 }
 
 // saveUserDir résout le dossier d'un joueur, en refusant tout ce qui n'est

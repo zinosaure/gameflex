@@ -3,7 +3,6 @@ package api
 import (
 	"archive/zip"
 	"bytes"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,84 +147,6 @@ func TestRequireCoreIgnoresContainerisedEmulators(t *testing.T) {
 	// ferait échouer le lancement.
 	if err := requireCore(t.TempDir(), consoleID, core); err != nil {
 		t.Errorf("%s (%s) ne doit pas réclamer de fichier : %v", consoleID, core, err)
-	}
-}
-
-// Les versions se comparent NOMBRE PAR NOMBRE : « 3.4.9 » est antérieur à
-// « 3.4.30 », alors que l'ordre alphabétique dit l'inverse — et c'est
-// exactement l'écart qui décide si un cœur est refusé.
-func TestIsOlderVersionComparesNumbers(t *testing.T) {
-	cases := []struct {
-		left, right string
-		older       bool
-	}{
-		{"3.4.9", "3.4.30", true},
-		{"3.4.30", "3.4.9", false},
-		{"3.4.30", "3.4.30", false},
-		{"3.4.30", "3.4.32", true},
-		{"3.4.32", "3.4.30", false},
-		{"3.4", "3.4.1", true},
-	}
-
-	for _, test := range cases {
-		if got := isOlderVersion(test.left, test.right); got != test.older {
-			t.Errorf("isOlderVersion(%q, %q) = %v, attendu %v",
-				test.left, test.right, got, test.older)
-		}
-	}
-}
-
-// Un fichier qui n'est pas un ELF lisible ne peut pas être JUGÉ : le
-// vérificateur le laisse passer en le signalant, au lieu de transformer
-// « je n'ai pas pu mesurer » en « c'est mauvais ».
-func TestVerifyCoreABIAcceptsWhatItCannotRead(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "faux_libretro.so")
-	if err := os.WriteFile(path, []byte("\x7fELF pas vraiment"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := verifyCoreABI(path); err != nil {
-		t.Errorf("un ELF illisible doit passer sans être refusé : %v", err)
-	}
-}
-
-// LE CAS QUI COMPTE VRAIMENT : un VRAI cœur trop récent doit être refusé.
-//
-// Ignoré par défaut, parce qu'il demande un binaire que le dépôt n'a pas à
-// porter (un .so de 16 Mo). Pour le jouer, désigner un cœur du buildbot, et si
-// l'on veut le témoin, un cœur qui marche :
-//
-//	curl -sO https://buildbot.libretro.com/nightly/linux/x86_64/latest/dolphin_libretro.so.zip
-//	GF_TEST_CORE_TOO_RECENT=…/dolphin_libretro.so \
-//	GF_TEST_CORE_COMPATIBLE=…/cores/wii/dolphin_libretro.so go test ./internal/api/
-//
-// Mesuré le 2026-09-17 sur les deux vrais binaires : celui du buildbot exige
-// GLIBCXX_3.4.32, celui de juillet 3.4.30, et les deux images de session
-// fournissent 3.4.30. C'est ce couple qui a rendu GameCube et Wii injouables.
-func TestVerifyCoreABIRefusesACoreTooRecent(t *testing.T) {
-	path := os.Getenv("GF_TEST_CORE_TOO_RECENT")
-	if path == "" {
-		t.Skip("GF_TEST_CORE_TOO_RECENT non défini : aucun cœur trop récent sous la main")
-	}
-
-	err := verifyCoreABI(path)
-	if err == nil {
-		t.Fatal("un cœur exigeant une libstdc++ plus récente doit être refusé")
-	}
-	// La sentinelle, pas seulement un texte : c'est elle qui fait répondre 412
-	// plutôt que « la passerelle a échoué », et qui fait afficher le message.
-	if !errors.Is(err, errCoreIncompatible) {
-		t.Errorf("le refus doit porter errCoreIncompatible : %v", err)
-	}
-	if !strings.Contains(err.Error(), maxCoreGlibcxx) {
-		t.Errorf("le message doit nommer ce que la machine fournit : %v", err)
-	}
-
-	// Le témoin : sans lui, un vérificateur qui refuse TOUT passerait ce test.
-	if witness := os.Getenv("GF_TEST_CORE_COMPATIBLE"); witness != "" {
-		if err := verifyCoreABI(witness); err != nil {
-			t.Errorf("le cœur compatible doit passer : %v", err)
-		}
 	}
 }
 

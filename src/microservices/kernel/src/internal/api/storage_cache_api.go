@@ -102,14 +102,14 @@ func (server *Server) handleStorageCacheDelete(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"consoleId": consoleID, "name": name, "removed": true, "finished": true})
 }
 
-// runningConsoles — les consoles dont une partie tourne sur ce serveur.
+// runningConsoles — les consoles dont une partie qui tourne sur ce serveur se sert (manager.Session.Uses).
 func (server *Server) runningConsoles() map[string]bool {
 	running := map[string]bool{}
 	if server.manager == nil {
 		return running
 	}
 	for _, session := range server.manager.List() {
-		running[session.Console] = true
+		running[session.Console], running[session.GameConsole] = true, true
 	}
 
 	return running

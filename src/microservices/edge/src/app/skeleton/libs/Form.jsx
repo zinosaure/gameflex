@@ -636,13 +636,14 @@ Form.Calendar = function ({ name, context, minDate = null, maxDate = null, isRan
     }
 
     const months = Array.from({ length: 12 }, (_, i) => new Date(0, i).toLocaleString(locale, { month: 'long' }));
-    const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2021, 0, i + 3).toLocaleString(locale, { weekday: 'narrow' }));
+    // LA SEMAINE COMMENCE LE LUNDI (`#1022`), dans les deux langues : la page écrit ses dates à l'européenne (libs/format.js).
+    const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2021, 0, i + 4).toLocaleString(locale, { weekday: 'narrow' }));
     // La majuscule à la phrase, pas à chaque mot (« Mardi 3 novembre 2026 ») : `text-transform: capitalize` écrivait
     // « Novembre » en français.
     const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const formatDate = (yyyy, mm, dd) => `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
     const dateOf = (yyyy, mm, week, weekday) => {
-        const firstDayOfMonth = new Date(yyyy, mm - 1, 1).getDay();
+        const firstDayOfMonth = (new Date(yyyy, mm - 1, 1).getDay() + 6) % 7;
         const date = week * 7 + weekday - firstDayOfMonth + 1;
 
         return new Date(yyyy, mm - 1, date).getMonth() === mm - 1 ? date : "";

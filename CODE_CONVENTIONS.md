@@ -7,6 +7,7 @@ travels; this file says what the code in it should look like.
 ## Contents
 
 - [How to approach a change](#how-to-approach-a-change)
+- [What was published is kept](#what-was-published-is-kept)
 - [General: every language](#general-every-language)
 - [Naming: English everywhere](#naming-english-everywhere)
 - [Indentation: 4 columns, tabs or spaces](#indentation-4-columns-tabs-or-spaces)
@@ -38,6 +39,25 @@ travels; this file says what the code in it should look like.
 - **Check it in real conditions.** Build the image you changed, run the tests of the Go module you touched, and try
   the change in the running interface, error cases included. Code that only compiles is not done. CONTRIBUTING.md has
   the commands.
+
+## What was published is kept
+
+Published versions of GameFlex run on other people's machines. What they wrote there, and what they say to other
+installations, is kept. The code, on the other hand, never keeps two models side by side.
+
+- **An installation's data survives an update**: accounts, settings, saves, controllers, library, history, and what
+  the web page keeps on the device. A change of database schema or storage format ships with its migration, run at
+  start, from any version published since 0.24.1. Never delete what a new version can no longer read.
+- **What two installations say to each other** (federation: a twin, a federated account, the FE client in front of a
+  server) **breaks only with a major version, and visibly**: each side announces its version, and the other is refused
+  with a message that says which one to update.
+- **The update channel never breaks** (what the desktop app, GameFlex OS and the Android app read to find a new
+  version): without it, an installation would not even know it has to update.
+- **Data that cannot follow** is removed openly: in the changelog, and in a warning of the README of the version that
+  removes it. Converting it comes first: removing it is the last resort.
+- **When a change replaces a feature, the old one goes entirely**: its page, route, handler and storage. No guard that
+  keeps both models alive "just in case". Its migration is the only trace of the old model that may remain.
+- What was never published (a branch, the work between two versions) needs none of this.
 
 ## General: every language
 
@@ -105,9 +125,12 @@ and the Skeleton framework (`skeleton/`). Its building blocks are defined **once
 
 | Folder | What is there |
 |---|---|
-| `bricks/` | one building block per file: groups and rows (`Rows`, `NavRow`, `InfoRow`, `SwitchRow`…), `Listing`, `PageHeader`, `EmptyRow`, `Pill`, `GuideSection`… Their shared rules are in `bricks/README.md` |
+| `bricks/` | one building block per file: a section, a row, a field, a list, a card, a question. `bricks/README.md` says which one to take, and their shared rules |
+| `shell/` | the frame: the top bar, a page and its band (`Page.jsx`), the sheet at the bottom of the screen (`Sheet.jsx`), the toasts |
+| `settings/` | the bands of a list of settings (`Bands.jsx`), the frame of a settings page (`SettingsPage.jsx`), the search |
 | `ui/Forms.jsx` | form fields (Skeleton's `Form` and `Ruleset`), `FormButton`, `FormButtons`, `NewPassword` |
-| `libs/ui.js` | the button colours and their places (`BUTTON_SETS`, `useButton()`, `choiceButton`) |
+| `libs/ui.js` | the button colours and their places (`BUTTON_SETS`, `useButton()`) |
+| `libs/appearance.js`, `styles/appearance.css` | what each player chooses: font, colours, spacing, slope |
 | `libs/links.js` | the guides of `docs/` that the pages link to (`GUIDES`) |
 | `libs/kernel-channel.js` | the WebSocket to a kernel |
 
@@ -117,108 +140,155 @@ and copy the closest existing page rather than designing a new one.
 
 ### Layout
 
-- **No tiles: sections and their rows, everywhere.** An action or a setting is a row of a section (`NavRow`,
-  `SwitchRow`), never a tile: in the Settings, a game's settings panel, the game menu, the apps' home screen (in the
-  Android app, `Bricks.Row` and `Bricks.Switch`) and a choice dialog (`useConfirm` with `choice`).
-- **The Settings pages are routes, one file each,** never side panels. `SidePanel` is only for what sits on top of a
-  screen: the game menu, a game's settings, a list's filters.
-- **A Settings page is found by the search.** Its route in `SETTINGS_ROUTES` (`globals/routes.js`) carries `title`, the
-  key of the title the page shows; `search: false` is for a page whose title comes from what it shows (a game). The
-  chips suggested under the field are three keywords, the name of a section (`SUGGESTED_KEYWORDS`,
-  `settings/Search.jsx`), and only those that find a page the account can open. A page reserved to a right or a capability says so in its route (`capability`): the search
-  only offers it to whoever can open it. Outside a release build, `SettingsPage` warns in the console about a page
-  missing from the index, or whose title no longer matches it.
+The settings, the live games, a game's sheet and the menu of a game are made of **bands**: a colour and an icon for each group, and the pages
+you open from it keep that band. The screens of the consoles and the games have their own shape.
+
+**The page**
+
+- **A list of settings is made of bands** (`settings/Bands.jsx`): one per group. Open, a band takes the room and shows its rows; closed, it
+  says its name and its facts. A wall on a wide or lying screen, a stack on an upright phone. The open band is in the address (`?band=`).
+- **A page keeps the band it came from** (`shell/Page.jsx`, placed by `SettingsPage`): on the left when lying, with the back button and the
+  band's name on the same line, and the list of its sibling pages; at the top when upright, with the title. Once an upright page is scrolled,
+  its title becomes the second line of the bar, under where it comes from.
+- **Pages are routes, one file each,** never side panels.
+- **What sits on top of a page is the sheet at the bottom of the screen** (`shell/Sheet.jsx`, `useConfirm`, `useAlert`): a question, a piece of
+  information, the on-screen keyboard. Its background goes from edge to edge, its content is at most 1200 px wide. Never a dialog in the
+  middle, never a side panel.
+- **A page lives where its address leads**: `account/` for `/account/…` (My account), `admin/` for `/admin/…`
+  (Advanced settings), `about/` for `/about/…`, and the `/auth/…` pages next to the sign-in, in `screens/access/`. The
+  folder follows the fixed parts of the address and the file is named after what it shows:
+  `/admin/consoles/:consoleId/games/:source/cheats` is `admin/consoles/games/Cheats.jsx`. A page that opens others has
+  the folder of the same name next to it (`admin/Federation.jsx` and `admin/federation/`); a building block used by a
+  few pages only lives with them (`admin/consoles/Required.jsx`). Each list is in its own folder, named after its
+  address (`account/Account.jsx`, `admin/Admin.jsx`, `about/About.jsx`): its groups and its page. What they share stays
+  in `settings/`: their router and the assembly of their groups (`Settings.jsx`), their bands (`Bands.jsx`), the page frame
+  (`SettingsPage.jsx`), the search index (`Search.jsx`). Whoever rebuilds the interface finds each page from its address.
+- **A page is found by the search.** Its route in `SETTINGS_ROUTES` (`globals/routes.js`) carries `title`, the
+  key of the title the page shows; `search: false` is for a page whose title comes from what it shows (a game). A page reserved to a
+  right or a capability says so in its route (`capability`): the search only offers it to whoever can open it. Outside a release
+  build, `SettingsPage` warns in the console about a page missing from the index, or whose title no longer matches it.
+
+**Its sections**
+
+- **A line and a title in the same colour, a description, no box** (`Section`). The colour is what the section does (`sense`,
+  `globals/sections.js`): change, add, play, inform, destroy, optional.
+- **Every section has a description under its title:** `help` on `Section`, `SaveSection` and `TextSection`, and on
+  every filter group. One sentence that says what the section gathers, the same whatever the state. "More" and "Details" get their
+  own, specific to the page. Outside a release build, `Section` logs a missing one in the console (`[section] sans description`).
 - **The order of a page:** its lists first, then its other sections, then *More*, then *Danger*, then *Good to know*
-  and *Guide*, always last. A page opens other pages through rows of *More*, never through tabs.
+  and *Guide*, always last. A page opens other pages through rows, never through tabs.
+- **Never switches and links in the same section** of a page. What destroys something goes in *Danger*, what belongs to no group in *More*. A
+  panel of a game's menu has a single list.
+- **What opens a page comes last:** what is read, what is set, what acts in place, then the links (`NavRow`, `opens="page"`). In a list of rows, in a
+  row that opened (`BandRow`), in a panel of a game's menu, and from one section to the next: the ones that only lead elsewhere follow the
+  ones that set something. What destroys or turns off stays after the links, like *Danger*. It keeps the settings together, with no line
+  between them for nothing.
 - **One form with a button per page.** A page shows at most one `FormButton` at a time, or a single `FormButtons`
   pair. Two forms with a button become two child pages, opened by rows of *More* (of *Danger* for one that destroys
   something). A section that saves on change has no button and does not count; neither do forms that replace each
-  other (one step, then the next), the two actions of a notification, nor the game menu's panels, open one at a time.
-- **No form next to a list.** A page that shows a list has no field to add an entry to it. Adding has its own page
-  (one more panel in the game menu), opened by an "Add …" row of *More*; it closes once the entry is added, with the
-  focus on the new entry. When the list's page opens, the focus is on a row, never on a field.
-- **A list** is a `Listing`, in the settings as in a game menu panel, and it always comes first on its page, before
-  *More*, even with hundreds of rows: the pagination keeps the add row within reach of a controller. Its search box,
-  then its rows and their pagination. The search and the filter button only show beyond one page of items; the search
-  says how many entries there are, so no row repeats that number. Its filters go in a side panel behind the button
-  next to the search. Every list read asynchronously is paginated.
-- **No icons in a listing.** Only game covers. What a row has to say goes in its subtitle, as short facts joined by
-  " • ", coloured by their state with `Pill` (green for a good state, red for a bad one).
-- **An empty list keeps its box:** `EmptyRow` (or `EmptyState`), a greyed row that says "No …".
-- **The right edge of a row says what it does** (`NavRow`, `opens`): a chevron opens a page, "?" asks a confirmation,
-  "i" informs, an arrow leaves for another tab, a downward arrow downloads a file to this device, nothing for an
-  action in place.
+  other (one step, then the next), the two answers to a request, nor the panels of a game's menu, open one at a time.
+- **A page that explains something links to its guide** in `docs/` (`GuideSection`). No Bootstrap `alert` anywhere; an error is a muted
+  line (`Note`).
+
+**Its rows**
+
+- **A line separates two rows, never two settings.** Each building block says what it is, and `styles/pieces.css` draws the lines: a page
+  declares none.
+- **Every row has the same shape:** its title, with an icon at its right edge; its value under it, in colour; then its subtitle. A link, a setting, a piece of
+  information, a download, on the pages, in a game and on the home of the Android app. `RowText` and `valueLine` write it, a page decides nothing.
+  The colour is the one of what is chosen; a state has its own (`Pill`, green for a good state, red for a bad one). In a list, everything known about an
+  item is its subtitle, joined by " • ".
+- **One item per line, never two columns:** two choices, two measures or two codes go one under the other. Only the buttons of a form, an address and its
+  port, and the rewind and fast forward of a game come in pairs.
+- **A row of a list opens in place, on its links** (`BandRow`): never buttons under a row, and never a page that only carries links. A page is for
+  what is filled in, searched or looked at. One row is open at a time, in the address (`useOpenRow`).
+- **Every setting is folded on its row, and has to be opened to be changed** (`DropRow`), so that a thumb scrolling the page never changes anything: a choice
+  (`SelectRow`), a switch (`SwitchRow`, a choice of two values), several at once (`MultiSelectRow`), a period (`DateRangeRow`), a small number (`CountRow`,
+  "− 2 +"), a quantity (`RangeRow`, a slider). Its right edge says which: a round mark, a switch coloured when it is on, a box, a calendar, "±", sliders; the
+  downward arrow belongs to a row that opens on its links (`BandRow`). Open, it has the same background as such a row. Never values side by side.
+  Several at once read "value 1, value 2, +4 more". With a controller, left and right change a folded one by a step, except in the menu of a game
+  (`FoldedSteps`), where changing a setting returns to the game. Several things to pick from a set are boxes (`CheckRow`), not switches.
+- **The right edge of a row says what it does** (`NavRow`, `opens`): a chevron opens a page (`page`), "?" asks a question first (`confirm`), a red bin
+  deletes, after its question (`delete`, which `DangerRow` sets on its own), "i" informs (`info`), an arrow leaves for another tab (`link`), a
+  downward arrow downloads a file to this device (`download`), and an action in place has the icon of what it does (`action`, with `icon`).
+- **An action alone in its section is a button, across its full width** (`ActionButton`), when it acts at once; what it does, or what came of it, is said
+  under it. Two closing actions ("Download", "Done") are two buttons side by side (`FormButtons`). One that opens a page or asks a question stays a
+  row, and so does one among other rows, never with nothing at its right edge: it would read like plain text.
+- **No icon in front of a row,** only a picture (a cover, a thumbnail), an avatar or the sign of a notice.
+- **A controller button is written with `Glyphs`**: its shapes (cross, circle, square, triangle) and its arrows are the icons of the virtual controller,
+  never a character, which each device draws its own way.
 - **A row's title and description never change.** `label` and `help` say what the row sets, whatever its value. What
   depends on the value or the state (what the chosen option does, why the row is disabled) is a paragraph under the
-  control: `note` on `SwitchRow`, `SelectRow` and `StackRow`, the third item of a `ChoiceRow` option
-  (`[value, label, note]`), drawn by `RowNote`. Never `help={x ? … : …}`. A section whose settings do not apply to the
-  current choice stays on screen, greyed out and inert (`Section disabled`).
-- **Every section has a description under its title:** `help` on `Section`, `SaveSection` and `TextSection`, and on
-  every filter group (`switchGroup`). One sentence that says what the section gathers, the same whatever the state.
-  "More" and "Details" get their own, specific to the page. Outside a release build, `Section` logs a missing one in the
-  console (`[section] sans description`).
-- **A piece of information is a row** (`InfoRow`): its label, then its value under it, then its help. No Bootstrap
-  `alert` anywhere; an error is a muted line (`Note`).
-- **A switch row is a column:** its title, the switch below it, aligned with the title, then its description and its
-  note (`SwitchRow`), close together. The switch is never pushed to the right edge. It is drawn as a pill, the same as
-  the badges of a game's page: green with its "on" text, red with its "off" text, no sliding knob (`launcher.css`, once
-  for every switch). Its switch icon (`bi-toggle-on` or `bi-toggle-off`, following its state) sits inside the pill,
-  left of its text; the pill has the padding of `py-1 px-2`.
-- **A group of controls is a form:** no separator lines between its rows, and a switch never has an icon on its left
-  (only the switch icon inside its pill). The rows of
-  a `Listing` are not a form: a list keeps its lines, even when its rows are switches. Only groups
-  of links and of information have lines.
-- **A form's button is `FormButton`.** At rest (nothing changed, disabled, invalid or pending) it is greyed and shows
-  "•••". "Nothing changed" is a boolean comparison passed as `isReplaced`, never a `Ruleset` error: an unchanged value
-  is not invalid. Its answer appears in its section (see below), not as a toast.
-- **A form's button has its own section, after the sections of its fields:** `ButtonSection`, inside the same `<Form>`.
-  As an exception, it has no title and no description: an `mt-3` space separates it from the section before, then
-  comes the button's state, then the line and the button (or a `FormButtons` pair). A form that saves gives its state with
+  control: `note`, drawn by `RowNote`. Never `help={x ? … : …}`. A section whose settings do not apply to the current choice stays on
+  screen, greyed out and inert (`Section disabled`): a setting is never hidden.
+- **A code made of digits has cells,** whether it is typed or read (`CodeField.jsx`). Alone on its screen, its last digit sends it.
+
+**Its lists**
+
+- **A list** is a `Listing`, in the settings as in the menu of a game, and it always comes first on its page: ten rows a page, its page in the
+  address, ghost rows while it is read. The search and the filters only show beyond one page of items; the search says how many entries
+  there are, so no row repeats that number. The filters unfold under the search.
+- **No form next to a list.** Adding an entry has its own page, opened by an "Add …" row of *More*; it closes once the entry is added, with the
+  focus on the new entry. When the list's page opens, the focus is on a row, never on a field.
+- **An empty list says so in its place:** `EmptyRow` (or `EmptyState`), an icon and "No …".
+- **What has a picture slides, what is compared is a table, what is searched is a list:** `Slides` and its cards (`Cards.jsx`), a picture with its text
+  on it, one long button on each side, no page indicator.
+
+**Forms**
+
+- **A form's button is `FormButton`.** At rest (nothing changed, disabled or invalid) it is greyed and shows "•••". "Nothing changed" is a boolean
+  comparison passed as `isReplaced`, never a `Ruleset` error: an unchanged value is not invalid.
+- **A form's fields share one section, and its button has its own, after them:** `ButtonSection`, inside the same `<Form>`. As an exception, it has no
+  title and no description: the button's state, then the button (or a `FormButtons` pair). A form that saves gives its state with
   `saveState(t, { changed, broken, pending })`: nothing changed, changes to save, a field to fix, sending. An action
   that saves nothing has its own state: "Nothing measured yet", then "Measured at 14:32: 54 ms, 14.14 Mbps". This holds
-  everywhere: the settings, the sign-in screens, the game menu.
-- **The button's answer takes the place of its state:** `bi-check-circle-fill` for a success, `bi-x-circle-fill` for a
-  failure, `bi-exclamation-triangle-fill` for a warning, `bi-info-circle-fill` for information, the icon larger than
-  the text (`fs-4`) at the top left, the text on its right, the whole text in the answer's colour: success, danger,
-  warning, info. An answer with several things to say lists them as bullets under its text:
-  `reply.success(text, [item, item])` (`useFormReply(values)`, its `view` passed as the `reply` property of
-  `ButtonSection`). The state has its icon too, `bi-info-circle-fill` in the state's grey, so the section keeps its
-  shape before and after the answer.
-  It clears at the next change of a field. Skeleton's dialog stays only for a double confirmation.
+  everywhere: the settings, the sign-in screens, the menu of a game.
+- **The button's answer takes the place of its state** (`useFormReply(values)`, its `view` passed as the `reply` property of `ButtonSection`): a filled
+  icon larger than the text, and the whole text in the answer's colour: success, failed, warning, info. An answer with several things to say
+  lists them under its text: `reply.success(text, [item, item])`. It clears at the next change of a field.
 - **What has no button to answer under answers with a toast in its colour** (`toast(text, tone)`): a row that acts, a
   "Danger" action, the success of a form that leaves its page. Such a form's failure still appears under its button:
   a refusal never leaves the page. No answer opens a dialog.
-- **A setting with a predefined state saves on change, without a button:** a switch, a select, a slider or a segmented
-  choice is sent on its own 600 ms after the last change (`useAutoSave`, `SaveSection`), with no confirmation. A toast
-  says it was saved; if it was refused, the field goes back to the saved value and the toast says why. Nothing is
-  greyed while it is sent, so the controller focus stays. Only a typed field (`input`, `textarea`) needs the form's
-  button. The button also stays for what creates something, for an action, for a set that makes a single entry, and
-  for the controller layout editor.
+- **A setting with a predefined state saves on change, without a button:** a switch, a choice or a slider is sent on its own two seconds after the last
+  change (`useAutoSave`, `SaveSection`), with no confirmation. One countdown for the whole page, at the bottom of the screen (`save-countdown.jsx`), counts
+  what changed in every section, starts again at each change and has a **Cancel**; it takes neither the screen nor the controller focus. Leaving the page
+  saves at once. A preference of the device is saved without it (`immediate`), and so is everything in a game. A toast says it was saved; if it was refused,
+  the field goes back to the saved value and the toast says why. Nothing is greyed while it is sent, so the controller focus stays. Only a typed field needs the
+  form's button. The button also stays for what creates something, for an action, for a set that makes a single entry, and for the
+  controller layout editor.
+- **A form with a button waits for its button, switches included:** in such a form nothing is sent on change, and everything that changed lights the
+  button. `SaveSection` switches by itself when it holds a typed field.
+- **What saves by itself says so,** with a lightning mark after its name (`AutoMark`): `SaveSection` adds it, `Rows auto` does elsewhere. Not in a game, where
+  everything acts at once, nor on what a preset changes for the next game, nor on a filter, nor on a choice that only shows something else.
+- **A field starts with what is already known:** "https://" at the start of an address (`libs/address.js`), your account's name for the one you have on
+  another server.
 - **Two buttons sit side by side, never one above the other:** `FormButtons`, split 25/75, 50/50 or 75/25.
 - **A button has a text or an icon, never both.** A field's button (copy, search, detect) sits under the field, full
-  width, with its text (`FieldButton`, placed by `StackRow`), never an icon next to the field. One exception: a list's
-  filter button stays attached to its search (the input group of `Listing`). A field of a form that
-  has a save button has no clear button: it is emptied and saved with the others. An action that belongs to no group is a row, not a button: in
-  *Danger* if it destroys something, otherwise in *More*. Every confirmation is Skeleton's dialog (`useConfirm`).
-- **A page that explains something links to its guide** in `docs/` (`GuideSection`).
+  width, with its text (`FieldButton`, placed by `StackRow`). One exception: a list's filter button, next to its search. A field of a form that has a save
+  button has no clear button: it is emptied and saved with the others.
+
+**With a controller**
+
+- Everything that can be reached carries `data-nav` and `data-key`; the keyboard, the controller and the remote all go through `libs/input.js`, and a page never
+  listens to keys itself.
+- **The focus inverts what it lights,** a light background and dark text, and nothing changes size.
 
 ### Colours
 
-- **Buttons are filled, and a button never picks its own colour:** it reads its kind and its place (`useButton()`).
-  In Settings, primary validates and danger is for what is destructive or disabled; on the other screens, success is
-  for the main action and the icon buttons (kind `round`). An icon-only button is a square with the radius of every
-  button, never a circle. Everything rounded shares one radius, 10 px (`$gf-radius`): buttons, fields, sections,
-  dialogs, toasts and badges; a new rounded element reads `--gf-radius` or Bootstrap's radius, never a number of its
-  own. Only true circles stay circles (avatars, status dots, the switch thumb, the round keys of the on-screen
-  controller). A segmented choice is primary when checked, outline-primary otherwise.
-- **No `light`, `outline-light`, `text-white` or `bg-black`:** they ignore the theme and give white on white. The
-  exceptions are what is drawn over a game's video, whose background is always black, the launcher's toast and the
-  game page's neutral notices (`bg-white text-dark`): their two colours are fixed together, so they are never white on
-  white.
+- **Each player chooses how GameFlex looks** (My account › Preferences › Appearance): a class of `<html>` and a set of variables, in
+  `styles/appearance.css` and nowhere else. A building block or a page reads these variables (`--tone`, `--row`, `--between`, `--fine`…), never a
+  colour, a size or a slope of its own: it would only be right in one appearance.
+- **Buttons are filled, and a button never picks its own colour:** it reads its kind and its place (`useButton()`). In the settings, primary validates;
+  on the other screens, success is for the main action. Everywhere, success is for an icon button (kind `round`: back, search, a favourite),
+  secondary for the action next to it, warning for what warns, danger for what destroys and for a form's button at rest. An icon-only
+  button is a square, never a circle.
+- **Everything rounded shares one radius,** 10 px (`$gf-radius`): a new rounded element reads `--gf-radius` or Bootstrap's radius, never a
+  number of its own. Only true circles stay circles (avatars, status dots, the switch thumb, the round keys of the on-screen controller).
+- **No `light`, `outline-light`, `text-white` or `bg-black` in a page.** The exception is what is drawn over a game's video, whose background is always
+  black.
 - **A toast's colour says what it announces:** `toast(text, tone)`, with `success` for something done, `danger` for a
   refusal or a failure, `warning` for a warning and `info` for information (a wait, a cancellation); without a tone it
-  stays white. The game page's notices use the same table (`toastTone` in `libs/ui.js`). A new call to the toast picks
-  its tone.
+  is light. A new call to the toast picks its tone. A toast never asks a question: that is the sheet.
 - **No custom CSS** for what Bootstrap already does, and no design change that nobody asked for.
 
 ### JavaScript and React
@@ -237,7 +307,21 @@ and copy the closest existing page rather than designing a new one.
 
   ```bash
   tools/audit/eslint.sh                  # exits 1 on an error; warnings are read one by one
-  tools/audit/eslint.sh settings/        # only some files or folders, relative to the app folder
+  tools/audit/eslint.sh admin/           # only some files or folders, relative to the app folder
+  ```
+
+- **Then the audit of the styles:** a CSS variable that nothing sets, a `:has()` inside a `:has()`, a `gf-…` class without a style, a bare button. The
+  browser says nothing about any of them.
+
+  ```bash
+  docker run --rm --network none -v "$PWD:/repo:ro" node:22-alpine node /repo/tools/audit/styles.mjs
+  ```
+
+- **Check the controllers** when you touch one, a console's buttons or their defaults: every drawn button, and every button of
+  an Xbox, a Nintendo and a PlayStation controller, is compared with what the console's emulator declares:
+
+  ```bash
+  docker run --rm --network none -v "$PWD:/repo:ro" node:22-alpine node /repo/tools/audit/controllers.mjs
   ```
 
 - Interface tests use Playwright, not Jest.
@@ -273,6 +357,10 @@ and copy the closest existing page rather than designing a new one.
    translated once in edge (`libs/api.js`). A new code adds its translations in the same commit.
 9. **A "Settings › …" pointer only when the reader must go there to act,** one per text, with the current names.
 10. **An empty list says "No …",** in a few words; the way to add one is right below.
+11. **No em dash between two words:** "Mario: Nintendo 64", not "Mario — Nintendo 64". A colon first; a comma or
+    parentheses when a colon reads badly. A label built in code goes through `labelled(label, detail)`
+    (`libs/format.js`), which uses the language's colon (`colon`, spaced in French). A lone "—" standing for a missing
+    value stays. This also holds for the guides (`docs/`), the README and the app's texts.
 
 ## API routes: `/api/v1/<domain>`
 

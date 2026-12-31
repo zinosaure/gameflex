@@ -10,25 +10,6 @@
   "system": "Wine",
   "requirements": [],
   "params": {
-    "controller": {
-      "type": "select",
-      "label": "Layout",
-      "description": "The controller drawn on screen. The game always sees an Xbox controller.",
-      "config": "Environment > GAMEFLEX_PC_CONTROLLER",
-      "perGame": true,
-      "value": "xbox",
-      "options": {
-        "xbox": "Xbox",
-        "switch": "Nintendo Switch 2",
-        "playstation": "PlayStation (DualSense)"
-      },
-      "translations": {
-        "fr": {
-          "label": "Disposition",
-          "description": "La manette dessinée à l'écran. Le jeu voit toujours une manette Xbox."
-        }
-      }
-    },
     "windowsVersion": {
       "type": "select",
       "label": "Windows version",

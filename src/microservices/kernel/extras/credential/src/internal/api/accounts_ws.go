@@ -18,7 +18,6 @@ package api
 // sauvegardes (deletedAccounts).
 
 import (
-	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -101,11 +100,15 @@ func (deleted *deletedAccounts) recent(now time.Time) []string {
 	return names
 }
 
-// accountTokenState — ce que le kernel doit savoir d'une connexion pour couper les sessions qu'elle a ouvertes : sa
-// génération (régénérée, elle change ; révoquée, elle disparaît de la liste) et son échéance (UTC, RFC 3339).
+// accountTokenState — ce que le kernel doit savoir d'une connexion : sa génération, pour couper les sessions qu'elle a
+// ouvertes (révoquée, elle disparaît de la liste), et si ses parties demandent le code PIN de fédération (le porteur,
+// 2026-12-23) — le kernel refuse alors une partie sans lui, et le fait juger ici (pin.go). `remote_admin` : elle permet
+// de m'administrer d'ailleurs (le porteur, 2026-12-25, remote_admin.go) ; le kernel garde le rang de ses sessions
+// d'administration tant qu'il tient, et ferme leurs canaux quand il se coupe.
 type accountTokenState struct {
-	Generation string `json:"generation"`
-	ExpiresAt  string `json:"expires_at,omitempty"`
+	Generation  string `json:"generation"`
+	PinRequired bool   `json:"pin_required,omitempty"`
+	RemoteAdmin bool   `json:"remote_admin,omitempty"`
 }
 
 // accountsHub — les kernels abonnés. Chacun a une place, qui garde la DERNIÈRE
@@ -177,47 +180,41 @@ func (server *Server) accountsSnapshot() ([]byte, error) {
 	}
 	rows.Close()
 
-	tokens, err := server.db.Query(`SELECT user_id, token, expires_at FROM account_tokens ORDER BY id`)
+	tokens, err := server.db.Query(`SELECT user_id, token, pin_required, remote_admin = 1 FROM account_tokens ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer tokens.Close()
 	for tokens.Next() {
 		var (
-			userID    int64
-			token     string
-			expiresAt sql.NullString
+			userID               int64
+			token                string
+			pinRequired, allowed bool
 		)
-		if err := tokens.Scan(&userID, &token, &expiresAt); err != nil {
+		if err := tokens.Scan(&userID, &token, &pinRequired, &allowed); err != nil {
 			return nil, err
 		}
 		index, known := byID[userID]
 		if !known || len(token) < 8 {
 			continue
 		}
-		state := accountTokenState{Generation: token[:8]}
-		if until, dated := parseStoredTime(expiresAt); dated {
-			state.ExpiresAt = until.UTC().Format("2006-01-02T15:04:05Z07:00")
-		}
+		state := accountTokenState{Generation: token[:8], PinRequired: pinRequired, RemoteAdmin: allowed}
 		accounts[index].Tokens = append(accounts[index].Tokens, state)
 	}
 	if err := tokens.Err(); err != nil {
 		return nil, err
 	}
+	tokens.Close()
 
-	// LES ACCÈS DÉLIVRÉS ET LES CONSOLES COUPÉES (chantier 66) voyagent avec les comptes : le kernel décide d'un
-	// lancement sur cette copie, sans appel par requête.
-	accesses, err := server.accessesSnapshot()
-	if err != nil {
-		return nil, err
-	}
+	// LES CONSOLES COUPÉES (chantier 66) voyagent avec les comptes : le kernel décide d'un lancement sur cette copie,
+	// sans appel par requête.
 	disabled, err := server.disabledConsoles()
 	if err != nil {
 		return nil, err
 	}
 
 	return json.Marshal(map[string]any{"type": "accounts", "accounts": accounts, "deleted": server.deleted.recent(time.Now()),
-		"accesses": accesses, "disabledConsoles": disabled})
+		"disabledConsoles": disabled})
 }
 
 // accountsChanged — un compte ou son jeton vient de changer : la liste à jour

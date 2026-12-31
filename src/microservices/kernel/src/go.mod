@@ -7,7 +7,8 @@ require (
 	gameflex/consoles v0.0.0
 	gameflex/emuparams v0.0.0
 	gameflex/facade v0.0.0-00010101000000-000000000000
-	gameflex/libretro v0.0.0-00010101000000-000000000000
+	gameflex/federation v0.0.0-00010101000000-000000000000
+	gameflex/libretro v0.0.0
 	gameflex/logfile v0.0.0
 	gameflex/metadata v0.0.0
 	gameflex/resources v0.0.0
@@ -96,3 +97,7 @@ replace gameflex/emuparams => /shared/emuparams
 
 // Les jetons signés en Ed25519 et le secret de chaque partie (chantier 34, P10).
 replace gameflex/auth => /shared/auth
+
+// La fédération en un module (chantier 107) : la route, la garde et la forme des réponses de `/api/v1/federation`, les
+// mêmes que celles du kernel du téléphone, de l'AppImage et de GameFlex OS.
+replace gameflex/federation => /shared/federation

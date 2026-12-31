@@ -14,7 +14,7 @@ func (e *Engine) stageCards(game Game) {
 	switch e.config.Core {
 	case "pcsx2":
 		card := filepath.Join(game.SaveDir, name+".ps2")
-		if _, err := os.Stat(card); os.IsNotExist(err) {
+		if !holdsCard(card) {
 			if err := os.WriteFile(card, formattedPS2Card(), 0o644); err != nil {
 				log.Printf("[engine] carte mémoire neuve : %v — le jeu proposera de formater la sienne", err)
 			}
@@ -40,7 +40,7 @@ func (e *Engine) stageOldCards(game Game, name string) {
 			continue
 		}
 		card := filepath.Join(game.SaveDir, name+"."+port+".bin")
-		if _, err := os.Stat(card); err == nil {
+		if holdsCard(card) {
 			continue
 		}
 		if err := os.WriteFile(card, data, 0o644); err != nil {
@@ -50,4 +50,12 @@ func (e *Engine) stageOldCards(game Game, name string) {
 		}
 		e.oldCards = append(e.oldCards, card)
 	}
+}
+
+// holdsCard — ce fichier est une carte mémoire. Vide, il n'en est pas une : une coupure de courant juste après l'avoir posée
+// le laisse à zéro octet (`#1028`), et le jeu n'aurait plus jamais eu la sienne.
+func holdsCard(path string) bool {
+	info, err := os.Stat(path)
+
+	return err == nil && info.Size() > 0
 }

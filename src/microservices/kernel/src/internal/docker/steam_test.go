@@ -6,21 +6,17 @@ import (
 	"slices"
 	"testing"
 
-	"gameflex/emuparams"
 	"gameflex/kernel/internal/config"
 	"github.com/docker/docker/api/types/container"
 )
 
-// UNE PARTIE STEAM (chantier 98) : son image, la manette Xbox 360 que l'image présente, le dossier de Steam à tout le
-// serveur (installs/steam), et les droits mesurés au banc — AppArmor `steam` là où le système restreint les
-// espaces de noms, aucun profil ailleurs, seccomp levé, aucune capacité.
+// UNE PARTIE STEAM (chantier 98) : son image, le dossier de Steam à tout le serveur (installs/steam), et les droits mesurés
+// au banc : AppArmor `steam` là où le système restreint les espaces de noms, aucun profil ailleurs, seccomp levé, aucune
+// capacité.
 func TestASteamSession(t *testing.T) {
 	cfg := config.Config{SteamImage: "streamex-steam:latest", PCImage: "streamex-pc:latest"}
 	if got := sessionImage(cfg, "steam", ""); got != "streamex-steam:latest" {
 		t.Errorf("sessionImage(steam) = %q", got)
-	}
-	if got := SessionPad("steam", "", emuparams.Choices{}); got != "xbox360" {
-		t.Errorf("SessionPad(steam) = %q, attendu xbox360", got)
 	}
 	if got := SteamHome("/gameflex"); got != "/gameflex/installs/steam" {
 		t.Errorf("steamHome = %q", got)

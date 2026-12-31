@@ -11,7 +11,6 @@
         "bootstrap": "^5.3.8",
         "bootstrap-icons": "^1.11.0",
         "i18next": "^23.16.8",
-        "jquery": "^3.7.1",
         "qrcode-generator": "^1.4.4",
         "react": "^18.2.0",
         "react-bootstrap": "^2.10.10",

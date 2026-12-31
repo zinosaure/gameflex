@@ -1,88 +1,5 @@
-import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useRef } from "react";
 import { GatewayWebRTC } from "./GatewayWebRTC.jsx";
-import { acquireBackdrop, releaseBackdrop } from "./launch-backdrop.js";
-import { NO_POSTER } from "./gateway-helpers.js";
-
-// The one "connecting" surface — shared between the video-first preview
-// (before the session resolves) and StreamingShell's own overlay (while the
-// platform hook negotiates), so the page never visibly swaps components at
-// the resolution boundary: identical pixels before and after.
-// What a caller passes as connectingLabel when the picture is there and the
-// overlay should get out of the way.
-export const OVERLAY_HIDDEN = "live";
-
-// What the video surface shows while no picture has arrived yet: a spinner
-// and what is being waited for.
-export function StreamingConnectingOverlay({ label }) {
-    return (
-        <div className="position-absolute top-0 start-0 w-100 h-100 text-center d-flex flex-column align-items-center justify-content-center text-white gap-3 px-3">
-            <div className="spinner-border" role="status"></div>
-            <div>{label}</div>
-        </div>
-    );
-}
-
-// LE FOND DE L'ÉCRAN DE LANCEMENT (chantier 35) — la vidéo de l'intro, que la
-// passerelle tient figée pendant le chargement puis fait jouer avant le jeu.
-// L'écran n'a pas d'image à lui.
-//
-// `launch` — `{streamId, host, username}` : le flux du lancement, dont la
-// balise <video> passe d'un écran à l'autre sans s'interrompre
-// (launch-backdrop.js). `stream` — un MediaStream déjà reçu : celui de la page
-// de jeu, pour qui la rejoint en spectateur.
-export function LaunchBackdrop({ launch = null, stream = null }) {
-    const holderRef = useRef(null);
-    const videoRef = useRef(null);
-    const streamId = launch?.streamId || null;
-
-    // AVANT LA PEINTURE, et c'est ce qui rend le passage invisible : l'écran
-    // qui part et celui qui arrive changent dans le même rendu, et la balise
-    // change de parent sans avoir quitté la page assez longtemps pour
-    // s'arrêter. Si elle s'est arrêtée (une page chargée à la demande), elle
-    // repart ici.
-    useLayoutEffect(() => {
-        if (!streamId) {
-            return undefined;
-        }
-
-        const backdrop = acquireBackdrop(launch);
-        holderRef.current?.appendChild(backdrop.video);
-        backdrop.video.play().catch(() => { });
-
-        return () => releaseBackdrop(backdrop);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [streamId, launch?.host?.origin, launch?.username]);
-
-    useEffect(() => {
-        const video = videoRef.current;
-
-        if (video && stream && video.srcObject !== stream) {
-            video.srcObject = stream;
-            video.play().catch(() => { });
-        }
-    }, [stream]);
-
-    if (streamId) {
-        return <div ref={holderRef} className="position-absolute top-0 start-0 w-100 h-100" />;
-    }
-
-    if (stream) {
-        return (
-            <video
-                ref={videoRef}
-                muted
-                autoPlay
-                playsInline
-                disableRemotePlayback
-                poster={NO_POSTER}
-                className="position-absolute top-0 start-0 w-100 h-100"
-                style={{ objectFit: "cover", pointerEvents: "none" }}
-            />
-        );
-    }
-
-    return null;
-}
 
 // How many 2s cycles the video-first preview retries before giving up — a
 // fresh session registers on the gateway only once its child attaches (a
@@ -125,7 +42,6 @@ const MAX_PREVIEW_ATTEMPTS = 30;
 // recover whenever the owner finally starts streaming).
 export function SessionStream({
     sessionId,
-    t,
     screenRef = null,
     hasInput = false,
     username = null,
@@ -155,14 +71,9 @@ export function SessionStream({
     // mécanisme principal : c'est le filet, et un filet doit laisser le temps
     // de réussir avant de tirer.
     pictureTimeoutMs = 12000,
-    showOverlay = true,
-    // connectingLabel — what the overlay says while no picture has arrived
-    // yet. The streaming page passes the PLATFORM's own state here ("waking
-    // the console up", "waiting for the session"...), which is the only
-    // feedback a user gets during a PS5 wake; a thumbnail leaves it null and
-    // gets the generic wording.
-    connectingLabel = null,
     fillHeight = false,
+    // style — ce que la page change à la surface le temps d'un clavier (screens/play/Typing.jsx).
+    style = null,
     children = null,
     // gatewayProps — per-platform <GatewayWebRTC> callbacks. The browser-to-
     // gateway leg is UNIVERSAL (the gateway serves the same fan-out contract
@@ -183,15 +94,12 @@ export function SessionStream({
     quality = null,
     // onQuality — l'état du double flux, dit par la passerelle (GatewayWebRTC).
     onQuality = null,
-    // preview — une vignette de *Live now* : elle n'ouvre pas la partie, la
-    // passerelle ne lui joue pas l'intro (chantier 35).
+    // preview — une vignette de *Live now* : elle n'attend pas que le jeu se
+    // montre (gatewaystreams/hold.go).
     preview = false,
-    // onIntro — où ce spectateur en est de l'intro, dit par la passerelle
+    // onPhase — ce spectateur attend-il encore le jeu ? Dit par la passerelle
     // (GatewayWebRTC).
-    onIntro = null,
-    // launch — le lancement d'où vient la page : son fond et elle jouent
-    // l'intro ensemble (chantier 35).
-    launch = null,
+    onPhase = null,
 }) {
     const ownRef = useRef(null);
     const attemptRef = useRef(0);
@@ -247,7 +155,7 @@ export function SessionStream({
                 return;
             }
 
-            const viewer = await ownRef.current?.createViewer({ hasInput, username, quality, preview, launch, voice });
+            const viewer = await ownRef.current?.createViewer({ hasInput, username, quality, preview, voice });
 
             if (cancelled) {
                 return;
@@ -365,7 +273,8 @@ export function SessionStream({
                 }
                 : {
                     maxHeight: "var(--gameflex-visible-height)",
-                })
+                }),
+            ...style,
         }}>
             <GatewayWebRTC
                 ref={ownRef}
@@ -382,7 +291,7 @@ export function SessionStream({
                 // element unmutes through the prop above, as it should.
                 keepMuted={muted}
                 onQuality={onQuality}
-                onIntro={onIntro}
+                onPhase={onPhase}
                 // UNE IMAGE QUI S'ARRÊTE EST UNE RAISON DE RECOMMENCER, pas
                 // une consigne à donner au joueur. La page disait « attendez
                 // quelques secondes, ou actualisez » — c'est-à-dire qu'elle
@@ -412,15 +321,6 @@ export function SessionStream({
                     gatewayProps?.onFirstPicture?.(...args);
                 }}
             >
-                {/* "live" is a SENTINEL, not a caption: it means the caller
-                    has nothing left to wait for, so no overlay is drawn. Every
-                    other value is shown as text. Callers pass a translated
-                    string — never a phase key, which would be rendered raw. */}
-                {showOverlay && connectingLabel !== OVERLAY_HIDDEN && (
-                    <StreamingConnectingOverlay
-                        label={connectingLabel || t("streaming.connection.state.connecting")}
-                    />
-                )}
                 {children}
             </GatewayWebRTC>
         </div>

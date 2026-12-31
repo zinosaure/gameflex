@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/federation"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 	"gameflex/libretro/cheats"
@@ -50,7 +51,7 @@ func cheatsClient(t *testing.T, link, token, content string) (root string, call 
 	root = t.TempDir()
 	writeUnder(t, root, "roms/nes/Jeu.nes", content)
 	client := &Server{storageRoot: root, config: config.Config{JWTSecret: facadeTestSecret}}
-	client.serverRegistry.items = []registeredServer{{ID: 3, Link: link, Token: token, Hostname: "ami"}}
+	client.serverRegistry.items = []federation.Entry{{ID: 3, Link: link, Token: token, Hostname: "ami"}}
 	client.serverRegistry.fetchedAt = time.Now()
 	router := client.retroRouter()
 	player := statusToken(t, "joueur", auth.RoleAdmin+1)
@@ -101,13 +102,14 @@ func TestTheGameCheatsAreDownloadedFromAFederatedServer(t *testing.T) {
 }
 
 // LES REFUS : un serveur qui n'a pas de codes pour ce jeu (un autre fichier, un autre `gameId`), qui refuse notre jeton,
-// qui n'ouvre pas son catalogue, éteint, d'une version qui n'a pas la route, ou inconnu du registre. Rien ne s'écrit.
+// qui n'ouvre pas son catalogue, éteint, qui n'a pas la route, ou inconnu du registre. Rien ne s'écrit. Celui d'une autre
+// version de la fédération n'est plus un pair (remote.CheckProtocol, à chaque lecture).
 func TestTheFederatedCheatsRefusals(t *testing.T) {
 	surface, _ := cheatsPeer(t)
 	download := "/nes/roms/" + storage.RomID("nes", "Jeu.nes") + "/cheats/download?source=server:"
 	older := chi.NewRouter()
 	older.Options("/*", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	olderPeer := httptest.NewServer(http.StripPrefix("/api/v1/federation", older))
+	olderPeer := httptest.NewServer(announcing(http.StripPrefix("/api/v1/federation", older)))
 	t.Cleanup(olderPeer.Close)
 
 	for _, test := range []struct {
@@ -166,7 +168,8 @@ func TestTheLentCheatsRoute(t *testing.T) {
 		{"", "nes/" + gameKey, http.StatusUnauthorized},
 		{"consoles", "nes/" + gameKey, http.StatusForbidden},
 		{"catalogue", "nes/.cache", http.StatusBadRequest},
-		{"catalogue", "nes/..", http.StatusBadRequest},
+		// Le routeur nettoie le chemin (net/http) : `..` n'atteint jamais le handler.
+		{"catalogue", "nes/..", http.StatusNotFound},
 		{"catalogue", "inconnue/" + gameKey, http.StatusBadRequest},
 	} {
 		if code, body := get(test.token, test.path); code != test.want {

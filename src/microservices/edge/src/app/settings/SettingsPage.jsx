@@ -1,100 +1,145 @@
-import React, { useContext, useEffect, useRef } from "react";
-import { InSettings } from "../globals/backoffice.js";
+import React, { createContext, useContext, useEffect, useRef } from "react";
 import { IndexedRoute } from "../globals/settings-index.js";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { toRemote, useRemoteAdmin } from "../libs/remote-admin.js";
-import { focusElement, useScreenInput } from "../libs/input.js";
-import { ButtonPlace, MUTED } from "../libs/ui.js";
-import { PageHeader } from "../bricks/PageHeader.jsx";
+import { useRemoteAdmin } from "../libs/remote-admin.js";
+import { useAuth, useData } from "../libs/data.jsx";
+import { FOLD_MS, focusElement, revealWhole, useScreenInput } from "../libs/input.js";
+import { ButtonPlace } from "../libs/ui.js";
+import NavRow from "../bricks/NavRow.jsx";
+import { Rows } from "../bricks/Rows.jsx";
 import { Section } from "../bricks/Section.jsx";
 import { usePadReach } from "../ui/Forms.jsx";
-import { leaveSettings, Topbar } from "../shell/Shell.jsx";
+import { Page } from "../shell/Page.jsx";
+import { leaveSettings } from "../shell/Shell.jsx";
 import { Footer } from "../bricks/Footer.jsx";
 import { GuideSection } from "../bricks/GuideSection.jsx";
+import { titleKeyOf } from "./Settings.jsx";
 
-// UNE PAGE DES RÉGLAGES (le porteur, 2026-11-13 : « dans Settings, chaque lien doit ouvrir une ROUTE, plus un
-// offcanvas » ; « le format de Settings doit être une box, max-width 600px, margin auto, comme l'ancienne
-// interface ») : la liste des réglages et chacune de ses pages tiennent dans une boîte centrée de 600 px au
-// plus ; une page a son en-tête — le rond de Retour et son titre, le fil d'Ariane dessous (PageHeader) —, puis ses
-// sections (Section), à même la boîte. Ce sont des ROUTES, jamais des panneaux : aucune page des Réglages ne s'ouvre en
-// offcanvas (le porteur, 2026-11-14 : « les pages de settings sont des routes et non pas des offcanvas »).
+// UNE PAGE DES RÉGLAGES : une ROUTE, jamais un panneau (le porteur, 2026-11-13 : « dans Settings, chaque lien doit ouvrir une
+// ROUTE, plus un offcanvas »), dans le cadre commun (shell/Page.jsx) : la bande d'où elle s'ouvre à gauche, avec ses autres
+// pages, et son contenu, des sections, à droite.
 //
-// LE RETOUR (B, le rond de la page, celui du navigateur) remonte d'un niveau : vers l'entrée d'où l'on est
+// LE RETOUR (B, le bouton de la page, celui du navigateur) remonte d'un niveau : vers l'entrée d'où l'on est
 // venu (l'historique), ou vers la page parente quand on est arrivé par un lien direct ; la liste rend alors la
 // lumière à l'entrée qui avait ouvert la page. Select et l'engrenage quittent les réglages d'un geste, d'aussi
 // loin qu'on y soit (Shell.jsx : `settingsDepth` compte les pages ouvertes depuis la liste).
-//
-// Une page est un calque de la croix (`data-nav-layer`), comme l'était le panneau : GAUCHE et DROITE y
-// changent l'option d'un sélecteur, HAUT et BAS y font défiler un long texte avant la commande suivante.
 
 // L'entrée qui a ouvert chaque page, par page : celle à qui rendre la lumière au retour.
 const openedFrom = new Map();
+export const openerOf = (pathname) => openedFrom.get(pathname) || null;
 
-// LE FIL D'ARIANE D'UNE PAGE (le porteur, 2026-11-13 : « rajouter des fils d'Ariane dans les titres ») : les niveaux
-// au-dessus d'elle, de la liste des Réglages à sa page parente (`parent`). Chaque page retient son titre à son adresse
-// (`titles`) : un niveau traversé se nomme comme sa page l'était. La liste se nomme « Réglages », une entrée par son
-// libellé (`/settings/profile/saves` → settings.items.mySaves.label) ; un niveau qu'on n'a pas traversé (un lien
-// direct) se nomme par son segment, ou se saute quand ce n'est pas une page — sauf quand la page le nomme elle-même
-// (`levels` de SettingsPage : les jeux d'une console nomment la console, « Jeux », la source et le jeu).
+// LE FIL D'ARIANE D'UNE PAGE (le porteur, 2026-11-13 : « rajouter des fils d'Ariane dans les titres ») : les pages entre sa
+// bande et elle, sa page parente (`parent`) la dernière. UN NIVEAU PORTE LE NOM DE SA PAGE, un lien direct compris : une page
+// sans paramètre, le titre de sa route (titleKeyOf) ; une console, le sien. Une page dont le nom vient de ce qu'elle montre
+// (un membre, un jeu) le retient à son adresse (`titles`) quand on la traverse, et celles qui s'ouvrent sous elle le lui
+// donnent (`levels` de SettingsPage). La page parente qu'on ne sait pas encore nommer dit « … », jamais un mot de son
+// adresse ; un niveau qui n'est pas une page se saute.
 const titles = new Map();
 
-// PROFIL ET SES PAGES ENFANTS (chantier 53, P3) : le mot de passe, le jeton et Mes sauvegardes vivent sous lui.
-export const PROFILE = "/settings/profile";
+// MON COMPTE ET SES PAGES (chantier 107 ; le porteur, 2026-12-21) : la liste `/account`, ses lignes juste dessous.
+export const ACCOUNT = "/account";
+export const ADMIN = "/admin";
+// À PROPOS DU SERVEUR (le porteur, 2026-12-21) : la liste `/about`, ses pages juste dessous.
+export const ABOUT = "/about";
+// LA PAGE D'UNE CONSOLE est `/admin/consoles/<console>`, la même sous ses deux listes : son fil d'Ariane nomme la liste de
+// sa famille, Rétro gaming ou Streamex.
+export const CONSOLES = `${ADMIN}/consoles`;
+export const familyListOf = (entry) => `${ADMIN}/${entry?.method === "streamex" ? "streamex" : "retrogaming"}`;
+
+// LES BANDES DE LA LISTE OÙ L'ON EST (Settings.jsx, SettingsRoutes) : leurs entrées, prêtes à s'ouvrir. Une page y trouve la
+// sienne, et les pages qui l'accompagnent.
+export const SettingsBands = createContext([]);
 
 // Le titre d'une page, et l'aide de son entrée dans la liste (une page d'un seul geste la reprend en tête) : celles
-// du compte, d'Application et d'À propos (settings/profile, settings/application, settings/about).
+// du compte, d'Application et d'À propos.
 export const usePageText = (key) => {
     const { t } = useTranslation();
 
     return { title: t(`settings.items.${key}.label`), help: t(`settings.items.${key}.help`) };
 };
 
-// Les niveaux dont chaque segment nomme une entrée : sous la liste, et sous Profil. Le segment se lit comme la clé
-// de l'entrée (`remote-play` → remotePlay) ; `saves`, sous Profil, est Mes sauvegardes, `favorites` Mes favoris.
-const ENTRY_LEVELS = ["/settings", PROFILE];
-const ENTRY_OF_SEGMENT = { saves: "mySaves", favorites: "myFavorites" };
-const entryKey = (segment) => ENTRY_OF_SEGMENT[segment] || segment.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+// Le nom d'une liste : celui de son onglet, et ce que la recherche montre au-dessus d'une page.
+export const useListTitle = (root) => {
+    const { t } = useTranslation();
+    const { user } = useAuth();
+
+    return root === ADMIN ? t("settings.adminTitle") : root === ABOUT ? t("settings.groups.about") : user ? t("settings.groups.account") : t("settings.title");
+};
+
+const consoleAt = (path, consoles) => {
+    const [, root, folder, id] = path.split("/");
+
+    return root === "admin" && folder === "consoles" ? (consoles || []).find((entry) => entry.id === decodeURIComponent(id || "")) || null : null;
+};
 
 function useTrail(parent) {
-    const { t, i18n } = useTranslation();
+    const { t } = useTranslation();
+    const { consoles } = useData();
     const [parentPath] = parent.split("?");
     const segments = parentPath.split("/").filter(Boolean);
-    const trail = [{ label: t("settings.title"), to: "/settings" }];
+    const shown = consoleAt(parentPath, consoles);
+    const nameOf = (path) => {
+        const title = titleKeyOf(path);
+
+        return title ? t(title) : shown && path === `${CONSOLES}/${segments[2]}` ? shown.name : titles.get(path);
+    };
+    const trail = [];
+    const row = parent !== parentPath && titles.get(parent);
 
     for (let depth = 2; depth <= segments.length; depth += 1) {
         const path = `/${segments.slice(0, depth).join("/")}`;
         const last = path === parentPath;
-        const segment = segments[depth - 1];
-        const entry = ENTRY_LEVELS.includes(`/${segments.slice(0, depth - 1).join("/")}`) ? `settings.items.${entryKey(segment)}.label` : null;
-        const label = (entry && i18n.exists(entry) ? t(entry) : null) || titles.get(path) || (last ? decodeURIComponent(segment) : null);
+
+        // `/admin/consoles` n'est pas une page : à sa place, la liste de la famille de la console qui suit.
+        if (path === CONSOLES) {
+            trail.push({ label: nameOf(familyListOf(shown)), to: familyListOf(shown) });
+            continue;
+        }
+        const label = nameOf(path) || (last ? "…" : null);
 
         if (label) {
-            trail.push({ label, to: last ? parent : path });
+            trail.push({ label, to: last && !row ? parent : path });
         }
+    }
+    if (row) {
+        trail.push({ label: row, to: parent });
     }
 
     return trail;
+}
+
+// L'ENTRÉE DONT UNE PAGE DÉPEND, celle que l'index de sa bande éclaire : la sienne ; celle d'une console, la liste de sa
+// famille ; les fournisseurs de métadonnées et Google Cast, les Plug-ins ; Tout rescanner, les Réglages du serveur.
+const OWNERS = { metadata: "plugins", cast: "plugins", rescan: "serverConfig", templates: "logs" };
+
+function useBand() {
+    const bands = useContext(SettingsBands);
+    const route = useContext(IndexedRoute);
+    const { pathname } = useLocation();
+    const { consoles } = useData();
+    const key = route?.entry === "consoles" ? familyListOf(consoleAt(pathname, consoles)).split("/").pop() : OWNERS[route?.entry] || route?.entry;
+
+    return { band: bands.find((group) => group.entries.some((entry) => entry.key === key)) || bands[0] || null, current: key };
 }
 
 export function useSettingsNavigation() {
     const navigate = useNavigate();
     const location = useLocation();
     const depth = location.state?.settingsDepth || 0;
-    // Chez un serveur fédéré (chantier 73), chaque adresse des Réglages reste chez lui.
-    const remote = useRemoteAdmin();
-
     return {
         // Ouvrir une page : retenir l'entrée (`key`, son data-key), garder l'écran d'où l'on est venu aux réglages.
         open: (path, key = null, state = {}) => {
             if (key) {
                 openedFrom.set(location.pathname, key);
             }
-            navigate(toRemote(path, remote), { state: { ...state, fromScreen: location.state?.fromScreen, settingsDepth: depth + 1 } });
+            navigate(path, { state: { ...state, fromScreen: location.state?.fromScreen, settingsDepth: depth + 1 } });
         },
+        // Passer d'une page de la bande à une autre, sans empiler l'historique : le retour ramène toujours à la bande.
+        swap: (path) => navigate(path, { replace: depth > 0, state: { fromScreen: location.state?.fromScreen, settingsDepth: Math.max(1, Math.min(depth, 1)) } }),
         back: (parent) => (depth > 0
             ? navigate(-1)
-            : navigate(toRemote(parent, remote), { replace: true, state: { fromScreen: location.state?.fromScreen } })),
+            : navigate(parent, { replace: true, state: { fromScreen: location.state?.fromScreen } })),
     };
 }
 
@@ -125,6 +170,26 @@ export function useQueryState(defaults = {}) {
     return [read, update];
 }
 
+// LA LIGNE OUVERTE D'UNE LISTE (bricks/BandRow.jsx), DANS L'ADRESSE (`?open=`) : une seule à la fois, encore ouverte en revenant d'un de ses
+// liens, et qu'une autre page peut ouvrir d'avance (openPath). `row(id)` : ce que la ligne attend, `{ open, onToggle }` ; `shows(id)` : c'est
+// elle, pour que la liste montre sa page (Listing, `opened`). Tourner la page referme la ligne : `turn(page)` ; `close` : retirée de la liste.
+export function useOpenRow() {
+    const [read, update] = useQueryState();
+    const opened = read("open");
+    const shows = (id) => opened !== "" && opened === String(id);
+
+    return {
+        shows,
+        row: (id) => ({ open: shows(id), onToggle: () => update({ open: shows(id) ? null : String(id) }) }),
+        turn: (page) => update({ page, open: null }),
+        close: () => update({ open: null }),
+    };
+}
+
+// L'adresse d'une liste, la ligne `id` ouverte : ce qu'une page ouverte d'une ligne a pour parente. Une ligne qui n'a pas de page à elle est
+// un niveau du fil d'Ariane quand la page le nomme (`levels`, à cette adresse).
+export const openPath = (list, id) => `${list}?${new URLSearchParams({ open: String(id) })}`;
+
 // Un seul de ces états.
 export function useSearchParam(name, fallback = "") {
     const [read, update] = useQueryState({ [name]: fallback });
@@ -132,35 +197,63 @@ export function useSearchParam(name, fallback = "") {
     return [read(name), (value) => update({ [name]: value })];
 }
 
-// LA LUMIÈRE À L'OUVERTURE : l'entrée d'où l'on revient quand elle paraît (une liste se lit après coup), sinon
-// le retour de la page (un bouton : rien ne fait surgir le clavier d'un téléphone), sinon la première entrée.
-function useInitialFocus(box) {
+// LA PREMIÈRE COMMANDE D'UNE PAGE, celle qui reçoit la lumière à l'ouverture : ni un champ, qui ferait surgir le clavier d'un
+// téléphone, ni un lien de texte, loin en bas (le guide, le pied de page), ni ce qu'il faudrait faire défiler pour voir : une page
+// commence en haut.
+export const firstCommand = (root) => {
+    const found = Array.from(root.querySelectorAll("[data-nav]:not(input):not(textarea):not(a)")).find((element) => !element.disabled && element.offsetParent !== null && !element.closest("[inert]"));
+
+    return found && found.getBoundingClientRect().bottom < window.innerHeight ? found : null;
+};
+
+// LA LUMIÈRE À L'OUVERTURE : l'entrée d'où l'on revient, sinon la ligne que l'adresse ouvre (`?open=`), sinon la première commande de la
+// page, sinon son retour. Une page se lit après coup : la lumière va sur l'une ou l'autre quand elles paraissent, tant qu'on n'a pas bougé.
+export function useInitialFocus(box) {
     const location = useLocation();
 
     useEffect(() => {
         const root = box.current;
         const key = openedFrom.get(location.pathname);
-        const initial = root?.querySelector('[data-key="sp-back"]') || root?.querySelector("[data-nav]");
-        focusElement(initial, true);
+        const opened = new URLSearchParams(location.search).has("open");
+        const left = () => key && root.querySelector(`[data-key="${CSS.escape(key)}"]`);
+        const wanted = () => left() || (opened && root.querySelector(".gf-band-row.open > .gf-row"));
+        // Une ligne d'où l'on revient peut arriver après celle qui la tient (les liens d'une console se lisent).
+        const found = () => Boolean(key ? left() : wanted());
+        const first = () => firstCommand(root);
 
-        if (!root || !key) {
+        if (!root) {
             return undefined;
         }
-        const restore = () => {
-            const row = root.querySelector(`[data-key="${CSS.escape(key)}"]`);
+        // La page défile jusqu'à la ligne d'où l'on revient, ou montre celle que l'adresse ouvre ; pour une autre, elle reste en haut.
+        const light = (element) => {
+            focusElement(element, true, element !== wanted());
 
+            if (element?.matches(".gf-band-row.open > .gf-row")) {
+                setTimeout(() => revealWhole(element.parentElement), FOLD_MS);
+            }
+        };
+        let lit = wanted() || first() || document.querySelector('[data-key="sp-back"]');
+        light(lit);
+
+        const settle = () => {
             // Seulement si la lumière n'a pas bougé entre-temps.
-            if (row && (document.activeElement === initial || document.activeElement === document.body)) {
-                focusElement(row, true);
+            if (document.activeElement !== lit && document.activeElement !== document.body) {
+                return true;
+            }
+            const next = wanted() || (root.contains(lit) && lit.isConnected ? lit : first());
+
+            if (next && next !== lit) {
+                lit = next;
+                light(lit);
             }
 
-            return Boolean(row);
+            return found();
         };
 
-        if (restore()) {
+        if (key || opened ? found() : root.contains(lit)) {
             return undefined;
         }
-        const observer = new MutationObserver(() => restore() && observer.disconnect());
+        const observer = new MutationObserver(() => settle() && observer.disconnect());
         observer.observe(root, { childList: true, subtree: true });
         const timer = setTimeout(() => observer.disconnect(), 10000);
 
@@ -176,50 +269,68 @@ function useInitialFocus(box) {
 // dont la route n'a pas de titre, ou dont le titre affiché n'est plus celui de l'index, le dit dans la console
 // (`[recherche]`, comme `[section]` pour une description oubliée) : la recherche la montrerait sous un autre nom, ou pas.
 const reportIndex = process.env.NODE_ENV !== "production";
+// L'ouverture déjà comparée : une page peut prendre ensuite le nom de ce qu'elle a créé (un membre et son lien).
+let comparedOpening = null;
 
 function useIndexedTitle(title) {
     const { t } = useTranslation();
+    const { key: opening } = useLocation();
     const route = useContext(IndexedRoute);
     const indexed = route?.title ? t(route.title) : null;
 
     useEffect(() => {
-        if (!reportIndex || !route || route.search === false || /[:*]/.test(route.path)) {
+        if (!reportIndex || comparedOpening === opening || !route || route.search === false || /[:*]/.test(route.path)) {
             return;
         }
+        comparedOpening = opening;
+
         if (!indexed) {
-            console.warn(`[recherche] page absente de l'index : /settings/${route.path}`);
+            console.warn(`[recherche] page absente de l'index : /${route.path}`);
         } else if (typeof title === "string" && title !== indexed) {
-            console.warn(`[recherche] titre « ${title} », l'index dit « ${indexed} » : /settings/${route.path}`);
+            console.warn(`[recherche] titre « ${title} », l'index dit « ${indexed} » : /${route.path}`);
         }
-    }, [route, title, indexed]);
+    }, [route, title, indexed, opening]);
 }
 
-// `title` : le titre de la page. `parent` : la page que B rouvre ; `null` pour la liste des réglages, que B quitte
-// (sans fil d'Ariane : rien n'est au-dessus d'elle). Pas de sous-titre : l'en-tête ne porte que le rond, le titre et le
-// fil (PageHeader). `enter` : où BAS mène depuis Retour (PageHeader). `levels` : `{ adresse: nom }`, les niveaux
-// au-dessus d'elle que la page sait nommer — le fil d'Ariane les dit même quand on ne les a pas traversés.
+// `title` : le titre de la page. `parent` : la page que B rouvre, la liste de sa racine s'il n'est pas dit.
+// `badge` : une marque à côté du titre. `lead` : ce que la page permet, sous son titre — l'aide de son entrée quand la page est
+// celle de l'entrée ; `null`, rien. `levels` : `{ adresse: nom }`, les niveaux au-dessus d'elle qu'elle seule sait nommer (un
+// membre, un jeu, un serveur) : le fil d'Ariane les dit même quand on ne les a pas traversés. Une page sans paramètre et une
+// console se nomment seules.
+// `band` : la bande d'une page qui n'est d'aucune liste (les informations d'un serveur exploré), `{ tone, icon, name, facts }` ; `tab`, avec
+// elle, l'onglet de l'en-tête quand la page n'a pas d'adresse à elle (l'écran verrouillé des Réglages avancés d'un serveur exploré).
 // `guides` : le guide de la page (GuideSection), posé ici, après son contenu et avant le pied de page (le porteur,
 // 2026-11-25 : « n'oublie pas de mettre le guide et footer dans chaque page ») — une page qui l'écrit elle-même dans son
 // contenu ne le donne pas ici.
-export default function SettingsPage({ title, parent = "/settings", enter = null, levels = {}, guides = null, children }) {
+// `stage` : ce que la page pose au bas de l'écran (shell/Page.jsx).
+export default function SettingsPage({ title, parent, levels = {}, guides = null, badge = null, lead = undefined, band = null, stage = null, children }) {
     useIndexedTitle(title);
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
-    const { back } = useSettingsNavigation();
+    const { back, swap } = useSettingsNavigation();
     const box = useRef(null);
-    const goBack = () => (parent ? back(parent) : leaveSettings(navigate, location));
+    const route = useContext(IndexedRoute);
+    const own = useBand();
+    // SANS PARENT DIT, LA LISTE DE SA RACINE (`/account`, `/admin`, `/about`), sur sa bande.
+    const root = route ? route.path.split("/")[0] : null;
+    const list = ["account", "admin", "about"].includes(root) ? `/${root}` : root === "auth" ? ACCOUNT : null;
+    const home = list && own.band && !band ? `${list}?band=${own.band.key}` : list;
+    // Une page qu'un écran a ouverte (`state.back` : « Pour commencer », la page du compte d'un serveur ami) se quitte vers lui.
+    const above = location.state?.back ? null : (parent === undefined ? home : parent) || null;
+    const goBack = () => (above ? back(above) : leaveSettings(navigate, location));
 
     for (const [path, label] of Object.entries(levels)) {
         if (label) {
             titles.set(path, label);
         }
     }
-    // Chez un serveur fédéré : pas de fil d'Ariane (ses adresses sont les nôtres), la pastille à sa place.
+    // Chez un serveur fédéré, le même fil : le routeur a son code pour base (`/<code>/admin/…`), ses niveaux restent chez
+    // lui ; la pastille dit lequel.
     const remote = useRemoteAdmin();
-    const localTrail = useTrail(parent || "");
-    const trail = remote ? [] : localTrail;
+    const trail = useTrail(above || "");
 
-    if (parent) {
+    if (above) {
         titles.set(location.pathname, title);
     }
 
@@ -227,29 +338,27 @@ export default function SettingsPage({ title, parent = "/settings", enter = null
     useInitialFocus(box);
     useScreenInput({ back: goBack });
 
+    const shown = band || (own.band ? { tone: own.band.tone, icon: own.band.icon, name: own.band.name, facts: own.band.facts } : { tone: "slate", icon: "bi-gear", name: t("settings.title") });
+    const helpKey = `settings.items.${route?.entry}.help`;
+    const isEntryPage = Boolean(route) && own.band?.entries.some((entry) => entry.path === `/${route.path}`);
+    const index = !band && own.band?.entries.length > 1 && (
+        <Rows>
+            {own.band.entries.map((entry) => (
+                <NavRow key={entry.key} id={`i-${entry.key}`} label={entry.label} current={entry.key === own.current} disabled={entry.disabled} opens="action"
+                    onOpen={() => (entry.path ? swap(entry.path) : entry.open())} />
+            ))}
+        </Rows>
+    );
+
     return (
-        <main className="screen tabbed" data-nav-layer>
-            <Topbar tab="settings" />
-            <div className="gbody d-flex flex-column">
-                <div className="lcol px-0 flex-grow-1" data-scroller>
-                    {/* LE LIEU DES BOUTONS (libs/ui.js, ButtonPlace) : tout ce qui est dans la boîte est « dans les
-                        Réglages » — primary pour valider, danger pour ce qui est désactivé ou dangereux. La barre du
-                        haut, la même sur chaque écran, reste un écran. `data-button-place` le dit au clavier à
-                        l'écran (shell/Keyboard.jsx), rendu hors de cet arbre. */}
-                    <ButtonPlace.Provider value="settings">
-                        {/* LES VALEURS EN PASTILLES, DANS LES RÉGLAGES SEULEMENT (globals/backoffice.js). */}
-                        <InSettings.Provider value>
-                            <div ref={box} className="settings-box w-100 mx-auto" data-button-place="settings">
-                                <PageHeader title={title} onBack={goBack} trail={parent ? trail : []} enter={enter} remote={remote?.name || ""} />
-                                {children}
-                                {guides && <GuideSection guides={guides} />}
-                                <Footer />
-                            </div>
-                        </InSettings.Provider>
-                    </ButtonPlace.Provider>
-                </div>
-            </div>
-        </main>
+        <ButtonPlace.Provider value="settings">
+            <Page band={shown} title={title} badge={badge} remote={remote?.name || ""} lead={lead === undefined ? (isEntryPage && i18n.exists(helpKey) ? t(helpKey) : null) : lead}
+                trail={trail} onBack={goBack} index={index} tab={band?.tab || (root === "auth" ? "account" : root || "about")} stage={stage} buttonPlace="settings" boxRef={box}>
+                {children}
+                {guides && <GuideSection guides={guides} />}
+                <Footer />
+            </Page>
+        </ButtonPlace.Provider>
     );
 }
 
@@ -257,5 +366,5 @@ export default function SettingsPage({ title, parent = "/settings", enter = null
 export function NotFound() {
     const { t } = useTranslation();
 
-    return <Section><p className={`${MUTED} m-0`}>{t("settings.notFound")}</p></Section>;
+    return <Section><p className="gf-note">{t("settings.notFound")}</p></Section>;
 }

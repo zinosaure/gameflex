@@ -107,6 +107,7 @@ LABEL gameflex.emulator.file=${CEMU_FILE} \
     gameflex.emulator.pattern="Cemu-*-x86_64.AppImage" \
     gameflex.emulator.tested="${CEMU_TESTED}"
 COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/bin/unpack-emulator
+COPY src/microservices/runtimes/streamex/consoles/gtk.css /etc/gameflex/gtk.css
 
 # AUCUN CORRECTIF DE JEU DANS CETTE IMAGE.
 #
@@ -122,6 +123,7 @@ COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/
 # par l'entrypoint. Même règle que les clés de déchiffrement.
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 # FFmpeg, que streamex charge — en bibliothèques partagées, sa licence (la
 # LGPL) le veut ainsi — et sa source (voir streamex/src/Dockerfile).
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/

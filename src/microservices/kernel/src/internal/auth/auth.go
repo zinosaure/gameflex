@@ -43,10 +43,9 @@ type Claims struct {
 	// (chantier 55) : une génération plus ancienne que celle de la liste des
 	// comptes ne passe plus la porte. Absente, 0.
 	Gen int `json:"gen,omitempty"`
-	// Acc — l'accès délivré par lequel le serveur ami a ouvert la session
-	// (chantier 66) : ne se lancent que les consoles que cet accès laisse
-	// lancer. 0, une connexion ordinaire.
-	Acc int64 `json:"acc,omitempty"`
+	// Adm — la session d'une connexion (Fed) administre d'ailleurs (le porteur, 2026-12-25) : « Ce serveur peut
+	// m'administrer » doit rester allumé sur cette connexion, et le compte administrateur. Faux : une autre session.
+	Adm bool `json:"adm,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -62,11 +61,12 @@ type Claims struct {
 // (revue de sécurité du kernel, #601). `generation` est la génération des
 // sessions que porte le jeton (`gen`, chantier 55) : un compte qui a coupé ses
 // sessions — réinitialisé, un nouveau mot de passe, « déconnecter les autres
-// appareils » — ne laisse plus passer celles d'avant.
-var gate func(username, subject, fed string, access int64, generation, claimedRole int) (int, bool)
+// appareils » — ne laisse plus passer celles d'avant. `admin` : la session
+// d'administration que la connexion `fed` permet (le porteur, 2026-12-25).
+var gate func(username, subject, fed string, admin bool, generation, claimedRole int) (int, bool)
 
 // SetGate — la porte, posée au démarrage par le serveur.
-func SetGate(admit func(username, subject, fed string, access int64, generation, claimedRole int) (int, bool)) {
+func SetGate(admit func(username, subject, fed string, admin bool, generation, claimedRole int) (int, bool)) {
 	gate = admit
 }
 
@@ -75,7 +75,7 @@ func Admit(claims Claims) (Claims, bool) {
 	if gate == nil {
 		return claims, true
 	}
-	role, ok := gate(claims.Username, claims.Subject, claims.Fed, claims.Acc, claims.Gen, claims.RoleLevel)
+	role, ok := gate(claims.Username, claims.Subject, claims.Fed, claims.Adm, claims.Gen, claims.RoleLevel)
 	if !ok {
 		return Claims{}, false
 	}
@@ -87,7 +87,6 @@ func Admit(claims Claims) (Claims, bool) {
 type usernameKey struct{}
 type roleKey struct{}
 type federatedKey struct{}
-type accessKey struct{}
 
 // RoleAdmin — le rang au-delà duquel on n'administre plus rien.
 const RoleAdmin = 1
@@ -184,8 +183,7 @@ func Middleware(secret string, next http.HandlerFunc) http.HandlerFunc {
 
 		ctx := context.WithValue(r.Context(), usernameKey{}, claims.Username)
 		ctx = context.WithValue(ctx, roleKey{}, claims.RoleLevel)
-		ctx = context.WithValue(ctx, federatedKey{}, claims.Fed != "")
-		ctx = context.WithValue(ctx, accessKey{}, claims.Acc)
+		ctx = context.WithValue(ctx, federatedKey{}, claims.Fed)
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -200,20 +198,21 @@ func IsAdmin(ctx context.Context) bool {
 	return present && level <= RoleAdmin
 }
 
-// Access — l'accès délivré d'une session fédérée (chantier 66) ; 0 pour une connexion ordinaire.
-func Access(ctx context.Context) int64 {
-	access, _ := ctx.Value(accessKey{}).(int64)
-
-	return access
+// Federated — la session de l'appelant a-t-elle été ouverte depuis un autre
+// serveur, par une connexion à son compte (chantier 20), pour jouer ou pour
+// administrer d'ici (le porteur, 2026-12-25) ? Elle ne confie pas à ce serveur
+// ses jetons chez d'autres.
+func Federated(ctx context.Context) bool {
+	return FederatedGeneration(ctx) != ""
 }
 
-// Federated — la session de l'appelant a-t-elle été ouverte par le jeton de son
-// compte, depuis un autre serveur (chantier 20) ? Elle joue ici, et rien
-// d'autre : elle ne confie pas à ce serveur ses jetons chez d'autres.
-func Federated(ctx context.Context) bool {
-	federated, _ := ctx.Value(federatedKey{}).(bool)
+// FederatedGeneration — la génération de la connexion qui a ouvert la session de l'appelant (les huit premiers
+// caractères de son jeton, `Fed`) ; vide pour une session d'ici. La porte des lancements la donne au service des comptes
+// pour juger « Mon code PIN de fédération » (chantier 107).
+func FederatedGeneration(ctx context.Context) string {
+	generation, _ := ctx.Value(federatedKey{}).(string)
 
-	return federated
+	return generation
 }
 
 // Username returns the authenticated username from the request context.

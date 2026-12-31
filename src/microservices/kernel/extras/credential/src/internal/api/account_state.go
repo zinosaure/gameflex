@@ -31,7 +31,7 @@ import (
 // Rien n'est supprimé.
 
 // ErrAccountSuspended, ErrAccountDeactivated — le compte derrière ce jeton est suspendu, ou désactivé. Ils sont aussi
-// des ErrTokenRefused, pour qui ne distingue pas (le téléphone).
+// des ErrTokenRefused, pour qui ne distingue pas : qui distingue les teste d'abord.
 var (
 	ErrAccountSuspended   = errors.Join(ErrTokenRefused, auth.ErrAccountSuspended)
 	ErrAccountDeactivated = errors.Join(ErrTokenRefused, auth.ErrAccountDeactivated)

@@ -68,7 +68,7 @@ const state = { states: {}, platform: SHELL ? "unsupported" : "browser", key: ""
 const listeners = new Set();
 const changed = () => listeners.forEach((listener) => listener(clientVPNView()));
 
-// L'ÉTAT POUR LA PAGE (settings/VpnClient.jsx), à la forme de `GET /api/v1/device/vpn` du kernel (vpnView). Tant que la
+// L'ÉTAT POUR LA PAGE (account/VpnClient.jsx), à la forme de `GET /api/v1/device/vpn` du kernel (vpnView). Tant que la
 // coquille ne peut rien monter, aucun serveur n'est « en cours d'essai ».
 export function clientVPNView() {
     const store = readStore();

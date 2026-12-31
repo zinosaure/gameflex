@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +30,10 @@ func (gateway *fakeGateway) start() {
 		gateway.t.Fatalf("écoute sur %s : %v", gateway.address, err)
 	}
 	gateway.address = listener.Addr().String()
+	gateway.serve(listener)
+}
+
+func (gateway *fakeGateway) serve(listener net.Listener) {
 	upgrader := websocket.Upgrader{}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -146,5 +151,28 @@ func TestTheGatewayAsksForAKeyframe(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnTier n'a jamais été appelé")
+	}
+}
+
+// UNE PARTIE ENFERMÉE N'A PAS DE RÉSEAU (retrogaming/internal/confine) : elle joint la passerelle par une prise du conteneur, et s'y
+// inscrit comme par une adresse.
+func TestTheClientReachesTheGatewayThroughASocket(t *testing.T) {
+	gateway := &fakeGateway{t: t, address: filepath.Join(t.TempDir(), "gateway.sock"), registrations: make(chan struct{}, 1)}
+	listener, err := net.Listen("unix", gateway.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway.serve(listener)
+	defer gateway.stop()
+
+	client, err := Dial("unix:"+gateway.address, "partie", "test", "", MediaInfo{}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	select {
+	case <-gateway.registrations:
+	case <-time.After(5 * time.Second):
+		t.Fatal("aucune inscription par la prise")
 	}
 }

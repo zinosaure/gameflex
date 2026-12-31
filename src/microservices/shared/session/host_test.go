@@ -551,6 +551,26 @@ func TestSnapshotKeepsTheOwnerAfterAHandover(t *testing.T) {
 	}
 }
 
+// Charger un état et toucher aux codes demandent d'être seul (`#1042`) : le propriétaire ne change pas la partie sous les mains de
+// celui à qui il prête sa manette. La manette rendue, il est seul de nouveau.
+func TestALoanMakesTwoPeople(t *testing.T) {
+	host, _ := newHost(t, 4)
+
+	host.Attach("gino-1", "gino")
+	host.Submit(Command{Kind: CmdJoin, Username: "gino", SocketID: "gino-1"}, now)
+	host.Attach("dave-1", "dave")
+	host.Submit(Command{Kind: CmdRequestHandover, Username: "dave", SocketID: "dave-1", Target: "gino"}, now)
+	host.Submit(Command{Kind: CmdGrantHandover, Username: "gino", SocketID: "gino-1"}, now)
+	if people := host.People(); people != 2 {
+		t.Fatalf("%d personne(s) pendant un prêt, attendu 2", people)
+	}
+
+	host.Submit(Command{Kind: CmdReclaim, Username: "gino", SocketID: "gino-1"}, now)
+	if people := host.People(); people != 1 {
+		t.Fatalf("%d personne(s) la manette rendue, attendu 1", people)
+	}
+}
+
 // The end of a session travels the same way. The page redirects on it, and a
 // page that never hears it sits on a dead screen until someone reloads into a
 // session that no longer exists.

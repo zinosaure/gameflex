@@ -1,80 +1,92 @@
-import React, { useCallback, useContext } from "react";
+import React, { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { focusElement, pushScreenInput } from "../libs/input.js";
-import Skeleton from "../skeleton/skeleton.js";
+import { useButton } from "../libs/ui.js";
+import { openSheet, Sheet } from "../shell/Sheet.jsx";
 
-// Le texte d'une fenêtre de Skeleton : son titre et ses boutons s'écrivent en HTML dans la page (skeleton.js) ;
-// un nom de jeu ou de membre n'y doit jamais devenir du balisage.
-export const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
-
-// LA CONFIRMATION : la fenêtre de Skeleton, `context.modal.open(…, { variant: "confirm" })` (sa copie,
-// skeleton/skeleton.js) — TOUTE confirmation du launcher (le porteur, 2026-11-13 : « utilise skeleton.Feedback pour
-// les fenêtres de confirmation partout dans le launcher »). `confirm({ title, message, confirmLabel, onConfirm,
-// onCancel })`. À LA MANETTE : la fenêtre est le calque du dessus, la lumière y entre sur Annuler, la croix passe
-// d'un bouton à l'autre, A active, B annule ; refermée, la lumière revient sur ce qui l'a ouverte. Les sons sont
-// ceux de la croix (libs/input.js).
+// LA CONFIRMATION, AU BAS DE L'ÉCRAN (shell/Sheet.jsx) — TOUTE confirmation de l'interface. `confirm({ title, message,
+// confirmLabel, onConfirm, onCancel })` : la question, ce qu'elle entraîne, deux boutons côte à côte. LE GESTE SANS DANGER EST
+// À GAUCHE ET REÇOIT LA LUMIÈRE ; l'autre est rouge quand il détruit (`danger`), et le trait de la feuille avec lui. B, Échap
+// ou un toucher à côté annulent.
 //
-// UNE CONFIRMATION EN DEUX TEMPS : `then`, les mêmes champs pour une seconde fenêtre, plus explicite — arrêter la partie
+// `body` : un contenu à la place du message — un champ à remplir avant de confirmer (la note d'un backup ; le mot de passe
+// redemandé). Ce qu'il garde se lit à la confirmation.
+//
+// `cancelLabel` : le mot du refus quand « Annuler » ne dit pas ce qu'il fait (une demande de manette : « Garder »).
+//
+// UNE CONFIRMATION EN DEUX TEMPS : `then`, les mêmes champs pour une seconde question, plus explicite — arrêter la partie
 // d'un autre (Live.jsx ; le porteur, 2026-10-25 : deux confirmations « pour éviter les erreurs »). La seconde s'ouvre une
-// fois la première refermée, jamais par-dessus elle : la lumière ne se perd pas entre les deux, et revient à la fin sur
-// ce qui avait ouvert la première. Seul le `onConfirm` de la dernière agit.
+// fois la première partie, jamais par-dessus elle. Seul le `onConfirm` de la dernière agit.
 //
-// UN CHOIX (`choice`, `#880`) : le choix est dans le corps, le pied n'a qu'Annuler (la variante `choice` de skeleton.js).
-// `body` est alors une fonction qui reçoit `pick(action)` : la fenêtre se referme, PUIS l'action part — elle peut ouvrir
-// un panneau sans que la fenêtre qui s'en va lui reprenne la lumière.
+// UN CHOIX (`choice`, `#880`) : le choix est dans le corps, le pied n'a qu'Annuler. `body` est alors une fonction qui reçoit
+// `pick(action)` : la feuille s'en va, PUIS l'action part — elle peut ouvrir un panneau sans que celle qui s'en va lui
+// reprenne la lumière.
+//
+// `onClose` : la feuille partie, quelle que soit la réponse. Rend de quoi la refermer sans y répondre.
 export function useConfirm() {
-    const skeleton = useContext(Skeleton.context);
     const { t } = useTranslation();
+    const button = useButton();
 
-    // `body` : un contenu à la place du message — un champ à remplir avant de confirmer (la note d'un backup ; le porteur,
-    // 2026-11-16 : « mets le champ note dans un modal skeleton au lieu de l'afficher plus bas »). Il vit dans le portail
-    // de Skeleton, sous son fournisseur : son propre état, et ce qu'il garde se lit à la confirmation. Quitter une partie
-    // n'y passe plus : c'est un panneau du menu depuis `#918` (Menu.jsx, QuitPanel).
-    //
-    // `cancelLabel` : le mot du refus quand « Annuler » ne dit pas ce qu'il fait (une demande de manette : « Garder »).
-    return useCallback(function confirm({ title, message = null, body = null, confirmLabel, cancelLabel = null, onConfirm, onCancel = null, then = null,
-        choice = false }, opener = document.activeElement) {
-        let release = () => {};
-        let confirmed = false;
-        let picked = null;
-        let id = null;
-        const pick = (action) => {
-            picked = action;
-            skeleton.modal.close(id);
-        };
-        id = skeleton.modal.open((typeof body === "function" ? body(pick) : body) || <span>{message || title}</span>, {
-            variant: choice ? "choice" : "confirm",
-            title: message || body ? escapeHtml(title) : null,
-            confirmLabel: escapeHtml(confirmLabel || title),
-            cancelLabel: escapeHtml(cancelLabel || t("settings.cancel")),
-            onConfirm: then ? () => { confirmed = true; } : onConfirm,
-            onCancel,
-            onClose: () => {
-                release();
+    return useCallback(function confirm({ title, message = null, body = null, confirmLabel = null, cancelLabel = null, danger = false, onConfirm = null, onCancel = null, onClose = null,
+        then = null, choice = false }) {
+        const handle = { close: () => {} };
+        // Ce qui part une fois la feuille en bas : la question suivante, l'action choisie, l'annulation.
+        let after = null;
 
-                if (picked) {
-                    picked();
+        openSheet((leave) => {
+            const gone = () => {
+                leave();
+                onClose?.();
+                after?.();
+            };
+            const cancel = (close) => {
+                after = onCancel;
+                close();
+            };
 
-                    return;
-                }
-                if (confirmed) {
-                    confirm(then, opener);
+            return (
+                <Sheet title={title} tone={danger ? "rose" : "sky"} focusKey="sheet-cancel" onClose={gone} foot={(close) => {
+                    handle.close = close;
 
-                    return;
-                }
-                requestAnimationFrame(() => opener?.isConnected && focusElement(opener, true));
-            },
+                    return (
+                        <div className="gf-pair">
+                            <button type="button" className={button("other")} data-nav data-key="sheet-cancel" data-sound="back"
+                                onClick={() => cancel(close)}>{cancelLabel || t("settings.cancel")}</button>
+                            {!choice && (
+                                <button type="button" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} data-nav data-key="sheet-confirm" onClick={() => {
+                                    if (then) {
+                                        after = () => confirm(then);
+                                    } else {
+                                        onConfirm?.();
+                                    }
+                                    close();
+                                }}>{confirmLabel || title}</button>
+                            )}
+                        </div>
+                    );
+                }}>
+                    {(close) => (typeof body === "function" ? body((action) => {
+                        after = action;
+                        close();
+                    }) : body || (message && <p className="gf-sheet-text">{message}</p>))}
+                </Sheet>
+            );
         });
-        const node = id && document.getElementById(id);
 
-        if (!node) {
-            return;
-        }
-        node.setAttribute("data-nav-layer", "");
-        node.querySelectorAll("button, textarea, input, select").forEach((control) => control.setAttribute("data-nav", ""));
-        const cancel = node.querySelector('[data-role="cancel"]');
-        release = pushScreenInput({ back: () => cancel?.click() });
-        // La fenêtre de Bootstrap prend le focus à la fin de son entrée : la lumière va sur Annuler à ce moment-là.
-        node.addEventListener("shown.bs.modal", () => focusElement(cancel, true), { once: true });
-    }, [skeleton, t]);
+        return () => handle.close();
+    }, [t, button]);
+}
+
+// UN RENSEIGNEMENT (chantier 107 ; le porteur, 2026-12-16 : un serveur hors ligne ne se choisit pas, sa ligne « ouvre le
+// modal skeleton avec le message serveur hors ligne ») : la même feuille, un seul bouton. `tone` : sa couleur.
+export function useAlert() {
+    const { t } = useTranslation();
+    const button = useButton();
+
+    return useCallback(({ title, message, tone = "sky" }) => openSheet((leave) => (
+        <Sheet title={title} tone={tone} onClose={leave} foot={(close) => (
+            <div className="gf-pair"><button type="button" className={button("other")} data-nav data-key="sheet-ok" onClick={close}>{t("ok")}</button></div>
+        )}>
+            <p className="gf-sheet-text">{message}</p>
+        </Sheet>
+    )), [t, button]);
 }

@@ -23,7 +23,7 @@ const bytes = (value) => new TextEncoder().encode(value || "").length;
 // ligne lui donne un objet qui sait `test`.
 const RULES = [
     { code: "too_short", test: (value) => length(value) >= MIN_LENGTH },
-    { code: "too_long", test: (value) => length(value) > 0 && length(value) <= MAX_LENGTH && bytes(value) <= MAX_BYTES },
+    { code: "too_long", test: (value) => length(value) <= MAX_LENGTH && bytes(value) <= MAX_BYTES },
     { code: "no_uppercase", test: (value) => /[A-Z]/.test(value || "") },
     { code: "no_lowercase", test: (value) => /[a-z]/.test(value || "") },
     { code: "no_digit", test: (value) => /[0-9]/.test(value || "") },

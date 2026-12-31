@@ -56,17 +56,40 @@ export const streamingService = {
 	// vocabulaire et les champs du lancement d'un jeu (`launchSession`,
 	// libs/play.js) : le kernel le revalide, puis le runtime le traduit
 	// pour la console. Absent : le défaut de toutes les consoles, 720p à 60.
-	startSession: async (hostId, username, host = null, settings = null) => {
-		const result = await kernelRequest(kernelTarget(host, readToken()), "launch", {
+	//
+	// `pin` — « Mon code PIN de fédération », chez `host` quand la connexion
+	// l'exige (chantier 107, libs/federation-pin.js) : Remote Play compris.
+	//
+	// `askPasscode(refused)` — LE CODE DE CONNEXION D'UNE CONSOLE PROTÉGÉE
+	// (`#1071`) : elle le demande PENDANT le lancement, qui attend la réponse
+	// de la page (`launch.answer`), et le redemande tant qu'elle le refuse.
+	// Sans code (l'écran abandonné, ou un appelant qui ne sait pas le
+	// demander), une réponse vide rend la console tout de suite.
+	startSession: async (hostId, username, host = null, settings = null, pin = null, { askPasscode } = {}) => {
+		const target = kernelTarget(host, readToken());
+		let settled = false;
+		const onProgress = async (message, frame) => {
+			if (message?.question !== "console.passcode") {
+				return;
+			}
+			const passcode = await askPasscode?.(Boolean(message.refused));
+
+			if (!settled) {
+				kernelRequest(target, "launch.answer", { launchId: frame.launchId, answer: passcode || "" });
+			}
+		};
+		const result = await kernelRequest(target, "launch", {
 			platform: "remoteplay",
 			hostId,
 			...(username ? { username } : {}),
+			...(pin ? { pin } : {}),
 			...(settings?.resolution ? { resolution: settings.resolution } : {}),
 			...(settings?.frameRate ? { fps: Number(settings.frameRate) } : {}),
 			...(settings?.bitrate && settings.bitrate !== "auto"
 				? { bitrate: Number(settings.bitrate) }
 				: {}),
-		});
+		}, { onProgress });
+		settled = true;
 		if (!result.ok) {
 			// La réponse entière voyage avec l'erreur : un refus « une autre
 			// partie est là » porte de quoi proposer un choix (LaunchConflict).

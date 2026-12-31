@@ -2,15 +2,15 @@ package metadata
 
 import (
 	"archive/zip"
+	"cmp"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
+	"gameflex/libretro/archive"
 	"gameflex/storage"
 )
 
@@ -21,6 +21,8 @@ const crcSizeLimit = 64 << 20
 // GameKey — le `<gameid>` d'un jeu, son dossier sous `metadata/<console>/`,
 // lu dans son contenu et non dans son nom (chantier 49, §1) :
 //   - l'identifiant de titre d'un jeu PlayStation (CUSA07010, BLES01269) ;
+//   - l'identifiant d'un jeu Steam, en « steam-620 » : son fichier est son manifeste, que Steam récrit à chaque partie —
+//     son empreinte changerait avec lui ;
 //   - sinon l'empreinte CRC32 de la ROM, en « crc-1A2B3C4D » — celle que
 //     note le répertoire central d'un `.zip` (rien à décompresser), ou celle
 //     du fichier s'il est petit ;
@@ -30,6 +32,9 @@ const crcSizeLimit = 64 << 20
 // Gardée en mémoire par fichier, taille et date : une grille de jaquettes la
 // demande à chaque image.
 func GameKey(gamePath, fallback string) string {
+	if key := steamKey(gamePath); key != "" {
+		return key
+	}
 	info, err := os.Stat(gamePath)
 	if err != nil {
 		return fallback
@@ -44,7 +49,7 @@ func GameKey(gamePath, fallback string) string {
 
 	key = storage.GameTitleID(gamePath)
 	if key == "" && !info.IsDir() {
-		if sum, ok := romCRC(gamePath, info.Size()); ok {
+		if sum, ok := romCRC(gamePath, info.Size(), ""); ok {
 			key = fmt.Sprintf("crc-%08X", sum)
 		}
 	}
@@ -65,6 +70,9 @@ func GameKey(gamePath, fallback string) string {
 // 101 s, chantier 53). Un jeu qui ne se lit plus a son repli, comme chez
 // GameKey.
 func KnownGameKey(gamePath, fallback string) (string, bool) {
+	if key := steamKey(gamePath); key != "" {
+		return key, true
+	}
 	info, err := os.Stat(gamePath)
 	if err != nil {
 		return fallback, true
@@ -87,29 +95,21 @@ var (
 	keys      = map[string]string{}
 )
 
-// romCRC — l'empreinte d'une ROM : celle de la plus grosse entrée d'un `.zip`
-// (lue dans son répertoire central), sinon celle du fichier.
-func romCRC(path string, size int64) (uint32, bool) {
-	if strings.EqualFold(filepath.Ext(path), ".zip") {
-		archive, err := zip.OpenReader(path)
+// romCRC — l'empreinte d'une ROM : celle du jeu que contient un `.zip` (lue dans
+// son répertoire central), ou de sa copie `played`, sinon celle du fichier.
+func romCRC(path string, size int64, played string) (uint32, bool) {
+	if archive.Is(path) {
+		opened, err := zip.OpenReader(path)
 		if err != nil {
 			return 0, false
 		}
-		defer archive.Close()
-		var best *zip.File
-		for _, entry := range archive.File {
-			if entry.FileInfo().IsDir() {
-				continue
-			}
-			if best == nil || entry.UncompressedSize64 > best.UncompressedSize64 {
-				best = entry
-			}
-		}
-		if best == nil {
+		defer opened.Close()
+		game := cmp.Or(archive.Named(opened.File, played), archive.Game(opened.File))
+		if game == nil {
 			return 0, false
 		}
 
-		return best.CRC32, true
+		return game.CRC32, true
 	}
 	if size > crcSizeLimit {
 		return 0, false

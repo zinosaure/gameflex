@@ -10,8 +10,9 @@ package api
 //   - les disques présents, chaque fois que presentDisks les regarde ;
 //   - leurs sections, relues au démarrage et par « Relire » (readDisks) ;
 //   - la date du catalogue de chaque disque, que retro_files garde en mémoire
-//     (CatalogLastScan) : un catalogue refait parce qu'une liste a vu un
-//     dossier changer fait avancer la date sans que la question le relise.
+//     (CatalogLastScan) : un catalogue refait parce qu'une liste, ou le
+//     système (dropped_files.go), a vu un dossier changer fait avancer la date
+//     sans que la question le relise.
 
 import (
 	"context"

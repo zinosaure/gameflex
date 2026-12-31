@@ -81,6 +81,12 @@ var pairingCodeForm = regexp.MustCompile(`^[0-9]{6}$`)
 // refusé sans lire la base ni rien compter.
 var ErrPairingClosed = errors.New("pairing closed")
 
+// ErrPairingOtherKind — aucun mode de cette sorte, mais l'autre est ouvert : un code de serveur présenté quand ce serveur
+// attend le code d'un compte, ou l'inverse (`#159` ; le porteur, 2026-12-11 : « Ce serveur n'est pas en mode
+// appairage », alors qu'il venait d'y montrer un code — de compte). Refusé sans rien compter, comme ErrPairingClosed,
+// mais la page sait lequel ouvrir.
+var ErrPairingOtherKind = errors.New("pairing open for the other kind")
+
 // pairingClock — l'horloge des modes et des codes. Les tests en injectent une
 // qu'ils font avancer.
 type pairingClock interface {
@@ -360,7 +366,7 @@ func randomPairingCode() (string, error) {
 // remplace le code vivant de son auteur, dans la même transaction. SANS NOM
 // (chantier 106) : l'accès ou la connexion prend celui de qui l'échange
 // (redeemPairingCode).
-func (server *Server) createPairingCode(kind, scopes, duration string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
+func (server *Server) createPairingCode(kind, scopes string, rights accessRights, userID any, principal auth.Principal) (invitationResponse, error) {
 	state := server.pairing
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -398,9 +404,9 @@ func (server *Server) createPairingCode(kind, scopes, duration string, rights ac
 			return invitationResponse{}, err
 		}
 		result, err := transaction.Exec(
-			`INSERT INTO invitations (kind, code_hash, label, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id, pairing)
+			`INSERT INTO invitations (kind, code_hash, label, scopes, pin_required, remote_admin, relay_allowed, user_id, expires_at, created_at, created_by_id, pairing)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			kind, hashToken(code), "", scopes, duration, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
+			kind, hashToken(code), "", scopes, rights.PinRequired, rights.RemoteAdmin, rights.RelayAllowed, userID, pairingStamp(expiresAt), now(), principal.ID,
 		)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -443,6 +449,15 @@ func (state *pairing) pairingOpenFor(kind string) bool {
 	}
 
 	return len(state.accounts) > 0
+}
+
+// otherPairingKind — la sorte d'en face : celle d'un compte pour un serveur, et l'inverse.
+func otherPairingKind(kind string) string {
+	if kind == InvitationAccount {
+		return InvitationFederation
+	}
+
+	return InvitationAccount
 }
 
 // wrongPairingCode — un essai faux de plus au compteur de sa sorte. Au
@@ -500,16 +515,25 @@ func (state *pairing) closeCodeModeLocked(code *pairingCode, reason string) []in
 
 // redeemPairingCode — le chemin des six chiffres dans RedeemInvitation.
 //
-//  1. aucun mode de sa sorte : refusé (ErrPairingClosed), sans rien compter ;
+//  1. aucun mode de sa sorte : refusé sans rien compter — ErrPairingOtherKind si l'autre sorte attend un code,
+//     ErrPairingClosed sinon ;
 //  2. sous le frein par adresse : ThrottledError, comme une invitation ;
 //  3. la sorte fait partie de la recherche : un code de l'autre sorte vaut un
 //     code faux, et ne dit pas qu'il existe ;
 //  4. introuvable ou échu : un essai faux au compteur de sa sorte, et un échec
 //     pour l'adresse ;
-//  5. le jeton d'un compte éteint : refusé sans consommer ni compter ;
+//  5. le code d'un compte, tapé avec un autre nom que le sien (chantier 107) : un essai faux, comme un code inconnu —
+//     le refus ne dit pas lequel des deux était faux ;
 //  6. sinon le DELETE consomme, et l'échange rend ce qu'il rend aujourd'hui.
-func (server *Server) redeemPairingCode(code, kind, from, address, caller, vpnKey string) (Redeemed, error) {
+func (server *Server) redeemPairingCode(code, kind, username, from, address, caller, vpnKey string, twin Twin) (Redeemed, error) {
+	server.guesses.Lock()
+	defer server.guesses.Unlock()
 	if server.pairing == nil || !server.pairing.pairingOpenFor(kind) {
+		if server.pairing != nil && server.pairing.pairingOpenFor(otherPairingKind(kind)) {
+			slog.Warn("pairing code refused", "kind", kind, "from", address, "reason", "other_kind")
+
+			return Redeemed{}, ErrPairingOtherKind
+		}
 		slog.Warn("pairing code refused", "kind", kind, "from", address, "reason", "closed")
 
 		return Redeemed{}, ErrPairingClosed
@@ -528,15 +552,15 @@ func (server *Server) redeemPairingCode(code, kind, from, address, caller, vpnKe
 	}
 
 	var (
-		id                          int64
-		scopes, duration, expiresAt string
-		userID, createdBy           sql.NullInt64
-		rights                      accessRights
+		id                int64
+		scopes, expiresAt string
+		userID, createdBy sql.NullInt64
+		rights            accessRights
 	)
 	err := server.db.QueryRow(
-		`SELECT id, scopes, duration, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
+		`SELECT id, scopes, pin_required, remote_admin, relay_allowed, user_id, expires_at, created_by_id FROM invitations WHERE code_hash = ? AND kind = ? AND pairing = 1`,
 		hashToken(code), kind,
-	).Scan(&id, &scopes, &duration, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
+	).Scan(&id, &scopes, &rights.PinRequired, &rights.RemoteAdmin, &rights.RelayAllowed, &userID, &expiresAt, &createdBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refuse()
 	}
@@ -545,6 +569,13 @@ func (server *Server) redeemPairingCode(code, kind, from, address, caller, vpnKe
 	}
 	if expiresAt <= pairingStamp(server.pairing.clock.Now()) {
 		return refuse()
+	}
+	if kind == InvitationAccount {
+		var owner string
+		if err := server.db.QueryRow(`SELECT username FROM users WHERE id = ?`, userID.Int64).Scan(&owner); err != nil ||
+			!strings.EqualFold(owner, strings.TrimSpace(username)) {
+			return refuse()
+		}
 	}
 
 	result, err := server.db.Exec(`DELETE FROM invitations WHERE id = ? AND pairing = 1`, id)
@@ -558,7 +589,7 @@ func (server *Server) redeemPairingCode(code, kind, from, address, caller, vpnKe
 	server.logins.succeed(limiterKey, address)
 	server.usedPairingCode(id, from, address)
 
-	return server.deliverInvitation(kind, pairedName(from, address), scopes, duration, rights, createdBy, userID.Int64, from, address, caller, vpnKey)
+	return server.deliverInvitation(kind, pairedName(from, address), scopes, rights, createdBy, userID.Int64, from, address, caller, vpnKey, twin)
 }
 
 // pairedName — LE NOM DE CE QUE FAIT NAÎTRE UN CODE (chantier 106 ; le porteur, 2026-12-10 : « Si chaque serveur à un
@@ -573,14 +604,15 @@ func pairedName(from, address string) string {
 	return trimmedTo(address, accountTokenLabelMax)
 }
 
-// handleCreatePairingCode — POST /api/v1/token-invitations/pairing/codes
-// {kind, scopes, duration}. Les règles d'une invitation de sa sorte (handleCreateInvitation), sans nom (pairedName) ; il
-// ouvre son mode. Le code n'en sort qu'une fois.
+// handleCreatePairingCode — POST /api/v1/token-invitations/pairing/codes {kind, scopes, relay_allowed} pour un serveur,
+// {kind: account, pin_required, remote_admin} pour « Fédérer mon compte » (le porteur, 2026-12-23 : ni durée ; « Exiger
+// mon code PIN pour lancer les jeux » ; puis le 2026-12-25 : « Ce serveur peut m'administrer », refusé à un compte qui
+// n'administre pas, remote_admin.go). Sans nom (pairedName) ; il ouvre son mode. Le code n'en sort qu'une fois.
 func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var body struct {
 		Kind         string   `json:"kind"`
 		Scopes       []string `json:"scopes"`
-		Duration     string   `json:"duration"`
+		PinRequired  bool     `json:"pin_required"`
 		RemoteAdmin  bool     `json:"remote_admin"`
 		RelayAllowed bool     `json:"relay_allowed"`
 	}
@@ -590,10 +622,13 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 	if refuseFederated(w, principal) {
 		return
 	}
+	if body.Kind == InvitationAccount && refuseRemoteAdmin(w, principal, body.RemoteAdmin) {
+		return
+	}
 
 	var (
-		scopes, duration string
-		userID           any
+		scopes string
+		userID any
 	)
 	switch body.Kind {
 	case InvitationFederation:
@@ -612,12 +647,7 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 		}
 		scopes = parsed
 	case InvitationAccount:
-		if _, known := tokenDurations[body.Duration]; !known {
-			respondErrorCode(w, http.StatusBadRequest, "bad_request", durationsHelp)
-
-			return
-		}
-		duration, userID = body.Duration, principal.ID
+		userID = principal.ID
 	default:
 		respondErrorCode(w, http.StatusBadRequest, "bad_request", "kind must be federation or account")
 
@@ -632,8 +662,9 @@ func (server *Server) handleCreatePairingCode(w http.ResponseWriter, r *http.Req
 		scope = PairingScopeAccount
 	}
 	server.openMode(scope, principal)
-	created, err := server.createPairingCode(body.Kind, scopes, duration, accessRights{
-		RemoteAdmin:  body.RemoteAdmin && body.Kind == InvitationFederation,
+	created, err := server.createPairingCode(body.Kind, scopes, accessRights{
+		PinRequired:  body.PinRequired && body.Kind == InvitationAccount,
+		RemoteAdmin:  body.RemoteAdmin && body.Kind == InvitationAccount,
 		RelayAllowed: body.RelayAllowed && body.Kind == InvitationFederation,
 	}, userID, principal)
 	if errors.Is(err, ErrPairingClosed) {

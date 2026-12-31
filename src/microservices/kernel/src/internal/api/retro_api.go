@@ -5,11 +5,12 @@
 package api
 
 import (
-	"archive/zip"
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
 	"io"
 	"io/fs"
@@ -24,6 +25,8 @@ import (
 
 	"gameflex/facade"
 	"gameflex/kernel/internal/auth"
+	"gameflex/kernel/internal/config"
+	"gameflex/libretro/biosdir"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -47,18 +50,17 @@ func (server *Server) retroCoresRoot() string { return filepath.Join(server.stor
 // (id, name, publisher, method, cores, maxPlayers) the frontend's menu,
 // emulator picker and player-slot logic depend on (gameflex-consoles).
 func (server *Server) handleConsolesRegistry(w http.ResponseWriter, r *http.Request) {
-	disabled := []string{}
-	if server.accounts != nil {
-		disabled = server.accounts.DisabledConsoles()
-	}
-	writeJSON(w, http.StatusOK, withDisabled(consoles.List(), disabled))
+	writeJSON(w, http.StatusOK, withDisabled(consoles.List(), server.disabledConsoles()))
 }
 
 // registryConsole — une console du registre, et si elle est coupée pour tout le serveur (chantier 66) : la page grise
-// son bouton Jouer (« console désactivée ») et Réglages › Consoles montre son interrupteur.
+// son bouton Jouer (« console désactivée ») et Réglages › Consoles montre son interrupteur. StreamSizes : les tailles
+// du flux qu'elle propose ici (chantier 108, config.Live), celles que l'engrenage d'un de ses jeux montre ; aucune pour
+// une console Remote Play, qui garde les modes de la PlayStation.
 type registryConsole struct {
 	consoles.Console
-	Disabled bool `json:"disabled,omitempty"`
+	Disabled    bool     `json:"disabled,omitempty"`
+	StreamSizes []string `json:"streamSizes,omitempty"`
 }
 
 func withDisabled(list []consoles.Console, disabled []string) []registryConsole {
@@ -66,9 +68,14 @@ func withDisabled(list []consoles.Console, disabled []string) []registryConsole 
 	for _, id := range disabled {
 		off[id] = true
 	}
+	live := config.CurrentLive()
 	out := make([]registryConsole, 0, len(list))
 	for _, console := range list {
-		out = append(out, registryConsole{Console: console, Disabled: off[console.ID]})
+		entry := registryConsole{Console: console, Disabled: off[console.ID]}
+		if console.Method != consoles.MethodRemotePlay {
+			entry.StreamSizes = live.StreamSizesOf(console.ID)
+		}
+		out = append(out, entry)
 	}
 
 	return out
@@ -99,11 +106,7 @@ func (server *Server) handleRetroConsoles(w http.ResponseWriter, r *http.Request
 	// doit rester dans le menu.
 	// `hide` (répété) : les disques que ce compte a cachés — la bibliothèque
 	// ne montre pas leurs jeux, son « Bibliothèque (N) » ne les compte pas.
-	hidden := map[string]bool{}
-	for _, name := range r.URL.Query()["hide"] {
-		hidden[name] = true
-	}
-	counts := server.mergedConsoleCounts(r.Context(), header.Sections[listing.Roms].Consoles, hidden)
+	counts := server.mergedConsoleCounts(r.Context(), header.Sections[listing.Roms].Consoles, hiddenDisksOf(r))
 	summaries := make([]retro_files.ConsoleSummary, 0, len(counts))
 	for id, count := range counts {
 		summaries = append(summaries, retro_files.ConsoleSummary{ID: id, Count: count})
@@ -112,7 +115,7 @@ func (server *Server) handleRetroConsoles(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, summaries)
 }
 
-// handleRetroRoms — GET /api/v1/retrogaming/{consoleId}/roms?q=[&server=<id>]
+// handleRetroRoms — GET /api/v1/retrogaming/{consoleId}/roms?q=[&server=<id>|&exchange=<id>|&disk=<nom>|&resource=<id>]
 //
 // LES JEUX D'ICI, ET EUX SEULS (chantier 14, 2026-10-12). Ceux des partages
 // montés et des serveurs fédérés s'y mêlaient, et se jouaient ici après une
@@ -124,11 +127,18 @@ func (server *Server) handleRetroConsoles(w http.ResponseWriter, r *http.Request
 // sont alors ses jeux, et seulement les siens (`servePeerRoms`). Un partage
 // monté n'a pas de liste ici : il ne sert qu'à l'import, dans Réglages › Jeux.
 func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	query := r.URL.Query().Get("q")
 
 	if peer := r.URL.Query().Get("server"); peer != "" {
-		server.servePeerRoms(r.Context(), w, peer, consoleID, query)
+		server.servePeerRoms(r.Context(), w, auth.Username(r.Context()), peer, consoleID, query)
+
+		return
+	}
+	// `exchange` — un serveur JUMELÉ (GameFlex EX, Réglages avancés › Consoles › Jeux) : ses jeux, à copier dans la
+	// bibliothèque ; administrateur. Un jumelage ne s'explore pas : `server` ne désigne que la liste FE du compte.
+	if twin := r.URL.Query().Get("exchange"); twin != "" {
+		server.serveTwinRoms(w, r, twin, consoleID, query)
 
 		return
 	}
@@ -153,6 +163,8 @@ func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
 	// Les statuts se lisent dans leur fichier, pas dans le listing : c'est
 	// lui qui fait foi, et un signalement s'y voit sans attendre.
 	statuses := server.consoleStatus(consoleID)
+	// Les ports qui acceptent chaque jeu de « PC (Ports) » (RomEntry.Ports), que le listing ne garde pas.
+	ports := retro_files.CatalogPorts(server.retroRomsRoot(), consoleID)
 	for _, item := range server.selfItems(listing.Roms, consoleID) {
 		if needle != "" && !strings.Contains(strings.ToLower(item.Name), needle) {
 			continue
@@ -164,9 +176,8 @@ func (server *Server) handleRetroRoms(w http.ResponseWriter, r *http.Request) {
 		rom := retro_files.RomEntry{
 			Reference: item.ID, Title: item.Name, Files: files, SizeBytes: item.Size, Folder: item.Dir,
 			Status: statusView(consoleID, statuses, item.ID), Engine: item.Engine, InstalledOnly: item.InstalledOnly,
+			Console: item.Console, Ports: ports[item.ID],
 		}
-		// Les ports qui l'acceptent (RomEntry.Ports, chantier 91).
-		rom.Ports = retro_files.CatalogPorts(server.retroRomsRoot(), item.ID)
 		roms = append(roms, rom)
 	}
 	annotateRoms(consoleID, roms)
@@ -182,8 +193,12 @@ func (server *Server) handleRetroBios(w http.ResponseWriter, r *http.Request) {
 	// champ `name`. Une seule route, une seule forme.
 	// Lus dans le listing de ce serveur (chantier 15).
 	biosFiles := []retro_files.BiosEntry{}
-	for _, item := range server.selfItems(listing.Bios, chi.URLParam(r, "consoleId")) {
-		biosFiles = append(biosFiles, retro_files.BiosEntry{Name: item.Name, SizeBytes: item.Size, IsFolder: item.Dir})
+	consoleID := r.PathValue("consoleId")
+	// La fiche d'un jeu y choisit : pas pour un émulateur qui lit son propre dossier (biosdir.OwnFolder).
+	if !biosdir.OwnFolder(consoleID) {
+		for _, item := range server.selfItems(listing.Bios, consoleID) {
+			biosFiles = append(biosFiles, retro_files.BiosEntry{Name: item.Name, SizeBytes: item.Size, IsFolder: item.Dir})
+		}
 	}
 	writeJSON(w, http.StatusOK, biosFiles)
 }
@@ -195,7 +210,7 @@ func (server *Server) handleRetroBios(w http.ResponseWriter, r *http.Request) {
 // sa console. L'écran d'administration n'a ainsi rien à savoir du rangement
 // sur le disque.
 func (server *Server) handleRetroCores(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	entries := append(
 		coreEntriesFrom(consoleID, server.selfItems(listing.Cores, consoleID)),
 		server.streamexCoreEntries(r.Context(), consoleID)...)
@@ -284,7 +299,7 @@ func (server *Server) handleRetroLibrary(w http.ResponseWriter, r *http.Request)
 		entries []retro_files.LibraryEntry
 		err     error
 	)
-	switch chi.URLParam(r, "section") {
+	switch r.PathValue("section") {
 	case "bios":
 		entries, err = retro_files.ListBiosTree(server.retroBiosRoot())
 	case "cores":
@@ -318,10 +333,9 @@ func (server *Server) handleRetroBiosDirs(w http.ResponseWriter, r *http.Request
 }
 
 // handleRetroServeRom — GET/HEAD /api/v1/retrogaming/{consoleId}/roms/{ref}.
-// Serves the single file directly, or zips a multi-file game folder on the
-// fly (the folder name IS the title, so the zip keeps a readable name).
+// Un jeu d'un seul fichier part tel quel ; un dossier, en archive (sendStored).
 func (server *Server) handleRetroServeRom(w http.ResponseWriter, r *http.Request) {
-	server.serveRomFile(w, r, chi.URLParam(r, "consoleId"), chi.URLParam(r, "ref"))
+	server.serveRomFile(w, r, r.PathValue("consoleId"), r.PathValue("ref"))
 }
 
 // serveRomFile — LE MÊME CODE POUR LES DEUX CHEMINS.
@@ -349,7 +363,7 @@ func (server *Server) serveRomFile(w http.ResponseWriter, r *http.Request, conso
 	}
 	// La bibliothèque, puis les disques internes (chantier 23) : un ami voit
 	// les deux comme une seule, et télécharge un jeu là où il est.
-	path, isDir, _, err := server.findRom(r.Context(), consoleID, ref)
+	path, _, _, err := server.findRom(r.Context(), consoleID, ref)
 	if errors.Is(err, os.ErrNotExist) {
 		writeErrorCode(w, http.StatusNotFound, "game_not_found", "rom not found")
 		return
@@ -358,25 +372,19 @@ func (server *Server) serveRomFile(w http.ResponseWriter, r *http.Request, conso
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid rom reference: "+err.Error())
 		return
 	}
+	sendStored(w, r, path)
+}
 
-	if !isDir {
-		// LE NOM DU FICHIER, AVEC SON EXTENSION.
-		//
-		// `ServeFile` ne pose pas d'en-tête de disposition : le navigateur
-		// n'avait donc aucun nom à proposer, et la page retombait sur le
-		// TITRE du jeu — que le scanner rend justement sans extension. Le
-		// fichier téléchargé arrivait sans « .nes » et ne servait à rien
-		// (signalé le 2026-09-02).
-		//
-		// La réponse fait autorité : c'est ici qu'on sait quel fichier est
-		// réellement sur le disque.
-		w.Header().Set("Content-Disposition",
-			`attachment; filename="`+strings.ReplaceAll(filepath.Base(path), `"`, "")+`"`)
-		http.ServeFile(w, r, path)
-		return
+// sendStored — UN FICHIER OU UN DOSSIER DE LA BIBLIOTHÈQUE, en un seul téléchargement (gamecopy.Download) : un jeu, un BIOS ou
+// un correctif en dossier. Son nom, avec son extension, est celui du disque.
+func sendStored(w http.ResponseWriter, r *http.Request, path string) {
+	shelf, err := gamecopy.Local(path)
+	if err == nil {
+		err = gamecopy.Download(w, r, shelf)
 	}
-
-	serveDirectoryAsZip(w, r, path, filepath.Base(path))
+	if err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, "storage_failed", "this cannot be read: "+err.Error())
+	}
 }
 
 // handleRetroDeleteRom — DELETE /api/v1/retrogaming/{consoleId}/roms/{ref}.
@@ -395,8 +403,8 @@ func (server *Server) serveRomFile(w http.ResponseWriter, r *http.Request, conso
 // dossiers (`catalogIsStale`), et supprimer change justement la date du dossier
 // parent. Le jeu aura disparu au prochain listage.
 func (server *Server) handleRetroDeleteRom(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
-	reference := chi.URLParam(r, "ref")
+	consoleID := r.PathValue("consoleId")
+	reference := r.PathValue("ref")
 
 	// `?disk=<nom>` — la copie de CE disque interne (chantier 23), celle que
 	// l'administrateur regarde ; sans lui, celle de la bibliothèque.
@@ -438,6 +446,7 @@ func (server *Server) handleRetroDeleteRom(w http.ResponseWriter, r *http.Reques
 				return http.StatusInternalServerError, facade.ErrorBody("delete_failed", "suppression impossible : "+err.Error())
 			}
 			server.forgetUnpacked(ctx, stems)
+			server.gameRemoved(romsRoot, consoleID)
 
 			return http.StatusOK, facade.OKBody(map[string]any{"consoleId": consoleID, "reference": reference, "removed": true})
 		},
@@ -450,6 +459,18 @@ func (server *Server) handleRetroDeleteRom(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"consoleId": consoleID, "reference": reference, "downloadId": removeID,
 	})
+}
+
+// gameRemoved — un jeu de cette console vient de quitter `romsRoot` : il part de la liste avec lui, sans attendre que le
+// système dise que le dossier a changé (dropped_files.go), ce qu'il ne dit pas d'un partage réseau.
+func (server *Server) gameRemoved(romsRoot, consoleID string) {
+	if romsRoot == server.retroRomsRoot() {
+		server.refreshConsoleRoms(consoleID)
+
+		return
+	}
+	retro_files.RefreshCatalog(romsRoot)
+	server.gamesChanged.Mark(consoles.WithShowing([]string{consoleID})...)
 }
 
 // pkgStems — les .pkg d'un jeu PS4 (un fichier, ou un dossier qui en porte
@@ -501,55 +522,20 @@ func (server *Server) forgetUnpacked(ctx context.Context, stems []string) {
 	}
 }
 
-// serveDirectoryAsZip streams a folder as a zip — the shape a multi-file
-// game takes on the wire (a .cue and its .bin tracks), and the shape a
-// folder-shaped BIOS dump takes too (chantier 6). Extracted from
-// handleRetroServeRom when the federated surface needed the same behaviour:
-// two writers of the same zip would have drifted, and the caller that
-// drifted would have been the one nobody tests.
-//
-// IL DESCEND DANS LES SOUS-DOSSIERS, et le zip garde les chemins relatifs.
-// Il ne le faisait pas : les entrées `IsDir()` étaient simplement ignorées,
-// ce qui convenait aux seuls cas connus (tous plats) et donnait, au premier
-// jeu arborescent (un jeu PS5, 2026-09-10), une archive de 31 Mo pour un jeu
-// de 3,2 Go — sans erreur, sans avertissement. Pour un dossier plat le
-// résultat est identique à avant : le chemin relatif y EST le nom du
-// fichier.
-func serveDirectoryAsZip(w http.ResponseWriter, r *http.Request, path, name string) {
-	if _, err := os.ReadDir(path); err != nil {
-		writeErrorCode(w, http.StatusInternalServerError, "storage_failed", "failed to read folder: "+err.Error())
-		return
+// serveWritten rend un fichier qu'une partie a écrit (storage.OpenWritten) ; faux quand il n'y en a pas : rien n'est encore répondu.
+func serveWritten(w http.ResponseWriter, r *http.Request, path string) bool {
+	file, err := storage.OpenWritten(path)
+	if err != nil {
+		return false
 	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	http.ServeContent(w, r, path, info.ModTime(), file)
 
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.zip"`)
-	if r.Method == http.MethodHead {
-		return
-	}
-	zipWriter := zip.NewWriter(w)
-	defer zipWriter.Close()
-	filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // best effort : un dossier illisible n'annule pas le reste
-		}
-		if retro_files.IsHidden(entry.Name()) {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		relative, err := filepath.Rel(path, current)
-		if err != nil {
-			return nil
-		}
-		if err := retro_files.AddFileToZip(zipWriter, current, filepath.ToSlash(relative)); err != nil {
-			return err // en-têtes déjà envoyés — on s'arrête là
-		}
-		return nil
-	})
+	return true
 }
 
 // handleRetroScreenshot — GET /api/v1/retrogaming/savestate/screenshot
@@ -575,11 +561,9 @@ func (server *Server) handleRetroScreenshot(w http.ResponseWriter, r *http.Reque
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid path")
 		return
 	}
-	if _, err := os.Stat(path); err != nil {
+	if !serveWritten(w, r, path) {
 		writeErrorCode(w, http.StatusNotFound, "no_image", "no screenshot found")
-		return
 	}
-	http.ServeFile(w, r, path)
 }
 
 // handleRetroSaveFile — GET /api/v1/retrogaming/savestate/file
@@ -618,13 +602,10 @@ func (server *Server) handleRetroSaveFile(w http.ResponseWriter, r *http.Request
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid path")
 		return
 	}
-	if _, err := os.Stat(path); err != nil {
-		writeErrorCode(w, http.StatusNotFound, "save_not_found", "no save in this slot")
-		return
-	}
-
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, path)
+	if !serveWritten(w, r, path) {
+		writeErrorCode(w, http.StatusNotFound, "save_not_found", "no save in this slot")
+	}
 }
 
 // maxSaveStateBytes — le plus gros état reçu. Le plus lourd mesuré pèse
@@ -638,7 +619,7 @@ const maxSaveStateBytes = 512 << 20
 // de précédent : aucune route de ce kernel ne recevait de fichier jusqu'ici,
 // tout `r.Body` y étant du JSON de commande. Un état de PS2 pèse des dizaines
 // de mégaoctets, que du base64 gonflerait d'un tiers en les gardant tous en
-// mémoire ; `io.Copy` les écrit au fil de l'eau, et la lecture ci-dessus rend
+// mémoire ; ils s'écrivent au fil de l'eau, et la lecture ci-dessus rend
 // déjà des octets bruts — les deux sens se ressemblent.
 //
 // DANS UNE COPIE, JAMAIS DANS LE PRINCIPAL (chantier 38, le porteur,
@@ -692,36 +673,23 @@ func (server *Server) handleRetroSaveFileUpload(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// ÉCRIRE À CÔTÉ PUIS RENOMMER : un transfert coupé au milieu laisserait
-	// sinon un état tronqué SOUS LE NOM D'UN ÉTAT VALIDE, que le prochain
-	// chargement accepterait avant de planter l'émulateur. Le renommage est
-	// atomique sur le même système de fichiers.
-	temporary := path + ".part"
-	file, err := os.Create(temporary)
-	if err != nil {
-		writeErrorCode(w, http.StatusInternalServerError, "saves_failed", "cannot write the save")
-		return
-	}
-	written, copyErr := io.Copy(file, http.MaxBytesReader(w, r.Body, maxSaveStateBytes))
-	closeErr := file.Close()
-	var tooLarge *http.MaxBytesError
-	if errors.As(copyErr, &tooLarge) {
-		_ = os.Remove(temporary)
-		writeErrorCode(w, http.StatusRequestEntityTooLarge, "save_too_large", "the save is too large")
-		return
-	}
-	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(temporary)
-		writeErrorCode(w, http.StatusInternalServerError, "saves_failed", "cannot write the save")
-		return
-	}
-	if written == 0 {
-		_ = os.Remove(temporary)
+	// VIDE, IL NE S'ÉCRIT PAS : l'état d'avant reste. Un transfert coupé non plus (storage.WriteFrom) : il laisserait un état
+	// tronqué SOUS LE NOM D'UN ÉTAT VALIDE, que le prochain chargement accepterait avant de planter l'émulateur.
+	body := bufio.NewReader(http.MaxBytesReader(w, r.Body, maxSaveStateBytes))
+	if _, err := body.Peek(1); errors.Is(err, io.EOF) {
 		writeErrorCode(w, http.StatusBadRequest, "save_empty", "the save is empty")
 		return
 	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
+	written, err := storage.WriteFrom(path, body, 0o644)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		writeErrorCode(w, http.StatusRequestEntityTooLarge, "save_too_large", "the save is too large")
+		return
+	case storage.IsFull(err):
+		writeErrorCode(w, http.StatusInsufficientStorage, "disk_full", "cannot write the save: the disk is full")
+		return
+	case err != nil:
 		writeErrorCode(w, http.StatusInternalServerError, "saves_failed", "cannot write the save")
 		return
 	}
@@ -807,10 +775,12 @@ func (server *Server) handleRetroUserSaves(w http.ResponseWriter, r *http.Reques
 	named := []saves.Named{}
 	pathOf := retroPaths(append([]string{server.retroRomsRoot()}, diskRoots...))
 	for index, entry := range entries {
+		game, found := known(entry.ConsoleID, entry.Reference)
+		entries[index].Copy = game.Copy
 		if entry.Title != entry.Reference {
 			named = append(named, saves.Named{Console: entry.ConsoleID, Save: entry.Reference,
-				Game: saves.KnownGame{Title: entry.Title, ID: entry.Reference, Path: pathOf(entry.ConsoleID, entry.Reference)}})
-		} else if game, found := known(entry.ConsoleID, entry.Reference); found {
+				Game: saves.KnownGame{Title: entry.Title, ID: entry.Reference, Path: pathOf(entry.ConsoleID, entry.Reference), Copy: game.Copy}})
+		} else if found {
 			entries[index].Title = game.Title
 		}
 	}
@@ -931,6 +901,9 @@ func (server *Server) retroRouter() http.Handler {
 	// L'archive des métadonnées d'un jeu, par la même mécanique et ses propres tickets (metadata_archive.go).
 	router.Get("/downloads/metadata/{ticket}", server.handleMetadataArchiveByTicket)
 	router.Head("/downloads/metadata/{ticket}", server.handleMetadataArchiveByTicket)
+	// CE SERVEUR, SANS COMPTE (chantier 107, self_listing.go) : ce que la page À propos › Ce serveur montre à un
+	// visiteur — rien de privé.
+	router.Get("/listing/public", server.handlePublicListing)
 
 	// Group, not Use: chi panics if middleware is declared after a route on
 	// the same mux, and /stream/ws above has to stay outside it.
@@ -967,6 +940,7 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Delete("/resources/{id}", adminOnly(server.handleRemoveResource))
 		guarded.Post("/resources/{id}/rescan", adminOnly(server.handleRescanResource))
 		guarded.Post("/resources/{id}/storage/{section}", adminOnly(server.handleResourceStorageImport))
+		guarded.Delete("/resources/{id}/storage/roms", adminOnly(server.handleResourceCopyDiscard))
 		guarded.Post("/disks/{name}/rescan", adminOnly(server.handleInternalDiskRescan))
 		// Ce qu'un disque apporte d'autre que des jeux (chantier 24) — ses
 		// cœurs, BIOS, paramètres et correctifs. L'importer dans le dossier
@@ -980,6 +954,8 @@ func (server *Server) retroRouter() http.Handler {
 		// verbe, et les confondre coûterait le listage des sessions.
 		guarded.Get("/sessions", server.handleRetroList)
 		guarded.Get("/{consoleId}/roms", server.handleRetroRoms)
+		// Un jeu sur tous les serveurs, le serveur principal compris, ou sur certains, et les consoles où chercher : des gestes
+		// du module de la fédération depuis le chantier 107 (search.go), montés avec les autres (api.go).
 		// LE STATUT DES JEUX (chantier 30, game_status.go) : un jeu, ou toute
 		// sa console d'un geste. Administration seulement ; le lire est ouvert
 		// à tous par la liste ci-dessus.
@@ -1000,6 +976,8 @@ func (server *Server) retroRouter() http.Handler {
 		// Gestion du stockage (storage_admin_api.go) — ce que la machine
 		// contient et ce qui lui manque.
 		guarded.Get("/storage/cores", adminOnly(server.handleStorageCores))
+		guarded.Get("/storage/cores/updates", adminOnly(server.handleCoreUpdates))
+		guarded.Post("/storage/cores/previous", adminOnly(server.refreshing(sectionNamed(listing.Cores), server.handleCorePrevious)))
 		// Télécharger un cœur ou un émulateur : la commande `download`
 		// (facadeDownload, route `cores`), qui rejoue
 		// handleStorageCoreDownload ; le POST d'avant est parti (chantier 53).
@@ -1021,6 +999,8 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Put("/storage/logs/settings", adminOnly(server.handlePutLogSettings))
 		guarded.Get("/storage/server-config", adminOnly(server.handleGetServerConfig))
 		guarded.Put("/storage/server-config", adminOnly(server.handlePutServerConfig))
+		guarded.Get("/storage/server-update", adminOnly(server.handleServerUpdate))
+		guarded.Get("/storage/folders", adminOnly(server.handleStorageFolders))
 		// SIGNALER, ce n'est pas LIRE (#191). Les quatre routes ci-dessus sont
 		// réservées aux administrateurs parce qu'elles exposent les journaux de
 		// tout le monde ; celle-ci n'ajoute qu'une ligne sur ce qui vient
@@ -1040,8 +1020,10 @@ func (server *Server) retroRouter() http.Handler {
 		// Les jeux PC à installer (pc_installs.go) et l'emplacement des jeux installés (installs_place.go), chantier 99.
 		guarded.Get("/storage/installs/pc/pending", adminOnly(server.handleStoragePendingInstalls))
 		guarded.Get("/storage/installs/pc/places", adminOnly(server.handleStorageInstallsPlaces))
+		guarded.Get("/storage/installs/pc/programs", adminOnly(server.handlePCPrograms))
 		guarded.Post("/storage/installs/pc/portable", adminOnly(server.handlePCPortable))
 		guarded.Post("/storage/installs/pc/confirm", adminOnly(server.handlePCConfirmInstall))
+		guarded.Post("/storage/installs/pc/move", adminOnly(server.handlePCMove))
 		// Les paramètres des émulateurs (storage_params_api.go, #347) : les
 		// mêmes routes que sur le téléphone.
 		guarded.Get("/storage/params", adminOnly(server.handleStorageParams))
@@ -1097,8 +1079,6 @@ func (server *Server) retroRouter() http.Handler {
 		guarded.Get("/savestate/screenshot", server.handleRetroScreenshot)
 		guarded.Get("/savestate/slots", server.handleRetroSaveSlots)
 		guarded.Get("/savestate/user", server.handleRetroUserSaves)
-		// La SRAM d'un jeu, pour ce compte : elle existe, et de quand (game_saves.go, #660).
-		guarded.Get("/savestate/sram", server.handleRetroSaveRAM)
 		guarded.Delete("/savestate", server.handleRetroDeleteSave)
 		guarded.Delete("/savestate/game", server.handleRetroDeleteGameSaves)
 		// LE FICHIER, dans les deux sens — ce que la synchronisation d'une
@@ -1125,8 +1105,10 @@ func (server *Server) retroRouter() http.Handler {
 		// CE QUI N'A PAS CHANGÉ : un rôle `user` n'écrit ni n'efface jamais
 		// dans la bibliothèque. Le disque est celui de tout le monde, d'où
 		// `adminOnly` et non la simple authentification de ses voisines.
-		guarded.Delete("/{consoleId}/roms/{ref}", adminOnly(server.refreshing(sectionNamed(listing.Roms), server.handleRetroDeleteRom)))
+		//
+		// La liste se refait quand le jeu est parti (gameRemoved), pas à la réponse : la suppression ne fait que commencer.
+		guarded.Delete("/{consoleId}/roms/{ref}", adminOnly(server.handleRetroDeleteRom))
 	})
 
-	return router
+	return server.atItsConsole(router)
 }

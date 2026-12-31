@@ -2,9 +2,8 @@
 // over WebRTC — replaces the EmulatorJS (client-side WASM) approach. Ported
 // from the standalone webrtcso prototype (see
 // the retroremoteplay-migration repository, webrtcso/) into this server's
-// existing retrogaming package, reusing its ROM-scanning conventions
-// (ConsoleSummary/RomEntry from scanner.go, resolved by catalog.go's
-// ResolveCatalogRom) instead of duplicating a second ROM-listing API.
+// existing retrogaming package, whose games it finds by the kernel's own
+// references (catalog.go's ResolveRom).
 //
 // The CGo bridge (internal/retrogaming/libretro) holds the loaded core as
 // process-global state (dlopen/retro_init are not per-session) — so each
@@ -18,6 +17,8 @@
 package retrogaming
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"gameflex/libretro/cheats"
 	"gameflex/libretro/engine"
 	sharedsession "gameflex/session"
+	"gameflex/storage"
 	"image"
 	"image/png"
 	"log"
@@ -51,8 +53,8 @@ import (
 // =========================================================================
 
 // gameFileExtPriority ranks which file to hand to the core when a ROM
-// resolves to a directory (a multi-file game — see scanner.go's convention:
-// the directory itself is the RomEntry, covering every file inside it, e.g.
+// resolves to a directory (a multi-file game: the directory itself is the
+// game, covering every file inside it, e.g.
 // a PS1 .cue + several .bin tracks). Libretro cores want the "entry point"
 // file (the .cue/.m3u referencing the rest), never a raw .bin/.img track.
 var gameFileExtPriority = []string{".m3u", ".cue", ".iso", ".chd", ".pbp"}
@@ -62,7 +64,7 @@ var gameFileExtPriority = []string{".m3u", ".cue", ".iso", ".chd", ".pbp"}
 // libretro.LoadGame, picking the right entry-point file out of a multi-file
 // directory when needed.
 func resolveGameFile(root, consoleID, reference string) (string, error) {
-	path, isDir, err := ResolveCatalogRom(root, consoleID, reference)
+	path, isDir, err := ResolveRom(root, consoleID, reference)
 	if err != nil {
 		return "", err
 	}
@@ -135,14 +137,13 @@ func resolveCoreFile(coresRoot, consoleID, coreName string) (string, error) {
 
 // Les cœurs qui veulent leurs ports après retro_load_game, et les consoles à
 // qui le rendu matériel est accordé, vivent dans le moteur partagé
-// (engine.LatePortRegistration, engine.HWRenderAllowed) : le téléphone en
-// hérite (chantier 13).
+// (engine/cores.go) : le téléphone en hérite (chantier 13).
 
 type streamMessage struct {
 	Type      string `json:"type"`
 	ConsoleID string `json:"consoleId,omitempty"`
-	Reference string `json:"reference,omitempty"` // matches RomEntry.Reference (a catalog uuid, see catalog.go)
-	// Title — the game's human display name (RomEntry.Title), sent
+	Reference string `json:"reference,omitempty"` // the kernel's catalog uuid (see catalog.go)
+	// Title — the game's human display name, sent
 	// alongside Reference on "start" purely so sessionRecord/
 	// internal/sessions.Session have something besides a raw uuid to show
 	// in presence widgets/session lists/dashboard.
@@ -163,8 +164,10 @@ type streamMessage struct {
 	// Code — un refus que la page dit dans sa langue : « state-refused », le
 	// cœur ne relit pas cette sauvegarde (#396), avec celui qui l'avait écrite
 	// quand elle le dit (StateCore). `Core` sert alors DANS L'AUTRE SENS : le
-	// cœur installé, qui refuse. Sur « started », ce que le cœur a dit au
-	// joueur (engine.Notice). Les mêmes champs qu'au téléphone (relayMessage).
+	// cœur installé, qui refuse. Les autres sont ceux des kernels (kernelErrors,
+	// edge) : sendRefusal, et « saverefused » (writeSaveRAM). Sur « started »,
+	// ce que le cœur a dit au joueur (engine.Notice). Les mêmes champs qu'au
+	// téléphone (relayMessage).
 	Code      string `json:"code,omitempty"`
 	StateCore string `json:"stateCore,omitempty"`
 	// Step / Detail — LA PROGRESSION DU DÉMARRAGE (#191).
@@ -376,6 +379,9 @@ type emulationSession struct {
 	// manettes (gameflex/libretro/engine). Posé par handleStart une fois le
 	// jeu chargé, gardé sous mu ; nil avant et après.
 	engine *engine.Engine
+	// saveRefused — le joueur sait que sa sauvegarde de cartouche n'a pas pu
+	// s'écrire (writeSaveRAM).
+	saveRefused atomic.Bool
 
 	// consoleID/reference identify the running game for save-state file
 	// naming (see saveStatePath) — set once in handleStart, read-only after.
@@ -446,12 +452,13 @@ type emulationSession struct {
 	// owner's connection.
 	ownerConnected bool
 
-	// joiners holds the other players' own WebRTC connections, if any have
-	// joined this session (see serveJoinerSession in child.go) — index i
-	// corresponds to controller port i+1 (port 0 is always the owner), nil
-	// entries are free slots. Sized to maxPlayers-1 in handleStart. Only
-	// ever populated inside a child process (a session's owner process),
-	// guarded by mu like the rest of this struct's mutable state.
+	// joiners holds the other players' own connections, if any have joined
+	// this session (serveJoinerSession in child.go), nil entries are free
+	// slots. Sized to maxPlayers-1 in handleStart; under the seat queue it
+	// grows with the connections (takeJoinerSlot), and without it index i is
+	// controller port i+1 (port 0 is always the owner). Only ever populated
+	// inside a child process (a session's owner process), guarded by mu like
+	// the rest of this struct's mutable state.
 	joiners []*joinerConn
 
 	// spectators are watch-only connections — no controller port, no input
@@ -920,7 +927,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	if coreName == "" {
 		cores := consoles.CoresFor(strings.ToLower(consoleID))
 		if len(cores) == 0 {
-			s.sendError(fmt.Sprintf("No Libretro core mapped for console: %s", consoleID))
+			s.sendRefusal("emulator_unknown", fmt.Sprintf("No Libretro core mapped for console: %s", consoleID))
 			return
 		}
 		coreName = cores[0]
@@ -932,19 +939,19 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 
 	corePath, err := resolveCoreFile(coresRoot, consoleID, coreName)
 	if err != nil {
-		s.sendError(fmt.Sprintf("Core not found: %s (%v)", coreName, err))
+		s.sendRefusal("emulator_missing", fmt.Sprintf("Core not found: %s (%v)", coreName, err))
 		return
 	}
 	s.sendProgress("core.resolved", coreName)
 
 	reference, err = url.PathUnescape(reference)
 	if err != nil {
-		s.sendError(fmt.Sprintf("Invalid reference encoding: %v", err))
+		s.sendRefusal("game_not_found", fmt.Sprintf("Invalid reference encoding: %v", err))
 		return
 	}
 	romPath, err := resolveGameFile(romsRoot, consoleID, reference)
 	if err != nil {
-		s.sendError(fmt.Sprintf("ROM not found: %s/%s (%v)", consoleID, reference, err))
+		s.sendRefusal("game_not_found", fmt.Sprintf("ROM not found: %s/%s (%v)", consoleID, reference, err))
 		return
 	}
 
@@ -971,7 +978,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 		Ports:     maxPlayers,
 		// Le jeu se prépare (déplié, ses disques refaits) dans le dossier
 		// temporaire du conteneur, qui disparaît avec la partie.
-		Game: engine.Game{Path: romPath, ScratchDir: os.TempDir()},
+		Game: engine.Game{Path: romPath, Copy: os.Getenv("GAMEFLEX_GAME_COPY"), ScratchDir: os.TempDir()},
 		// La cadence choisie dans le panneau des réglages de flux (#332) : le
 		// moteur ne rend alors qu'une partie des images du cœur.
 		StreamFPS: float64(launchSetting("GAMEFLEX_FPS")),
@@ -996,7 +1003,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	})
 	if err != nil {
 		log.Printf("[retrogaming-stream] la partie n'a pas démarré (%s) : %v", romPath, err)
-		s.sendError(loadErrorMessage(err))
+		s.sendRefusal(cmp.Or(engine.Refusal(err.Error()), "session_failed"), loadErrorMessage(err))
 		return
 	}
 
@@ -1016,7 +1023,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	// STATUS.md bug #13).
 	s.audioEnc = ffmpegenc.NewAudioEncoder(int(s.sampleRate), 2)
 	if err := s.audioEnc.Start(); err != nil {
-		s.sendError(fmt.Sprintf("Audio encoder error: %v", err))
+		s.sendRefusal("session_failed", fmt.Sprintf("Audio encoder error: %v", err))
 		return
 	}
 
@@ -1043,7 +1050,7 @@ func (s *emulationSession) handleStart(romsRoot, coresRoot, savesRoot, biosRoot,
 	}
 
 	if err := s.attachOwnerPeer(); err != nil {
-		s.sendError(err.Error())
+		s.sendRefusal("session_failed", err.Error())
 		return
 	}
 
@@ -1104,8 +1111,7 @@ func (s *emulationSession) prepareGame(system libretro.SystemInfo, game *engine.
 	return nil
 }
 
-// loadErrorMessage rédige pour la page ce qui a empêché la partie de
-// démarrer, dans les mots que le serveur employait déjà.
+// loadErrorMessage — ce qui a empêché la partie de démarrer, pour le journal ; la page le dit par son code (engine.Refusal).
 func loadErrorMessage(err error) string {
 	var loadErr *engine.LoadError
 	if !errors.As(err, &loadErr) {
@@ -1346,10 +1352,11 @@ func (s *emulationSession) currentVideoEncoder() (*ffmpegenc.VideoEncoder, int, 
 // handleResolution — LA TAILLE DU FLUX CHANGE EN PLEINE PARTIE (`#93` ; le porteur, 2026-12-08 : « Je n'avais pas la
 // possibilité de baisser la qualité de l'image quand j'étais en 1080p@60 », puis A) : le propriétaire la choisit dans
 // le panneau Vidéo du menu, et le jeu continue. C'est un plafond (#908) : un jeu plus petit que lui garde son canevas.
-// Un libellé inconnu ne change rien.
+// « Résolution de la console » (chantier 108) retire le plafond : le canevas suit le jeu. Un libellé inconnu ne change
+// rien.
 func (s *emulationSession) handleResolution(label string) {
 	w, h, ok := consoles.StreamSize(label)
-	if !ok {
+	if !ok && strings.TrimSpace(label) != consoles.ConsoleResolution {
 		log.Printf("[retrogaming-stream] taille du flux %q inconnue : rien ne change", label)
 		return
 	}
@@ -1959,8 +1966,15 @@ func (s *emulationSession) sendToPort(port uint32, msg streamMessage) bool {
 }
 
 func (s *emulationSession) sendError(errStr string) {
+	s.sendRefusal("", errStr)
+}
+
+// sendRefusal — un refus que la page dit dans sa langue : son `code` (kernelErrors, edge), vide quand elle n'a que son
+// échec à dire. Le texte est pour le journal et la console du navigateur : il partait tel quel au joueur, en anglais,
+// avec un chemin du serveur (« No save state found in slot 0: open /saves/… », `#1028`).
+func (s *emulationSession) sendRefusal(code, errStr string) {
 	log.Printf("[retrogaming-stream] error: %s", errStr)
-	s.sendMessage(streamMessage{Type: "error", Error: errStr})
+	s.sendMessage(streamMessage{Type: "error", Error: errStr, Code: code})
 }
 
 // sendProgress annonce un jalon du démarrage (#191).
@@ -2152,27 +2166,20 @@ func (s *emulationSession) captureScreenshot(savesRoot string, slot int) {
 	}
 
 	path := s.screenshotPath(savesRoot, slot)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Printf("[retrogaming-stream] screenshot skipped: %v", err)
-		return
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		log.Printf("[retrogaming-stream] screenshot skipped: %v", err)
-		return
-	}
-	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, img); err != nil {
 		log.Printf("[retrogaming-stream] screenshot encode failed: %v", err)
+		return
+	}
+	if err := storage.WriteFile(path, picture.Bytes(), 0o644); err != nil {
+		log.Printf("[retrogaming-stream] screenshot skipped: %v", err)
 		return
 	}
 	log.Printf("[retrogaming-stream] screenshot saved: %s", path)
 }
 
-// handleSaveState/handleLoadState are solo-only — see activePlayerCount's
-// doc for why: a snapshot/restore pauses and rewinds time for the whole
-// session, which isn't something one connected player should be able to do
-// to another's still-in-progress game without consent.
+// handleSaveState — à plusieurs aussi (`#1042` ; le porteur, 2026-12-28 : « tout me convient ») : sauver ne change rien à la partie des
+// autres. CHARGER RESTE SEUL (handleLoadState) : la partie reviendrait en arrière sous eux.
 //
 // slot is 0-9 on BOTH sides. Slot 0 stopped being reserved when the automatic
 // exit save was removed (see maxSaveSlots/autoSaveSlot) — and the inline
@@ -2184,11 +2191,7 @@ func (s *emulationSession) handleSaveState(savesRoot string, slot int) {
 	// which no longer exists — the player's own "save on quit" writes there
 	// now, so it keeps meaning "where I left off".
 	if slot < 0 || slot >= maxSaveSlots {
-		s.sendError(fmt.Sprintf("Invalid save slot: %d", slot))
-		return
-	}
-	if n := s.playersInGame(); n > 1 {
-		s.sendError("Save state is only available in solo play")
+		s.sendRefusal("bad_request", fmt.Sprintf("Invalid save slot: %d", slot))
 		return
 	}
 	eng := s.currentEngine()
@@ -2202,13 +2205,14 @@ func (s *emulationSession) handleSaveState(savesRoot string, slot int) {
 		return
 	}
 
+	// « SAUVEGARDÉ » VEUT DIRE SUR LE DISQUE (storage.WriteFile, `#1028`), et un refus laisse l'état d'avant entier.
 	path := s.saveStatePath(savesRoot, slot)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		s.sendError(fmt.Sprintf("Save state failed: %v", err))
-		return
+	err = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		err = storage.WriteFile(path, data, 0o644)
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		s.sendError(fmt.Sprintf("Save state failed: %v", err))
+	if err != nil {
+		s.sendRefusal(saveErrorCode(err), fmt.Sprintf("Save state failed: %v", err))
 		return
 	}
 	log.Printf("[retrogaming-stream] state saved: %s (%d bytes)", path, len(data))
@@ -2218,17 +2222,21 @@ func (s *emulationSession) handleSaveState(savesRoot string, slot int) {
 
 func (s *emulationSession) handleLoadState(savesRoot string, slot int) {
 	if slot < 0 || slot >= maxSaveSlots {
-		s.sendError(fmt.Sprintf("Invalid save slot: %d", slot))
+		s.sendRefusal("bad_request", fmt.Sprintf("Invalid save slot: %d", slot))
 		return
 	}
 	if n := s.playersInGame(); n > 1 {
-		s.sendError("Load state is only available in solo play")
+		s.sendRefusal("solo_only", "Load state is only available in solo play")
 		return
 	}
 	path := s.saveStatePath(savesRoot, slot)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		s.sendError(fmt.Sprintf("No save state found in slot %d: %v", slot, err))
+		code := ""
+		if errors.Is(err, os.ErrNotExist) {
+			code = "save_not_found"
+		}
+		s.sendRefusal(code, fmt.Sprintf("No save state found in slot %d: %v", slot, err))
 		return
 	}
 
@@ -2254,8 +2262,8 @@ func (s *emulationSession) handleLoadState(savesRoot string, slot int) {
 	s.sendMessage(streamMessage{Type: "loadstate", Info: "loaded", Slot: slot})
 }
 
-// handleSetCheats applies a full cheat list — same solo-only gate as save/
-// load state (a cheat affects the whole session's game state, not just the
+// handleSetCheats applies a full cheat list — same solo-only gate as
+// loading a state (a cheat affects the whole session's game state, not just the
 // requester's) and same owner-only reach (no "setcheats" case exists on the
 // joiner read loop, child.go). Best-effort: a core with no retro_cheat_set,
 // or one whose retro_cheat_set does nothing (engine.CheatsSupported false:
@@ -2264,7 +2272,7 @@ func (s *emulationSession) handleLoadState(savesRoot string, slot int) {
 // instead of letting someone type codes that visibly do nothing.
 func (s *emulationSession) handleSetCheats(wanted []Cheat) {
 	if n := s.playersInGame(); n > 1 {
-		s.sendError("Cheats are only available in solo play")
+		s.sendRefusal("solo_only", "Cheats are only available in solo play")
 		return
 	}
 
@@ -2291,7 +2299,7 @@ func (s *emulationSession) handleSetCheats(wanted []Cheat) {
 		list, err = unsavedCheats(wanted)
 	}
 	if err != nil {
-		s.sendError(fmt.Sprintf("Set cheats failed: %v", err))
+		s.sendRefusal(cheats.SaveRefusal(err), fmt.Sprintf("Set cheats failed: %v", err))
 		return
 	}
 	if err := eng.SetCheats(engineCheats(list)); err != nil {
@@ -2438,6 +2446,32 @@ func (s *emulationSession) handleRewind(enabled bool) {
 	// envoyer l'interrupteur que le menu ne montre pas.
 	applied := eng.SetRewind(enabled)
 	s.sendMessage(streamMessage{Type: "rewind", Enabled: applied})
+}
+
+// takeJoinerSlot réserve un créneau à ce joueur, sur-le-champ : une seconde demande au même instant n'a pas le même. -1 : la
+// partie est pleine.
+//
+// SEULEMENT SANS LA FILE DES PLACES, où le créneau est une manette (joinerSlotIsPort). Avec elle, il n'est que la connexion de ce
+// joueur, et la file a déjà dit qu'il joue : un de plus s'ouvre. Qui rend sa manette pour regarder garde sa connexion ; celui qui
+// prenait sa place dans une partie pleine était refusé, sa manette ne vibrait pas, et sa page lui disait « Échec de la connexion »
+// à chaque minute (`#1063`).
+func (s *emulationSession) takeJoinerSlot(mine *joinerConn) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for index, joiner := range s.joiners {
+		if joiner == nil {
+			s.joiners[index] = mine
+
+			return index + 1
+		}
+	}
+	if joinerSlotIsPort() {
+		return -1
+	}
+	s.joiners = append(s.joiners, mine)
+
+	return len(s.joiners)
 }
 
 // releaseJoinerSlot libère le port d'un joiner — SI ET SEULEMENT SI c'est
@@ -2613,38 +2647,14 @@ func (s *emulationSession) ownerDisconnected() {
 	s.broadcast(streamMessage{Type: "playerleft", Username: username, Port: 0})
 }
 
-// activePlayerCount counts currently-connected players (owner + joiners,
-// NOT spectators — see spectatorConn's doc, they never occupy a controller
-// port or count toward anything player-related). The old model's count: see
-// playersInGame for the one the save/load-state guard reads. It used to have a sibling that
-// skipped "guest" joiners — extra local controllers of the retired
-// console-mode hub, a flag the client declared; the kernel stopped relaying
-// it on 2026-09-15, so every joiner is a person again.
-func (s *emulationSession) activePlayerCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	count := 0
-	if s.ownerConnected {
-		count++
-	}
-	for _, j := range s.joiners {
-		if j != nil {
-			count++
-		}
-	}
-	return count
-}
-
-// playersInGame — combien de personnes tiennent une manette. La file le sait
-// (v4) ; sans elle, les connexions de l'ancien modèle. Garde des sauvegardes
-// d'état « en solo seulement » : rembobiner une partie à plusieurs la change
-// sous les autres.
+// playersInGame — combien de personnes tiennent une manette, selon la file (session.Host.People) ; sans elle (un moteur lancé à la
+// main), une seule.
 func (s *emulationSession) playersInGame() int {
-	if n := v4Players(); n >= 0 {
-		return n
+	if v4 == nil {
+		return 1
 	}
 
-	return s.activePlayerCount()
+	return v4.Host.People()
 }
 
 // =========================================================================
@@ -2731,34 +2741,44 @@ func readSaveRAM(savesRoot, username, consoleID, reference string) []byte {
 
 // writeSaveRAM range la sauvegarde de cartouche que le moteur vient de rendre
 // (Config.OnSaveRAM) — toutes les trente secondes et à l'arrêt, seulement si
-// elle a changé. Écrite à côté puis renommée : une coupure au milieu laisse
-// l'ancienne entière plutôt qu'une nouvelle à moitié.
-func (s *emulationSession) writeSaveRAM(current []byte, reason string) {
+// elle a changé. Une coupure laisse l'ancienne entière (storage.WriteFile).
+//
+// REFUSÉE, LE JOUEUR L'APPREND (`#1028`), une fois par partie, tant qu'il peut
+// encore faire de la place : seul ce journal le disait, et la sauvegarde qu'il
+// venait de faire dans son jeu n'existait pas. Le moteur la redemande ensuite
+// à chaque passage.
+func (s *emulationSession) writeSaveRAM(current []byte, reason string) error {
 	s.mu.Lock()
 	savesRoot, username, consoleID, reference := s.savesRoot, s.username, s.consoleID, s.reference
 	s.mu.Unlock()
 
 	if savesRoot == "" || username == "" || reference == "" {
-		return
+		return nil
 	}
 
 	path := sramFilePath(savesRoot, username, consoleID, reference)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		log.Printf("[retrogaming-stream] sram : dossier impossible (%s) : %v", filepath.Dir(path), err)
-
-		return
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		err = storage.WriteFile(path, current, 0o644)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, current, 0o644); err != nil {
-		log.Printf("[retrogaming-stream] sram : écriture impossible (%s) : %v", tmp, err)
+	if err != nil {
+		log.Printf("[retrogaming-stream] sram : écriture impossible (%s) : %v", path, err)
+		if s.saveRefused.CompareAndSwap(false, true) {
+			s.sendMessage(streamMessage{Type: "saverefused", Code: saveErrorCode(err)})
+		}
 
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		log.Printf("[retrogaming-stream] sram : renommage impossible : %v", err)
-		os.Remove(tmp)
-
-		return
+		return err
 	}
 	log.Printf("[retrogaming-stream] sram : %s écrits (%s)", humanBytes(len(current)), reason)
+
+	return nil
+}
+
+// saveErrorCode — le code d'une écriture refusée, quand la page a une raison à donner (kernelErrors, edge) : le disque plein.
+func saveErrorCode(err error) string {
+	if storage.IsFull(err) {
+		return "disk_full"
+	}
+
+	return ""
 }

@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"gameflex/consoles"
+	"gameflex/federation"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage/remote"
 )
@@ -59,14 +60,15 @@ func (server *Server) handleStorageAvailability(w http.ResponseWriter, r *http.R
 
 		return client.OpenCore(consoleID, name)
 	}
-	peers, _ := server.registeredServers()
+	// Les serveurs jumelés (GameFlex EX, chantier 107) : prendre chez eux est l'échange entre administrateurs.
+	peers, _ := federation.ExchangeServers(server.kiosk())
 	answers := make([]remote.Availability, len(peers))
 	var wait sync.WaitGroup
 	for index, peer := range peers {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			answers[index] = remote.ProbePeer(peerOf(peer), peer.Hostname, open)
+			answers[index] = remote.ProbePeer(peer.Peer(), peer.Hostname, open)
 		}()
 	}
 	wait.Wait()

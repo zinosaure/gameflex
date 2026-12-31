@@ -45,6 +45,8 @@ func (server *Server) handleUnifiedLaunch(w http.ResponseWriter, r *http.Request
 		// (launch_remoteplay.go).
 		ConsoleID      string `json:"consoleId"`
 		ConsoleIDSnake string `json:"console_id"`
+		// Pin — « Mon code PIN de fédération », tapé au kiosque pour CE lancement (launch_pin.go) ; il s'arrête ici.
+		Pin string `json:"pin"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -52,6 +54,7 @@ func (server *Server) handleUnifiedLaunch(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	raw = withoutPin(raw)
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 
 	// LES CONSOLES D'UN COMPTE (chantier 20) : un compte ne lance que celles
@@ -73,6 +76,11 @@ func (server *Server) handleUnifiedLaunch(w http.ResponseWriter, r *http.Request
 	if refusal := server.consoleRefusal(r, consoleID); envelope.Platform != "remoteplay" && refusal != "" {
 		writeConsoleRefused(w, refusal, consoleID)
 
+		return
+	}
+	// LE CODE PIN DE FÉDÉRATION, exigé, à chaque lancement d'une session venue d'un kiosque (launch_pin.go) : après la
+	// console, pour qu'une console refusée ne coûte pas un essai.
+	if server.pinRefusal(w, r, envelope.Pin) {
 		return
 	}
 

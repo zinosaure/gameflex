@@ -1,12 +1,5 @@
 package retrogaming
 
-// RunChild is the entry point for a per-session child process, spawned by
-// supervisor.go's Spawn — see stream_session.go's top-of-file doc and
-// HandleStreamWS for the overall parent/child split. Invoked from
-// cmd/server/main.go when os.Args indicate child mode: this re-execs the
-// SAME server binary rather than needing a separate build/entrypoint, since
-// it only needs the retrogaming package's own code, not the rest of the
-// server's routes.
 import (
 	"crypto/rand"
 	"encoding/hex"
@@ -14,24 +7,22 @@ import (
 	"fmt"
 	"gameflex/gatewayclient"
 	"gameflex/libretro/engine"
+	"gameflex/retrogaming/internal/confine"
 	"gameflex/retrogaming/internal/storage_client"
 	"gameflex/sessionstatus"
 	"log"
 	"math"
-	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-// childSessionID is this child's own sessionID (the same one
-// supervisor.Spawn minted and passed as this process's argv, see RunChild
-// below) — echoed back to the owning browser in the "started" message
+// childSessionID is this child's own sessionID (the one the kernel minted and
+// passed as this process's argv, see RunChild below) — echoed back to the
+// owning browser in the "started" message
 // (sendGatewayStarted) so the frontend can report it as part of its own
 // presence ("I'm playing X, here's the session to invite people to" — see
 // python/src/app/presence/registry.py's go_session_id / Phase 5's join
@@ -47,13 +38,11 @@ var childSessionID string
 // already exist.
 var childGatewayClient *gatewayclient.Client
 
-// RunChild adopts the listener the parent pre-bound and handed down via
-// cmd.ExtraFiles (always fd 3 — the first of ExtraFiles, since fd 0-2 are
-// stdin/stdout/stderr), and serves exactly one route, /session, which is
-// serveEmulationSession unchanged from when it ran directly in the shared
-// server process. The actual consoleID/reference/core arrive over the
-// "start" message the parent relays through once connected (see
-// HandleStreamWS).
+// RunChild is the game itself, locked in (internal/confine): it has no
+// network, and listens on a socket that its doorman ties to the session's
+// port. It serves /session (serveEmulationSession), its joiners and
+// spectators, and /status. The actual consoleID/reference/core arrive over
+// the "start" message the kernel relays through once connected.
 //
 // libretro.InitEnvPaths is NOT called here (unlike before the per-user save
 // namespacing change) — it needs the "start" message's username, which
@@ -113,32 +102,17 @@ func RunChild(sessionID string) {
 
 	h := NewHandler()
 
-	// Listener: GAMEFLEX_CHILD_PORT makes this process bind its own TCP port
-	// (published by the session container), exactly like streamex. The kernel
-	// always sets it (docker.go). The other bootstrap path — a pre-bound
-	// socket on fd 3, handed down by the supervisor of the long-lived
-	// retrogaming service — left with that supervisor (chantier 18).
-	port := os.Getenv("GAMEFLEX_CHILD_PORT")
-	if port == "" {
-		log.Fatalf("[retrogaming-child %s] GAMEFLEX_CHILD_PORT is not set", sessionID)
-	}
-	ln, err := net.Listen("tcp", "0.0.0.0:"+port)
+	ln, err := confine.Listen()
 	if err != nil {
-		log.Fatalf("[retrogaming-child %s] failed to bind 0.0.0.0:%s: %v", sessionID, port, err)
+		log.Fatalf("[retrogaming-child %s] no socket to listen on: %v", sessionID, err)
 	}
-	log.Printf("[retrogaming-child %s] listening on 0.0.0.0:%s (container mode)", sessionID, port)
+	log.Printf("[retrogaming-child %s] listening behind its doorman", sessionID)
 
-	// Graceful shutdown on SIGTERM/SIGINT — sent by a clean container stop.
-	// Running the existing
-	// shutdown() logic (rather than a bare process exit) matters here
-	// specifically to stop the ffmpeg encoder subprocesses cleanly —
-	// otherwise they'd be orphaned (reparented, same as this child would be
-	// if ITS parent died) rather than exiting with their pipe closed.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-sigCh
-		log.Printf("[retrogaming-child %s] received shutdown signal", sessionID)
+	// Graceful shutdown when the container stops: the doorman lets go. Running
+	// the existing shutdown() logic (rather than a bare process exit) writes
+	// the game's own save and stops the ffmpeg encoders cleanly.
+	confine.OnRelease(func() {
+		log.Printf("[retrogaming-child %s] the container is stopping", sessionID)
 		activeChildSessionMu.Lock()
 		sess := activeChildSession
 		activeChildSessionMu.Unlock()
@@ -146,7 +120,7 @@ func RunChild(sessionID string) {
 			sess.shutdown()
 		}
 		os.Exit(0)
-	}()
+	})
 
 	mux := http.NewServeMux()
 	// chantier-4 — the new session authority, served BESIDE the three routes
@@ -186,10 +160,10 @@ var selfStatusMu sync.Mutex
 var selfLastCPUAt time.Time
 var selfLastUtime, selfLastStime int64
 
-// serveSelfStatus reports THIS process's own CPU/RAM (container mode: the
-// child is PID 1 of the session container) plus the live player/spectator
-// counts of its one emulationSession — same shape the sessions manager's
-// watchdog expects (see docker.ContainerStatus for the external consoles).
+// serveSelfStatus reports THIS process's own CPU/RAM (the game's, not its
+// doorman's) plus the live player/spectator counts of its one
+// emulationSession — same shape the sessions manager's watchdog expects (see
+// docker.ContainerStatus for the external consoles).
 func serveSelfStatus(w http.ResponseWriter, r *http.Request) {
 	selfStatusMu.Lock()
 	defer selfStatusMu.Unlock()
@@ -280,14 +254,19 @@ func readGPUStatus() map[string]any {
 	return sessionstatus.GPUUsage()
 }
 
-// activeChildCounts counts the owner (once attached, always player 1) and
-// the live joiner/spectator connections of this process's session.
+// activeChildCounts — combien jouent et combien regardent. La file des places le dit ; sans elle, les connexions : le propriétaire
+// (toujours le joueur 1), ceux qui l'ont rejoint, et les spectateurs.
 func activeChildCounts() (players, spectators int) {
 	activeChildSessionMu.Lock()
 	sess := activeChildSession
 	activeChildSessionMu.Unlock()
 	if sess == nil {
 		return 0, 0
+	}
+	if v4 != nil {
+		queue := v4.Host.Snapshot()
+
+		return len(queue.Players), len(queue.Watchers)
 	}
 
 	sess.mu.Lock()
@@ -304,10 +283,9 @@ func activeChildCounts() (players, spectators int) {
 
 // serveJoinerSession attaches another player to the one emulationSession
 // this child process is running (activeChildSession — see stream_session.go's
-// doc), on whichever libretro controller port is free (port 1..maxPlayers-1 —
-// port 0 is always the owner). The browser's viewer attaches to gatewaywebrtc
-// directly; this WebSocket is the control plane only, and the viewerId the
-// relay passes along maps the gateway's input to this port. Unlike
+// doc), on a joiner slot of its own (takeJoinerSlot). The browser's viewer
+// attaches to gatewaywebrtc directly; this WebSocket is the control plane
+// only (the session's broadcasts, the rumble of this player's pad). Unlike
 // serveEmulationSession, this doesn't drive a "start" handshake — the game is
 // already running.
 func serveJoinerSession(w http.ResponseWriter, r *http.Request) {
@@ -349,22 +327,7 @@ func serveJoinerSession(w http.ResponseWriter, r *http.Request) {
 	// `releaseJoinerSlot`, stream_session.go).
 	mine := &joinerConn{username: username}
 
-	// Le verrou est pris dans une closure à `defer` : une section courte, et
-	// surtout impossible à laisser tenue si quoi que ce soit panique dedans.
-	// C'est exactement ce qui a coûté 16 h de session fantôme le 2026-09-19.
-	port := func() int {
-		sess.mu.Lock()
-		defer sess.mu.Unlock()
-		for i, j := range sess.joiners {
-			if j == nil {
-				// Réserver le créneau IMMÉDIATEMENT pour qu'une seconde
-				// demande concurrente ne puisse pas passer le même test.
-				sess.joiners[i] = mine
-				return i + 1 // joiners[i] est le port i+1 — le port 0 est l'owner
-			}
-		}
-		return -1
-	}()
+	port := sess.takeJoinerSlot(mine)
 	if port == -1 {
 		http.Error(w, "session is full", http.StatusConflict)
 		return

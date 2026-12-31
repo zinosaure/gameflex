@@ -38,6 +38,9 @@ type GPU struct {
 	Name      string `json:"name,omitempty"`
 	Driver    string `json:"driver,omitempty"`
 	VRAMBytes int64  `json:"vramBytes,omitempty"`
+	// Address — son adresse PCI (« 0000:0a:00.0 »), par laquelle un administrateur choisit la carte des parties. Jamais
+	// dans un listing : un ami n'en a que faire.
+	Address string `json:"-"`
 }
 
 // ReadMachine — la machine qui exécute ce code.
@@ -49,6 +52,8 @@ func ReadMachine() Machine {
 var gpuVendors = map[string]string{"0x1002": "AMD", "0x10de": "NVIDIA", "0x8086": "Intel"}
 
 var cardName = regexp.MustCompile(`^card[0-9]+$`)
+
+var pciAddress = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
 
 func readMachine(root string) Machine {
 	machine := Machine{OS: runtime.GOOS, Cores: runtime.NumCPU()}
@@ -96,6 +101,9 @@ func readMachine(root string) Machine {
 			continue
 		}
 		gpu := GPU{Vendor: vendor}
+		if target, err := filepath.EvalSymlinks(device); err == nil && pciAddress.MatchString(filepath.Base(target)) {
+			gpu.Address = filepath.Base(target)
+		}
 		if driver, err := os.Readlink(filepath.Join(device, "driver")); err == nil {
 			gpu.Driver = filepath.Base(driver)
 		}

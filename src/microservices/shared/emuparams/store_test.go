@@ -667,6 +667,67 @@ func TestEnsurePrunesWhatIsNoLongerShipped(t *testing.T) {
 	}
 }
 
+// UN PARAMÈTRE QUE GAMEFLEX NE LIVRE PLUS NE SE LIT PLUS DANS LE FICHIER POSÉ CHEZ QUELQU'UN (2026-12-30 : la manette
+// dessinée d'un jeu PC, au joueur désormais), dès la première lecture : ni son formulaire, ni celui d'un jeu, ni un
+// préréglage qui le règle n'en disent rien. Tout le reste demeure, une valeur changée, un paramètre ajouté à la main, même
+// sous ce nom à une autre adresse. L'enregistrement suivant l'ôte du fichier.
+func TestASettingNoLongerShippedIsNoLongerRead(t *testing.T) {
+	wine := Ref{ConsoleID: "pc", Emulator: "wine"}
+	for name, line := range map[string]struct {
+		config string
+		stays  bool
+	}{
+		"celui que GameFlex livrait":        {"Environment > GAMEFLEX_PC_CONTROLLER", false},
+		"un autre, ajouté sous le même nom": {"Environment > MA_MANETTE", true},
+	} {
+		store := Store{Root: t.TempDir()}
+		_, content := shippedDefinition(wine)
+		var older map[string]any
+		if err := json.Unmarshal(content, &older); err != nil {
+			t.Fatal(err)
+		}
+		params := older["params"].(map[string]any)
+		params["controller"] = map[string]any{"type": "select", "label": "Layout", "config": line.config, "perGame": true, "value": "xbox",
+			"options": map[string]any{"xbox": "Xbox", "playstation": "PlayStation"}}
+		params["windowsVersion"].(map[string]any)["value"] = "win7"
+		written, _ := json.Marshal(older)
+		preset := `{"name": "Le mien", "override": true, "system": "Wine", "values": {"controller": "xbox", "windowsVersion": "winxp"}}`
+		for target, text := range map[string]string{store.emulatorFile(wine): string(written), filepath.Join(store.presetsDir("pc"), "le-mien.json"): preset} {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		kept, _, err := store.readLocked(wine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, there := kept.Params.get("controller"); there != line.stays {
+			t.Errorf("%s : là %v, attendu %v", name, there, line.stays)
+		}
+		if offered := slices.ContainsFunc(store.GameForm(wine, "", "").Params, func(p Param) bool { return p.ID == "controller" }); offered != line.stays {
+			t.Errorf("%s : proposé pour un jeu %v, attendu %v", name, offered, line.stays)
+		}
+		if windows, _ := kept.Params.get("windowsVersion"); windows.Value != "win7" {
+			t.Errorf("%s : la valeur changée, %v", name, windows.Value)
+		}
+		for _, item := range store.presetsLocked(wine, kept) {
+			if item.ID == "le-mien" && (len(item.Ignored) > 0 || item.Values["windowsVersion"] != "winxp") {
+				t.Errorf("%s : le préréglage dit %v, %v", name, item.Ignored, item.Values)
+			}
+		}
+		if _, err := store.Save(wine, "PC", nil, nil, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := os.ReadFile(store.emulatorFile(wine)); err != nil || strings.Contains(string(saved), line.config) != line.stays {
+			t.Errorf("%s : enregistré, le fichier le porte encore (%v)", name, err)
+		}
+	}
+}
+
 // UN FICHIER ANCIEN REÇOIT CE QUE GAMEFLEX LIVRE DE PLUS (#388, 2026-10-19) :
 // les paramètres livrés après lui, à leur valeur livrée et à leur place ; les
 // options livrées qui manquent à ses listes. Ce qu'il porte ne bouge pas —

@@ -65,12 +65,18 @@ func (server *Server) fetchMetadata(ctx context.Context, path, etag string) (*ht
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+server.token)
+	Announce(request.Header)
 	if etag != "" {
 		request.Header.Set("If-None-Match", etag)
 	}
 
-	response, err := server.relay.Do(request)
+	response, err := server.transfers.Do(request)
 	if err != nil {
+		return nil, err
+	}
+	if err := peerAnswered(path, response); err != nil {
+		response.Body.Close()
+
 		return nil, err
 	}
 	switch response.StatusCode {

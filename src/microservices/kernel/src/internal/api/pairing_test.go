@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"gameflex/federation"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 )
@@ -78,7 +79,7 @@ func TestThePairingTopicIsTheShareOfItsViewer(t *testing.T) {
 
 // pairingInviter — le serveur qui invite : sa surface fédérée, et un service
 // d'identité qui sert UNE fois le code 482913 (sorte federation), répond 423
-// pour 000000, et note le nom de celui qui échange.
+// pour 000000, 423 « l'autre sorte attend » pour 111111 (`#159`), et note le nom de celui qui échange.
 func pairingInviter(t *testing.T) (*httptest.Server, func() []string) {
 	t.Helper()
 	var (
@@ -97,6 +98,9 @@ func pairingInviter(t *testing.T) (*httptest.Server, func() []string) {
 			switch {
 			case body.Code == "000000":
 				w.WriteHeader(http.StatusLocked)
+			case body.Code == "111111":
+				w.WriteHeader(http.StatusLocked)
+				_ = json.NewEncoder(w).Encode(map[string]any{"exception": map[string]any{"code": "pairingOtherKind"}})
 			case body.Code != "482913" || served || body.Kind != "federation":
 				w.WriteHeader(http.StatusUnauthorized)
 			default:
@@ -125,43 +129,56 @@ func pairingInviter(t *testing.T) (*httptest.Server, func() []string) {
 	}
 }
 
-// L'ADRESSE ET LES SIX CHIFFRES DEVIENNENT LE JETON DU LIEN : notre nom part
-// avec le code ; un serveur hors du mode découverte se dit `pairingClosed` ; un
-// serveur déjà dans la liste est refusé AVANT l'échange ; un code mal formé,
-// sans rien demander là-bas.
+// L'ADRESSE ET LES SIX CHIFFRES JUMELLENT LES DEUX SERVEURS (chantier 107) : notre nom part avec le code ; un serveur
+// hors du mode découverte se dit `pairingClosed` ; un serveur déjà jumelé est refusé AVANT l'échange ; un code mal
+// formé, sans rien demander là-bas.
 func TestAPairingCodeJoinsAServer(t *testing.T) {
 	namedServer(t, "Salon")
 	surface, froms := pairingInviter(t)
 	typed := strings.TrimPrefix(surface.URL, "http://")
+	twin := func(link, code string) string {
+		return `{"link":"` + link + `","code":"` + code + `","self":"https://salon.example"}`
+	}
 	if response, body := redeemAt(t, surface, `{"code":"000000","kind":"federation","from":"Salon"}`, ""); response.StatusCode != http.StatusLocked ||
 		body["errorCode"] != "pairingClosed" {
 		t.Fatalf("la route publique, hors du mode = %d %v", response.StatusCode, body)
 	}
 
-	already := guestServer(t, []registeredServer{{ID: 1, Link: surface.URL}})
-	if status, body := already(`{"link":"` + typed + `","code":"482913"}`); status != http.StatusConflict || body["errorCode"] != "alreadyRegistered" {
-		t.Fatalf("déjà dans la liste = %d %v", status, body)
+	server, call, _ := joiningServer(t, []federation.Entry{{ID: 1, Link: surface.URL, Token: "jeton-du-jumelage"}})
+	if status, body := call(server.gestures().Twin, "", twin(typed, "482913")); status != http.StatusConflict || body["errorCode"] != "alreadyRegistered" {
+		t.Fatalf("déjà jumelé = %d %v", status, body)
 	}
-	if status, body := guestServer(t, nil)(`{"link":"` + typed + `","code":"48291"}`); status != http.StatusBadRequest || body["errorCode"] != "notPairingCode" {
+	server, call, seen := joiningServer(t, nil)
+	if status, body := call(server.gestures().Twin, "", twin(typed, "48291")); status != http.StatusBadRequest || body["errorCode"] != "notPairingCode" {
 		t.Fatalf("cinq chiffres = %d %v", status, body)
 	}
 	if len(froms()) != 1 {
 		t.Fatalf("un échange est parti avant les refus : %v", froms())
 	}
 
-	redeem := guestServer(t, nil)
-	if status, body := redeem(`{"link":"` + typed + `","code":"000000"}`); status != http.StatusBadRequest || body["errorCode"] != "pairingClosed" {
+	if status, body := call(server.gestures().Twin, "", twin(typed, "000000")); status != http.StatusBadRequest || body["errorCode"] != "pairingClosed" {
 		t.Fatalf("hors du mode découverte = %d %v", status, body)
 	}
-	status, body := redeem(`{"link":"` + typed + `/","code":"482 913"}`)
-	data, _ := body["data"].(map[string]any)
-	if status != http.StatusOK || data["token"] != "jeton-ne-du-code" || data["link"] != surface.URL {
-		t.Fatalf("l'échange = %d %v", status, body)
+	if status, body := call(server.gestures().Twin, "", twin(typed+"/", "482 913")); status != http.StatusCreated {
+		t.Fatalf("le jumelage = %d %v", status, body)
+	}
+	if seen.completed["token"] != "jeton-ne-du-code" || seen.completed["link"] != surface.URL || seen.completed["identity"] != "Gamebox" {
+		t.Fatalf("rangé %v", seen.completed)
 	}
 	if got := froms(); len(got) != 3 || got[2] != "Salon" {
 		t.Fatalf("notre nom n'est pas parti : %v", got)
 	}
-	if status, body := redeem(`{"link":"` + typed + `","code":"482913"}`); status != http.StatusBadRequest || body["errorCode"] != "invitationRefused" {
+	if status, body := call(server.gestures().Twin, "", twin(typed, "482913")); status != http.StatusBadRequest || body["errorCode"] != "invitationRefused" {
 		t.Fatalf("le même code, encore = %d %v", status, body)
+	}
+
+	// LÀ-BAS, C'EST L'AUTRE SORTE DE CODE QUI EST ATTENDUE (`#159`) : la route publique le dit, et notre jumelage aussi.
+	if response, body := redeemAt(t, surface, `{"code":"111111","kind":"federation","from":"Salon"}`, ""); response.StatusCode != http.StatusLocked ||
+		body["errorCode"] != "pairingOtherKind" {
+		t.Fatalf("la route publique, l'autre sorte ouverte = %d %v", response.StatusCode, body)
+	}
+	server, call, _ = joiningServer(t, nil)
+	if status, body := call(server.gestures().Twin, "", twin(typed, "111111")); status != http.StatusBadRequest || body["errorCode"] != "pairingOtherKind" {
+		t.Fatalf("l'autre sorte ouverte = %d %v", status, body)
 	}
 }

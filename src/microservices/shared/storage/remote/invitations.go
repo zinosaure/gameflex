@@ -1,10 +1,10 @@
 package remote
 
-// LES INVITATIONS — chantier 33. Ce qui voyage par une messagerie n'est plus un
-// jeton mais un lien `<serveur>/invite/<code>` : un code à usage unique, valable
-// 12 heures, que NOTRE serveur échange auprès du sien contre le vrai jeton —
-// celui du lien entre deux serveurs, ou celui d'un compte de chez lui. Le jeton
-// durable ne passe donc jamais par la messagerie.
+// LES ÉCHANGES DE CODES — chantier 60, puis 107. Ce qui se tape chez nous pour rejoindre un serveur n'est jamais
+// un jeton : les six chiffres d'un code d'appairage (« Fédérer mon compte », « Fédérer mes contenus »), que NOTRE
+// serveur échange auprès du sien contre le vrai jeton — celui du lien entre deux serveurs, ou celui d'un compte de
+// chez lui. L'OTP d'une application d'authentification est parti (le porteur, 2026-12-23). Les invitations en lien `<serveur>/invite/<code>` et leur QR sont parties (le porteur, 2026-12-17) ;
+// seul le lien d'un compte (`/join/<code>`, chantier 55) se dessine encore en QR.
 
 import (
 	"bytes"
@@ -26,21 +26,32 @@ const (
 )
 
 var (
-	// ErrNotInvitation — ce texte n'est pas le lien d'une invitation.
-	ErrNotInvitation = errors.New("ce n'est pas le lien d'une invitation GameFlex")
-	// ErrInvitationRefused — déjà servie, échue, révoquée ou inconnue là-bas.
-	ErrInvitationRefused = errors.New("invitation refusée : déjà utilisée, expirée ou inconnue")
-	// ErrInvitationKind — l'autre sorte : rien n'a été consommé, elle se colle
-	// ailleurs.
-	ErrInvitationKind = errors.New("invitation d'une autre sorte")
+	// ErrNotInvitation — ce texte n'est pas le lien d'un compte (`/join/<code>`), seul lien que le QR dessine.
+	ErrNotInvitation = errors.New("ce n'est pas le lien d'un compte GameFlex")
+	// ErrInvitationRefused — un code déjà servi, échu ou inconnu là-bas.
+	ErrInvitationRefused = errors.New("code refusé : déjà utilisé, expiré ou inconnu")
+	// ErrInvitationKind — le code d'un compte tapé pour un serveur, ou l'inverse : rien n'a été consommé.
+	ErrInvitationKind = errors.New("code d'une autre sorte")
 	// ErrInvitationThrottled — trop d'échecs depuis chez nous : attendre.
-	ErrInvitationThrottled = errors.New("trop d'invitations refusées, réessayer plus tard")
+	ErrInvitationThrottled = errors.New("trop de codes refusés, réessayer plus tard")
 	// ErrPairingClosed — un code d'appairage (chantier 60) présenté à un
 	// serveur, ou un compte, qui n'est pas en mode découverte.
 	ErrPairingClosed = errors.New("ce serveur n'est pas en mode découverte")
+	// ErrPairingOtherKind — ce serveur attend un code, mais de l'autre sorte : celui d'un compte quand on présente celui
+	// d'un serveur, ou l'inverse (`#159`).
+	ErrPairingOtherKind = errors.New("ce serveur attend un code d'une autre sorte")
 	// ErrNotPairingCode — ce texte n'est pas un code de six chiffres.
 	ErrNotPairingCode = errors.New("un code d'appairage a six chiffres")
+	// ErrTwinRequired — ce serveur ne se jumelle que dans les deux sens (chantier 107) : il attendait notre moitié.
+	ErrTwinRequired = errors.New("ce serveur attend un jumelage dans les deux sens")
 )
+
+// Twin — NOTRE MOITIÉ D'UN JUMELAGE (chantier 107, GameFlex EX) : ce qu'un serveur apporte en échangeant le code d'un
+// autre — son adresse, celle que l'autre joindra, et le jeton qu'il lui délivre. Vide pour un appareil.
+type Twin struct {
+	Link  string
+	Token string
+}
 
 // pairingCode — six chiffres, zéros de tête compris (chantier 60).
 var pairingCode = regexp.MustCompile(`^[0-9]{6}$`)
@@ -89,31 +100,10 @@ func NormalizeLink(text string) (string, error) {
 // invitationCode — 16 octets d'aléa en base64 sans remplissage.
 var invitationCode = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 
-// ParseInvitation — l'adresse du serveur et le code, depuis le lien collé, lu
-// dans un QR ou dans l'image déposée. Ce qui précède `/invite/` est l'adresse
-// (un serveur peut vivre sous un préfixe).
-func ParseInvitation(text string) (link, code string, err error) {
-	parsed, err := url.Parse(strings.TrimSpace(text))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", "", ErrNotInvitation
-	}
-	at := strings.LastIndex(parsed.Path, "/invite/")
-	if at < 0 {
-		return "", "", ErrNotInvitation
-	}
-	code = strings.Trim(parsed.Path[at+len("/invite/"):], "/")
-	if !invitationCode.MatchString(code) {
-		return "", "", ErrNotInvitation
-	}
-
-	return parsed.Scheme + "://" + parsed.Host + parsed.Path[:at], code, nil
-}
-
 // IsMemberLink — ce texte est-il le lien d'un compte (chantier 55) :
-// `<launcher>/join/<code>`, qu'une personne ouvre dans son navigateur pour
-// choisir son mot de passe ? Il ne s'échange pas de serveur à serveur :
-// ParseInvitation le refuse, et le coller à la place d'une invitation ne
-// consomme rien. Seul le QR le dessine (InvitationPNG).
+// `<launcher>/auth/join/<code>`, qu'une personne ouvre dans son navigateur pour
+// choisir son mot de passe ? Il ne s'échange pas de serveur à serveur : seul
+// le QR le dessine (InvitationPNG).
 func IsMemberLink(text string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(text))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -204,19 +194,49 @@ func (server *Server) Tunnel(publicKey, from string) (VPNTunnel, error) {
 	return VPNTunnel{ServerKey: block.ServerKey, Endpoint: block.Endpoint, Address: block.Address, AllowedIPs: block.AllowedIPs, Keepalive: block.Keepalive}, nil
 }
 
-// Redeem — échanger chez ce serveur une invitation de la sorte attendue contre
-// son jeton. Une seule fois : un second appel est refusé. `caller` dit qui nous
+// Untwin — NOTRE JUMELAGE RETIRÉ, DIT À L'AUTRE (chantier 107, GameFlex EX) : avec le jeton qu'il nous avait délivré,
+// il retire chez lui les deux moitiés. Le meilleur effort : qu'il refuse ce jeton ou ne le connaisse plus n'empêche
+// rien chez nous ; une erreur seulement quand il n'a pas répondu.
+func (server *Server) Untwin() error {
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, server.link+"/api/v1/federation/twin", nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+server.token)
+	Announce(request.Header)
+	response, err := server.lister.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+
+	return nil
+}
+
+// Redeem — échanger chez ce serveur un code d'appairage de la sorte attendue
+// contre son jeton. Une seule fois : un second appel est refusé. `caller` dit qui nous
 // sommes : notre nom (`from`), que la fenêtre d'un code d'appairage montre
 // là-bas (« Code utilisé par … »), et ce que nous sommes (`X-GameFlex-Kind`,
 // comme pour une session), qu'il garde avec l'accès (chantier 100, S2).
-func (server *Server) Redeem(code, kind string, caller Caller) (Redeemed, error) {
-	payload, _ := json.Marshal(map[string]string{"code": code, "kind": kind, "from": caller.Name})
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
-		server.link+"/api/v1/federation/redeem", bytes.NewReader(payload))
+// `username` : le compte dont on tape le code d'appairage (chantier 107) — six
+// chiffres de compte ne s'échangent qu'avec lui ; vide pour le reste. `twin` : notre moitié, quand un serveur se jumelle
+// (chantier 107) ; ErrTwinRequired si l'autre l'attendait.
+func (server *Server) Redeem(code, kind, username string, caller Caller, twin Twin) (Redeemed, error) {
+	return server.redeem("/api/v1/federation/redeem", map[string]any{"code": code, "kind": kind, "username": username,
+		"from": caller.Name, "link": twin.Link, "token": twin.Token}, kind, caller)
+}
+
+func (server *Server) redeem(path string, body map[string]any, kind string, caller Caller) (Redeemed, error) {
+	if err := server.checkPeerProtocol(context.Background()); err != nil {
+		return Redeemed{}, err
+	}
+	payload, _ := json.Marshal(body)
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.link+path, bytes.NewReader(payload))
 	if err != nil {
 		return Redeemed{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	Announce(request.Header)
 	if caller.Kind != "" {
 		request.Header.Set("X-GameFlex-Kind", caller.Kind)
 	}
@@ -225,6 +245,11 @@ func (server *Server) Redeem(code, kind string, caller Caller) (Redeemed, error)
 		return Redeemed{}, err
 	}
 	defer response.Body.Close()
+	// UN PAIR D'UNE AUTRE VERSION N'EN EST PAS UN (chantier 107) : sa version a été lue avant (checkPeerProtocol) ; elle se
+	// relit sur la réponse même, qu'un serveur changé entre-temps ne passe pas.
+	if err := peerProtocol(response); err != nil {
+		return Redeemed{}, err
+	}
 
 	switch response.StatusCode {
 	case http.StatusOK:
@@ -235,7 +260,26 @@ func (server *Server) Redeem(code, kind string, caller Caller) (Redeemed, error)
 	case http.StatusTooManyRequests:
 		return Redeemed{}, ErrInvitationThrottled
 	case http.StatusLocked:
+		var refusal struct {
+			ErrorCode string `json:"errorCode"`
+		}
+		if json.NewDecoder(response.Body).Decode(&refusal) == nil && refusal.ErrorCode == "pairingOtherKind" {
+			return Redeemed{}, ErrPairingOtherKind
+		}
+
 		return Redeemed{}, ErrPairingClosed
+	case http.StatusBadRequest:
+		var refusal struct {
+			ErrorCode string `json:"errorCode"`
+		}
+		if json.NewDecoder(response.Body).Decode(&refusal) == nil {
+			switch refusal.ErrorCode {
+			case "twinRequired":
+				return Redeemed{}, ErrTwinRequired
+			}
+		}
+
+		return Redeemed{}, &answeredError{code: response.StatusCode, status: response.Status}
 	default:
 		return Redeemed{}, &answeredError{code: response.StatusCode, status: response.Status}
 	}
@@ -253,28 +297,14 @@ func (server *Server) Redeem(code, kind string, caller Caller) (Redeemed, error)
 	return envelope.Data, nil
 }
 
-// RedeemAccount — le jeton d'un compte chez ce serveur `link`, échangé contre
-// l'invitation collée. L'adresse de l'invitation ne compte pas : le compte est
-// chez le serveur de la fiche, et une invitation d'ailleurs y est simplement
-// inconnue — refusée sans être consommée là-bas.
-func RedeemAccount(link, invitation, from string) (string, error) {
-	_, code, err := ParseInvitation(invitation)
-	if err != nil {
-		return "", err
-	}
-
-	return RedeemAccountCode(link, code, from)
-}
-
-// RedeemAccountCode — la même chose avec un code déjà lu : celui d'une
-// invitation, ou les six chiffres d'un code d'appairage (chantier 60), tapés
-// pour le serveur de la fiche.
-func RedeemAccountCode(link, code, from string) (string, error) {
+// RedeemAccountCode — le jeton d'un compte chez ce serveur `link`, échangé contre les six chiffres d'un code
+// d'appairage (chantier 60), tapés avec le nom du compte là-bas (`username`, chantier 107).
+func RedeemAccountCode(link, code, username, from string) (string, error) {
 	distant, err := New(link, "")
 	if err != nil {
 		return "", err
 	}
-	redeemed, err := distant.Redeem(code, InvitationAccount, Caller{Name: from})
+	redeemed, err := distant.Redeem(code, InvitationAccount, username, Caller{Name: from}, Twin{})
 	if err != nil {
 		return "", err
 	}
@@ -282,7 +312,7 @@ func RedeemAccountCode(link, code, from string) (string, error) {
 	return redeemed.Token, nil
 }
 
-// RefusalCode — un échec d'invitation tel que la page le traduit
+// RefusalCode — un échec d'échange tel que la page le traduit
 // (`common.errorCodes.<code>`), avec son statut HTTP. Faux pour une autre
 // erreur, à dire autrement. Le serveur et le téléphone répondent ainsi la même
 // chose.
@@ -291,8 +321,6 @@ func RefusalCode(err error) (status int, code string, ok bool) {
 	switch {
 	case errors.Is(err, ErrNotInvitation):
 		return http.StatusBadRequest, "notInvitation", true
-	case errors.Is(err, ErrNoQR):
-		return http.StatusBadRequest, "noQR", true
 	case errors.Is(err, ErrInvitationRefused):
 		return http.StatusBadRequest, "invitationRefused", true
 	case errors.Is(err, ErrInvitationKind):
@@ -301,10 +329,16 @@ func RefusalCode(err error) (status int, code string, ok bool) {
 		return http.StatusTooManyRequests, "invitationThrottled", true
 	case errors.Is(err, ErrPairingClosed):
 		return http.StatusBadRequest, "pairingClosed", true
+	case errors.Is(err, ErrPairingOtherKind):
+		return http.StatusBadRequest, "pairingOtherKind", true
 	case errors.Is(err, ErrNotPairingCode):
 		return http.StatusBadRequest, "notPairingCode", true
 	case errors.Is(err, ErrNoLink):
 		return http.StatusBadRequest, "invalidLink", true
+	case errors.Is(err, ErrTwinRequired):
+		return http.StatusBadRequest, "twinRequired", true
+	case Outdated(err) != "":
+		return http.StatusConflict, Outdated(err), true
 	case errors.As(err, &transport):
 		return http.StatusBadGateway, "serverUnreachable", true
 	}

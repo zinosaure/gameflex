@@ -1,6 +1,7 @@
 package remote_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,9 @@ type fakePeer struct {
 	// caller — sous quel nom, quel compte, quel nom affiché (chantier 100, S5) et quel genre le dernier échange s'est
 	// présenté (#781, #787).
 	caller [4]string
+	// protocol — la version de la fédération qu'il annonce sur ses réponses (chantier 107) : vide, la nôtre ; « none »,
+	// aucune (un GameFlex d'avant le module).
+	protocol string
 }
 
 func sampleListing(at time.Time) listing.Listing {
@@ -91,9 +95,14 @@ func newFakePeer(t *testing.T, token string) *fakePeer {
 	mux.HandleFunc("/api/v1/federation/listing/updated", guard(func(w http.ResponseWriter, r *http.Request) {
 		peer.mu.Lock()
 		peer.asked++
-		at, scopes := peer.listing.Header.UpdatedAt, peer.listing.Header.Scopes
+		at, scopes, sizes := peer.listing.Header.UpdatedAt, peer.listing.Header.Scopes, peer.listing.Header.StreamSizes
 		peer.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"updatedAt": at, "scopes": scopes}})
+		answer := map[string]any{"updatedAt": at, "scopes": scopes}
+		// Un serveur d'avant le chantier 108 ne dit pas ses tailles du flux.
+		if sizes != nil {
+			answer["streamSizes"] = sizes
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": answer})
 	}))
 	mux.HandleFunc("/api/v1/federation/params/ps3/rpcs3/presets/hd-perso", guard(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
@@ -137,10 +146,30 @@ func newFakePeer(t *testing.T, token string) *fakePeer {
 		_, _ = w.Write([]byte(`{"item":{"username":"marc","consoles":["ps3","rp-ps5"]}}`))
 	})
 
-	peer.Server = httptest.NewServer(mux)
+	// SA VERSION SUR CHAQUE RÉPONSE, comme le module de la fédération (gameflex/federation) — refus compris.
+	peer.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer.mu.Lock()
+		protocol := peer.protocol
+		peer.mu.Unlock()
+		switch protocol {
+		case "":
+			remote.Announce(w.Header())
+		case "none":
+		default:
+			w.Header().Set(remote.ProtocolHeader, protocol)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(peer.Close)
 
 	return peer
+}
+
+// speaks — la version qu'il annonce désormais.
+func (peer *fakePeer) speaks(protocol string) {
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	peer.protocol = protocol
 }
 
 func (peer *fakePeer) counts() (served, asked int) {
@@ -239,17 +268,17 @@ func TestLeListingArriveEnUnDocument(t *testing.T) {
 	}
 }
 
-func TestOpenRomRendLeContenu(t *testing.T) {
+func TestStreamRomRendLeContenu(t *testing.T) {
 	fake := newFakePeer(t, "bon-jeton")
 	server, _ := remote.New(fake.URL, "bon-jeton")
 
-	body, err := server.OpenRom("nes", marioID)
+	response, err := server.StreamRom(context.Background(), "nes", marioID, nil)
 	if err != nil {
-		t.Fatalf("OpenRom : %v", err)
+		t.Fatalf("StreamRom : %v", err)
 	}
-	defer body.Close()
+	defer response.Body.Close()
 
-	content, _ := io.ReadAll(body)
+	content, _ := io.ReadAll(response.Body)
 	if string(content) != "NES\x1a le contenu" {
 		t.Errorf("contenu = %q", content)
 	}

@@ -34,6 +34,11 @@ import { getHapticFeedback } from "../../libs/gamepad-preferences.js";
 // de disposition), il est affiché.
 export const TouchpadShownContext = createContext(true);
 
+// SA LARGEUR : plus large que haut, comme le vrai pavé — le doigt y a de la place pour glisser de gauche à droite. Le
+// double de sa taille, ou en paysage la proportion du préréglage quand il en donne une (un peu moins que le double,
+// presets.js). Le pavé dessiné comme un bouton (PlaceButton, Controllers.jsx) a la même.
+export const touchpadWidth = (button, isLandscape) => (isLandscape ? button.xl.size * (button.xl.ratio || 2) : button.size * 2);
+
 const DEFAULT_VIBRATION_DURATION = 15; // milliseconds
 const FINGERS = [0, 1];
 // Un toucher plus long, ou qui a glissé plus loin que TAP_MAX_TRAVEL (en
@@ -177,10 +182,7 @@ export default function TouchpadSurface({ button, callback, isLandscape = false,
 					transform: "translate(-50%, -50%)",
 				}),
 				opacity: !shown ? 0 : alone ? alone.opacity ?? 0.5 : 1,
-				// Plus large que haut, comme le vrai pavé : le doigt y a de la
-				// place pour glisser de gauche à droite. En paysage, la largeur
-				// du préréglage quand il en donne une (un peu moins que le double).
-				width: (!alone && isLandscape && button.xl?.width) || size * 2,
+				width: alone ? size * 2 : touchpadWidth(button, isLandscape),
 				height: size,
 				borderRadius: "var(--gf-radius)",
 				// Seul, à côté d'une vraie manette : sans fond au repos (le porteur, 2026-11-03), le liseré des boutons.

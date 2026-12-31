@@ -107,7 +107,7 @@ export async function shareLink({ url, title, text }) {
 
 // LE QR CODE D'UN LIEN (le porteur, 2026-11-14 : « Peut on rajouter le QR code qui permet de rejoindre la session ? ») :
 // une image SVG (qrcode-generator, MIT), à l'échelle de sa place, correction moyenne. Écrit ICI une fois : le lien d'une
-// partie (screens/play/Menu.jsx) et l'adresse de ce serveur (Réglages › Inviter, settings/application/Invite.jsx) ; on le
+// partie (screens/play/menu/Players.jsx) et les adresses que montrent les autres pages qui le prennent ; on le
 // pose dans `.gf-qr` (launcher.css), sur blanc.
 export const qrImage = (text) => {
     const qr = qrcode(0, "M");

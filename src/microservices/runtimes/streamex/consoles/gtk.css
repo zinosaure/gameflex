@@ -1,0 +1,12 @@
+/* LA FENÊTRE D'UN ÉMULATEUR AVANT SON JEU (#1070), pour ceux qui la dessinent avec GTK : Cemu, Xenia.
+
+   Une à deux secondes, la leur était blanche, avec ses menus : une image, pour l'écran du lancement, qui s'effaçait dessus. Noire, il
+   attend le jeu. Leurs boîtes de dialogue (`messagedialog`, `dialog`) gardent leurs couleurs : une erreur se lit. */
+window.background,
+window.background * {
+    background: #000;
+    border-color: #000;
+    box-shadow: none;
+    color: #000;
+    text-shadow: none;
+}

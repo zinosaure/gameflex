@@ -1,7 +1,7 @@
 {
     "name": "GameFlex",
     "short_name": "GameFlex",
-    "description": "Self-hosted cloud gaming: your own machine runs the games and streams them to any browser — video, sound and controller, nothing to install. Emulation from the NES to today's consoles, plus remote play to a real PS4/PS5, all behind one session link.",
+    "description": "Self-hosted cloud gaming: your own machine runs the games and streams them to any browser (video, sound and controller), nothing to install. Emulation from the NES to today's consoles, plus remote play to a real PS4/PS5, all behind one session link.",
     "start_url": "/",
     "display": "standalone",
     "background_color": "#07080b",

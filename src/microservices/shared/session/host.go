@@ -764,6 +764,22 @@ func (host *Host) Snapshot() Snapshot {
 	}
 }
 
+// People — combien de personnes tiennent une place, celle à qui l'on prête sa manette comprise. DES PERSONNES, PAS DES MANETTES
+// (`#1028`) : un compte tient une place par manette de son appareil (chantier 84), et une famille à deux manettes devant le même
+// écran reste une seule personne. Charger un état et toucher aux codes demandent d'être seul (`#1042`) : la partie change sous les
+// autres. Sauver ne gêne personne.
+func (host *Host) People() int {
+	people := map[string]bool{}
+	for _, player := range host.Snapshot().Players {
+		people[player.Username] = true
+		if player.LentTo != "" {
+			people[player.LentTo] = true
+		}
+	}
+
+	return len(people)
+}
+
 func outcomeStatus(outcome Outcome) string {
 	switch {
 	case outcome.Abandoned:

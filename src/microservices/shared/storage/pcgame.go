@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -63,8 +65,8 @@ func PCProgramOf(path string) (PCProgram, error) {
 // prend le premier programme du dossier pour le jeu, et un patch_….exe passerait avant setup_….exe.
 const PCUpdatesDir = "updates"
 
-// PCUpdates — les mises à jour du jeu dont la source est le dossier `dir` : les .exe de dir/updates, par ordre de nom ;
-// aucune pour une source sans dossier (`dir` vide).
+// PCUpdates — les mises à jour du jeu dont la source est le dossier `dir` : ce qui se lance (pcRuns) dans dir/updates,
+// par ordre de nom ; aucune pour une source sans dossier (`dir` vide).
 func PCUpdates(dir string) []string {
 	updates := []string{}
 	if dir == "" {
@@ -75,13 +77,117 @@ func PCUpdates(dir string) []string {
 		return updates
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && strings.EqualFold(filepath.Ext(entry.Name()), ".exe") {
+		if !entry.IsDir() && pcRuns(entry.Name()) {
 			updates = append(updates, entry.Name())
 		}
 	}
 	sort.Slice(updates, func(i, j int) bool { return strings.ToLower(updates[i]) < strings.ToLower(updates[j]) })
 
 	return updates
+}
+
+// PCSource — le dossier de la source d'un jeu PC, là où `path` montre ce qu'elle lance, et ce qu'elle lance, depuis ce dossier. `relPath` : la même chose
+// depuis roms/pc, comme le catalogue la nomme. Vides pour une source posée seule dans roms/pc (un .exe, une .iso), qui n'a pas de dossier à elle.
+func PCSource(path, relPath string) (dir, program string) {
+	folder, program, inFolder := strings.Cut(filepath.ToSlash(relPath), "/")
+	if !inFolder {
+		return "", ""
+	}
+
+	return filepath.Join(strings.TrimSuffix(path, filepath.FromSlash(relPath)), folder), program
+}
+
+// UNE INSTALLATION EN PLUSIEURS ÉTAPES (`#1103` ; le porteur, 2026-12-31 : « ça doit être une option qu'on choisit avant l'installation ») : des programmes de
+// la source du jeu, lancés l'un après l'autre dans la même installation. Un programme se désigne par son chemin depuis le dossier de la source ; celui d'une
+// ISO, comme si elle était un dossier (« Jeu.iso/Redist/vcredist.exe »).
+
+// pcProgramsDepth, pcProgramsMax — jusqu'où les programmes d'une source se cherchent, et combien : un jeu déjà installé range des milliers de fichiers.
+const (
+	pcProgramsDepth = 4
+	pcProgramsMax   = 200
+)
+
+// PCPrograms — les programmes de la source d'un jeu PC, le dossier `dir` : ce qui s'y lance (pcRuns), et dans l'ISO qu'elle lance (`program`, PCSource). Les
+// moins profonds d'abord, puis par ordre de nom ; aucun pour une source sans dossier.
+func PCPrograms(dir, program string) []string {
+	programs := []string{}
+	if dir == "" {
+		return programs
+	}
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		relative, relErr := filepath.Rel(dir, path)
+		if err != nil || relErr != nil || relative == "." {
+			return nil //nolint:nilerr
+		}
+		relative = filepath.ToSlash(relative)
+		switch {
+		case entry.IsDir() && (strings.HasPrefix(entry.Name(), ".") || strings.Count(relative, "/")+1 >= pcProgramsDepth):
+			return fs.SkipDir
+		case !entry.IsDir() && pcRuns(entry.Name()):
+			programs = append(programs, relative)
+		}
+
+		return nil
+	})
+	programs = append(programs, pcImagePrograms(dir, program)...)
+	sort.SliceStable(programs, func(i, j int) bool {
+		if one, other := strings.Count(programs[i], "/"), strings.Count(programs[j], "/"); one != other {
+			return one < other
+		}
+
+		return strings.ToLower(programs[i]) < strings.ToLower(programs[j])
+	})
+
+	return programs[:min(len(programs), pcProgramsMax)]
+}
+
+// pcImagePrograms — ceux de l'ISO `program` de `dir` ; aucun pour autre chose qu'une ISO, ou une ISO qu'on ne lit pas.
+func pcImagePrograms(dir, program string) []string {
+	programs := []string{}
+	if !strings.EqualFold(filepath.Ext(program), ".iso") {
+		return programs
+	}
+	file, err := os.Open(filepath.Join(dir, filepath.FromSlash(program)))
+	if err != nil {
+		return programs
+	}
+	defer file.Close()
+	nodes, err := isoTree(file, pcProgramsDepth)
+	if err != nil {
+		return programs
+	}
+	for _, node := range nodes {
+		if !node.directory && pcRuns(filepath.Base(node.path)) {
+			programs = append(programs, program+"/"+node.path)
+		}
+	}
+
+	return programs
+}
+
+// PCFirstSteps — les étapes qu'on propose à qui n'en a pas encore choisi : l'installateur du jeu, puis ses mises à jour (PCUpdates).
+func PCFirstSteps(dir, program string) []string {
+	first := program
+	if found, err := PCProgramOf(filepath.Join(dir, filepath.FromSlash(program))); err == nil && found.InImage != "" {
+		first += "/" + found.InImage
+	}
+	steps := []string{first}
+	for _, update := range PCUpdates(dir) {
+		steps = append(steps, PCUpdatesDir+"/"+update)
+	}
+
+	return steps
+}
+
+// pcRuns — un fichier de ce nom se lance-t-il sous Windows, comme une étape ou une mise à jour : un programme (.exe), un paquet d'installation (.msi), un script
+// (.bat, .cmd ; le porteur, 2026-12-31) ? C'est run-pc.sh (run_installer) qui sait lancer chacun.
+func pcRuns(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".exe", ".msi", ".bat", ".cmd":
+		return !strings.HasPrefix(name, ".") && !strings.ContainsFunc(name, unicode.IsControl)
+	}
+
+	return false
 }
 
 // pcInstallerName — un nom d'installateur : setup….exe, install….exe.

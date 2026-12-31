@@ -6,7 +6,7 @@
       { "extension": ".iso" },
       { "extension": ".pkg", "args": ["--installpkg"] }
     ],
-    "scan_dir_for": { "extension": ".iso" }
+    "scan_dir_for": [{ "extension": ".iso" }, { "filename": "EBOOT.BIN" }]
   },
   "launch": {
     "bin": "/opt/rpcs3/squashfs-root/AppRun",

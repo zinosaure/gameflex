@@ -22,7 +22,7 @@ func TestAFileIsNeverAPortGame(t *testing.T) {
 // UN JEU-DOSSIER (chantier 72) : une copie PS5 est reconnue à l'identifiant et à la version de son `sce_sys/param.json`
 // — la version éprouvée seulement.
 func TestAPortRecognisesAGameFolderByTitleAndVersion(t *testing.T) {
-	port := consoles.Port{Core: "essai", From: "ps5", Titles: []consoles.PortTitle{{TitleID: "PPSA21567", Version: "01.019.000"}}}
+	port := consoles.Port{Core: "essai", Titles: []consoles.PortTitle{{From: "ps5", TitleID: "PPSA21567", Version: "01.019.000"}}}
 	previous := knownPorts
 	knownPorts = func() []consoles.Port { return []consoles.Port{port} }
 	t.Cleanup(func() { knownPorts = previous })

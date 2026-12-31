@@ -1,17 +1,17 @@
-// LES QUATRE ONGLETS DE LA BARRE, dans l'ordre et avec les mots choisis par le
-// porteur (2026-11-12) : En direct, Retrogaming, Streamex, Remote Play — puis
-// la cloche et l'engrenage. Chaque onglet de consoles a sa route, et retient
-// la console choisie ; le dernier onglet ouvert se retrouve au retour (dans
-// CE navigateur seulement, rien n'est écrit sur le serveur).
-
+// LES ONGLETS DU FRONT (le front de la 0.24.2, que le porteur a repris le 2026-12-29) : Retrogaming, Streamex, Remote Play, dans
+// cet ordre et avec ces mots, choisis par lui (2026-11-12). En direct n'en est pas un : c'est le nom, à gauche de la barre du
+// haut (chantier 68). Chaque onglet a sa route, et retient la console choisie ; le dernier ouvert se retrouve au retour (dans
+// CE navigateur seulement, rien n'est écrit sur le serveur). De même la dernière liste des réglages.
 export const TABS = [
-    { id: "live", label: "tab.live", path: "/live" },
     { id: "retrogaming", label: "tab.retrogaming", path: "/retrogaming", family: "retro" },
     { id: "streamex", label: "tab.streamex", path: "/streamex", family: "recent" },
     { id: "remoteplay", label: "tab.remoteplay", path: "/remoteplay", family: "remote" },
 ];
+export const SETTINGS_LISTS = ["account", "admin", "about"];
 
 const TAB_KEY = "gameflex-edge-tab";
+const FAMILY_KEY = "gameflex-edge-family";
+const LIST_KEY = "gameflex-edge-settings-list";
 const consoleKey = (tab) => `gameflex-edge-console-${tab}`;
 
 const read = (key) => {
@@ -35,13 +35,20 @@ export const tabById = (id) => TABS.find((tab) => tab.id === id) || null;
 // LA FICHE D'UN JEU DANS LA BIBLIOTHÈQUE : l'onglet de sa console (rétro ou streamex), sa console, le jeu.
 export const gameScreenPath = (console, reference) => `/${console.method === "streamex" ? "streamex" : "retrogaming"}/${encodeURIComponent(console.id)}/games/${encodeURIComponent(reference)}`;
 
-export const rememberTab = (id) => write(TAB_KEY, id);
+export const rememberTab = (id) => {
+    write(TAB_KEY, id);
+    tabById(id) && write(FAMILY_KEY, id);
+};
 
-export const lastTabId = () => tabById(read(TAB_KEY))?.id || "retrogaming";
-
-export const lastTabPath = () => tabById(lastTabId()).path;
+// Le dernier écran ouvert, En direct compris ; la dernière famille de consoles. Celle qui s'ouvre quand on ne sait pas :
+// Retrogaming.
+export const lastTabPath = () => (read(TAB_KEY) === "live" ? "/live" : (tabById(read(TAB_KEY)) || TABS[0]).path);
+export const lastFamilyPath = () => (tabById(read(FAMILY_KEY)) || TABS[0]).path;
 
 export const rememberConsole = (tab, id) => write(consoleKey(tab), id);
 
 export const recalledConsole = (tab) => read(consoleKey(tab));
 
+// La liste des réglages que l'engrenage rouvre : la dernière, Mon compte d'abord.
+export const rememberList = (id) => write(LIST_KEY, id);
+export const lastList = () => (SETTINGS_LISTS.includes(read(LIST_KEY)) ? read(LIST_KEY) : "account");

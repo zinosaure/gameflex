@@ -99,6 +99,9 @@ type Item struct {
 	// absent s'il n'est pas reconnu. Il voyage avec le jeu : un téléphone sait
 	// ainsi, avant de lancer, qu'un jeu d'un ami ne peut pas tourner chez lui.
 	Engine string `json:"engine,omitempty"`
+	// Console — pour un jeu de « PC (Ports) » (`#1102`) : la console à qui il est, où sont ses sauvegardes et sa page des réglages.
+	// Absent : celle qui le montre.
+	Console string `json:"console,omitempty"`
 	// Sources — les endroits d'où le serveur peut servir cet élément, du
 	// meilleur au moins bon : les ressources externes du serveur (`#808`,
 	// Samba, WebDAV, kDrive, FTP, SFTP), un même élément pouvant être dans
@@ -155,14 +158,16 @@ type Header struct {
 	// « metadata-providers ») : posé sur la COPIE, au téléchargement ; jamais
 	// publié par celui qui sert son listing.
 	Scopes []string `json:"scopes,omitempty"`
-	// Consoles — ce que NOTRE accès chez cet ami laisse lancer (chantier 66),
-	// au format des consoles d'un compte (« * », « retro », `ps5`, `rp-ps5`…) ;
-	// DisabledConsoles — les consoles qu'il a coupées pour tout son serveur.
-	// Posés par lui quand il sert la copie, comme les portées. Nuls : un
-	// listing qui ne les dit pas (le sien, une ressource) ; une liste vide :
-	// rien.
-	Consoles         []string `json:"consoles"`
+	// DisabledConsoles — les consoles qu'il a coupées pour tout son serveur
+	// (chantier 66). Posées par lui quand il sert la copie, comme les portées.
+	// Nulles : un listing qui ne les dit pas (le sien, une ressource). Ce
+	// qu'un accès laissait lancer est parti (chantier 107) : lancer suit les
+	// consoles du compte qui joue, chez lui.
 	DisabledConsoles []string `json:"disabledConsoles"`
+	// StreamSizes — les tailles du flux que chacune de ses consoles propose (chantier 108), posées par lui quand il
+	// sert la copie, comme les consoles coupées. Nulles : un serveur d'avant, dont les consoles proposent l'échelle de
+	// la 0.24.1 (540p à 1440p).
+	StreamSizes map[string][]string `json:"streamSizes,omitempty"`
 	// Statuses — le statut de chaque console qui en a un (chantier 30) : celui
 	// d'un jeu sans signalement. Absent : non testé.
 	Statuses map[string]string `json:"statuses,omitempty"`
@@ -194,6 +199,9 @@ type Server struct {
 	Hostname string `json:"hostname"`
 	Version  string `json:"version,omitempty"`
 	Commit   string `json:"commit,omitempty"`
+	// Edition — son nom après « GameFlex » (#951 : « OS », « MB », « DK ») ; vide pour un serveur. Le pied de page d'un
+	// serveur exploré le dit (chantier 107 : « Nom • édition (version) »).
+	Edition string `json:"edition,omitempty"`
 }
 
 // Les natures de source qui ne sont pas un genre de ressource.

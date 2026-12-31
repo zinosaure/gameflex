@@ -10,9 +10,13 @@
 //
 // UN TICKET, ET NON UNE SIGNATURE. Un HMAC sur (console, référence,
 // expiration) reste rejouable jusqu'à son expiration sans que l'hôte en garde
-// trace ; un ticket ALÉATOIRE tenu par l'hôte est consommé à la lecture — il
-// disparaît au premier usage. C'est le patron que le dépôt a déjà choisi pour
-// le pad libéré : « nominative, single-use and short ».
+// trace ; un ticket ALÉATOIRE est tenu par l'hôte, qui l'oublie quand il veut.
+//
+// IL VAUT LE TEMPS DE SON TÉLÉCHARGEMENT (le porteur, 2026-12-30, issue #185) :
+// une minute pour le commencer, puis tant qu'il descend, et un jour après la
+// dernière coupure. Un navigateur coupé redemande la suite à la même adresse ;
+// le ticket ne servait qu'une fois, et un jeu de 40 Go coupé à la fin repartait
+// de rien.
 //
 // CE QU'UN TICKET N'EST PAS : un jeton de session. Il ne porte aucune identité
 // et ne vaut que pour UN jeu nommé à l'émission. L'émission est authentifiée,
@@ -29,23 +33,33 @@ import (
 	"time"
 )
 
-// DefaultTTL — une minute. Le ticket ne couvre pas la DURÉE du téléchargement,
-// seulement le temps qui sépare le clic de la première requête du
-// navigateur : une fois la réponse commencée, elle va jusqu'au bout. Assez
-// long pour un aller-retour et un onglet lent, assez court pour qu'un lien
-// copié par-dessus l'épaule ne serve à rien.
+// DefaultTTL — une minute, le temps qui sépare le clic de la première requête du
+// navigateur. Assez long pour un aller-retour et un onglet lent, assez court
+// pour qu'un lien copié par-dessus l'épaule ne serve à rien.
 const DefaultTTL = time.Minute
+
+// ResumeTTL — un jour pour reprendre un téléchargement coupé : l'ordinateur
+// refermé le soir se rouvre le lendemain. La fin d'une réponse ne dit pas si le
+// navigateur a tout reçu (un frontal peut en tenir un gigaoctet d'avance) : un
+// téléchargement entier garde donc le même délai.
+const ResumeTTL = 24 * time.Hour
 
 type ticket struct {
 	consoleID string
 	ref       string
+	// running — les réponses en cours : un ticket n'expire pas pendant qu'il sert.
+	running   int
 	expiresAt time.Time
+}
+
+func (held *ticket) expired(now time.Time) bool {
+	return held.running == 0 && now.After(held.expiresAt)
 }
 
 // Store — les tickets en cours. Le zéro est prêt à servir.
 type Store struct {
 	mu      sync.Mutex
-	byNonce map[string]ticket
+	byNonce map[string]*ticket
 	// TTL — zéro : DefaultTTL.
 	TTL time.Duration
 	// now — l'horloge, remplacée dans les tests.
@@ -76,10 +90,10 @@ func (store *Store) Mint(consoleID, ref string) (string, error) {
 	// rares et minuscules.
 	now := store.clock()
 	if store.byNonce == nil {
-		store.byNonce = map[string]ticket{}
+		store.byNonce = map[string]*ticket{}
 	}
 	for key, existing := range store.byNonce {
-		if now.After(existing.expiresAt) {
+		if existing.expired(now) {
 			delete(store.byNonce, key)
 		}
 	}
@@ -87,27 +101,33 @@ func (store *Store) Mint(consoleID, ref string) (string, error) {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
-	store.byNonce[nonce] = ticket{consoleID: consoleID, ref: ref, expiresAt: now.Add(ttl)}
+	store.byNonce[nonce] = &ticket{consoleID: consoleID, ref: ref, expiresAt: now.Add(ttl)}
 
 	return nonce, nil
 }
 
-// Consume — le rend UNE fois, et jamais deux. La suppression est
-// inconditionnelle : un ticket présenté est consommé, même expiré — sinon une
-// seconde présentation apprendrait au moins qu'il a existé.
-func (store *Store) Consume(nonce string) (consoleID string, ref string, ok bool) {
+// Use — UN TÉLÉCHARGEMENT COMMENCE, OU REPREND : son jeu, et `done`, à appeler
+// une fois la réponse finie, coupée ou non. Faux pour un ticket inconnu ou
+// expiré, sans dire lequel des deux.
+func (store *Store) Use(nonce string) (consoleID, ref string, done func(), ok bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
-	found, known := store.byNonce[nonce]
+	held, known := store.byNonce[nonce]
 	if !known {
-		return "", "", false
+		return "", "", nil, false
 	}
-	delete(store.byNonce, nonce)
+	if held.expired(store.clock()) {
+		delete(store.byNonce, nonce)
 
-	if store.clock().After(found.expiresAt) {
-		return "", "", false
+		return "", "", nil, false
 	}
+	held.running++
 
-	return found.consoleID, found.ref, true
+	return held.consoleID, held.ref, func() {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		held.running--
+		held.expiresAt = store.clock().Add(ResumeTTL)
+	}, true
 }

@@ -50,6 +50,29 @@ func (server *Server) requireBios(consoleID string) error {
 	return nil
 }
 
+// coreOrFirst — le cœur demandé, ou le premier que le registre déclare ; vide
+// pour une console qui n'en a aucun.
+func coreOrFirst(consoleID, core string) string {
+	if core = strings.TrimSpace(core); core != "" {
+		return core
+	}
+	if declared := consoles.CoresFor(consoleID); len(declared) > 0 {
+		return declared[0]
+	}
+
+	return ""
+}
+
+// retroCoreToInstall — le cœur qui manque à un lancement, s'il est de cette
+// console (writeEmulatorMissing).
+func retroCoreToInstall(consoleID, core string) string {
+	if core = coreOrFirst(consoleID, core); coreBelongsTo(consoleID, core) {
+		return core
+	}
+
+	return ""
+}
+
 // requireCore — le travail de requireRetroCore, sans serveur : un dossier de
 // cœurs, une console, et un cœur (vide = le premier que le registre déclare,
 // le même choix que le runtime).
@@ -64,13 +87,9 @@ func (server *Server) requireBios(consoleID string) error {
 // `_libretro.so` pris ailleurs (revue de sécurité, 2026-10-28).
 func requireCore(root, consoleID, core string) error {
 	consoleID = strings.ToLower(strings.TrimSpace(consoleID))
-	core = strings.TrimSpace(core)
+	core = coreOrFirst(consoleID, core)
 	if core == "" {
-		declared := consoles.CoresFor(consoleID)
-		if len(declared) == 0 {
-			return nil
-		}
-		core = declared[0]
+		return nil
 	}
 	if !coreBelongsTo(consoleID, core) {
 		return fmt.Errorf("« %s » n'est pas un cœur de cette console", core)

@@ -1,17 +1,5 @@
-// Utility function to replace name, icon, and text properties in controller presets based on a replacements map.
-const replace_nameicontexts = (presets, replacements = { name: { name: null, icon: null, text: null } }) => {
-    return presets.map(preset => {
-        let updatedPreset = { ...preset };
-
-        Object.entries(replacements).forEach(([name, value]) => {
-            if (name && updatedPreset.name === name) {
-                updatedPreset = { ...updatedPreset, ...value };
-            }
-        });
-
-        return updatedPreset;
-    });
-};
+// Un groupe de boutons sous d'autres noms, d'autres icônes : `replacements`, par le nom que chacun porte dans le groupe.
+const replace_nameicontexts = (buttons, replacements) => buttons.map((button) => ({ ...button, ...replacements[button.name] }));
 
 // Virtual-controller layouts — pure data, no React: which buttons a given
 // preset shows, where each one sits (portrait `x`/`y`, landscape `xl`), how
@@ -32,8 +20,9 @@ const XLARGE_BUTTON_SIZE = 1.35; // multiplier for extra large buttons
 const XXLARGE_BUTTON_SIZE = 1.5; // multiplier for extra large buttons
 const TOUCHPAD_LANDSCAPE_SIZE = 180; // pixels : le pavé tactile de la manette PS4/PS5, en paysage (sa hauteur)
 // Sa largeur en paysage : 345 et non 2 × 180 (le porteur, 2026-11-18 : « tu peux diminuer de 15px la largeur du touchpad
-// en mode landscape? Ça touche presque les boutons »).
-const TOUCHPAD_LANDSCAPE_WIDTH = 345;
+// en mode landscape? Ça touche presque les boutons »). Gardée en PROPORTION de sa hauteur (`ratio`, touchpadWidth de
+// TouchpadSurface.jsx) : une taille choisie dans l'éditeur de disposition change les deux.
+const TOUCHPAD_LANDSCAPE_RATIO = 345 / TOUCHPAD_LANDSCAPE_SIZE;
 const STICK_ANALOG_SIZE = 85; // pixels
 const N64_C_LIFT_LANDSCAPE = 0.11; // fraction de la colonne : les quatre C de la N64, remontés en paysage
 
@@ -258,6 +247,36 @@ const DIAMOND_FACE_BUTTONS = replace_nameicontexts(PS_FACE_BUTTONS, {
     }
 });
 
+// LES FACES DE CHAQUE CONSOLE (chantier 112, `#1033`) : ses lettres, à leurs places. Le NOM d'un bouton est la lettre que la
+// console lui donne ; sous quel nom le cœur l'entend est dans Controllers.jsx (RETRO_WIRES), jamais ici.
+//
+// Xbox et Dreamcast : A en bas, B à droite, X à gauche, Y en haut. La Xbox posait ses lettres aux places de la Switch.
+const XBOX_FACE_BUTTONS = replace_nameicontexts(PS_FACE_BUTTONS, {
+    "TRIANGLE": { name: "Y", icon: "fa-solid fa-y fs-5" },
+    "SQUARE": { name: "X", icon: "fa-solid fa-x fs-5" },
+    "CIRCLE": { name: "B", icon: "fa-solid fa-b fs-5" },
+    "CROSS": { name: "A", icon: "fa-solid fa-a fs-5" },
+});
+// GameCube : A en bas, plus gros, B à sa gauche, X à sa droite, Y au-dessus.
+const GAMECUBE_FACE_BUTTONS = replace_nameicontexts(PS_FACE_BUTTONS, {
+    "TRIANGLE": { name: "Y", icon: "fa-solid fa-y fs-5" },
+    "SQUARE": { name: "B", icon: "fa-solid fa-b fs-5" },
+    "CIRCLE": { name: "X", icon: "fa-solid fa-x fs-5" },
+    "CROSS": { name: "A", icon: "fa-solid fa-a fs-5", size: DEFAULT_BUTTON_SIZE * LARGE_BUTTON_SIZE },
+});
+// Mega Drive et Saturn : deux rangées de trois, A B C et X Y Z au-dessus, qui montent vers la droite sous le pouce.
+const SIX_BUTTON_SIZE = 46; // pixels, en portrait : trois de front dans la colonne
+const SIX_BUTTON_SIZE_LANDSCAPE = 56;
+const SIX_FACE_BUTTONS = [["A", "B", "C"], ["X", "Y", "Z"]].flatMap((names, row) => names.map((name, column) => ({
+    name,
+    column: "right",
+    x: 0.17 + column * 0.315,
+    y: 0.5 - row * 0.19 - column * 0.04,
+    size: SIX_BUTTON_SIZE,
+    xl: { x: -0.2 + column * 0.37, y: 0.55 - row * 0.2 - column * 0.04, size: SIX_BUTTON_SIZE_LANDSCAPE },
+    icon: `fa-solid fa-${name.toLowerCase()} fs-5`,
+    group: "buttons",
+})));
 const SELECT_START_BUTTONS = [
     {
         name: "SELECT",
@@ -286,6 +305,23 @@ const SELECT_START_BUTTONS = [
         },
         icon: "fa-solid fa-play fs-6",
         group: "controls",
+    },
+];
+
+// Start seul, au milieu : les consoles sans Select.
+const START_BUTTON = [
+    {
+        name: "START",
+        column: "center",
+        x: 0.5,
+        y: 0.65,
+        size: DEFAULT_BUTTON_SIZE,
+        xl: {
+            x: 0.5,
+            y: 0.65,
+            size: DEFAULT_BUTTON_SIZE * LARGE_BUTTON_SIZE
+        },
+        icon: "fa-solid fa-play fs-6",
     },
 ];
 
@@ -381,6 +417,9 @@ const AB_FACE_BUTTONS = [
         group: "buttons",
     },
 ];
+
+// Deux boutons côte à côte, sous d'autres noms que A et B.
+const twoFaces = (left, right) => replace_nameicontexts(AB_FACE_BUTTONS, { "B": left, "A": right });
 
 // EN PAYSAGE, LES STICKS MONTENT ET RENTRENT VERS LE MILIEU (`#841` ; le porteur, 2026-12-07 : « c'est le stick qui est mal
 // placé. Il devrait être plus haut et un peu plus à droite comme les autres manettes », puis « Toutes, mais aussi faut
@@ -560,7 +599,7 @@ export const CONTROLLER_PRESETS = {
                     x: 0.5,
                     y: 0.27,
                     size: TOUCHPAD_LANDSCAPE_SIZE,
-                    width: TOUCHPAD_LANDSCAPE_WIDTH,
+                    ratio: TOUCHPAD_LANDSCAPE_RATIO,
                 },
                 icon: "bi bi-square fs-1",
             },
@@ -644,28 +683,59 @@ export const CONTROLLER_PRESETS = {
             ...DPAD_POSITIONS,
         ],
     },
+    // LA SOURIS À L'ÉCRAN (`#1100` ; le porteur, 2026-12-31 : « la version mouse […] un stick gauche pour bouger et 2 boutons à droite pour faire clique
+    // droit/gauche ») : ce que devient la manette dessinée d'un jeu PC ou Steam, le mode souris allumé (pc-games.js). `pointer` : ce n'est la manette
+    // d'aucune console, elle n'a pas de touches à régler. Son stick ne prend que ses abords (`zone`) : ailleurs sur l'image, le doigt clique là où il touche.
+    mouse: {
+        labelKey: "play.mouseMode.drawn",
+        pointer: true,
+        rumble: false,
+        buttons: [
+            {
+                name: "LEFT_STICK",
+                column: "left",
+                x: BUTTON_MIDDLE_POSITION_X,
+                y: BUTTON_MIDDLE_POSITION_Y,
+                size: STICK_ANALOG_SIZE * LARGE_BUTTON_SIZE,
+                xl: { x: BUTTON_MIDDLE_POSITION_X_LANDSCAPE, y: BUTTON_MIDDLE_POSITION_Y_LANDSCAPE, size: STICK_ANALOG_SIZE * LARGE_BUTTON_SIZE },
+                analog: true,
+                zone: "near",
+            },
+            ...twoFaces({ name: "CLICK_LEFT", icon: "mouse-left" }, { name: "CLICK_RIGHT", icon: "mouse-right" }),
+            {
+                name: "KEYBOARD",
+                column: "right",
+                x: BUTTON_MIDDLE_POSITION_X - 0.05,
+                y: BUTTON_MIDDLE_POSITION_Y - 0.3,
+                size: DEFAULT_BUTTON_SIZE,
+                xl: { x: BUTTON_MIDDLE_POSITION_X_LANDSCAPE - 0.05, y: BUTTON_MIDDLE_POSITION_Y_LANDSCAPE - 0.3, size: DEFAULT_BUTTON_SIZE },
+                icon: "bi-keyboard",
+            },
+        ],
+    },
     xbox: {
         label: "Xbox/Xbox 360",
         rumble: true,
         buttons: [
+            // LES GÂCHETTES EN HAUT, comme L2 et ZL des autres manettes (#1079 ; elles étaient sous LB et RB jusqu'au 2026-12-30, l'inverse d'une vraie).
             ...replace_nameicontexts(PS_LEFT_SHOULDER_BUTTONS, {
                 "L2": {
-                    name: "LB",
-                    text: "LB",
-                },
-                "L1": {
                     name: "LT",
                     text: "LT",
+                },
+                "L1": {
+                    name: "LB",
+                    text: "LB",
                 }
             }),
             ...replace_nameicontexts(PS_RIGHT_SHOULDER_BUTTONS, {
                 "R2": {
-                    name: "RB",
-                    text: "RB",
-                },
-                "R1": {
                     name: "RT",
                     text: "RT",
+                },
+                "R1": {
+                    name: "RB",
+                    text: "RB",
                 }
             }),
             ...replace_nameicontexts(LEFT_STICK_CLICK, {
@@ -682,7 +752,7 @@ export const CONTROLLER_PRESETS = {
                     text: "RS",
                 }
             }),
-            ...DIAMOND_FACE_BUTTONS,
+            ...XBOX_FACE_BUTTONS,
             ...RIGHT_STICK_POSITION,
             ...DPAD_POSITIONS,
         ],
@@ -736,7 +806,7 @@ export const CONTROLLER_PRESETS = {
         ],
     },
     n64: {
-        label: "Nintendo 64/GameCube",
+        label: "Nintendo 64",
         rumble: true,
         buttons: [
             {
@@ -833,51 +903,122 @@ export const CONTROLLER_PRESETS = {
             ...DPAD_POSITIONS,
         ],
     },
-    genesis: {
-        label: "Sega Genesis / Mega Drive",
+    // GameCube : L et R, ses deux gâchettes, le petit Z au-dessus de R ; le stick droit est le stick C.
+    gamecube: {
+        label: "GameCube",
+        rumble: true,
+        buttons: [
+            ...LEFT_SHOULDER_BUTTON,
+            ...LEFT_STICK_POSITION,
+            ...START_BUTTON,
+            ...replace_nameicontexts(PS_RIGHT_SHOULDER_BUTTONS, {
+                "R2": { name: "R", text: "R" },
+                "R1": { name: "Z", text: "Z" },
+            }),
+            ...GAMECUBE_FACE_BUTTONS,
+            ...RIGHT_STICK_POSITION,
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La Wiimote : A, B, 1, 2, − et +, et la secouer, que Dolphin entend comme un bouton.
+    wii: {
+        label: "Wii (Wiimote)",
         rumble: false,
         buttons: [
             ...LEFT_STICK_POSITION,
-            {
-                name: "START",
-                column: "center",
-                x: 0.5,
-                y: 0.65,
-                size: DEFAULT_BUTTON_SIZE,
-                xl: {
-                    x: 0.5,
-                    y: 0.65,
-                    size: DEFAULT_BUTTON_SIZE * LARGE_BUTTON_SIZE
-                },
-                icon: "fa-solid fa-play fs-6",
-            },
-            // MÊME PIÈGE QUE LE Z DE LA N64 : renommer `name` coupe le fil.
-            //
-            // Ces deux gâchettes portaient name:"Z" et name:"C" — aucune des
-            // deux n'est une clé de RETRO_BUTTON_INDEX, donc aucune des deux
-            // n'arrivait au cœur. Seules l'icône et le texte doivent changer.
-            //
-            // La table de genesis_plus_gx, pour choisir les étiquettes en
-            // connaissance de cause :
-            //
-            //     Genesis A → RetroPad Y      Genesis X → RetroPad L
-            //     Genesis B → RetroPad B      Genesis Y → RetroPad X
-            //     Genesis C → RetroPad A      Genesis Z → RetroPad R
-            //
-            // Donc ces deux positions SONT, côté cœur, le X (gauche) et le Z
-            // (droite) de la Mega Drive — pas le Z et le C. Les icônes le
-            // disent maintenant. Le C, lui, est le bouton A de la façade.
-            ...replace_nameicontexts(LEFT_SHOULDER_BUTTON, {
-                "L": {
-                    icon: "fa-solid fa-x fs-5",
-                },
+            ...replace_nameicontexts(SELECT_START_BUTTONS, {
+                "SELECT": { name: "MINUS", icon: "fa-solid fa-minus fs-6" },
+                "START": { name: "PLUS", icon: "fa-solid fa-plus fs-6" },
             }),
-            ...replace_nameicontexts(RIGHT_SHOULDER_BUTTON, {
-                "R": {
-                    icon: "fa-solid fa-z fs-5",
-                },
+            ...replace_nameicontexts(RIGHT_SHOULDER_BUTTON, { "R": { name: "SHAKE", icon: "bi bi-phone-vibrate fs-4" } }),
+            ...replace_nameicontexts(DIAMOND_FACE_BUTTONS, {
+                "X": { name: "1", icon: "fa-solid fa-1 fs-5" },
+                "Y": { name: "2", icon: "fa-solid fa-2 fs-5" },
             }),
-            ...DIAMOND_FACE_BUTTONS,
+            ...RIGHT_STICK_POSITION,
+            ...DPAD_POSITIONS,
+        ],
+    },
+    dreamcast: {
+        label: "Dreamcast",
+        rumble: true,
+        buttons: [
+            ...LEFT_SHOULDER_BUTTON,
+            ...LEFT_STICK_POSITION,
+            ...START_BUTTON,
+            ...RIGHT_SHOULDER_BUTTON,
+            ...XBOX_FACE_BUTTONS,
+            ...DPAD_POSITIONS,
+        ],
+    },
+    saturn: {
+        label: "Saturn",
+        rumble: false,
+        buttons: [
+            ...LEFT_SHOULDER_BUTTON,
+            ...LEFT_STICK_POSITION,
+            ...START_BUTTON,
+            ...RIGHT_SHOULDER_BUTTON,
+            ...SIX_FACE_BUTTONS,
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La manette à six boutons de la Mega Drive. Avant le chantier 112 : une croix de faces A, B, X, Y et deux gâchettes X et
+    // Z — deux boutons X, et un A qui faisait C.
+    genesis: {
+        label: "Mega Drive / Genesis",
+        rumble: false,
+        buttons: [
+            ...LEFT_STICK_POSITION,
+            ...START_BUTTON,
+            ...SIX_FACE_BUTTONS,
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La Master System et la Game Gear : 1 et 2, et Pause, que le jeu entend comme Start.
+    sms: {
+        label: "Master System / Game Gear",
+        rumble: false,
+        buttons: [
+            ...LEFT_STICK_POSITION,
+            ...START_BUTTON,
+            ...twoFaces({ name: "1", icon: "fa-solid fa-1 fs-5" }, { name: "2", icon: "fa-solid fa-2 fs-5" }),
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La Neo Geo Pocket : A à gauche, B à droite, et Option.
+    ngp: {
+        label: "Neo Geo Pocket",
+        rumble: false,
+        buttons: [
+            ...LEFT_STICK_POSITION,
+            ...replace_nameicontexts(START_BUTTON, { "START": { name: "OPTION" } }),
+            ...twoFaces({ name: "A", icon: "fa-solid fa-a fs-5" }, { name: "B", icon: "fa-solid fa-b fs-5" }),
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La Neo Geo : A en bas, B à droite, C à gauche, D en haut, comme sur la manette de la Neo Geo CD ; Select y met une pièce.
+    neogeo: {
+        label: "Neo Geo",
+        rumble: false,
+        buttons: [
+            ...LEFT_STICK_POSITION,
+            ...SELECT_START_BUTTONS,
+            ...replace_nameicontexts(XBOX_FACE_BUTTONS, {
+                "X": { name: "C", icon: "fa-solid fa-c fs-5" },
+                "Y": { name: "D", icon: "fa-solid fa-d fs-5" },
+            }),
+            ...DPAD_POSITIONS,
+        ],
+    },
+    // La PC Engine : II à gauche, I à droite, Select et Run. Les quatre autres boutons des rares jeux à six : sur une vraie manette.
+    pce: {
+        label: "PC Engine / TurboGrafx-16",
+        rumble: false,
+        buttons: [
+            ...LEFT_STICK_POSITION,
+            ...replace_nameicontexts(SELECT_START_BUTTONS, { "START": { name: "RUN" } }),
+            ...twoFaces({ name: "II", icon: null, text: "II" }, { name: "I", icon: null, text: "I" }),
             ...DPAD_POSITIONS,
         ],
     },

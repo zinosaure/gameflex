@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/federation"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
@@ -63,7 +64,7 @@ func sheetPeer(t *testing.T) (surface *httptest.Server, game, diskGame string) {
 func sheetClient(t *testing.T, link, token string) (*Server, func(method, path, body string, header ...string) *httptest.ResponseRecorder) {
 	t.Helper()
 	client := &Server{storageRoot: t.TempDir(), config: config.Config{JWTSecret: facadeTestSecret}}
-	client.serverRegistry.items = []registeredServer{{ID: 3, Link: link, Token: token, Hostname: "ami"}}
+	client.serverRegistry.items = inListOf("gino", federation.Entry{ID: 3, Link: link, Token: token, Hostname: "ami"})
 	client.serverRegistry.fetchedAt = time.Now()
 	router := client.retroRouter()
 	admin := statusToken(t, "gino", auth.RoleAdmin)
@@ -155,13 +156,14 @@ func TestFederatedGameSheetRefusals(t *testing.T) {
 		}
 	}
 
-	// UN PAIR D'UNE VERSION PLUS ANCIENNE : sa surface fédérée n'a que son `OPTIONS /*` pour un chemin qu'elle ne connaît
-	// pas, et chi y répond 405 avant même le jeton (la release 0.11.0, le 2026-11-15) ; un téléphone répondrait 404.
+	// UN PAIR SANS LA ROUTE : sa surface fédérée n'a que son `OPTIONS /*` pour un chemin qu'elle ne connaît pas, et chi y
+	// répond 405 avant même le jeton (la release 0.11.0, le 2026-11-15) ; un téléphone répondrait 404. Il annonce notre
+	// version : celui d'une autre n'est plus un pair (remote.CheckProtocol, à chaque lecture).
 	older := chi.NewRouter()
 	older.Options("/*", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	older.Get("/identity", func(w http.ResponseWriter, r *http.Request) {})
 	for name, handler := range map[string]http.Handler{"405": http.StripPrefix("/api/v1/federation", older), "404": http.NotFoundHandler()} {
-		peer := httptest.NewServer(handler)
+		peer := httptest.NewServer(announcing(handler))
 		t.Cleanup(peer.Close)
 		_, call := sheetClient(t, peer.URL, "catalogue")
 		if got := call(http.MethodGet, federated+"/metadata?server=3", ""); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), "does not lend") {
@@ -360,7 +362,7 @@ func backgroundsPeer(t *testing.T) *httptest.Server {
 	peer, root := listingServer(t)
 	identity := newFakeIdentity(t, map[string]string{"catalogue": "catalog", "consoles": "devices"}, nil)
 	peer.config = config.Config{CredentialURL: identity.URL, InternalSecret: federationTestInternal, JWTSecret: facadeTestSecret}
-	peer.serverRegistry.items = []registeredServer{{ID: 3, Link: "http://127.0.0.1:1", Token: "x", Hostname: "son ami"}}
+	peer.serverRegistry.items = []federation.Entry{{ID: 3, Link: "http://127.0.0.1:1", Token: "x", Hostname: "son ami"}}
 	peer.serverRegistry.fetchedAt = time.Now()
 	directory := metadata.ConsoleBackgroundDir(root, "ps5")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -383,20 +385,20 @@ func backgroundsPeer(t *testing.T) *httptest.Server {
 
 // UNE CONSOLE SANS AUCUNE IMAGE ICI MONTRE CELLES DU PREMIER SERVEUR FÉDÉRÉ (`#740` ; le porteur, 2026-11-16 : « On
 // prend le premier fédéré pour ne pas se prendre la tête »), par deux vrais routeurs : le premier de l'annuaire est
-// d'une version plus ancienne (405), le suivant prête son fond ; la liste le nomme, ses images se relaient (ETag, puis
+// sans la route (405), le suivant prête son fond ; la liste le nomme, ses images se relaient (ETag, puis
 // 304), un nom qui n'en est pas un ne part pas chez lui, et RIEN ne s'écrit ici. Une console qui a une image à elle
 // montre les siennes.
 func TestAConsoleWithoutImagesShowsTheFirstFederatedServer(t *testing.T) {
 	lending := backgroundsPeer(t)
 	older := chi.NewRouter()
 	older.Options("/*", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	olderSurface := httptest.NewServer(http.StripPrefix("/api/v1/federation", older))
+	olderSurface := httptest.NewServer(announcing(http.StripPrefix("/api/v1/federation", older)))
 	t.Cleanup(olderSurface.Close)
 	client, call := sheetClient(t, olderSurface.URL, "catalogue")
-	client.serverRegistry.items = []registeredServer{
-		{ID: 2, Link: olderSurface.URL, Token: "catalogue", Hostname: "ancien"},
-		{ID: 3, Link: lending.URL, Token: "catalogue", Hostname: "ami"},
-	}
+	client.serverRegistry.items = inListOf("gino",
+		federation.Entry{ID: 2, Link: olderSurface.URL, Token: "catalogue", Hostname: "ancien"},
+		federation.Entry{ID: 3, Link: lending.URL, Token: "catalogue", Hostname: "ami"},
+	)
 
 	listed := call(http.MethodGet, "/consoles/ps5/backgrounds", "")
 	var answer struct {

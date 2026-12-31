@@ -61,7 +61,7 @@ body:
       id: logs
       attributes:
           label: Logs
-          description: "The game's log from **Settings › Logs**, or `./launch.sh logs kernel`."
+          description: "The game's log from **Advanced settings › Optional › Logs**, or `./launch.sh logs kernel`."
           render: shell
     - type: textarea
       id: screenshots

@@ -50,6 +50,14 @@ var (
 type Server struct {
 	link  string
 	token string
+	// transfers — ce qui pèse : un listing, un jeu, un BIOS, un émulateur.
+	//
+	// SANS ÉCHÉANCE : la durée d'un transfert ne se borne pas d'avance. Deux
+	// minutes en tout coupaient en route un firmware de 200 Mo ou un émulateur
+	// sur une liaison lente (`#998`). C'est le SILENCE qui l'arrête (`transfer`),
+	// ou le contexte de l'appelant : le navigateur à qui un jeu se relaie tel
+	// quel (`StreamRom`) et qui abandonne.
+	transfers *http.Client
 	// lister — les LISTES (identité, consoles, date du listing).
 	//
 	// Court exprès. Elles ne rendent que quelques kilo-octets, et surtout
@@ -60,14 +68,6 @@ type Server struct {
 	// s'était déjà fabriqué son propre client à 20 s pour cette raison, en
 	// double de celui-ci — c'est cette asymétrie qui disparaît ici.
 	lister *http.Client
-	// relay — ce qui pèse : un listing, un jeu, un BIOS, un émulateur, copié ici
-	// ou RELAYÉ tel quel à un navigateur qui le télécharge (`StreamRom`).
-	//
-	// SANS ÉCHÉANCE : la durée d'un transfert ne se borne pas d'avance. Deux
-	// minutes en tout coupaient en route toute copie plus longue. C'est le
-	// SILENCE qui l'arrête (`transfer`), ou le contexte de l'appelant : la
-	// requête du navigateur qui abandonne.
-	relay *http.Client
 	// source — la source demandée pour les fichiers (PreferSource) ; vide : celle que le serveur choisit.
 	source string
 	// caller — qui l'on est (#781, #787) : ce que l'ami montre au propriétaire du jeton, dans la liste des connexions
@@ -85,9 +85,6 @@ type Caller struct {
 	// « Gino chez gameflex-dev », plus seulement un identifiant.
 	MemberName string
 	Kind       string
-	// Access — notre jeton de catalogue chez lui (chantier 66) : par quel accès nous venons. Il ne lance que les consoles
-	// que cet accès ouvre, et n'ouvre aucune session sans lui.
-	Access string
 }
 
 // MemberNameHeader — l'en-tête du nom affiché de la personne qui présente un jeton (chantier 100, S5). Un nom n'est pas
@@ -131,12 +128,12 @@ func New(link, token string) (*Server, error) {
 	}
 
 	return &Server{
-		link:  link,
-		token: strings.TrimSpace(token),
+		link:      link,
+		token:     strings.TrimSpace(token),
+		transfers: &http.Client{Transport: peerTransport},
 		// Une liste, elle, arrive vite ou n'arrivera pas : cinq secondes
 		// suffisent, et un pair éteint ne retient plus l'affichage.
 		lister: &http.Client{Timeout: listTimeout, Transport: peerTransport},
-		relay:  &http.Client{Transport: peerTransport},
 	}, nil
 }
 
@@ -165,11 +162,10 @@ func (server *Server) Link() string { return server.link }
 // liste. Voir le champ `lister` pour le pourquoi.
 const listTimeout = 5 * time.Second
 
-// get — un TRANSFERT. Pas d'échéance courte, et surtout pas de contexte :
-// l'appelant lit le corps APRÈS le retour (OpenRom rend `response.Body`), et
-// un contexte expiré avorterait le téléchargement en pleine lecture.
+// get — un TRANSFERT, que l'appelant lit APRÈS le retour (OpenBios rend
+// `response.Body`).
 func (server *Server) get(path string) (*http.Response, error) {
-	return server.transfer(context.Background(), path)
+	return server.transfer(context.Background(), http.MethodGet, path, nil, nil, quiet)
 }
 
 // quiet — LE TEMPS SANS UN OCTET AU BOUT DUQUEL UN TRANSFERT EST ABANDONNÉ. Un
@@ -180,11 +176,12 @@ var quiet = time.Minute
 
 var errQuiet = errors.New("ce serveur ne répond plus")
 
-// transfer — une demande sans échéance, que le silence arrête.
-func (server *Server) transfer(ctx context.Context, path string) (*http.Response, error) {
+// transfer — une demande sans échéance dont le silence s'arrête : `first` avant
+// le premier octet, `quiet` ensuite. `body` et `extra`, comme sendWith.
+func (server *Server) transfer(ctx context.Context, method, path string, body io.Reader, extra http.Header, first time.Duration) (*http.Response, error) {
 	ctx, stop := context.WithCancelCause(ctx)
-	silence := time.AfterFunc(quiet, func() { stop(errQuiet) })
-	response, err := server.doContext(ctx, path, server.relay)
+	silence := time.AfterFunc(first, func() { stop(errQuiet) })
+	response, err := server.sendWith(ctx, method, path, body, extra, server.transfers)
 	silence.Stop()
 	if err != nil {
 		if errors.Is(context.Cause(ctx), errQuiet) {
@@ -194,7 +191,7 @@ func (server *Server) transfer(ctx context.Context, path string) (*http.Response
 
 		return nil, err
 	}
-	response.Body = &heard{ReadCloser: response.Body, ctx: ctx, stop: stop, silence: silence}
+	response.Body = &heard{ReadCloser: response.Body, ctx: ctx, stop: stop, silence: silence, limit: first}
 
 	return response, nil
 }
@@ -207,12 +204,16 @@ type heard struct {
 	ctx     context.Context
 	stop    context.CancelCauseFunc
 	silence *time.Timer
+	limit   time.Duration
 }
 
 func (body *heard) Read(into []byte) (int, error) {
-	body.silence.Reset(quiet)
+	body.silence.Reset(body.limit)
 	read, err := body.ReadCloser.Read(into)
 	body.silence.Stop()
+	if read > 0 {
+		body.limit = quiet
+	}
 	if err != nil && errors.Is(context.Cause(body.ctx), errQuiet) {
 		err = errQuiet
 	}
@@ -252,6 +253,12 @@ func (server *Server) PreferSource(id string) *Server {
 }
 
 func (server *Server) send(ctx context.Context, method, path string, client *http.Client) (*http.Response, error) {
+	return server.sendWith(ctx, method, path, nil, nil, client)
+}
+
+// sendWith — la même demande, avec un corps, et les en-têtes `extra` : une reprise (`Range`, `If-Range`), dont la réponse est
+// alors 206.
+func (server *Server) sendWith(ctx context.Context, method, path string, body io.Reader, extra http.Header, client *http.Client) (*http.Response, error) {
 	if server.source != "" {
 		separator := "?"
 		if strings.Contains(path, "?") {
@@ -259,14 +266,18 @@ func (server *Server) send(ctx context.Context, method, path string, client *htt
 		}
 		path += separator + "source=" + url.QueryEscape(server.source)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, server.link+path, nil)
+	request, err := http.NewRequestWithContext(ctx, method, server.link+path, body)
 	if err != nil {
 		return nil, err
 	}
+	for header := range extra {
+		request.Header.Set(header, extra.Get(header))
+	}
 	request.Header.Set("Authorization", "Bearer "+server.token)
+	Announce(request.Header)
 	for header, value := range map[string]string{
 		"X-GameFlex-From": server.caller.Name, "X-GameFlex-Member": server.caller.Member, "X-GameFlex-Kind": server.caller.Kind,
-		"X-GameFlex-Access": server.caller.Access, MemberNameHeader: url.PathEscape(server.caller.MemberName),
+		MemberNameHeader: url.PathEscape(server.caller.MemberName),
 	} {
 		if value != "" {
 			request.Header.Set(header, value)
@@ -277,9 +288,14 @@ func (server *Server) send(ctx context.Context, method, path string, client *htt
 	if err != nil {
 		return nil, err
 	}
+	if err := peerAnswered(path, response); err != nil {
+		response.Body.Close()
+
+		return nil, err
+	}
 
 	switch response.StatusCode {
-	case http.StatusOK:
+	case http.StatusOK, http.StatusPartialContent:
 		return response, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		response.Body.Close()
@@ -345,9 +361,9 @@ type Session struct {
 	DisplayName string    `json:"displayName"`
 	Consoles    []string  `json:"consoles"`
 	ExpiresAt   time.Time `json:"expiresAt"`
-	// ConnectionExpiresAt — l'échéance de la CONNEXION même, pas de la session (chantier 100, S6) : nulle pour
-	// « jusqu'à déconnexion ».
-	ConnectionExpiresAt *time.Time `json:"connectionExpiresAt"`
+	// PinRequired — la connexion exige « Mon code PIN de fédération » avant chaque lancement (chantier 107) : la page le
+	// demande avant de lancer, et le serveur le juge.
+	PinRequired bool `json:"pinRequired"`
 }
 
 // OpenSession — échanger le jeton de ce client contre une session chez lui :
@@ -362,6 +378,12 @@ func (server *Server) OpenSession(caller Caller) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+
+	return sessionOf(response)
+}
+
+// sessionOf — la session qu'une réponse 200 porte, sa réponse fermée.
+func sessionOf(response *http.Response) (Session, error) {
 	defer response.Body.Close()
 
 	var envelope struct {
@@ -502,10 +524,12 @@ func (server *Server) Listing() (listing.Listing, error) {
 type Freshness struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	Scopes    []string  `json:"scopes"`
-	// Consoles, DisabledConsoles — ce que notre accès laisse lancer chez lui, et ce qu'il a coupé pour tout le monde
-	// (chantier 66) : ils ne changent pas la date non plus. Nuls : non dits.
-	Consoles         *[]string `json:"consoles,omitempty"`
+	// DisabledConsoles — ce qu'il a coupé pour tout le monde (chantier 66) : elles ne changent pas la date non plus.
+	// Nulles : non dites.
 	DisabledConsoles *[]string `json:"disabledConsoles,omitempty"`
+	// StreamSizes — les tailles du flux de ses consoles (chantier 108) : elles ne changent pas la date non plus. Nulles :
+	// non dites (un serveur d'avant).
+	StreamSizes *map[string][]string `json:"streamSizes,omitempty"`
 	// RelayAllowed, Relayed — le relais de la fédération (chantier 83) : notre accès chez lui le laisse-t-il relayer,
 	// et ce qu'il nous relaie. Ils ne changent pas la date non plus. Nuls : non dits.
 	RelayAllowed *bool                    `json:"relayAllowed,omitempty"`
@@ -588,33 +612,19 @@ func (server *Server) OpenPatch(consoleID, name string) (io.ReadCloser, error) {
 	return response.Body, nil
 }
 
-// OpenRom rend le contenu d'un jeu. L'appelant ferme.
-//
-// Attention à ce que ça peut être : un jeu en plusieurs fichiers arrive
-// ZIPPÉ (le serveur l'assemble à la volée). C'est à celui qui range de
-// décider quoi en faire — ici on ne fait que transporter.
-func (server *Server) OpenRom(consoleID, reference string) (io.ReadCloser, error) {
-	response, err := server.get(
-		"/api/v1/federation/roms/" + url.PathEscape(consoleID) + "/" + url.PathEscape(reference),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return response.Body, nil
-}
-
 // StreamRom ouvre un jeu pour le RELAYER : la réponse entière, en-têtes
 // compris — sa taille et le nom de son fichier voyagent avec lui jusqu'au
 // navigateur qui le télécharge (chantier 14). L'appelant ferme le corps.
 //
 // `ctx` borne le transfert, et lui seul : un navigateur qui abandonne coupe
-// aussi la lecture chez le pair. Un jeu en plusieurs fichiers arrive zippé,
-// comme pour OpenRom.
-func (server *Server) StreamRom(ctx context.Context, consoleID, reference string) (*http.Response, error) {
-	return server.doContext(ctx,
+// aussi la lecture chez le pair. Un jeu en plusieurs fichiers arrive zippé à
+// la volée : le navigateur n'en prend qu'un. Entre serveurs, il se copie
+// fichier par fichier (`GameOrigin`). `resumed` : où ce navigateur reprend
+// (`Range`, resumption).
+func (server *Server) StreamRom(ctx context.Context, consoleID, reference string, resumed http.Header) (*http.Response, error) {
+	return server.sendWith(ctx, http.MethodGet,
 		"/api/v1/federation/roms/"+url.PathEscape(consoleID)+"/"+url.PathEscape(reference),
-		server.relay,
+		nil, resumed, server.transfers,
 	)
 }
 
@@ -675,22 +685,27 @@ func (server *Server) HasAndroidCore(consoleID, name string) bool {
 		return false
 	}
 	request.Header.Set("Authorization", "Bearer "+server.token)
+	Announce(request.Header)
 	response, err := server.lister.Do(request)
 	if err != nil {
 		return false
 	}
 	response.Body.Close()
 
-	return response.StatusCode == http.StatusOK
+	return response.StatusCode == http.StatusOK && peerProtocol(response) == nil
 }
 
-// OpenBios rend le contenu d'un BIOS. Même remarque sur le zip : un dump en
-// dossier (un .bin et ses fichiers compagnons) arrive zippé.
+// OpenBios rend le contenu d'un BIOS : un dump en dossier (un .bin et ses
+// fichiers compagnons) arrive zippé. ErrNotLent s'il ne l'a plus.
 func (server *Server) OpenBios(consoleID, name string) (io.ReadCloser, error) {
 	response, err := server.get(
 		"/api/v1/federation/bios/" + url.PathEscape(consoleID) + "/" + url.PathEscape(name),
 	)
 	if err != nil {
+		if notFound(err) {
+			return nil, ErrNotLent
+		}
+
 		return nil, err
 	}
 

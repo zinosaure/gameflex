@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -131,8 +132,8 @@ func TestRemoveTakesOnlyAListedEntry(t *testing.T) {
 // liste rend, par la corbeille, que Purge vide après un arrêt.
 func TestInstallationsAreListedAndRemoved(t *testing.T) {
 	root := t.TempDir()
-	if entries := ListInstalled(root, "pc"); len(entries) != 0 {
-		t.Fatalf("sans dossier : %+v", entries)
+	if names := Installed(root, "pc"); len(names) != 0 {
+		t.Fatalf("sans dossier : %v", names)
 	}
 	write(t, InstalledDir(root, "pc", "Audacity", "drive_c", "Program Files", "Audacity", "Audacity.exe"), 40)
 	if err := os.MkdirAll(InstalledDir(root, "pc", "Audacity", "dosdevices"), 0o755); err != nil {
@@ -146,9 +147,11 @@ func TestInstallationsAreListedAndRemoved(t *testing.T) {
 	}
 	write(t, InstalledDir(root, "pc", ".cache", "x"), 10)
 
-	entries := ListInstalled(root, "pc")
-	if len(entries) != 1 || entries[0].Name != "Audacity" || entries[0].Kind != KindInstalled || entries[0].SizeBytes != 40 {
-		t.Fatalf("installations = %+v", entries)
+	if names := Installed(root, "pc"); !slices.Equal(names, []string{"Audacity"}) {
+		t.Fatalf("installations = %v", names)
+	}
+	if size := Size(InstalledDir(root, "pc", "Audacity")); size != 40 {
+		t.Fatalf("%d octets", size)
 	}
 	for _, name := range []string{"../../roms", "Vide", ".cache", ""} {
 		if err := RemoveInstalled(root, "pc", name); !errors.Is(err, ErrUnknown) {

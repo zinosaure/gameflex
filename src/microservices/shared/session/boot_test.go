@@ -2,8 +2,10 @@ package session
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
 
@@ -75,5 +77,29 @@ func TestReportBootSaysWhenTheKernelRefuses(t *testing.T) {
 
 	if ReportBoot(kernel.URL, "faux", "abc", BootReady) == nil {
 		t.Error("un 401 du kernel doit se dire")
+	}
+}
+
+// UNE PARTIE ENFERMÉE N'A PAS DE RÉSEAU (retrogaming/internal/confine) : elle parle au kernel par une prise du conteneur, sur la même
+// route, sous le même secret.
+func TestReportBootThroughASocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kernel.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var route, secret string
+	kernel := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		route, secret = r.Method+" "+r.URL.Path, r.Header.Get("X-Internal-Secret")
+	}))
+	kernel.Listener = listener
+	kernel.Start()
+	defer kernel.Close()
+
+	if err := ReportBoot("unix:"+path, "s3cret", "abc", BootReady); err != nil {
+		t.Fatal(err)
+	}
+	if route != "POST /internal/sessions/abc/boot" || secret != "s3cret" {
+		t.Errorf("%q sous %q", route, secret)
 	}
 }

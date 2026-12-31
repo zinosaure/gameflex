@@ -8,15 +8,22 @@
 > especially on the consoles marked *experimental*. It is a personal project, provided as is, with
 > no warranty. Please read the [disclaimer](DISCLAIMER.md) before you install it.
 
+> **Updating from 0.24 or earlier? Set up federation again.** Version 1.0.0 changes how two servers share their
+> games, and is not compatible with older versions: updating removes your twins and your federated accounts, on both
+> servers, and GameFlex FE forgets its list. Update both servers, then twin and add your accounts again with a
+> 6-digit code ([Share with friends: federation](docs/federation.md)). The buttons set for a single PC or Steam game are
+> not kept either: a controller's buttons are now set once, for every game ([Controllers](docs/controllers.md#a-real-controller)).
+> Everything else is kept: accounts, settings, saves, controllers and library.
+
 <p align="center"><img src="docs/images/demo-fc27-switch.gif" alt="EA Sports FC 27 on the Switch: four players in the same match, each in their own browser window" width="800"></p>
 
 **EA Sports FC 27 on the Switch, four players in one match.** Bob, Alice, Jane and John play together from four
 browser windows, two in Chrome and two in Brave, all on one GameFlex server.
 
-<p align="center"><img src="docs/images/demo-several-consoles.gif" alt="Four games on four different consoles, played at the same time from four browser windows" width="800"></p>
+<p align="center"><img src="docs/images/demo-several-consoles.gif" alt="Three games on three different consoles, played at the same time from three browser windows" width="800"></p>
 
-**Several consoles at once.** Four people, four games on four different consoles, four browser windows: one server
-runs them all, and every game has its own stream.
+**Several consoles at once.** Bob on a Windows game, Alice on a PlayStation 5, Jane on a Nintendo Switch, each in their
+own browser window: one server runs them all, and every game has its own stream.
 
 <p align="center"><img src="docs/images/demo-remote-play.gif" alt="A PlayStation 5 played with Remote Play, its controller handed to another player during the game" width="800"></p>
 
@@ -84,8 +91,8 @@ every run from a link, and on the retro consoles save states and rewind help pra
 Play from any web browser, on Windows, macOS, Linux, Android, iOS or a smart TV, with nothing to install. The screen
 in your hands only shows a video, so a modest phone plays a PlayStation 3 game. The picture travels by WebRTC,
 straight from your server to your screen: at home it takes a few milliseconds, up to 1440p and 120 frames per
-second, and it adapts when the network weakens. You can also send a game to a Chromecast, from Chrome, the Android
-app or the PC.
+second, and it adapts when the network weakens. You can also send a game to a Chromecast, from Chrome or the Android
+app.
 
 Start a game on one screen and finish it on another. Quit it and leave it paused or running: it waits for you in
 **Live**, under **My game in progress**, on your phone, your PC or your TV.
@@ -117,11 +124,9 @@ it, and require two-step verification (an authenticator app) for a member or for
 each member can start and what each friend's server may do with yours, and you switch a console off for everyone in
 one move.
 
-Every server or device that plays with your account has its own connection, made with a six-digit code, a QR code or
-a token, for the time you choose: extend, regenerate or revoke one without touching the others. With **Remote
-administration** on the access you give your other GameFlex (a second home, a mini PC, the phone), you manage its
-consoles, federation and Remote Play from your own Settings, without opening its address: one place for all of them,
-and nothing more to expose.
+Every server or device that plays with your account has its own connection, made with a six-digit code: revoke one
+without touching the others. A connection can require your four-digit federation PIN before every game, so whoever
+sits in front of a shared screen cannot play with your account.
 
 Your saves belong to your account and follow you on every device, even across servers. Back them up, send them to a
 friend's server and fetch them back from there.
@@ -167,8 +172,8 @@ change it and load it back in the Android app.
 | | |
 |---|---|
 | ![A NES game playing in the browser, with the on-screen controller](docs/images/playing-nes.png) | ![Live: your game in progress, and the games being played, ready to join or watch](docs/images/home-live.png) |
-| ![A console in the Retrogaming tab](docs/images/library.jpg) | ![A game's page: its information, its status and Play](docs/images/game.jpg) |
-| ![The game menu: save states, rewind, cheats, sharing](docs/images/game-menu.png) | ![Settings](docs/images/settings.png) |
+| ![A retro console and its games: the Nintendo 64](docs/images/library.jpg) | ![A game's page: its information, its status and Play](docs/images/game.jpg) |
+| ![The game menu: save states, rewind, cheats, sharing](docs/images/game-menu.png) | ![Advanced settings: the consoles, the federation, the members, the server](docs/images/settings.png) |
 
 <p align="center"><img src="docs/images/phone-playing.png" alt="The same NES game on a phone, with the on-screen controller" width="260"></p>
 
@@ -176,21 +181,21 @@ On a phone or a tablet, the same interface: the consoles, their games, and a gam
 
 | | |
 |---|---|
-| ![The Retrogaming tab on a tablet: the PlayStation 2](docs/images/tablet-ps2.jpg) | ![The Retrogaming tab on a tablet: the PlayStation Portable](docs/images/tablet-psp.jpg) |
-| ![The Streamex tab on a tablet: the PlayStation 5](docs/images/tablet-ps5.jpg) | ![The Streamex tab on a tablet: the PlayStation 4](docs/images/tablet-ps4.jpg) |
-| ![A PlayStation 4 game page on a tablet](docs/images/tablet-ps4-ff15.jpg) | ![A PlayStation 4 game page on a tablet, with Continue](docs/images/tablet-ps4-ff7-remake.jpg) |
+| ![The PlayStation 2 on a tablet](docs/images/tablet-ps2.jpg) | ![The PlayStation Portable on a tablet](docs/images/tablet-psp.jpg) |
+| ![The PlayStation 5 on a tablet](docs/images/tablet-ps5.jpg) | ![The PlayStation 4 on a tablet](docs/images/tablet-ps4.jpg) |
+| ![A PlayStation 4 game page on a tablet](docs/images/tablet-ps4-ff15.jpg) | ![A Nintendo Switch game page on a tablet](docs/images/tablet-switch-zelda.jpg) |
 | ![A PlayStation 4 game page on a tablet](docs/images/tablet-ps4-octopath.jpg) | ![A PlayStation 4 game page on a tablet](docs/images/tablet-ps4-gta5.jpg) |
-| ![Live on a tablet: a Switch 2 game in progress, ready to join or watch](docs/images/tablet-live.jpg) | ![My favorites on a tablet: games from every console and every server, on all your devices](docs/images/tablet-favorites.jpg) |
-| ![The Remote Play tab on a tablet: a PlayStation 5 in rest mode](docs/images/tablet-remoteplay-ps5.jpg) | |
+| ![Live on a tablet: a game in progress, ready to join or watch](docs/images/tablet-live.jpg) | ![My favorites on a tablet: games from every console and every server, on all your devices](docs/images/tablet-favorites.jpg) |
+| ![Remote Play on a tablet: a PlayStation 5 in rest mode](docs/images/tablet-remoteplay-ps5.jpg) | |
 
 <p align="center">
   <img src="docs/images/phone-ps5-astro-bot.jpg" alt="A PlayStation 5 game page on a phone" width="200">
-  <img src="docs/images/phone-ps5-ff7-rebirth.jpg" alt="A PlayStation 5 game page on a phone" width="200">
+  <img src="docs/images/phone-ps3-god-of-war.jpg" alt="A PlayStation 3 game page on a phone" width="200">
   <img src="docs/images/phone-playing-ps5.jpg" alt="A PlayStation 5 game playing on a phone, with the on-screen controller" width="200">
   <img src="docs/images/phone-playing-ps5-ff7-remake.jpg" alt="Final Fantasy VII Remake Intergrade on the PlayStation 5 (KytyPS5), played on a phone with the on-screen controller and the compact performance view" width="200">
 </p>
 
-**Recent consoles in game, with Streamex** — on a phone held sideways, each with its own on-screen controller:
+**Recent consoles in game, with Streamex**: on a phone held sideways, each with its own on-screen controller:
 
 | | |
 |---|---|
@@ -198,19 +203,19 @@ On a phone or a tablet, the same interface: the consoles, their games, and a gam
 | ![The Legend of Zelda: Ocarina of Time on the Switch 2 (Lichii): Link in the Kokiri Forest, with the Nintendo on-screen controller](docs/images/playing-switch2-ocarina.jpg) | ![EA Sports FC 27 on the Switch (Citron)](docs/images/playing-switch-fc27.jpg) |
 | ![Final Fantasy XIII on the PlayStation 3 (RPCS3)](docs/images/playing-ps3-ff13.jpg) | |
 
-**Remote Play in action** — a PlayStation 5 woken from rest mode and played from a phone, *Black Myth: Wukong*
+**Remote Play in action**: a PlayStation 5 woken from rest mode and played from a phone, *Black Myth: Wukong*
 with the on-screen controller (1 min 13 s video):
 
-<p align="center"><a href="docs/images/remoteplay-demo.mp4"><img src="docs/images/remoteplay-demo.jpg" alt="Remote Play: Black Myth: Wukong on a PlayStation 5, played from a phone — open the video" width="540"></a></p>
+<p align="center"><a href="docs/images/remoteplay-demo.mp4"><img src="docs/images/remoteplay-demo.jpg" alt="Remote Play: Black Myth: Wukong on a PlayStation 5, played from a phone (open the video)" width="540"></a></p>
 
-**The same game, emulated** — *Black Myth: Wukong* running on the server itself in KytyPS5, the PlayStation 5
+**The same game, emulated**: *Black Myth: Wukong* running on the server itself in KytyPS5, the PlayStation 5
 emulator, and played from a phone with the on-screen controller and its floating stick (1 min 10 s video). No
 console here: the emulator is still experimental, and this shows how far it has come. It was recorded on a modest
 mini PC, far below a gaming computer: an **AMD Ryzen 7 255** (8 cores, 16 threads) with its integrated **Radeon 780M**
 graphics, **8 GB of VRAM** taken from its **48 GB of RAM**, and no dedicated graphics card. A more powerful computer
 runs it faster.
 
-<p align="center"><a href="docs/images/kytyps5-wukong-demo.mp4"><img src="docs/images/kytyps5-wukong-demo.jpg" alt="Black Myth: Wukong emulated on the server by KytyPS5, played from a phone — open the video" width="540"></a></p>
+<p align="center"><a href="docs/images/kytyps5-wukong-demo.mp4"><img src="docs/images/kytyps5-wukong-demo.jpg" alt="Black Myth: Wukong emulated on the server by KytyPS5, played from a phone (open the video)" width="540"></a></p>
 
 ## What it can play
 
@@ -222,9 +227,9 @@ runs it faster.
 
 The full list, with the files each console needs, is in [Consoles](docs/consoles.md).
 
-Retro consoles run on [libretro](https://www.libretro.com) cores. Recent consoles run on their own
-Linux emulators: RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Lichii, Cemu and Xenia Canary; Windows games run under Wine
-or Proton, and Steam is Valve's own Linux client.
+Retro consoles run on [libretro](https://www.libretro.com) cores. Recent consoles run on their own Linux emulators:
+RPCS3, xemu, shadPS4, KytyPS5, Eden, Citron, Lichii, Cemu and Xenia Canary; Windows games run under Wine or Proton,
+and Steam is Valve's own Linux client.
 
 **Streamex** is what plays them: GameFlex's own engine for the recent consoles, the same skeleton in
 every console's image. It starts the console's emulator, captures its picture and sound, encodes the
@@ -283,13 +288,13 @@ should work, but has not been tried.
   Dead or Alive 3 (Xbox), New Super Mario Bros. U (Wii U), Super Mario Odyssey (Switch), The Legend of
   Zelda: Ocarina of Time (Switch 2), and Halo 3 (Xbox 360) up to its menu, without a controller. Not tried
   yet on a real desktop with a double-click, nor on Wayland.
-- **Send to the TV (Google Cast):** not tried up to a TV yet. The Android app opens its TV picker, and the PC
-  window opens the cast page in the browser.
+- **Send to the TV (Google Cast):** not tried up to a TV yet. The Android app opens its TV picker. The PC app and
+  GameFlex OS do not cast.
 - **Android TV:** the Android app on a friend's TV box, the heavy consoles played through federation. Several
   controllers on one device: tried with simulated controllers in a browser, not yet with real ones on a TV.
-- **GameFlex OS:** on a PC with AMD graphics, on a Raspberry Pi 4 and on a Raspberry Pi 5, with Bluetooth
-  controllers, set up from the Android app. A game from a server through federation plays in 1080p at 60 frames per
-  second on the Pi 5, in 720p on the Pi 4; see [the right stream on a Raspberry Pi](docs/os.md#on-a-raspberry-pi-the-right-stream).
+- **GameFlex OS:** on a PC with AMD graphics, on a Raspberry Pi 4 and on a Raspberry Pi 5, with Bluetooth controllers,
+  set up from the Android app. A game from a server through federation plays in 1080p at 60 frames per second on the
+  Pi 5, in 720p on the Pi 4; see [the right stream on a Raspberry Pi](docs/os.md#on-a-raspberry-pi-the-right-stream).
 - **GameFlex FE:** in the Android emulator (a phone and an Android TV) and in Chrome on a PC, a NES game played in
   720p at 60 frames per second. Not tried yet on a real TV or TV stick.
 - **Not tried yet:** playing with friends over the phone's own hotspot, without Internet.
@@ -314,8 +319,8 @@ check, troubleshoot and report an issue on your behalf, and what to ask you firs
 ## Good to know before you start
 
 - **GameFlex ships no game, no BIOS and no firmware.** It plays the files you put in your library. The recent
-  consoles' emulators come inside streamex packages, which GameFlex installs from **Settings › Consoles**,
-  on each console's page (**Emulators**, then **Get it**).
+  consoles' emulators come inside streamex packages, which GameFlex installs from **Advanced settings › Consoles**,
+  in each console's **Emulators**.
 - **A server needs Docker,** with Compose, on an x86-64 computer; a recent graphics card is recommended
   for the recent consoles ([Install GameFlex](docs/install.md)). Without Docker, the Android app or the
   [Linux PC app (AppImage)](docs/appimage.md) run GameFlex on their own.
@@ -345,8 +350,8 @@ check, troubleshoot and report an issue on your behalf, and what to ask you firs
 9. [Play away from home](docs/remote-access.md): the built-in VPN, or an HTTPS proxy and the
    router, and keeping it safe.
 10. [Remote Play](docs/remote-play.md): your own PS4 or PS5.
-11. [Share with friends: federation](docs/federation.md): give a friend access to your server, add
-   theirs, copy their games or play them on their server, step by step with screenshots; and
+11. [Share with friends: federation](docs/federation.md): twin your server with a friend's, copy their
+   games, or play on their server with your account there, step by step with screenshots; and
    your network shares (Samba, WebDAV, kDrive, FTP, SFTP) lent with your library.
 12. [Emulator settings](docs/emulator-settings.md): tune the recent consoles' emulators, keep and
    share presets.
@@ -370,8 +375,8 @@ page for updates and installs them itself.
 
 Its interface (GameFlex's pages) also updates **without a new app**: **About › Update › Interface**
 checks the official source for the latest interface made for your version of the app, or installs
-one of your own from a **.zip file** — built from GameFlex's open sources (`src/microservices/edge`).
-**Back to the APK's interface** returns to the one the app came with.
+one of your own from a **.zip file**, built from GameFlex's open sources (`src/microservices/edge`).
+**Go back to the app's interface** returns to the one the app came with.
 
 Everything else is in [GameFlex on Android](docs/android.md).
 
@@ -420,18 +425,17 @@ GameFlex ships none of them, but you can find them here. None of these sites is 
 and what you download from them is your responsibility.
 
 - **Retro cores:** the [libretro buildbot](https://buildbot.libretro.com/). GameFlex downloads the
-  cores it needs from there for you, from **Settings › Consoles**.
+  cores it needs from there for you, from **Advanced settings › Consoles**.
 - **BIOS and firmware:** [RetroBIOS](https://abdess.github.io/retrobios/). Use the files from its
   RetroArch pack, under the names listed in [Consoles](docs/consoles.md).
-- **Emulators for the recent consoles:** GameFlex installs them for you too, from **Settings ›
-  Consoles**, on each console's page: the version tested with GameFlex, from the
-  [gameflex-streamex](https://github.com/zinosaure/gameflex-streamex/releases) packages. Each
-  emulator's website is linked from [Consoles](docs/consoles.md).
+- **Emulators for the recent consoles:** GameFlex installs them for you too, from **Advanced settings › Consoles**, in
+  each console's **Emulators**: the version tested with GameFlex, from the
+  [gameflex-streamex](https://github.com/zinosaure/gameflex-streamex/releases) packages. Each emulator's website is
+  linked from [Consoles](docs/consoles.md).
 
 ## Coming soon
 
 - **Plugins**, in their own space.
-- **Watching sessions and data** from the administration.
 
 ## Thanks
 
@@ -466,7 +470,7 @@ Issues are welcome: bug reports, games that don't work, ideas. Open one on the
 - **Idea or request:** something GameFlex could do.
 
 The bug and game forms ask for what helps us find the cause: your GameFlex version, where it happens (browser,
-app or server), what you saw, and the logs (`./launch.sh logs kernel`, or **Settings › Logs**).
+app or server), what you saw, and the logs (`./launch.sh logs kernel`, or **Advanced settings › Optional › Logs**).
 Screenshots help too.
 
 Please never paste a password, your `.env` file or a token, and never share games, BIOS files or

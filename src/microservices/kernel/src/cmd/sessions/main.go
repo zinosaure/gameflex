@@ -111,7 +111,8 @@ func main() {
 	// donc rien à répéter, seulement à le lire.
 	sessionCatalogs := map[string]*catalog.Catalog{}
 	for _, console := range consoles.List() {
-		if console.Method != consoles.MethodStreamex {
+		// Les jeux de « PC (Ports) » sont dans le dossier de leur console (manager.resolvePorted).
+		if console.Method != consoles.MethodStreamex || consoles.ShowsOthers(console.ID) {
 			continue
 		}
 		// Une boutique n'a pas de dossier sous roms/ : ses jeux sont ceux qu'elle a installés (chantier 98, S3).
@@ -151,7 +152,7 @@ func main() {
 	// flux tomberaient.
 	server := &http.Server{
 		Addr:    ":" + config.HandlerPort,
-		Handler: logfile.HTTPLogger(api.NewServer(sessionManager, sessionCatalogs["switch"], cfg, sessionPool).Routes()),
+		Handler: logfile.HTTPLogger(api.NewServer(sessionManager, cfg, sessionPool).Routes()),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

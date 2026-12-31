@@ -45,7 +45,7 @@ function childBase(sessionId) {
     return `/api/v1/sessions/${encodeURIComponent(sessionId)}/child`;
 }
 
-export function useChildSessionWs({ sessionId, token, enabled, onState, onResult, onAfk, onShaders, onConnect, onDisconnect }) {
+export function useChildSessionWs({ sessionId, token, enabled, onState, onResult, onAfk, onShaders, onTextField, onInstallStep, onConnect, onDisconnect }) {
     const socketIdRef = useRef(null);
     const socketRef = useRef(null);
     // The tab can learn its gateway viewer id BEFORE the socket opens — on
@@ -56,8 +56,8 @@ export function useChildSessionWs({ sessionId, token, enabled, onState, onResult
     const viewerIdRef = useRef(null);
     // Callbacks live in a ref so an unstable inline identity from the caller
     // cannot reconnect the socket on every render.
-    const callbacksRef = useRef({ onState, onResult, onAfk, onShaders, onConnect, onDisconnect });
-    callbacksRef.current = { onState, onResult, onAfk, onShaders, onConnect, onDisconnect };
+    const callbacksRef = useRef({ onState, onResult, onAfk, onShaders, onTextField, onInstallStep, onConnect, onDisconnect });
+    callbacksRef.current = { onState, onResult, onAfk, onShaders, onTextField, onInstallStep, onConnect, onDisconnect };
 
     useEffect(() => {
         socketIdRef.current = null;
@@ -132,6 +132,16 @@ export function useChildSessionWs({ sessionId, token, enabled, onState, onResult
                 // la rafale) ou a fini ; la page dessine la roue (ShaderSpinner).
                 if (message.type === "shaders") {
                     callbacksRef.current.onShaders?.(message);
+                }
+
+                // UN CHAMP DE TEXTE A LE CURSEUR dans la fenêtre d'un jeu PC, ou ne l'a plus (`#1101`) : la page ouvre un clavier (screens/play/Typing.jsx).
+                if (message.type === "textfield") {
+                    callbacksRef.current.onTextField?.(message);
+                }
+
+                // L'INSTALLATION D'UN JEU PC EN EST À CETTE ÉTAPE (`#1103` : `number` sur `count`, son programme) ; 0, elle est finie.
+                if (message.type === "installstep") {
+                    callbacksRef.current.onInstallStep?.(message);
                 }
             };
 

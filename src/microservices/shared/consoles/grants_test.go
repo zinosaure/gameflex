@@ -40,6 +40,16 @@ func TestAStreamexOrRemotePlayConsoleIsGivenAlone(t *testing.T) {
 	}
 }
 
+// « PC (PORTS) » EST UNE CONSOLE À PART (`#1102`) : qui a la PS5 n'a pas ses ports, et ils se donnent seuls.
+func TestThePortsConsoleIsGivenAlone(t *testing.T) {
+	if Allows([]string{"ps5"}, PortsID) || !Allows([]string{PortsID}, PortsID) || Allows([]string{PortsID}, "ps5") {
+		t.Error("les ports et la PS5 se donnent chacun")
+	}
+	if got, err := ParseGrants([]string{PortsID}); err != nil || got != PortsID {
+		t.Errorf("les ports donnés seuls : %q / %v", got, err)
+	}
+}
+
 // LA LISTE RANGÉE EST STABLE ; un droit inconnu, ou une console du rétro donnée
 // seule, est refusé ; `*` l'emporte.
 func TestParseGrants(t *testing.T) {

@@ -5,19 +5,33 @@ import (
 	"time"
 )
 
-// UN TICKET NE SERT QU'UNE FOIS — la propriété pour laquelle le mécanisme
-// existe, et qui le distingue d'une signature rejouable.
-func TestUnTicketNeSeConsommeQuUneFois(t *testing.T) {
-	var store Store
+// UN TÉLÉCHARGEMENT COUPÉ SE REPREND AVEC LE MÊME TICKET (issue #185), pendant un jour, et n'expire pas tant qu'il descend.
+func TestUnTicketVautLeTempsDeSonTelechargement(t *testing.T) {
+	now := time.Now()
+	store := Store{now: func() time.Time { return now }}
 	nonce, err := store.Mint("nes", "abc-123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if console, ref, ok := store.Consume(nonce); !ok || console != "nes" || ref != "abc-123" {
-		t.Fatalf("premier usage = (%q, %q, %v)", console, ref, ok)
+	use := func(moment string) func() {
+		t.Helper()
+		console, ref, done, ok := store.Use(nonce)
+		if !ok || console != "nes" || ref != "abc-123" {
+			t.Fatalf("%s = (%q, %q, %v)", moment, console, ref, ok)
+		}
+
+		return done
 	}
-	if _, _, ok := store.Consume(nonce); ok {
-		t.Error("le MÊME ticket a été accepté deux fois")
+	first := use("le premier usage")
+	now = now.Add(48 * time.Hour)
+	second := use("une reprise pendant qu'il descend encore, deux jours après")
+	first()
+	second()
+	now = now.Add(ResumeTTL)
+	use("une reprise, un jour après la coupure")()
+	now = now.Add(ResumeTTL + time.Second)
+	if _, _, _, ok := store.Use(nonce); ok {
+		t.Error("un ticket oublié plus d'un jour a été accepté")
 	}
 }
 
@@ -25,26 +39,30 @@ func TestUnTicketNeSeConsommeQuUneFois(t *testing.T) {
 func TestUnTicketInconnuEstRefuse(t *testing.T) {
 	var store Store
 	for _, nonce := range []string{"un-ticket-qui-n-existe-pas", "", "AAAA"} {
-		if _, _, ok := store.Consume(nonce); ok {
+		if _, _, _, ok := store.Use(nonce); ok {
 			t.Errorf("%q accepté", nonce)
 		}
 	}
 }
 
-// L'EXPIRATION COMPTE — et le ticket expiré est quand même consommé.
+// UN TICKET JAMAIS SERVI NE VAUT QU'UNE MINUTE ; expiré, il ne reste pas en mémoire, présenté ou non.
 func TestUnTicketExpireNeSertPlus(t *testing.T) {
 	now := time.Now()
 	store := Store{now: func() time.Time { return now }}
-	nonce, err := store.Mint("ps1", "def-456")
-	if err != nil {
-		t.Fatal(err)
-	}
+	presented, _ := store.Mint("ps1", "def-456")
+	forgotten, _ := store.Mint("ps1", "ghi-789")
 	now = now.Add(DefaultTTL + time.Second)
-	if _, _, ok := store.Consume(nonce); ok {
+	if _, _, _, ok := store.Use(presented); ok {
 		t.Error("un ticket expiré a été accepté")
 	}
-	if _, remains := store.byNonce[nonce]; remains {
+	if _, remains := store.byNonce[presented]; remains {
 		t.Error("le ticket expiré est resté en mémoire")
+	}
+	if _, err := store.Mint("nes", "abc-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, remains := store.byNonce[forgotten]; remains {
+		t.Error("un ticket expiré que personne n'a présenté est resté en mémoire")
 	}
 }
 
@@ -56,10 +74,10 @@ func TestChaqueTicketNeRendQueSonJeu(t *testing.T) {
 	if first == second {
 		t.Fatal("deux tickets identiques")
 	}
-	if console, ref, _ := store.Consume(second); console != "psp" || ref != "crisis-core" {
+	if console, ref, _, _ := store.Use(second); console != "psp" || ref != "crisis-core" {
 		t.Errorf("second = (%q, %q)", console, ref)
 	}
-	if console, ref, _ := store.Consume(first); console != "nes" || ref != "mario" {
+	if console, ref, _, _ := store.Use(first); console != "nes" || ref != "mario" {
 		t.Errorf("premier = (%q, %q)", console, ref)
 	}
 }

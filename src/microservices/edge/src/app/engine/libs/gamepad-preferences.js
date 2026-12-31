@@ -54,19 +54,22 @@ const INVISIBLE_STICKS_KEY = "gameflex_invisible_sticks";
 // jamais de siège. De cet appareil, comme le reste de ce module.
 const PAD_ORDER_KEY = "gameflex_pad_order";
 const PADS_OFF_KEY = "gameflex_pads_off";
-// L'ÉCHANGE A/B ET X/Y (#104 ; le porteur, 2026-12-09 : « on rajoute l'interrupteur mais pour toutes les manettes. On
-// choisit nous même si on veut faire l'échange ») : les manettes (leur identifiant, celui de leur correspondance de
-// touches) dont le bouton du bas et celui de droite changent de rôle, comme celui de gauche et celui du haut. Il vaut
-// partout, parce qu'il s'applique où la page LIT la manette (`padButtons`) : dans les pages (valider, revenir), en jeu sur
-// toutes les consoles, dans l'écoute d'une touche à lier et dans les étiquettes affichées (libs/glyphs.js). Il remplace
-// l'échange par le nom de la manette (la GameSir Pocket Taco, default-mapping.js jusqu'au 2026-12-09), qui ne valait
-// qu'en jeu et sans correspondance enregistrée.
-const PADS_SWAPPED_KEY = "gameflex_pads_swapped";
+// OÙ EST LE A D'UNE MANETTE (chantier 112, `#1032`), quand on l'a dit : pour une manette (son identifiant), 0 en bas, 1 à
+// droite. En jeu, A fait A et B fait B, sur chaque console et sur PC (engine/controllers/default-mapping.js) : il faut savoir
+// où sont ses lettres. GameFlex le sait à son nom (`padFamily`) ; une manette qui se fait passer pour une autre le dit ici
+// (Réglages › Manettes : A sur la ligne, puis le bouton A). Il remplace l'échange A/B et X/Y (`#920`), qui inversait la
+// manette partout à la fois : juste sur une console, faux sur la suivante, et dans les pages.
+const PAD_A_KEY = "gameflex_pad_a";
 // HOME, M1 ET M2 (#105 ; le porteur, 2026-12-09 : « les boutons Home, M1 et M2 ne font pas que du mapping, c'est des
 // boutons à action aussi ») : pour chaque manette (son identifiant), le bouton qui joue chacun de ces rôles et ce qu'il
 // fait — une action de GameFlex dans une partie, ou la recopie d'un bouton de la manette (« Par défaut c'est du recopie
 // de L3 et R3 »). Seules les manettes réglées y figurent ; les autres ont PAD_ROLE_DEFAULTS.
 const PAD_ROLES_KEY = "gameflex_pad_roles";
+// LE NOM BLUETOOTH DES MANETTES (`#949`, issue #133) : celles reconnues d'un geste (Réglages › Manettes › Manettes
+// connectées), chacune par son rang dans le navigateur (`index`) et son identifiant, avec sa connexion telle que la
+// machine la nomme (`connection`, neuve à chaque connexion) et le nom que la machine lui donne dans Bluetooth.
+// gamepad-presence.js les montre, et les oublie quand la manette s'en va.
+const PAD_NAMES_KEY = "gameflex_pad_names";
 
 // LES BOUTONS STANDARD (0 à 15 : les quatre faces, les gâchettes, Select, Start, le clic des sticks, la croix) servent aux
 // touches et aux pages ; un rôle ne prend qu'un bouton au-delà — Home (16), ou un bouton en plus (M1, M2, Capture…) :
@@ -104,8 +107,9 @@ let preferences = {
     invisibleSticks: readStoredBool(INVISIBLE_STICKS_KEY, false),
     padOrder: readStoredList(PAD_ORDER_KEY),
     padsOff: readStoredList(PADS_OFF_KEY),
-    padsSwapped: readStoredList(PADS_SWAPPED_KEY),
+    padA: readStoredPlaces(),
     padRoles: readStoredRoles(),
+    padNames: readStoredNames(),
 };
 const listeners = new Set();
 
@@ -156,6 +160,27 @@ function readStoredList(key) {
         return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
     } catch {
         return [];
+    }
+}
+
+// readStoredNames — les noms Bluetooth gardés ; un lien incomplet ne se lit pas.
+function readStoredNames() {
+    try {
+        const value = JSON.parse(window.localStorage.getItem(PAD_NAMES_KEY) || "[]");
+
+        return Array.isArray(value) ? value.filter((link) => Number.isInteger(link?.index) && typeof link.id === "string"
+            && typeof link.connection === "string" && typeof link.name === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+// readStoredPlaces — où est le A de chaque manette qui l'a dit.
+function readStoredPlaces() {
+    try {
+        return Object.fromEntries(Object.entries(JSON.parse(window.localStorage.getItem(PAD_A_KEY) || "{}") || {}).filter(([, at]) => at === 0 || at === 1));
+    } catch {
+        return {};
     }
 }
 
@@ -244,14 +269,44 @@ export function setPadOrder(keys) {
     update({ ...preferences, padOrder: [...keys] });
 }
 
-// L'ÉCHANGE A/B ET X/Y D'UNE MANETTE (#104), par son identifiant (gamepadDeviceId).
-export function setPadSwapped(deviceId, swapped) {
-    const padsSwapped = swapped ? [...new Set([...preferences.padsSwapped, deviceId])] : preferences.padsSwapped.filter((one) => one !== deviceId);
-    storeList(PADS_SWAPPED_KEY, padsSwapped);
-    update({ ...preferences, padsSwapped });
+// LES NOMS BLUETOOTH DES MANETTES (`#949`) : la liste entière.
+export function setPadNames(links) {
+    storeList(PAD_NAMES_KEY, links);
+    update({ ...preferences, padNames: [...links] });
 }
 
-export const isPadSwapped = (pad) => Boolean(pad) && preferences.padsSwapped.includes(gamepadDeviceId(pad));
+// LA FAMILLE D'UNE MANETTE, reconnue à son nom (`Gamepad.id`) : ses étiquettes (libs/glyphs.js), et où sont ses lettres. Tout ce
+// qu'on ne reconnaît pas se lit comme une Xbox.
+export const padFamily = (pad) => {
+    const id = pad?.id || "";
+
+    if (/054c|sony|dualshock|dualsense|playstation/i.test(id)) {
+        return "playstation";
+    }
+
+    return /057e|nintendo|switch|joy-?con|pro controller/i.test(id) ? "nintendo" : "xbox";
+};
+
+// OÙ EST SON A : ce qu'on en a dit, sinon ce que dit sa famille ; `null` pour une PlayStation, qui n'a pas de lettres.
+export const padPlaceOfA = (pad) => {
+    const family = padFamily(pad);
+
+    return family === "playstation" ? null : preferences.padA[gamepadDeviceId(pad)] ?? (family === "nintendo" ? 1 : 0);
+};
+
+// SES LETTRES, du bouton 0 au bouton 3 (en bas, à droite, à gauche, en haut), ou `null`.
+const LETTERS = [["A", "B", "X", "Y"], ["B", "A", "Y", "X"]];
+export const padLetters = (pad) => LETTERS[padPlaceOfA(pad)] || null;
+
+export function setPadPlaceOfA(deviceId, at) {
+    const padA = { ...preferences.padA, [deviceId]: at };
+    try {
+        window.localStorage.setItem(PAD_A_KEY, JSON.stringify(padA));
+    } catch {
+        /* storage unavailable — the in-memory value still works */
+    }
+    update({ ...preferences, padA });
+}
 
 // HOME, M1 ET M2 D'UNE MANETTE (#105), par son identifiant : chaque rôle, `{ button, action }`.
 export const padRolesOf = (deviceId) => preferences.padRoles[deviceId] || PAD_ROLE_DEFAULTS;
@@ -266,16 +321,17 @@ export function setPadRoles(deviceId, roles) {
     update({ ...preferences, padRoles });
 }
 
-// LES BOUTONS D'UNE MANETTE TELS QUE LA PAGE LES LIT — tout lecteur passe par ici, jamais par `pad.buttons` : l'échange
-// A/B et X/Y y est appliqué (le bas et la droite, la gauche et le haut, 0↔1 et 2↔3 dans la disposition standard), puis
-// les rôles (#105) : le bouton d'un rôle se lit lâché — son action est celle de GameFlex (`padActionsPressed`), jamais
-// celle du jeu ni d'une page — et, s'il recopie un bouton standard, ce bouton se lit enfoncé avec lui. Ainsi Home
-// n'atteint pas le jeu sur les trois plateformes, et M1 est un second L3 partout, dans l'écoute d'une touche comprise.
-const FACE_SWAP = [1, 0, 3, 2];
+// LES BOUTONS D'UNE MANETTE TELS QUE LA PAGE LES LIT — tout lecteur passe par ici, jamais par `pad.buttons` : les rôles y sont
+// appliqués (#105). Le bouton d'un rôle se lit lâché — son action est celle de GameFlex (`padActionsPressed`), jamais celle du
+// jeu ni d'une page — et, s'il recopie un bouton standard, ce bouton se lit enfoncé avec lui. Ainsi Home n'atteint pas le
+// jeu sur les trois plateformes, et M1 est un second L3 partout, dans l'écoute d'une touche comprise.
+//
+// PAR PLACE, DANS LES PAGES COMME EN JEU (`#1032` ; le porteur, 2026-12-28 : « Dans l'application ça doit rester comme par
+// défaut ») : le bouton du bas valide, celui de droite revient. En jeu, ses lettres mènent à celles de la console
+// (engine/controllers/default-mapping.js).
 const RELEASED = Object.freeze({ pressed: false, touched: false, value: 0 });
 export function padButtons(pad) {
-    const raw = Array.from(pad?.buttons || []);
-    const buttons = isPadSwapped(pad) ? raw.map((button, index) => raw[FACE_SWAP[index] ?? index]) : raw;
+    const buttons = Array.from(pad?.buttons || []);
     const roles = Object.values(padRolesOf(gamepadDeviceId(pad))).filter(({ button }) => button !== null && button < buttons.length);
 
     if (!pad || !roles.length) {
@@ -307,7 +363,7 @@ export function padActionsPressed(pad) {
         .map(({ action }) => action);
 }
 
-export const getPadPreferences = () => ({ padOrder: preferences.padOrder, padsOff: preferences.padsOff });
+export const getPadPreferences = () => ({ padOrder: preferences.padOrder, padsOff: preferences.padsOff, padNames: preferences.padNames });
 export const onPadPreferences = (listener) => subscribe(listener);
 
 // LES PRÉFÉRENCES, SUIVIES : le menu d'une partie, Réglages › Manettes et la manette à l'écran se redessinent

@@ -14,9 +14,9 @@ import { kernelReachable, kernelTarget, useKernelChannel, useKernelTopic } from 
 // l'abonnement — une page qui arrive après la dernière étape, ou qu'on
 // rafraîchit, voit tout le lancement.
 //
-// Le téléphone rend un `launchId` (pour le fond de l'intro, chantier 35) mais
-// ne sert pas ce sujet : sa progression passe par son flux de nouvelles
-// (`device-stream.js`), et l'abonnement refusé laisse la liste vide.
+// Le téléphone rend un `launchId` mais ne sert pas ce sujet : sa progression
+// passe par son flux de nouvelles (`device-stream.js`), et l'abonnement refusé
+// laisse la liste vide.
 /**
  * withStep — la liste des étapes avec une de plus. Une étape republiée à la
  * suite remplace la dernière au lieu de s'empiler : la progression d'un
@@ -55,15 +55,18 @@ export function useLaunchProgress(launchId, token) {
         // L'ORDRE D'ARRIVÉE EST L'ORDRE DES ÉTAPES : le rejeu de l'histoire
         // se fait avant toute nouvelle publication. Seule une étape republiée
         // à la suite — une progression — remplace la précédente (withStep).
-        setSteps((previous) => withStep(previous, {
-            step: message.step,
-            detail: message.detail || null,
-            state: message.type === "failed" ? "error" : "done",
-            at: message.at || null,
-        }));
+        // Un refus n'a pas d'étape : rien n'a cassé (libs/play.js).
+        if (message.step) {
+            setSteps((previous) => withStep(previous, {
+                step: message.step,
+                detail: message.detail || null,
+                state: message.type === "failed" ? "error" : "done",
+                at: message.at || null,
+            }));
+        }
 
         if (message.type === "failed") {
-            setFailure({ step: message.step, error: message.error || null });
+            setFailure({ step: message.step || null, error: message.error || null });
         }
         if (message.type === "done" && message.sessionId) {
             setSessionId(message.sessionId);

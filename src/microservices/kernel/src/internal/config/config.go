@@ -117,12 +117,11 @@ type Config struct {
 	GatewayURL string
 
 	// GatewayControlURL — où le kernel joint LUI-MÊME la passerelle : pour
-	// ouvrir le flux d'un lancement avant que la partie n'existe, puis l'y
-	// rattacher (chantier 35, l'intro). La passerelle est en `network_mode:
-	// host` et le kernel sur un bridge : c'est l'adresse LAN de l'hôte, comme
+	// annoncer ce serveur et chercher les autres sur le réseau local, qu'un
+	// bridge ne traverse pas (chantier 60, lan_discovery.go). La passerelle est
+	// en `network_mode: host` : c'est l'adresse LAN de l'hôte, comme
 	// RemoteplayControlURL — pas GatewayURL, qui est en 127.0.0.1 pour les
-	// enfants. Vide : aucun lancement n'est annoncé, la page attend son image
-	// sur un fond noir comme avant.
+	// enfants. Vide : ni annonce, ni recherche.
 	GatewayControlURL string
 
 	// EdgePort — le port d'edge, celui que les pages et les autres serveurs

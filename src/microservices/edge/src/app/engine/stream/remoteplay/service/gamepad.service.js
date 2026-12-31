@@ -1,5 +1,6 @@
 import { debugTrace } from "../../../../libs/log-store";
 import { padButtons } from "../../../libs/gamepad-preferences.js";
+import { isSessionPad } from "../../../libs/standard-pad.js";
 
 /**
  * Gamepad service
@@ -126,7 +127,9 @@ class GamepadService {
 				"index:",
 				e.gamepad.index,
 			);
-			this.handleGamepadConnected(e.gamepad);
+			if (!isSessionPad(e.gamepad)) {
+				this.handleGamepadConnected(e.gamepad);
+			}
 		});
 
 		// Listen for gamepad disconnected

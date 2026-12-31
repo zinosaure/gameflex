@@ -115,10 +115,12 @@ LABEL gameflex.emulator.file=${WINE_FILE} \
 COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/bin/unpack-emulator
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/
 COPY --from=skeleton /ffmpeg/*.tar.xz /usr/share/doc/gameflex/sources/
 RUN ldconfig
 COPY --from=skeleton /sdiag-guid /usr/local/bin/sdiag-guid
+COPY --from=skeleton /textfield.exe /opt/pc/textfield.exe
 COPY src/microservices/runtimes/streamex/consoles/pc/entrypoint.sh /entrypoint.sh
 COPY src/microservices/runtimes/streamex/consoles/pc/run-pc.sh src/microservices/runtimes/streamex/consoles/pc/sandbox.sh \
     src/microservices/runtimes/streamex/consoles/pc/lnk-target.py /opt/pc/
@@ -129,12 +131,11 @@ COPY src/microservices/runtimes/streamex/consoles/pc/adapter.json /opt/adapter.j
 # connaissent le mieux. SDL la reconnaît à son identifiant ; winebus la
 # présente au jeu en XInput. Les boutons suivent la disposition de la manette
 # virtuelle de streamex, la même que l'image Xbox 360 (x en b3, y en b2).
-# Le jeu la voit toujours : le préréglage ne choisit que la manette dessinée
-# (pc_controller.go). Une DualSense faite par Wine depuis un nœud `event`
+# Le jeu la voit toujours : le joueur ne choisit que la manette dessinée
+# (edge, pc-games.js). Une DualSense faite par Wine depuis un nœud `event`
 # n'atteint pas le jeu (journal 965).
 ENV STREAMEX_PAD_VENDOR=0x045e \
-    STREAMEX_PAD_PRODUCT=0x028e \
-    STREAMEX_PAD_NAME="Microsoft X-Box 360 pad"
+    STREAMEX_PAD_PRODUCT=0x028e
 ENV SDL_GAMECONTROLLERCONFIG="030000005e0400008e02000011010000,Xbox 360 Controller,a:b0,b:b1,x:b3,y:b2,back:b6,guide:b8,start:b7,leftstick:b9,rightstick:b10,leftshoulder:b4,rightshoulder:b5,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5,platform:Linux,"
 
 # Les caches et le préfixe Wine : montés par le kernel, par compte et par jeu

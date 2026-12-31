@@ -29,5 +29,6 @@ list() {
     list shared "$shared" -name '*.go' -o -name 'go.mod' -o -name 'go.sum'
     list credential "$credential" -name '*.go' -o -name 'go.mod' -o -name 'go.sum'
     list java "$mobile/app/src/main/java" -name '*.java'
+    list common "$mobile/common/java" -name '*.java'
     list manifest "$mobile/app/src/main" -maxdepth 1 -name 'AndroidManifest.xml'
 } | sha256sum | cut -c1-16

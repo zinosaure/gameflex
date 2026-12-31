@@ -1,10 +1,15 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Note } from "./Note.jsx";
+import { PlaceholderRow } from "./PlaceholderRow.jsx";
+import { Rows } from "./Rows.jsx";
 
-// « Chargement… » : la note d'une section qui se lit encore, la même partout.
-export function Loading() {
+// Une section qui se lit encore : ses lignes fantômes, la même forme partout. `rows` : combien.
+export function Loading({ rows = 3, lead = null }) {
     const { t } = useTranslation();
 
-    return <Note className="mt-0">{t("settings.loading")}</Note>;
+    return (
+        <div role="status" aria-label={t("settings.loading")}>
+            <Rows>{Array.from({ length: rows }, (_, index) => <PlaceholderRow key={index} index={index} lead={lead} />)}</Rows>
+        </div>
+    );
 }

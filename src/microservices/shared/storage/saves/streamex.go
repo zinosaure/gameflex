@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,11 +45,16 @@ type layout struct {
 	// meta.xml, que storage.GameTitleID lit au jeu ; le nom du dossier est la moitié basse de son titre, chiffrée
 	// dans le jeu).
 	key func(dir string) string
-	// profile — le `*` du parent est le PROFIL de l'émulateur (la Switch) :
-	// une sauvegarde restaurée passe sous le profil d'ici.
+	// profile — le `*` du parent est le PROFIL de l'émulateur (la Switch, la
+	// Switch 2) : une sauvegarde restaurée passe sous le profil d'ici.
 	profile bool
-	// files — la Xbox : quelques fichiers, la console entière.
+	// disk — la Xbox : quelques fichiers, la console entière.
+	disk []string
+	// files — les dossiers dont chaque FICHIER est la sauvegarde d'un jeu (idOf,
+	// title le reçoivent), et retro, une console du rétro : ses chemins partent
+	// de la racine du rangement (retro.go).
 	files []string
+	retro bool
 }
 
 var (
@@ -63,6 +69,20 @@ func plainID(name string) string {
 	}
 
 	return name
+}
+
+// switchLayout — LA SWITCH ET LA SWITCH 2 (`#1081`) : leurs émulateurs sont de la même famille et rangent de même, chaque console dans son dossier,
+// sous son profil. La Switch 2, ajoutée après cette table, y a manqué du 2026-11-11 au 2026-12-30 : ses sauvegardes ne se voyaient nulle part.
+var switchLayout = layout{
+	parents: []string{"nand/user/save/0000000000000000/*"},
+	idOf: func(name string) string {
+		if switchID.MatchString(name) {
+			return strings.ToUpper(name)
+		}
+
+		return ""
+	},
+	profile: true,
 }
 
 var layouts = map[string]layout{
@@ -101,18 +121,9 @@ var layouts = map[string]layout{
 			return ""
 		},
 	},
-	"ps5": {parents: []string{"savedata"}, idOf: plainID},
-	"switch": {
-		parents: []string{"nand/user/save/0000000000000000/*"},
-		idOf: func(name string) string {
-			if switchID.MatchString(name) {
-				return strings.ToUpper(name)
-			}
-
-			return ""
-		},
-		profile: true,
-	},
+	"ps5":     {parents: []string{"savedata"}, idOf: plainID},
+	"switch":  switchLayout,
+	"switch2": switchLayout,
 	"wiiu": {
 		parents: []string{"mlc01/usr/save/00050000"},
 		idOf:    plainID,
@@ -133,7 +144,7 @@ var layouts = map[string]layout{
 			return storage.WiiUProductCode(raw)
 		},
 	},
-	"xbox": {files: []string{"xemu/xbox_hdd.qcow2", "xemu/eeprom.bin"}},
+	"xbox": {disk: []string{"xemu/xbox_hdd.qcow2", "xemu/eeprom.bin"}},
 	// LE PC (`#900` ; le porteur, 2026-12-08 : « a rajouter settings/profile/saves/here les sauvegardes des jeux pc et
 	// Steam (si possible) ») : le profil Windows de ce compte pour chaque jeu, ses Documents, AppData et Saved Games, où
 	// un jeu range ses sauvegardes et ses réglages (la partie le monte, kernel docker.go). Un dossier par jeu, nommé par
@@ -142,16 +153,16 @@ var layouts = map[string]layout{
 	"pc": {parents: []string{"profiles"}, idOf: plainID},
 }
 
-// Consoles — les consoles dont les sauvegardes se copient, dans l'ordre de
+// Consoles — les consoles récentes dont les sauvegardes se copient, dans l'ordre de
 // l'affichage. LA XBOX 360 N'Y EST PAS : la dev n'a aucune sauvegarde de Xenia
 // pour relever son rangement (`content/<profil>/<titre>/`, d'après sa
 // documentation). La copier sur une supposition rangerait peut-être des
 // sauvegardes où Xenia ne les lit pas — elle attend une vraie sauvegarde.
 func Consoles() []string {
-	return []string{"ps3", "ps4", "ps5", "switch", "wiiu", "xbox", "pc"}
+	return []string{"ps3", "ps4", "ps5", "switch", "switch2", "wiiu", "xbox", "pc"}
 }
 
-// Supported — cette console se copie-t-elle ?
+// Supported — les sauvegardes de cette console, récente ou du rétro, se copient-elles ?
 func Supported(console string) bool {
 	_, found := layouts[console]
 
@@ -161,15 +172,18 @@ func Supported(console string) bool {
 // Game — la sauvegarde d'un jeu, dans un rangement. `Title` : ce que la
 // sauvegarde dit de son jeu, puis, nommée (metadata.NameSaves), le titre de
 // son jeu ; `Reference` et `Disk` disent quel jeu de la bibliothèque, et sur
-// quel disque interne ("" : la bibliothèque) ; `Path`, son chemin depuis le
+// quel disque interne ("" : la bibliothèque) — au rétro, la référence se dit
+// même quand le jeu n'est plus ici, ses états en ont une aussi ; `Path`, son chemin depuis le
 // dossier des jeux (« ps5/Astro Bot »), gardé même quand il est parti.
 type Game struct {
-	Console   string    `json:"console"`
-	ID        string    `json:"id"`
-	Title     string    `json:"title,omitempty"`
-	Reference string    `json:"reference,omitempty"`
-	Disk      string    `json:"disk,omitempty"`
-	Path      string    `json:"path,omitempty"`
+	Console   string `json:"console"`
+	ID        string `json:"id"`
+	Title     string `json:"title,omitempty"`
+	Reference string `json:"reference,omitempty"`
+	Disk      string `json:"disk,omitempty"`
+	Path      string `json:"path,omitempty"`
+	// Copy — la copie jouée d'une archive qui en tient plusieurs (KnownGame.Copy) : elle suit une carte mémoire envoyée.
+	Copy      string    `json:"copy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	SizeBytes int64     `json:"sizeBytes"`
 	// Key — l'identifiant de son jeu quand le dossier en dit un autre que son nom (layout.key) : metadata.NameSaves
@@ -177,8 +191,12 @@ type Game struct {
 	Key string `json:"-"`
 }
 
-// consoleDir — `streamex/<console>` d'un rangement.
+// consoleDir — `streamex/<console>` d'un rangement ; sa racine pour le rétro.
 func consoleDir(tree, console string) string {
+	if Retro(console) {
+		return tree
+	}
+
 	return filepath.Join(tree, "streamex", console)
 }
 
@@ -187,29 +205,30 @@ func consoleDir(tree, console string) string {
 func roots(dir, console string) map[string][]string {
 	found := map[string][]string{}
 	layout := layouts[console]
-	for _, file := range layout.files {
+	for _, file := range layout.disk {
 		if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(file))); err == nil && info.Mode().IsRegular() {
 			found[XboxDisk] = append(found[XboxDisk], file)
 		}
 	}
-	for _, parent := range layout.parents {
-		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(parent)))
-		for _, match := range matches {
-			entries, err := os.ReadDir(match)
-			if err != nil {
-				continue
-			}
-			for _, entry := range entries {
-				if !entry.IsDir() {
-					continue
-				}
-				if id := layout.idOf(entry.Name()); id != "" {
-					relative, _ := filepath.Rel(dir, filepath.Join(match, entry.Name()))
-					found[id] = append(found[id], filepath.ToSlash(relative))
+	collect := func(parents []string, kept func(os.DirEntry) bool) {
+		for _, parent := range parents {
+			matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(parent)))
+			for _, match := range matches {
+				entries, _ := os.ReadDir(match)
+				for _, entry := range entries {
+					if !kept(entry) {
+						continue
+					}
+					if id := layout.idOf(entry.Name()); id != "" {
+						relative, _ := filepath.Rel(dir, filepath.Join(match, entry.Name()))
+						found[id] = append(found[id], filepath.ToSlash(relative))
+					}
 				}
 			}
 		}
 	}
+	collect(layout.parents, os.DirEntry.IsDir)
+	collect(layout.files, func(entry os.DirEntry) bool { return entry.Type().IsRegular() })
 
 	return found
 }
@@ -222,7 +241,8 @@ func Has(tree, console, id string) bool {
 	}
 	dir := consoleDir(tree, console)
 	for _, relative := range roots(dir, console)[id] {
-		if _, latest := measure(filepath.Join(dir, filepath.FromSlash(relative))); !latest.IsZero() {
+		full := filepath.Join(dir, filepath.FromSlash(relative))
+		if _, latest := measure(full); !latest.IsZero() && !(layouts[console].retro && blank(console, full)) {
 			return true
 		}
 	}
@@ -237,32 +257,11 @@ func Has(tree, console, id string) bool {
 // partie arrêtée avant que le jeu écrive quoi que ce soit laisse son dossier
 // vide, qui disait « Continuer » sur la fiche et une date du 1er janvier de
 // l'an 1 dans l'engrenage. Il reste sur le disque ; l'émulateur s'en sert dès
-// qu'il écrit.
+// qu'il écrit. Une carte mémoire neuve non plus (blank.go).
 func Games(tree string) []Game {
 	games := []Game{}
-	for _, console := range Consoles() {
-		dir := consoleDir(tree, console)
-		for id, paths := range roots(dir, console) {
-			game := Game{Console: console, ID: id}
-			for _, relative := range paths {
-				full := filepath.Join(dir, filepath.FromSlash(relative))
-				size, latest := measure(full)
-				game.SizeBytes += size
-				if latest.After(game.UpdatedAt) {
-					game.UpdatedAt = latest
-				}
-				if game.Title == "" && layouts[console].title != nil {
-					game.Title = layouts[console].title(full)
-				}
-				if game.Key == "" && layouts[console].key != nil {
-					game.Key = layouts[console].key(full)
-				}
-			}
-			if game.UpdatedAt.IsZero() {
-				continue
-			}
-			games = append(games, game)
-		}
+	for _, console := range append(Consoles(), retroConsoles...) {
+		games = append(games, gamesOf(tree, console)...)
 	}
 	sort.Slice(games, func(i, j int) bool {
 		if games[i].Console != games[j].Console {
@@ -271,6 +270,37 @@ func Games(tree string) []Game {
 
 		return games[i].ID < games[j].ID
 	})
+
+	return games
+}
+
+// gamesOf — les jeux d'une console qui ont une sauvegarde, sans ordre.
+func gamesOf(tree, console string) []Game {
+	games := []Game{}
+	dir := consoleDir(tree, console)
+	for id, paths := range roots(dir, console) {
+		game := Game{Console: console, ID: id}
+		for _, relative := range paths {
+			if layouts[console].retro && path.Dir(relative) == sramDir(console) {
+				game.Reference = id
+			}
+			full := filepath.Join(dir, filepath.FromSlash(relative))
+			size, latest := measure(full)
+			game.SizeBytes += size
+			if latest.After(game.UpdatedAt) && !(layouts[console].retro && blank(console, full)) {
+				game.UpdatedAt = latest
+			}
+			if game.Title == "" && layouts[console].title != nil {
+				game.Title = layouts[console].title(full)
+			}
+			if game.Key == "" && layouts[console].key != nil {
+				game.Key = layouts[console].key(full)
+			}
+		}
+		if !game.UpdatedAt.IsZero() {
+			games = append(games, game)
+		}
+	}
 
 	return games
 }
@@ -303,31 +333,28 @@ func belongs(console, id, name string) bool {
 		return false
 	}
 	layout := layouts[console]
-	for _, file := range layout.files {
+	for _, file := range layout.disk {
 		if name == file && id == XboxDisk {
 			return true
 		}
 	}
 	parts := strings.Split(name, "/")
-	for _, parent := range layout.parents {
+	under := func(parent string) bool {
 		pattern := strings.Split(parent, "/")
 		if len(parts) <= len(pattern) {
-			continue
+			return false
 		}
-		matched := true
 		for index, segment := range pattern {
 			if ok, _ := path.Match(segment, parts[index]); !ok || strings.HasPrefix(parts[index], ".") {
-				matched = false
-
-				break
+				return false
 			}
 		}
-		if matched && layout.idOf(parts[len(pattern)]) == id {
-			return true
-		}
+
+		return layout.idOf(parts[len(pattern)]) == id
 	}
 
-	return false
+	return slices.ContainsFunc(layout.parents, under) ||
+		slices.ContainsFunc(layout.files, func(parent string) bool { return len(parts) == strings.Count(parent, "/")+2 && under(parent) })
 }
 
 // WriteArchive — la sauvegarde d'un jeu, en zip, ses chemins relatifs au
@@ -360,7 +387,7 @@ func WriteArchive(out io.Writer, tree, console, id string) error {
 			if err != nil {
 				return err
 			}
-			file, err := os.Open(full)
+			file, err := storage.OpenWritten(full)
 			if err != nil {
 				return err
 			}
@@ -442,16 +469,8 @@ func extract(entry *zip.File, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	out, err := os.Create(target)
-	if err != nil {
+	if _, err := storage.WriteFrom(target, source, 0o644); err != nil {
 		return err
-	}
-	_, copyErr := io.Copy(out, source)
-	if closeErr := out.Close(); copyErr == nil {
-		copyErr = closeErr
-	}
-	if copyErr != nil {
-		return copyErr
 	}
 
 	return os.Chtimes(target, time.Now(), entry.Modified)
@@ -480,7 +499,7 @@ func replaceGame(dir, staging, console, id string) error {
 
 // stage — la sauvegarde d'un jeu de `from`, copiée dans un dossier de
 // préparation sous `to` (le même disque : la mise en place est un renommage).
-// `profile` non vide range une sauvegarde Switch sous ce profil ; quand deux
+// `profile` non vide range une sauvegarde de Switch ou de Switch 2 sous ce profil ; quand deux
 // profils de la source ont le même jeu, le plus récent l'emporte.
 func stage(from, to, console, id, profile string) (string, error) {
 	paths := roots(from, console)[id]
@@ -530,13 +549,14 @@ func stage(from, to, console, id, profile string) (string, error) {
 	return staging, nil
 }
 
-// SwitchProfile — le profil de l'émulateur Switch d'un rangement : le premier
+// SwitchProfile — le profil de l'émulateur d'un rangement, à la Switch ou à la
+// Switch 2 (`console`) : le premier
 // de `profiles.dat`, tel que la NAND nomme son dossier — l'UUID lu comme deux
 // entiers de 64 bits, le haut d'abord (« Eden »,
 // `CB4433B032A5AC306FD0DCCA511C514B` sur la dev). Vide quand l'émulateur n'en
 // a pas encore créé : une sauvegarde garde alors le profil d'où elle vient.
-func SwitchProfile(tree string) string {
-	raw, err := os.ReadFile(filepath.Join(consoleDir(tree, "switch"),
+func SwitchProfile(tree, console string) string {
+	raw, err := os.ReadFile(filepath.Join(consoleDir(tree, console),
 		"nand", "system", "save", "8000000000000010", "su", "avators", "profiles.dat"))
 	if err != nil {
 		return ""
@@ -584,8 +604,8 @@ func Backup(savesRoot, username, console, id string) error {
 }
 
 // Restore — la sauvegarde d'un jeu d'une copie remise dans le principal, à la
-// place de la sienne, qui part d'abord dans `local`. La Switch la range sous
-// le profil d'ici.
+// place de la sienne, qui part d'abord dans `local`. La Switch et la Switch 2
+// la rangent sous le profil d'ici.
 //
 // LA COPIE EST PRÉPARÉE AVANT LE BACKUP : restaurer depuis `local` lui-même
 // échange les deux versions au lieu de perdre celle qu'on restaure.
@@ -607,7 +627,7 @@ func Restore(savesRoot, username, source, console, id string) error {
 	to := consoleDir(principal, console)
 	profile := ""
 	if layouts[console].profile {
-		profile = SwitchProfile(principal)
+		profile = SwitchProfile(principal, console)
 	}
 	staging, err := stage(consoleDir(from, console), to, console, id, profile)
 	if err != nil {
@@ -615,7 +635,8 @@ func Restore(savesRoot, username, source, console, id string) error {
 	}
 	defer os.RemoveAll(staging)
 
-	if len(roots(to, console)[id]) > 0 {
+	// Une carte neuve n'a rien à mettre de côté : elle prendrait la place du backup qu'on restaure.
+	if Has(principal, console, id) {
 		if err := Backup(savesRoot, username, console, id); err != nil {
 			return err
 		}

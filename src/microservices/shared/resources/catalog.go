@@ -122,6 +122,8 @@ type Catalog struct {
 	data    persisted
 	sources map[int64]storage.Source
 	changed chan struct{}
+	// heard — la dernière fois que chaque source a répondu à la copie d'un jeu (shelfOf).
+	heard map[int64]time.Time
 }
 
 // New — le catalogue de `dataDir`, relu s'il a déjà été fait. `name` rend le nom du serveur au moment de servir.
@@ -132,6 +134,7 @@ func New(st *Store, dataDir string, name func() string) *Catalog {
 		dataDir: dataDir,
 		name:    name,
 		sources: map[int64]storage.Source{},
+		heard:   map[int64]time.Time{},
 		changed: make(chan struct{}),
 		data:    persisted{Found: map[int64]*found{}, States: map[int64]State{}},
 	}
@@ -238,6 +241,7 @@ func (c *Catalog) Forget(id int64, drop bool) {
 	c.mu.Lock()
 	source := c.sources[id]
 	delete(c.sources, id)
+	delete(c.heard, id)
 	if drop {
 		delete(c.data.Found, id)
 		delete(c.data.States, id)
@@ -463,6 +467,7 @@ func (c *Catalog) Failed(id int64, err error) {
 	state := c.data.States[id]
 	state.Error, state.Problem = err.Error(), classify(err)
 	c.data.States[id] = state
+	delete(c.heard, id)
 	slog.Warn("une source n'a pas pu servir", "source", id, "error", err)
 	c.saveLocked()
 }

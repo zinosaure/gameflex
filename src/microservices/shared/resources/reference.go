@@ -43,6 +43,12 @@ func (c *Catalog) Has(id int64, consoleID, reference string) bool {
 	return false
 }
 
+// GameKey — ce qui désigne un jeu de cette ressource pour sa copie ici (gamecopy.Options.Origin) : arrêtée, elle ne se reprend
+// qu'avec lui.
+func GameKey(id int64, consoleID, reference string) string {
+	return "res:" + strconv.FormatInt(id, 10) + "|" + consoleID + "|" + reference
+}
+
 // ServeGame — un jeu servi depuis la ressource `id` et elle seule (le Catalogue : le ticket désigne sa ressource) ;
 // faux si elle ne le porte pas.
 func (c *Catalog) ServeGame(w http.ResponseWriter, r *http.Request, id int64, consoleID, reference string, fail func(status int, code, message string)) bool {

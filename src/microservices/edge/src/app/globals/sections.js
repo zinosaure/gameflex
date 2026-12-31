@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext } from "react";
 
 // LA COULEUR D'UNE SECTION EST SON SENS (chantier 81, §4 ; le porteur, 2026-11-25 : « juste par la couleur de la section
 // on doit savoir ce que ça veut dire ») : la couleur dit ce que la section FAIT, pas de quoi elle parle, et les pastilles
@@ -13,11 +13,9 @@ export const SENSES = {
     play: "green", // jouer, ouvrir, télécharger (success)
 };
 
-// La couleur de la section où se trouve une ligne : la sienne quand elle n'en donne pas. Le contexte se lit toujours :
-// derrière un `||`, un hook sauté quand la ligne donne sa couleur changerait l'ordre des hooks d'un rendu à l'autre.
-export const SenseTone = createContext(null);
-export const useSenseTone = (given) => {
-    const sense = useContext(SenseTone);
+// LE TITRE DE LA PAGE, ET SI ELLE A DÉJÀ DIT CE QU'ELLE PERMET (shell/Page.jsx) : une section du même nom ne le répète pas
+// (Section.jsx).
+export const PageHeading = createContext({ title: null, told: false });
 
-    return given || sense || "slate";
-};
+// La couleur de la section où se trouve une ligne : posée par Section.jsx, ôtée par Sheet.jsx, lue par NavRow.jsx.
+export const SenseTone = createContext(null);

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,25 +34,46 @@ import (
 // puisque le fichier appartient déjà à celui qui l'a écrit. Échouer bruyamment
 // transformerait un non-problème en erreur de téléchargement.
 func AdoptParentOwner(path string) {
-	parent, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		return
+	if uid, gid, ok := Owner(filepath.Dir(path)); ok {
+		give(path, uid, gid, os.Stat, os.Chown)
 	}
-	wanted, ok := parent.Sys().(*syscall.Stat_t)
+}
+
+// Owner — à qui est un fichier ou un dossier ; ok faux quand il n'existe pas.
+func Owner(path string) (uid, gid int, ok bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return
+		return 0, 0, false
 	}
 
-	// Déjà au bon propriétaire : ne pas appeler `chown` pour rien, et ne pas
-	// journaliser un échec qui n'aurait aucun sens sur un système sans droits.
-	if current, err := os.Stat(path); err == nil {
-		if mine, ok := current.Sys().(*syscall.Stat_t); ok &&
-			mine.Uid == wanted.Uid && mine.Gid == wanted.Gid {
+	return int(owner.Uid), int(owner.Gid), true
+}
+
+// GiveTree — un dossier et tout ce qu'il contient, à ce propriétaire. Un lien change de main sans être suivi : ce qu'il montre n'est pas
+// dans ce dossier. Un disque qui ne change pas de propriétaire garde le sien (voir AdoptParentOwner).
+func GiveTree(root string, uid, gid int) {
+	_ = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			give(path, uid, gid, os.Lstat, os.Lchown)
+		}
+
+		return nil
+	})
+}
+
+// give — déjà au bon propriétaire : ne pas appeler `chown` pour rien, et ne pas
+// journaliser un échec qui n'aurait aucun sens sur un système sans droits.
+func give(path string, uid, gid int, stat func(string) (os.FileInfo, error), chown func(string, int, int) error) {
+	if info, err := stat(path); err == nil {
+		if owner, ok := info.Sys().(*syscall.Stat_t); ok && int(owner.Uid) == uid && int(owner.Gid) == gid {
 			return
 		}
 	}
-
-	if err := os.Chown(path, int(wanted.Uid), int(wanted.Gid)); err != nil {
+	if err := chown(path, uid, gid); err != nil {
 		slog.Debug("appartenance laissée telle quelle", "path", path, "error", err)
 	}
 }

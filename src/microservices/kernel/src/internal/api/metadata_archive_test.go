@@ -48,7 +48,7 @@ func ticketIn(t *testing.T, answer *httptest.ResponseRecorder) string {
 }
 
 // L'ARCHIVE DES MÉTADONNÉES D'UN JEU D'ICI PART PAR LE NAVIGATEUR (le Catalogue, 2026-11-16), par le vrai routeur : un
-// ticket émis sous un compte (sans jeton, 401), consommé UNE fois sans en-tête ; l'archive nomme le jeu et garde
+// ticket émis sous un compte (sans jeton, 401), présenté sans en-tête ; l'archive nomme le jeu et garde
 // `metadata/<console>/<gameid>/…` ; un jeu sans métadonnées n'a pas de ticket (404 `no_metadata`) ; le ticket d'un jeu
 // n'ouvre pas ses métadonnées.
 func TestGameMetadataArchiveOfAGameHere(t *testing.T) {
@@ -94,8 +94,8 @@ func TestGameMetadataArchiveOfAGameHere(t *testing.T) {
 			t.Fatalf("une entrée hors de %s : %v", prefix, entries)
 		}
 	}
-	if again := call(http.MethodGet, "/downloads/metadata/"+nonce, ""); again.Code != http.StatusForbidden {
-		t.Fatalf("le même ticket, deux fois = %d, attendu 403", again.Code)
+	if again := call(http.MethodGet, "/downloads/metadata/"+nonce, ""); again.Code != http.StatusOK {
+		t.Fatalf("le navigateur coupé qui redemande = %d, attendu 200", again.Code)
 	}
 
 	bare := call(http.MethodPost, "/ps3/roms/"+storage.RomID("ps3", "Nu.iso")+"/metadata/ticket", member)

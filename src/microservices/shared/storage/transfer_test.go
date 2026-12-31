@@ -94,3 +94,47 @@ func TestWithSizeAndSizeOf(t *testing.T) {
 		t.Fatalf("lecture à travers WithSize = %q / %v", content, err)
 	}
 }
+
+// plainOpener — une source qui ne sait que lire depuis le début ; resuming, une qui sait reprendre.
+type plainOpener struct{ content string }
+
+func (source plainOpener) Open(string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(source.content)), nil
+}
+
+type resuming struct {
+	plainOpener
+	asked int64
+}
+
+func (source *resuming) OpenAt(_ string, offset int64) (io.ReadCloser, error) {
+	source.asked = offset
+
+	return io.NopCloser(strings.NewReader(source.content[offset:])), nil
+}
+
+// LIRE UN FICHIER À PARTIR D'UN ENDROIT (`#998`) : la source qui sait reprendre reprend, l'autre lit jusque-là ; au-delà de la
+// fin, une erreur.
+func TestAFileIsReadFromWhereACopyStopped(t *testing.T) {
+	source := &resuming{plainOpener: plainOpener{"0123456789"}}
+	for _, check := range []struct {
+		source Opener
+		offset int64
+		want   string
+	}{{source, 4, "456789"}, {source, 0, "0123456789"}, {plainOpener{"0123456789"}, 7, "789"}} {
+		body, err := OpenAt(check.source, "jeu.bin", check.offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(body); string(got) != check.want {
+			t.Errorf("à partir de %d : %q, attendu %q", check.offset, got, check.want)
+		}
+		body.Close()
+	}
+	if source.asked != 4 {
+		t.Fatalf("la source qui sait reprendre a été demandée à %d", source.asked)
+	}
+	if _, err := OpenAt(plainOpener{"court"}, "jeu.bin", 50); err == nil {
+		t.Fatal("au-delà de la fin")
+	}
+}

@@ -217,6 +217,7 @@ LABEL gameflex.emulator.file=${KYTY_FILE} \
 COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/bin/unpack-emulator
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 # FFmpeg, que streamex charge — en bibliothèques partagées, sa licence (la
 # LGPL) le veut ainsi — et sa source (voir streamex/src/Dockerfile).
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/
@@ -242,8 +243,7 @@ COPY src/microservices/runtimes/streamex/consoles/ps5/adapter.json /opt/adapter.
 
 # La manette annoncée à l'invité : une DualSense, puisque c'est une PS5.
 ENV STREAMEX_PAD_VENDOR=0x054c \
-    STREAMEX_PAD_PRODUCT=0x0ce6 \
-    STREAMEX_PAD_NAME="Sony Interactive Entertainment DualSense Wireless Controller"
+    STREAMEX_PAD_PRODUCT=0x0ce6
 
 # LE MAPPING DEVINÉ PAR SDL EST FAUX POUR NOTRE PAD, et il l'est d'une façon
 # très reconnaissable : Kyty embarque SDL en statique, base de mappings

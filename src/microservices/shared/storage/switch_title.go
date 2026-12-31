@@ -122,6 +122,54 @@ func (title switchTitle) better(raw uint64) switchTitle {
 	return candidate
 }
 
+// NUPTitle — L'IDENTIFIANT D'UN `.nup` DE LA SWITCH 2 (`#1081`), le conteneur de Lichii : un jeu, ses mises à jour et ses contenus. Il l'écrit en
+// clair, sans clé : son en-tête (« NUP\x01 ») dit où commence sa table (« TOC\x01 »), qui range ses titres dès 0x30, l'identifiant d'abord. `path` :
+// le fichier, ou le dossier du jeu ; "" quand ce n'en est pas un.
+//
+// IL NE SERT QU'À TROUVER SA SAUVEGARDE (metadata.SaveKey) : GameTitleID ne le rend pas. Les métadonnées d'un `.nup` sont sous sa référence dans
+// chaque version publiée ; elles suivraient un nouvel identifiant (metadata.MoveReferenceFolder), et une version d'avant ne les trouverait plus sur le
+// disque que les deux partagent.
+func NUPTitle(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		entries, _ := os.ReadDir(path)
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			if title := NUPTitle(filepath.Join(path, entry.Name())); title != "" {
+				return title
+			}
+		}
+
+		return ""
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".nup") {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	header, table := make([]byte, 0x10), make([]byte, 0x38)
+	if _, err := file.ReadAt(header, 0); err != nil || string(header[:4]) != "NUP\x01" {
+		return ""
+	}
+	if _, err := file.ReadAt(table, int64(binary.LittleEndian.Uint64(header[8:]))); err != nil || string(table[:4]) != "TOC\x01" {
+		return ""
+	}
+	title := switchTitle{}.better(binary.LittleEndian.Uint64(table[0x30:]))
+	if title.id == 0 {
+		return ""
+	}
+
+	return title.String()
+}
+
 var switchTitles = struct {
 	sync.Mutex
 	byFile map[string]switchTitle

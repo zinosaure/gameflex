@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,15 +16,16 @@ import (
 	"gameflex/facade"
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/resources"
-	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 
 	"github.com/go-chi/chi/v5"
 )
 
 // LES RESSOURCES EXTERNES (Samba, WebDAV, kDrive, FTP, SFTP ; `#808`, 2026-11-20) — gameflex-federation intégré à
 // GameFlex : « Un serveur Gameflex peut faire office de serveur fédéré seul » (le porteur). Réglages › Ressources les
-// ajoute (edge : settings/people/Resources.jsx) ; leurs sections s'ajoutent au listing que ce serveur sert à ses amis,
+// ajoute (edge : admin/Extension.jsx) ; leurs sections s'ajoutent au listing que ce serveur sert à ses amis,
 // DERRIÈRE la bibliothèque et les disques internes — un élément qu'ils ont déjà n'est pas repris —, et un ami télécharge
 // ce qu'elles seules portent par les routes habituelles (`/roms`, `/bios`, `/cores`, `/bundles`, `/patches`,
 // `/params`), servi depuis la meilleure de ses copies. Leurs jeux ne se lancent pas ici : comme ceux d'un partage, ils
@@ -269,6 +269,7 @@ func (server *Server) serveResourceRoms(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	items, where := catalog.Games(id, consoleID)
+	paused := server.pausedCopies(consoleID)
 	needle := strings.ToLower(strings.TrimSpace(query))
 	roms := []retro_files.RomEntry{}
 	for index, item := range items {
@@ -286,15 +287,16 @@ func (server *Server) serveResourceRoms(w http.ResponseWriter, r *http.Request, 
 		if _, _, _, err := server.findRom(r.Context(), consoleID, item.ID); err == nil {
 			rom.Here = true
 		}
+		rom.Paused = pausedOf(paused, resources.GameKey(id, consoleID, item.ID))
 		roms = append(roms, rom)
 	}
 	writeJSON(w, http.StatusOK, roms)
 }
 
 // handleResourceStorageImport — POST /api/v1/retrogaming/resources/{id}/storage/roms (administrateur, par la file des
-// jeux, commande `download` route `resource`) : un jeu d'une ressource copié dans la bibliothèque — le fichier tel
-// quel, ou le dossier zippé par la ressource et déplié ici, comme le jeu d'un ami (importIntoLibrary). Les jeux
-// seulement : les BIOS, cœurs et correctifs d'une ressource se prêtent aux amis, ils ne s'importent pas encore d'ici.
+// jeux, commande `download` route `resource`) : un jeu d'une ressource copié dans la bibliothèque, fichier par fichier, sous
+// le nom qu'il y porte, comme le jeu d'un jumeau (copyGame). Les jeux seulement : les BIOS, cœurs et correctifs d'une
+// ressource se prêtent aux amis, ils ne s'importent pas encore d'ici.
 func (server *Server) handleResourceStorageImport(w http.ResponseWriter, r *http.Request) {
 	_, catalog, err := server.externalResources()
 	if err != nil {
@@ -315,11 +317,8 @@ func (server *Server) handleResourceStorageImport(w http.ResponseWriter, r *http
 		return
 	}
 	var body struct {
-		ConsoleID string   `json:"consoleId"`
-		Reference string   `json:"reference"`
-		Title     string   `json:"title"`
-		Files     []string `json:"files"`
-		Folder    bool     `json:"folder"`
+		ConsoleID string `json:"consoleId"`
+		Reference string `json:"reference"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "corps illisible")
@@ -338,37 +337,37 @@ func (server *Server) handleResourceStorageImport(w http.ResponseWriter, r *http
 
 		return
 	}
-	// Le nom du fichier écrit ici est DÉRIVÉ du titre, puis vérifié — jamais recopié tel quel.
-	files := body.Files
-	if body.Folder {
-		files = nil
-	}
-	name, err := storage.RomFileName(body.Title, files)
+	shelf, err := catalog.Shelf(body.ConsoleID, body.Reference, id, true)
 	if err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", err.Error())
+		failure := remote.CopyFailure(err)
+		writeErrorCode(w, failure.Status, failure.Code, failure.Message)
 
 		return
 	}
-	target := filepath.Join(server.retroRomsRoot(), body.ConsoleID, name)
-	if _, err := os.Stat(target); err == nil {
-		writeErrorCode(w, http.StatusConflict, "already_installed", "ce fichier existe déjà : le supprimer d'abord pour en reprendre une version")
-
-		return
-	}
-	open := func() (io.ReadCloser, error) {
-		in, _, err := catalog.Open(listing.Roms, body.ConsoleID, body.Reference, id)
-
-		return in, err
-	}
-	written, err := importIntoLibrary(r.Context(), open, target, zipPolicyFor(listing.Roms, name, body.Files, body.Folder))
+	name, written, err := server.copyGame(r.Context(), gamecopy.Shelved(shelf), body.ConsoleID, resources.GameKey(id, body.ConsoleID, body.Reference))
 	if err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "resource_unavailable", err.Error())
+		failure := remote.CopyFailure(err)
+		writeErrorCode(w, failure.Status, failure.Code, failure.Message)
 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"section": listing.Roms, "consoleId": body.ConsoleID, "name": name, "sizeBytes": written, "source": resource.Name,
 	})
+}
+
+// handleResourceCopyDiscard — DELETE /api/v1/retrogaming/resources/{id}/storage/roms?consoleId=&reference= (administrateur) : ce qui
+// est descendu d'un jeu d'une ressource, sa copie arrêtée en route, s'efface, comme celle d'un jumeau.
+func (server *Server) handleResourceCopyDiscard(w http.ResponseWriter, r *http.Request) {
+	id, ok := resourceID(r)
+	_, reference, parsed := resources.ParseReference(r.URL.Query().Get("reference"))
+	if !ok || !parsed {
+		writeErrorCode(w, http.StatusBadRequest, "bad_request", "consoleId and reference are required")
+
+		return
+	}
+	consoleID := r.URL.Query().Get("consoleId")
+	server.discardCopy(w, consoleID, resources.GameKey(id, consoleID, reference))
 }
 
 // handleLentResources — GET /api/v1/retrogaming/resources/catalog (tout compte) : les ressources telles que le Catalogue

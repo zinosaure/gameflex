@@ -118,16 +118,6 @@ func v4ControllerName(slot int) string {
 	return username
 }
 
-// v4Players — combien de personnes tiennent une place, selon la file ; -1
-// sans file.
-func v4Players() int {
-	if v4 == nil {
-		return -1
-	}
-
-	return len(v4.Host.Snapshot().Players)
-}
-
 func registerV4Routes(mux *http.ServeMux) {
 	v4.Routes(mux, "/v4")
 }

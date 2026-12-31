@@ -7,7 +7,10 @@
 // the SERVICE that streams them, not by display category.
 package consoles
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Method groups a console by the service that serves it — the frontend's
 // buildMenuItems (index.js) routes each group to its own section.
@@ -32,15 +35,12 @@ const (
 )
 
 type Console struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Publisher string   `json:"publisher"`
-	Method    string   `json:"method"`
-	Cores     []string `json:"cores"`
-	// Ports — ceux de ses cœurs qui sont des ports (ports.go, chantier 91), posés par List et All : le préréglage les
-	// propose parmi ses émulateurs, en « … (streamex - ports) » ou « - ports-mobile », grisés pour un jeu qu'ils n'acceptent pas.
-	Ports      []ConsolePort `json:"ports,omitempty"`
-	MaxPlayers int           `json:"maxPlayers"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Publisher  string   `json:"publisher"`
+	Method     string   `json:"method"`
+	Cores      []string `json:"cores"`
+	MaxPlayers int      `json:"maxPlayers"`
 	// Extensions — les extensions de fichier de cette console, en minuscules
 	// et sans le point. Servent de SECONDE vérification au scanner : le
 	// dossier dit à quelle console un jeu appartient, l'extension le
@@ -91,17 +91,14 @@ type Console struct {
 	// CE QUE CETTE LISTE NE SAIT PAS DIRE, et qu'il faut savoir avant de s'y
 	// fier :
 	//
-	//   - la PS2 exige un vrai dump, mais N'IMPORTE LEQUEL — leurs noms
-	//     portent la région et la révision (ps2-0230a-20080220.bin…), et il y
-	//     en a des dizaines. Nommer les uns exclurait les autres, donc elle
-	//     reste vide ici et l'écran ne peut annoncer que ce qui est présent.
+	//   - la PS2 exige un vrai dump, mais N'IMPORTE LEQUEL : c'est BiosAny ;
 	//   - dolphin (GameCube/Wii) ne veut pas un fichier mais un DOSSIER, son
-	//     `Sys`, dont l'absence ne se voit qu'au démarrage d'un titre Wii.
-	//
-	// Les deux méritent une forme à eux le jour où l'écran devra les dire —
-	// « au moins un fichier dans ce dossier » et « ce dossier existe » ne se
-	// modélisent pas avec une liste de noms.
+	//     `Sys`, qui vient avec lui (biosdir.InstallSystemFiles, `#1059`).
 	Bios []string `json:"bios,omitempty"`
+	// BiosAny — cette console exige un BIOS, SOUS N'IMPORTE QUEL NOM : au moins un fichier dans son dossier (`#1062`). Les dumps de la PS2
+	// portent leur région et leur révision (ps2-0230a-20080220.bin…), et il y en a des dizaines : en nommer quelques-uns exclurait les autres.
+	// Rien ne le disait, et sur un serveur neuf un jeu PS2 s'arrêtait sur « retro_load_game returned false ».
+	BiosAny bool `json:"biosAny,omitempty"`
 	// BiosOptional — les fichiers qui AMÉLIORENT cette console sans être
 	// exigés pour démarrer (#161, demandé le 2026-09-17).
 	//
@@ -199,6 +196,15 @@ type Console struct {
 	// Steam et ses jeux — ne se refait pas seul ; il se garde dans installs/<id>/, hors du cache, et se gère par
 	// Réglages › Consoles › <console> › Installations.
 	Installs bool `json:"installs,omitempty"`
+	// GamesOf — SES JEUX SONT À D'AUTRES CONSOLES, celles-ci (« PC (Ports) », ports.go) : ceux que ses cœurs acceptent, sous la même
+	// référence. Elle n'a pas de dossier de jeux ni de BIOS (Stored) ; la fiche d'un jeu, ses images, son correctif et sa
+	// sauvegarde restent à la console du jeu. Le reste est à elle, comme pour toute console.
+	GamesOf []string `json:"gamesOf,omitempty"`
+	// Pad — LA MANETTE D'UNE CONSOLE QUI N'EN A PAS À ELLE (PadOf) : un jeu PC ou Steam entend toujours la Xbox 360 que son
+	// image présente, quel que soit le dessin ; d'office celui de la PlayStation 5 (le porteur, 2026-12-28, `#1034`). Chaque
+	// joueur en choisit un autre pour un jeu, dans son navigateur (edge, engine/stream/streamex/pc-games.js) : le serveur n'en
+	// sait rien.
+	Pad string `json:"-"`
 	// Enabled, not exported to JSON (see List) — a disabled entry's data is
 	// kept here rather than deleted so it's ready to flip on rather than
 	// re-author from scratch, same spirit as consoles.js's own commented-out
@@ -374,7 +380,7 @@ var registry = []Console{
 	// (relevé sur une vraie session). Proposer un cœur qui abat sa session à
 	// coup sûr ne rend service à personne : il revient le jour où il tient
 	// debout.
-	{ID: "ps2", Name: "PlayStation 2", Publisher: "Sony", Year: 2000, Method: MethodRetroGaming, Cores: []string{"pcsx2"}, MaxPlayers: 4, Extensions: []string{"iso", "chd", "cso", "bin", "cue"}, Analog: true, Enabled: true},
+	{ID: "ps2", Name: "PlayStation 2", Publisher: "Sony", Year: 2000, Method: MethodRetroGaming, Cores: []string{"pcsx2"}, MaxPlayers: 4, Extensions: []string{"iso", "chd", "cso", "bin", "cue"}, Analog: true, BiosAny: true, Enabled: true},
 	{ID: "psp", Name: "PlayStation Portable (PSP)", Publisher: "Sony", Year: 2004, Method: MethodRetroGaming, Cores: []string{"ppsspp"}, MaxPlayers: 1, Extensions: []string{"iso", "cso", "pbp", "chd"}, Width: 480, Height: 272, Analog: true, Enabled: true},
 	// LE FIRMWARE EST DÉCLARÉ, parce que l'interface doit pouvoir dire qu'il
 	// manque AVANT de lancer (#161, demandé le 2026-09-17).
@@ -395,7 +401,11 @@ var registry = []Console{
 	// stays 1 until joiners are ported to that runtime ») ; streamex l'ignorait
 	// alors et en donnait quatre. Il l'a lu le 2026-10-09 (#278), et la PS3
 	// s'est retrouvée à une place — relevé le jour même par le porteur.
-	{ID: "ps3", Name: "PlayStation 3", Publisher: "Sony", Year: 2006, Method: MethodStreamex, Cores: []string{"RPCS3 (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Bios: []string{"PS3UPDAT.PUP"}, Enabled: true},
+	//
+	// SES FORMATS SE DÉCLARENT, comme ceux de toute console récente (`#1068`) : ce que lit sa fiche (consoles/ps3/rpcs3/adapter.json). Un jeu PS3 se
+	// range aussi DÉBALLÉ, son programme dans `PS3_GAME/USRDIR/`. Sans extension déclarée, le PC et le téléphone prenaient pour jeu le premier fichier
+	// de son dossier, `PS3_DISC.SFB`, et l'émulateur le refusait ; un fichier quelconque posé à côté se listait pour un jeu.
+	{ID: "ps3", Name: "PlayStation 3", Publisher: "Sony", Year: 2006, Method: MethodStreamex, Cores: []string{"RPCS3 (streamex)"}, MaxPlayers: 4, Extensions: []string{"iso", "pkg"}, Width: 1280, Height: 720, Bios: []string{"PS3UPDAT.PUP"}, Enabled: true},
 	// LES MODULES SYSTÈME DE LA CONSOLE, FACULTATIFS — la liste « Firmware
 	// files » du README de shadPS4 0.19.0, dans son ordre. Sans eux, shadPS4
 	// imite chaque bibliothèque (HLE) ; avec eux, il charge la vraie, tirée de
@@ -456,14 +466,12 @@ var registry = []Console{
 	// libre depuis le 2026-10-17 (amont, « Support multiple controllers for
 	// local multiplayer »), compris dans la version du serveur. Les joueurs 2
 	// à 4 y sont des invités, sans profil ni trophées. Le téléphone reste à un.
-	// SON SECOND CŒUR EST UN PORT (chantier 91, ports.go) : AstroHybrid, que le
-	// préréglage propose en « AstroHybrid (streamex - ports) » pour les jeux qu'il accepte.
-	{ID: "ps5", Name: "PlayStation 5", Publisher: "Sony", Year: 2020, Method: MethodStreamex, Cores: []string{"KytyPS5 (streamex)", "AstroHybrid (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true, Extensions: []string{"elf", "zar"}},
+	{ID: "ps5", Name: "PlayStation 5", Publisher: "Sony", Year: 2020, Method: MethodStreamex, Cores: []string{"KytyPS5 (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true, Extensions: []string{"elf", "zar"}},
 	// wiiu — streamex + Cemu. Comme switch/ps3/xbox, le champ Cores est une
 	// ÉTIQUETTE d'affichage pour le sélecteur (il ne doit pas être vide, voir
 	// le commentaire de switch juste en dessous) : le cœur n'est pas un .so
 	// libretro ici mais un émulateur entier dans son conteneur.
-	{ID: "wiiu", Name: "Nintendo Wii U", Publisher: "Nintendo", Year: 2012, Method: MethodStreamex, Cores: []string{"Cemu (streamex)"}, MaxPlayers: 2, Width: 1280, Height: 720, Extensions: []string{"wux", "wud", "wua", "rpx"}, Bios: []string{"keys.txt"}, Experimental: ExperimentalFirmware, Enabled: true},
+	{ID: "wiiu", Name: "Nintendo Wii U", Publisher: "Nintendo", Year: 2012, Method: MethodStreamex, Cores: []string{"Cemu (streamex)"}, MaxPlayers: 2, Width: 1280, Height: 720, Extensions: []string{"wux", "wud", "wua", "iso", "rpx"}, Bios: []string{"keys.txt"}, Experimental: ExperimentalFirmware, Enabled: true},
 	// switch — streamex + Citron, et Eden en second. The Cores field is a display label for the
 	// picker (it must not be empty: Games.jsx's GameDetailPanel fills its
 	// dropdown from this list); for MethodRetroGaming consoles the same
@@ -510,7 +518,7 @@ var registry = []Console{
 	// (streamex), le même doigt est un clic absolu dans la fenêtre d'Eden
 	// (`ma`) : sa manette, en cemuhook, atteint AUSSI le jeu derrière le
 	// clavier — B y efface une lettre et fait revenir le jeu en arrière.
-	{ID: "switch", Name: "Nintendo Switch", Publisher: "Nintendo", Year: 2017, Method: MethodStreamex, Cores: []string{"Eden (streamex)", "Citron (streamex)"}, MaxPlayers: 8, Width: 1280, Height: 720, Bios: []string{"prod.keys"}, BiosOptional: []string{"title.keys"}, Touch: true, Experimental: ExperimentalHeavy, Enabled: true},
+	{ID: "switch", Name: "Nintendo Switch", Publisher: "Nintendo", Year: 2017, Method: MethodStreamex, Cores: []string{"Eden (streamex)", "Citron (streamex)"}, MaxPlayers: 8, Extensions: []string{"xci", "nsp"}, Width: 1280, Height: 720, Bios: []string{"prod.keys"}, BiosOptional: []string{"title.keys"}, Touch: true, Experimental: ExperimentalHeavy, Enabled: true},
 	// switch2 — streamex + Lichii (#644, 2026-11-11), un fork d'Eglantine (lui-même
 	// fork d'Eden) qui lit les jeux de la Switch 2 : ses clés dans bios/switch2/,
 	// ses jeux dans roms/switch2/. Très expérimental, comme son émulateur. Ses
@@ -572,32 +580,35 @@ var registry = []Console{
 	//
 	// `cromwell_1024.bin`, présent sur certains disques, n'est référencé par
 	// aucun code : ce n'est pas une exigence, donc il n'est pas déclaré.
-	{ID: "xbox", Name: "Xbox", Publisher: "Microsoft", Year: 2001, Method: MethodStreamex, Cores: []string{"xemu (streamex)"}, MaxPlayers: 4, Width: 640, Height: 480, Bios: []string{"mcpx_1.0.bin", "Complex_4627.bin", "xbox_hdd.qcow2"}, Enabled: true},
+	{ID: "xbox", Name: "Xbox", Publisher: "Microsoft", Year: 2001, Method: MethodStreamex, Cores: []string{"xemu (streamex)"}, MaxPlayers: 4, Extensions: []string{"iso"}, Width: 640, Height: 480, Bios: []string{"mcpx_1.0.bin", "Complex_4627.bin", "xbox_hdd.qcow2"}, Enabled: true},
 	// xbox360 — streamex + Xenia Canary, sa version Linux (#414, branchée le
 	// 2026-10-22 avec le premier jeu de la bibliothèque, Halo 3). Le même
-	// gabarit que la Xbox : pas d'extension déclarée — un jeu est un dossier,
-	// et c'est l'adaptateur de l'image qui y trouve l'ISO —, quatre joueurs
-	// (quatre ports de manette, que Xenia ouvre par SDL), et la sortie de la
-	// console, 1280×720, qui est celle de presque tous ses jeux. Aucun
-	// firmware : Xenia n'en demande pas.
+	// gabarit que la Xbox : quatre joueurs (quatre ports de manette, que Xenia
+	// ouvre par SDL), et la sortie de la console, 1280×720, qui est celle de
+	// presque tous ses jeux. Aucun firmware : Xenia n'en demande pas. `xex` : le
+	// programme d'un jeu extrait, `default.xex` à la racine de son dossier.
 	//
 	// Le nom de l'émulateur ne doit contenir aucun nom d'invité du téléphone
 	// (xemu, rpcs3…) : le téléphone range un cœur chez l'invité dont le nom y
 	// figure (GlibcGuest.guestForCore).
-	{ID: "xbox360", Name: "Xbox 360", Publisher: "Microsoft", Year: 2005, Method: MethodStreamex, Cores: []string{"Xenia Canary (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true},
+	{ID: "xbox360", Name: "Xbox 360", Publisher: "Microsoft", Year: 2005, Method: MethodStreamex, Cores: []string{"Xenia Canary (streamex)"}, MaxPlayers: 4, Extensions: []string{"iso", "xex"}, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true},
 	{ID: "xboxone", Name: "Xbox One", Publisher: "Microsoft", Year: 2013, Method: MethodStreamex, Cores: []string{}, MaxPlayers: 2, Enabled: false},
 	// pc — les jeux Windows, déjà installés, sous Wine, DXVK et VKD3D-Proton (chantier 97, 2026-12-05). Un jeu est un
 	// dossier sous roms/pc/, tel que son magasin l'a laissé ; ce qui se lance est le premier `.exe` de sa racine
 	// (scanner.folderGame, et `scan_dir_for` de l'adaptateur). Rien ne s'installe ni ne se monte ici. Le nom de
 	// l'émulateur ne contient aucun nom d'invité du téléphone (GlibcGuest.guestForCore).
-	{ID: "pc", Name: "PC (Windows)", Publisher: "Microsoft", Year: 1995, Method: MethodStreamex, Cores: []string{"Wine (streamex)", "Proton (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Experimental: ExperimentalGeneral, Installs: true, Enabled: true, Extensions: []string{"exe", "iso"}},
+	{ID: "pc", Name: "PC (Windows)", Publisher: "Microsoft", Year: 1995, Method: MethodStreamex, Cores: []string{"Wine (streamex)", "Proton (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Experimental: ExperimentalGeneral, Installs: true, Pad: "ps5", Enabled: true, Extensions: []string{"exe", "iso"}},
 	// steam — Steam pour Linux en Big Picture (chantier 98, 2026-12-06 ; le porteur : « Tu peux rajouter Steam dans
 	// Gameflex je vais rajouter mon compte »). Une boutique (Store) : le client se télécharge chez Valve dans
 	// installs/steam/, et y installe les jeux du compte du serveur ; un jeu est son manifeste
 	// (steamapps/appmanifest_<identifiant>.acf), lancé par Steam, qui reste derrière lui. Touch, comme la console PC :
 	// un doigt posé sur l'image clique à cet endroit. Pas d'avertissement « expérimental » : il parle d'un émulateur, et
 	// Steam n'en est pas un.
-	{ID: "steam", Name: "Steam", Publisher: "Valve", Year: 2003, Method: MethodStreamex, Cores: []string{"Steam (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Store: true, Installs: true, Enabled: true, Extensions: []string{"acf"}},
+	{ID: "steam", Name: "Steam", Publisher: "Valve", Year: 2003, Method: MethodStreamex, Cores: []string{"Steam (streamex)"}, MaxPlayers: 4, Width: 1280, Height: 720, Touch: true, Store: true, Installs: true, Pad: "ps5", Enabled: true, Extensions: []string{"acf"}},
+	// ports — LES JEUX PORTÉS SUR PC (`#1102` ; le porteur, 2026-12-31 : « est-ce que tu peux ramette PC (Ports) comme console
+	// Streamex », puis « les ports sont une console apparts. Il n'y a pas que la PS5 qui est portée ») : ceux de n'importe quelle
+	// console qu'un port accepte. Retirée le 2026-11-30 (chantier 91), elle dédoublait alors chaque jeu.
+	{ID: PortsID, Name: "PC (Ports)", Publisher: "Community", Method: MethodStreamex, Cores: portCores(), GamesOf: PortSources(), MaxPlayers: 4, Width: 1280, Height: 720, Experimental: ExperimentalGeneral, Enabled: true},
 
 	// ── Consoles jouées À DISTANCE : identifiants préfixés `rp-` ──
 	//
@@ -646,7 +657,6 @@ func List() []Console {
 	out := make([]Console, 0, len(registry))
 	for _, c := range registry {
 		if c.Enabled {
-			c.Ports = portsOf(c.ID)
 			out = append(out, c)
 		}
 	}
@@ -667,9 +677,6 @@ func List() []Console {
 func All() []Console {
 	out := make([]Console, len(registry))
 	copy(out, registry)
-	for index := range out {
-		out[index].Ports = portsOf(out[index].ID)
-	}
 
 	return out
 }
@@ -693,14 +700,15 @@ func All() []Console {
 //     le registre ne déclare rien EXPRÈS — n'importe quel dump convient.
 //
 // UNE BOUTIQUE N'EN A AUCUN (Console.Store, Steam) : ses jeux s'installent par
-// son lanceur, dans installs/<id>/.
+// son lanceur, dans installs/<id>/. NI « PC (Ports) » (Console.GamesOf) : ses
+// jeux sont chez leur console.
 //
 // Lister n'est pas créer : cette fonction dit quels dossiers ont un sens, pas
 // lesquels existent. Rien ici ne supprime quoi que ce soit.
 func Stored() []Console {
 	out := make([]Console, 0, len(registry))
 	for _, console := range registry {
-		if console.Enabled && console.Method != MethodRemotePlay && !console.Store {
+		if console.Enabled && console.Method != MethodRemotePlay && !console.Store && len(console.GamesOf) == 0 {
 			out = append(out, console)
 		}
 	}
@@ -768,6 +776,25 @@ func Accepts(id, filename string) bool {
 // handleStart). Empty for a console with no working core yet.
 func CoresFor(id string) []string {
 	return byID[id].Cores
+}
+
+// ShowsOthers — cette console montre-t-elle des jeux qui sont à d'autres (Console.GamesOf) ? Un dossier à son nom n'est alors celui
+// de personne, et ses jeux sont déjà comptés chez elles.
+func ShowsOthers(id string) bool {
+	return len(byID[id].GamesOf) > 0
+}
+
+// WithShowing — ces consoles, et celles qui montrent de leurs jeux (Console.GamesOf), dans l'ordre : quand ceux de l'une changent, ceux de
+// l'autre aussi.
+func WithShowing(ids []string) []string {
+	out := append([]string{}, ids...)
+	for _, console := range registry {
+		if !slices.Contains(ids, console.ID) && slices.ContainsFunc(console.GamesOf, func(source string) bool { return slices.Contains(ids, source) }) {
+			out = append(out, console.ID)
+		}
+	}
+
+	return out
 }
 
 // IsStore — cette console est-elle une boutique et son lanceur (Console.Store, Steam) ?
@@ -939,7 +966,12 @@ func BiosRequiredFor(id string) []string {
 // lancement par la façade ou par un lien passait sans firmware (#393,
 // 2026-10-16 : « si l'émulateur n'a pas besoin du bios on doit pouvoir lancer
 // le jeu sans problème. Mais c'est manquant alors le Play devient disabled »).
+//
+// Une console qui en veut un sous n'importe quel nom (Console.BiosAny) : son dossier vide.
 func MissingRequiredBios(id string, present []string) []string {
+	if byID[id].BiosAny && len(present) == 0 {
+		return []string{"un BIOS, sous n'importe quel nom"}
+	}
 	wanted := BiosRequiredFor(id)
 	if len(wanted) == 0 {
 		return nil

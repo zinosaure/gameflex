@@ -409,7 +409,7 @@ func (server *Server) handlePublicSession(w http.ResponseWriter, r *http.Request
 
 // handleInternalWatch — GET /internal/sessions/{id}/watch : la passerelle demande, avant de donner l'image d'un flux,
 // si celui qui la demande peut la voir (`#838`). Son jeton arrive en Authorization, tel que la page l'a envoyé. 204 : il
-// peut — une partie publique, une partie que le kernel ne connaît pas (le flux d'un lancement en attente, l'intro) ; 403
+// peut — une partie publique, une partie que le kernel ne connaît pas (pas encore dans sa liste) ; 403
 // : une partie privée, et ni son propriétaire ni un administrateur de ce serveur.
 func (server *Server) handleInternalWatch(w http.ResponseWriter, r *http.Request) {
 	session, found := server.pool.Lookup(r.PathValue("id"))

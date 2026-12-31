@@ -35,9 +35,20 @@ const forcedLayout = () => {
     }
 };
 
+let laid = { width: 0, height: 0 };
+
+// LE CLAVIER D'UN TÉLÉPHONE N'EST PAS UNE AUTRE DISPOSITION : dans nos applications, il rétrécit la page par le bas (PageWindow.java). Le
+// texte et la mise en page restent ceux d'avant lui ; ce qui suit la hauteur visible remonte au-dessus.
+export const shortenedByKeyboard = () => innerWidth === laid.width && innerHeight < laid.height && Boolean(document.activeElement?.matches("input, textarea"));
+
 export function applyLayout() {
     const root = document.documentElement;
     const width = innerWidth, height = innerHeight;
+
+    if (shortenedByKeyboard()) {
+        return currentKind();
+    }
+    laid = { width, height };
     const noPointer = matchMedia("(pointer: none)").matches;
     const kind = forcedLayout() || (TV_AGENT.test(navigator.userAgent) || (noPointer && width >= 960)
         ? "tv"

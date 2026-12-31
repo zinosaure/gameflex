@@ -5,15 +5,16 @@
 // pas. » Bootstrap est donc compilé ici depuis ses sources SCSS, ses variables réglées
 // AVANT l'import — jamais ses classes surchargées après. Le thème est sombre seulement
 // (`data-bs-theme="dark"` sur <html>, public/index.html) ; l'indigo de GameFlex est la
-// couleur primaire ; boutons et champs ont un même arrondi de 6 px. Ce qui reste propre au
-// launcher (la page qui défile, la bande, le jeton de la lumière…) est dans launcher.css.
+// couleur primaire. Ce que chaque joueur choisit (la police, les couleurs, l'air, la pente) est
+// une suite de variables, dans appearance.css ; les pièces de l'interface dans pieces.css, la
+// barre du haut et les bandes dans bands.css, le front dans launcher.css, une partie dans play.css.
 
 // Les couleurs : l'indigo de GameFlex, le fond et le texte du launcher.
 $primary: #4c5df2;
 $body-bg-dark: #07080b;
 $body-color-dark: #f3f5f9;
-$body-secondary-color-dark: rgba(243, 245, 249, .76);
-$body-tertiary-color-dark: rgba(243, 245, 249, .52);
+$body-secondary-color-dark: rgba(243, 245, 249, .8);
+$body-tertiary-color-dark: rgba(243, 245, 249, .58);
 $body-secondary-bg-dark: #12151c;
 $body-tertiary-bg-dark: #0e1117;
 $border-color-dark: rgba(255, 255, 255, .09);
@@ -21,21 +22,15 @@ $border-color-translucent-dark: rgba(255, 255, 255, .12);
 $link-color-dark: #8f9dff;
 $link-hover-color-dark: #b4beff;
 
-// La police du launcher.
-$font-family-sans-serif: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+// La police choisie (appearance.css), puis celles de l'appareil pour une écriture qu'elle n'a pas.
+$font-family-sans-serif: var(--font), Roboto, "Noto Sans", "Noto Sans JP", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
 
 // UN SEUL ARRONDI, 10 px, POUR TOUT CE QUI EST ARRONDI (`$gf-radius`, exposé en `--gf-radius` à la fin de ce fichier).
-// Le porteur, 2026-11-13 : « les boutons et les form-control doivent avoir le même border-radius » ; le 2026-12-08,
-// après `#882` : « mets tous les aroundis à 10px. Celà concerne tous, que ce soit les boutons, les sections, les
-// champs, les modals (incluant skeleton), les toasts, les pastilles, etc... Tous ceux qui ont des aroundis
-// actuellement ». Le rayon de base de Bootstrap le prend à chaque taille, et la pilule aussi : les fenêtres (de
-// Skeleton comprises), les toasts, les cartes, les listes, les badges et les classes `rounded-*` le lisent. Les
-// boutons et les champs le prennent par leurs propres variables (plus bas) ; le groupe d'une section (launcher.css,
-// `.gf-list`), les boutons à icône (`ICON_BUTTON`, libs/ui.js ; `.play-round` sur l'image d'une partie), les puces
-// des lignes et la manette à l'écran par `--gf-radius`. Restent des cercles ce qui en est un, pas un arrondi :
-// l'avatar, la pastille d'état, le pouce de l'interrupteur, la roue des shaders, les touches rondes de la manette à
-// l'écran. La case à cocher garde 4 px (à 10 px, elle ressemblerait à un bouton radio ; l'application n'en montre
-// aucune).
+// Le porteur, 2026-12-08 (`#882`) : « mets tous les aroundis à 10px. Celà concerne tous ». Le rayon de base de Bootstrap
+// le prend à chaque taille, et la pilule aussi ; les boutons et les champs par leurs propres variables ; ce que nos
+// feuilles dessinent, par `--gf-radius`. Restent des cercles ce qui en est un : l'avatar, la pastille d'état, le rond de
+// l'interrupteur, les touches rondes de la manette à l'écran. Une case à cocher garde 4 px, une lumière ou une option
+// serrée 8 px : à 10, sur si peu de hauteur, elles se liraient comme des ronds.
 $gf-radius: 10px;
 $border-radius: $gf-radius;
 $border-radius-sm: $gf-radius;
@@ -57,39 +52,12 @@ $btn-font-weight: 700;
 $focus-ring-color: rgba(76, 93, 242, .42);
 $focus-ring-width: .2rem;
 
-// Les onglets (nav-underline) : le texte du thème, pas la couleur des liens ; l'onglet actif en clair.
-$nav-link-color: var(--bs-secondary-color);
-$nav-link-hover-color: var(--bs-emphasis-color);
-$nav-underline-link-active-color: var(--bs-emphasis-color);
-
 // Les marges négatives (mx-n*), pour aligner un élément sur un bord sans CSS à soi.
 $enable-negative-margins: true;
 
-// LES LISTES (list-group) prennent le fond de ce qui les contient — la page, un panneau, une carte —
-// au lieu de poser des bandes noires dans un panneau gris (le porteur : « les backgrounds noirs des
-// liens font moche dans les panels »). Survol, appui et entrée active sans remplissage : l'entrée
-// active n'a que son trait du bas indigo (launcher.css), comme l'entrée en lumière.
-$list-group-bg: transparent;
-// Le survol ET le focus (`.list-group-item-action:hover, :focus`) lisent `$list-group-hover-bg` —
-// pas `$list-group-action-hover-bg`, qui n'existe pas chez Bootstrap et laissait le gris de
-// `tertiary-bg` sous l'entrée touchée (le porteur, 2026-11-13, sur son téléphone).
-$list-group-hover-bg: transparent;
-$list-group-action-active-bg: transparent;
-$list-group-active-bg: transparent;
-$list-group-active-border-color: $primary;
-
-// Les panneaux latéraux : 400 px par défaut, la moitié de l'écran en paysage (launcher.css).
-$offcanvas-bg-color: #0e1117;
-
-// LES TIRETS D'UN CARROUSEL (En direct : les parties des autres, la vitrine) : clairs, comme Bootstrap les dessine en
-// thème clair. Son thème sombre les passe au noir, pensés pour être posés sur une image claire : sous les cartes, sur le
-// fond sombre du launcher, ils ne se voyaient plus.
-$carousel-indicator-active-bg-dark: #fff;
-
 @import "bootstrap/scss/bootstrap";
 
-// L'arrondi commun (plus haut), pour ce que launcher.css dessine lui-même : le groupe d'une section, les boutons ronds
-// d'une partie.
+// L'arrondi commun (plus haut), pour ce que nos feuilles dessinent elles-mêmes.
 :root {
     --gf-radius: #{$gf-radius};
 }
@@ -98,7 +66,7 @@ $carousel-indicator-active-bg-dark: #fff;
 // clair et l'explique) : ses textes et ses valeurs colorées (Pill : `text-*-emphasis`) prennent les couleurs du thème
 // clair de Bootstrap, lisibles sur ce fond, sans un ton choisi à part. Ses fonds et ses bords aussi (`#912`) : la piste
 // d'un interrupteur éteint (`secondary-bg`, skeleton.css) restait sombre sous son libellé passé au sombre, invisible.
-:root:not(.pointing) .is-focus:not(input):not(select):not(textarea), :root:not(.pointing) .gf-row-switch:has(.is-focus) {
+:root:not(.pointing) :is(.is-focus:not(input):not(select):not(textarea), .gf-row-switch:has(.is-focus), .gf-range:has(.is-focus)) {
     --#{$prefix}body-color: #{$body-color};
     --#{$prefix}body-color-rgb: #{to-rgb($body-color)};
     --#{$prefix}emphasis-color: #{$body-emphasis-color};

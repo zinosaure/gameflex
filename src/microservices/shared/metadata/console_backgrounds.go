@@ -520,6 +520,12 @@ var consoleBackgroundGames = map[string][]string{
 		"Titanfall 2",
 		"Cuphead",
 	},
+	// Ceux qu'un port lance (consoles.Ports), cherchés sur toutes les plateformes : ils viennent de n'importe laquelle.
+	consoles.PortsID: {
+		"Astro Bot",
+		"Final Fantasy XVI",
+		"Clair Obscur: Expedition 33",
+	},
 }
 
 // consoleBackgroundAliases — une console qui prend la liste et les sources

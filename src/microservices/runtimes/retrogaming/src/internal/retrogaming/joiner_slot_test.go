@@ -1,6 +1,10 @@
 package retrogaming
 
-import "testing"
+import (
+	"testing"
+
+	"gameflex/session"
+)
 
 // releaseJoinerSlot ne touche que des champs Go ordinaires (mu, joiners,
 // viewerPorts) — aucun cœur libretro dans l'affaire, donc un
@@ -96,5 +100,42 @@ func TestReleaseJoinerSlotOutOfRange(t *testing.T) {
 	}
 	if s.releaseJoinerSlot(1, nil) {
 		t.Errorf("releaseJoinerSlot(1, nil) = true, want false")
+	}
+}
+
+// SANS LA FILE DES PLACES, un créneau est une manette : une partie à trois manettes n'en rend que deux.
+func TestWithoutTheQueueASlotIsAController(t *testing.T) {
+	s := newSlotTestSession(2)
+
+	for want := 1; want <= 2; want++ {
+		if got := s.takeJoinerSlot(&joinerConn{}); got != want {
+			t.Fatalf("créneau %d, attendu %d", got, want)
+		}
+	}
+	if got := s.takeJoinerSlot(&joinerConn{}); got != -1 {
+		t.Errorf("créneau %d dans une partie pleine, attendu -1", got)
+	}
+}
+
+// AVEC ELLE, il n'est qu'une connexion (`#1063`) : dans une partie à deux, qui rend sa manette pour regarder garde la sienne, et celui
+// qui prend sa place entre quand même. Un créneau libéré sert avant qu'un autre ne s'ouvre.
+func TestWithTheQueueWhoTakesAFreedSeatComesIn(t *testing.T) {
+	previous := v4
+	t.Cleanup(func() { v4 = previous })
+	v4 = session.NewHTTPHost(session.Config{SessionID: "partie", PlatformID: "retrogaming", Owner: "alex", MaxPlayers: 2})
+	s := newSlotTestSession(1)
+	sam, lea := &joinerConn{username: "sam"}, &joinerConn{username: "lea", ViewerID: "viewer-lea"}
+
+	if got := s.takeJoinerSlot(sam); got != 1 {
+		t.Fatalf("Sam : créneau %d, attendu 1", got)
+	}
+	if got := s.takeJoinerSlot(lea); got != 2 {
+		t.Fatalf("Léa : créneau %d, attendu 2", got)
+	}
+	if !s.releaseJoinerSlot(1, sam) || !s.releaseJoinerSlot(2, lea) {
+		t.Fatal("chacun libère le sien")
+	}
+	if got := s.takeJoinerSlot(lea); got != 1 {
+		t.Errorf("créneau %d, attendu le premier libre", got)
 	}
 }

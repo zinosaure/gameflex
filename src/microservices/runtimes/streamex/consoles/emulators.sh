@@ -124,7 +124,7 @@ emulator_console() {
     case "$1" in
         switch-eden) echo "switch" ;;
         pc-proton) echo "pc" ;;
-        ports-astrohybrid) echo "ps5" ;;
+        ports-astrohybrid) echo "ports" ;;
         *) echo "$1" ;;
     esac
 }

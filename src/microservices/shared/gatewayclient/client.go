@@ -35,13 +35,16 @@
 package gatewayclient
 
 import (
+	"context"
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -110,7 +113,9 @@ const (
 
 // Client is the shared child-side connection to gatewaywebrtc.
 type Client struct {
-	url      string
+	url string
+	// socket — la prise du conteneur qui mène à la passerelle, pour un child sans réseau ; vide, l'adresse de `url`.
+	socket   string
 	session  string
 	platform string
 	secret   string
@@ -139,10 +144,11 @@ type Client struct {
 	nilConnDrops int64
 }
 
-// Dial connects to gatewayURL (http:// or ws:// form, host[:port]) and
-// registers the session. It returns once the first connection is established
-// and reconnects in the background after that (exponential backoff capped at
-// 10s) until Close.
+// Dial connects to gatewayURL (http:// or ws:// form, host[:port], or
+// unix:<path> for a child locked in without a network, whose doorman carries
+// that socket to the gateway: retrogaming/internal/confine) and registers the
+// session. It returns once the first connection is established and reconnects
+// in the background after that (exponential backoff capped at 10s) until Close.
 func Dial(gatewayURL, sessionID, platform, secret string, media MediaInfo, handlers Handlers) (*Client, error) {
 	return dial(gatewayURL, sessionID, platform, secret, nil, media, handlers)
 }
@@ -161,12 +167,13 @@ func DialSealed(gatewayURL, sessionID, platform, secret, gatewayKey string, medi
 }
 
 func dial(gatewayURL, sessionID, platform, secret string, gatewayKey *ecdh.PublicKey, media MediaInfo, handlers Handlers) (*Client, error) {
-	u, err := childWSURL(gatewayURL, sessionID)
+	u, socket, err := childWSURL(gatewayURL, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	c := &Client{
 		url:        u,
+		socket:     socket,
 		session:    sessionID,
 		platform:   platform,
 		secret:     secret,
@@ -184,21 +191,31 @@ func dial(gatewayURL, sessionID, platform, secret string, gatewayKey *ecdh.Publi
 	return c, nil
 }
 
-func childWSURL(gatewayURL, sessionID string) (string, error) {
+// childWSURL — l'adresse du WebSocket d'une partie chez la passerelle, et la prise du conteneur par où la joindre (unix:<path>), vide
+// sinon.
+func childWSURL(gatewayURL, sessionID string) (address, socket string, err error) {
+	if path, found := strings.CutPrefix(gatewayURL, "unix:"); found {
+		gatewayURL, socket = "http://gateway", path
+	}
 	u, err := url.Parse(gatewayURL)
 	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("gatewayclient: invalid gateway URL %q", gatewayURL)
+		return "", "", fmt.Errorf("gatewayclient: invalid gateway URL %q", gatewayURL)
 	}
 	wsScheme := "ws"
 	if u.Scheme == "https" {
 		wsScheme = "wss"
 	}
-	return fmt.Sprintf("%s://%s%s?sessionId=%s", wsScheme, u.Host, childWSPath, url.QueryEscape(sessionID)), nil
+	return fmt.Sprintf("%s://%s%s?sessionId=%s", wsScheme, u.Host, childWSPath, url.QueryEscape(sessionID)), socket, nil
 }
 
 func (c *Client) connect() error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 5 * time.Second,
+	}
+	if c.socket != "" {
+		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", c.socket)
+		}
 	}
 	header := map[string][]string{}
 	if c.secret != "" {

@@ -77,3 +77,27 @@ func TestATitleIDThatCannotBeTrustedIsIgnored(t *testing.T) {
 		t.Fatalf("absent : %q", got)
 	}
 }
+
+// UN JEU PS3 DÉBALLÉ DIT LE SIEN (`#1068`), comme son `.iso` : celui d'un disque par `PS3_GAME/`, un jeu dématérialisé à sa racine. Rangé un dossier plus
+// bas, un jeu se lit dans ses sous-dossiers, avec sa mise à jour ; un dossier qui en a davantage n'est pas une enveloppe.
+func TestAnExtractedGameIsKnownWhereverItsFolderIs(t *testing.T) {
+	for _, essai := range []struct {
+		want  string
+		files map[string]string
+	}{
+		{"BLES00001", map[string]string{"PS3_GAME/PARAM.SFO": "BLES00001"}},
+		{"NPEA00001", map[string]string{"PARAM.SFO": "NPEA00001"}},
+		{"BLES00001", map[string]string{"Ridge Racer 7 (Europe)/PS3_GAME/PARAM.SFO": "BLES00001"}},
+		{"CUSA07010", map[string]string{"CUSA07010/sce_sys/param.sfo": "CUSA07010"}},
+		{"CUSA07010", map[string]string{"Artbook/a.sfo": "x", "CUSA07010/sce_sys/param.sfo": "CUSA07010", "CUSA07010-UPDATE/sce_sys/param.sfo": "CUSA07010"}},
+		{"", map[string]string{"a/a.sfo": "x", "b/b.sfo": "x", "c/c.sfo": "x", "d/sce_sys/param.sfo": "CUSA07010"}},
+	} {
+		game := t.TempDir()
+		for path, title := range essai.files {
+			writeFile(t, filepath.Join(game, filepath.FromSlash(path)), sfoWith("TITLE_ID", title))
+		}
+		if got := GameTitleID(game); got != essai.want {
+			t.Errorf("%v : %q, attendu %q", essai.files, got, essai.want)
+		}
+	}
+}

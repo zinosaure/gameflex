@@ -15,8 +15,11 @@ package manager
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 
+	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
+	"gameflex/storage"
 )
 
 // expectBoot ouvre la boîte où le child d'un lancement poussera son démarrage.
@@ -72,8 +75,9 @@ func (manager *Manager) watchExits() {
 
 // containerExited — Docker dit qu'un conteneur de partie est sorti : sa partie s'arrête (l'enregistrement, son port,
 // la façade). Un conteneur qu'aucune partie ne porte (un lancement en cours, qui voit la sortie lui-même ; une partie
-// déjà arrêtée par nous) ne demande rien.
+// déjà arrêtée par nous) ne demande rien. Ce que son jeu a écrit lui-même est posé sur le disque (`#1028`).
 func (manager *Manager) containerExited(containerName string) {
+	go storage.Settle(filepath.Join(config.StorageDir, "saves"))
 	ctx := context.Background()
 	for _, session := range manager.sessions.list() {
 		if session.Container == containerName {

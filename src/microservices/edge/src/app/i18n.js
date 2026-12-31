@@ -30,13 +30,23 @@ const initialLanguage = () => {
     return (navigator.language || "fr").toLowerCase().startsWith("fr") ? "fr" : "en";
 };
 
+// LES ESPACES DU FRANÇAIS QUI NE SE COUPENT PAS (`#1051`) : devant « : », « ; », « ? », « ! », « % » et un guillemet fermant, après un
+// guillemet ouvrant et « n° ». fr.json s'écrit avec des espaces ordinaires ; celles-là se lient ici, une fois pour toutes : sur
+// un téléphone, des lignes commençaient par un deux-points.
+const tied = (text) => text.replace(/ (?=[:;?!%»])/g, "\u00a0").replace(/(«|n°) /g, "$1\u00a0");
+// Le chevron d'un chemin (« Mon compte › Fédération ») reste avec ce qui le précède, dans les deux langues.
+const chained = (text) => text.replace(/ ›/g, "\u00a0›");
+// UN COMPTE S'ÉCRIT DANS LA LANGUE DE LA PAGE (`#1055`) : « 23 052 jeux », « 23,052 games ». Les textes gardent `{{count}}`.
+const grouped = (text) => text.replace(/\{\{count\}\}/g, "{{count, number}}");
+const written = (texts, change) => JSON.parse(JSON.stringify(texts), (_, value) => (typeof value === "string" ? change(value) : value));
+
 // UNE CLÉ ABSENTE DES DEUX LANGUES, au serveur de développement : dite dans la console, avec son nom — les clés
 // calculées (un gabarit, `play.${mode}`) échappent à l'audit statique (tools/audit/i18n.js), et à l'écran une clé absente
 // s'affiche telle quelle. La construction de production n'en dit rien.
 const reportMissing = process.env.NODE_ENV !== "production";
 
 i18n.use(initReactI18next).init({
-    resources: { fr: { translation: fr }, en: { translation: en } },
+    resources: { fr: { translation: written(fr, (text) => grouped(chained(tied(text)))) }, en: { translation: written(en, (text) => grouped(chained(text))) } },
     lng: initialLanguage(),
     fallbackLng: "en",
     interpolation: { escapeValue: false },

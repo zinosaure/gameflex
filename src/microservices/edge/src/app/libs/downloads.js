@@ -7,9 +7,10 @@ import { followLink } from "./links.js";
 
 // UN TÉLÉCHARGEMENT PAR LE NAVIGATEUR, JAMAIS DANS LA BIBLIOTHÈQUE (le porteur, 2026-11-16 : « Les téléchargement sont
 // par navigateur et non directement dans la librairie ») — un jeu, l'archive de ses métadonnées (le Catalogue des
-// Réglages) : le navigateur le range dans ses Téléchargements, avec sa barre et sa reprise. `url` : l'adresse d'un ticket
-// à usage unique (ticketDownloadUrl, metadataArchiveUrl). SUR LE TÉLÉPHONE, SON NAVIGATEUR (chantier 56, T2 ;
-// `nativeBrowse`) : la WebView ne télécharge pas, et elle consommerait le ticket — le kernel du téléphone demande à
+// Réglages) : le navigateur le range dans ses Téléchargements, avec sa barre et sa reprise. `url` : l'adresse d'un ticket, qui
+// vaut le temps du téléchargement (ticketDownloadUrl, metadataArchiveUrl) : un jeu d'un seul fichier, coupé, reprend où il en
+// était (issue #185). SUR LE TÉLÉPHONE, SON NAVIGATEUR (chantier 56, T2 ;
+// `nativeBrowse`) : la WebView ne télécharge pas — le kernel du téléphone demande à
 // l'application de l'ouvrir dans Chrome (handToBrowser, `POST /device/browse`). Ailleurs, un vrai lien `<a download>`.
 // Rend vrai quand le téléphone l'a confié à Chrome (la page le dit).
 export async function browserDownload(url, capabilities) {
@@ -56,21 +57,33 @@ const follow = () => subscribeTopic("downloads", (list) => {
 // `onQueued(rang)`, une fois, quand il attend derrière d'autres), `progress`, enfin `done` ou `failed`. Le geste tourne
 // chez le kernel, détaché de la page : la quitter ne l'arrête pas. Rend la forme de `kernel` : `{ok, data,
 // errorMessage}`, `data` étant ce qu'aurait rendu la route ; `cancelled` quand il a été annulé ou retiré de la file
-// (cancelDownload) ; `pending` quand la même chose attendait déjà ou tournait (409).
-export async function runDownload({ key, label, source, command, onQueued = null }) {
+// (cancelDownload) ; `pending` quand la même chose attendait déjà ou tournait (409) — sauf avec `onStep(état)`, qui suit
+// chaque état du sien ou de celui-là, comme une ligne de la liste (phaseText).
+export async function runDownload({ key, label, source, command, onQueued = null, onStep = null }) {
     const accepted = await kernelCommand("download", { ...command, key, label, source });
-    const downloadId = accepted.data?.downloadId;
+    const downloadId = accepted.data?.downloadId || (onStep && accepted.downloadId);
 
-    if (!accepted.ok || !downloadId) {
+    if (!downloadId) {
         return { ok: false, pending: accepted.status === 409, data: null, errorMessage: accepted.errorMessage || "" };
     }
 
-    return followDownload(downloadId, onQueued);
+    return followDownload(downloadId, onQueued, onStep);
 }
+
+// L'ÉMULATEUR D'UNE CONSOLE, DE SA SOURCE OFFICIELLE : sa page des Réglages avancés (admin/consoles/Required.jsx), et l'écran
+// d'un lancement à qui il manque (libs/play.js). `name` : le cœur, ou le fichier qu'attend une console récente.
+export const installEmulator = (consoleId, name, onStep = null) => runDownload({ key: `cores/${consoleId}/${name}`, label: name, source: "official",
+    command: { route: "cores", body: { consoleId, core: name } }, onStep });
+
+// DES ÉMULATEURS RÉTRO D'ICI, DANS LEUR DERNIÈRE VERSION (`#1069`), l'un après l'autre : `cores` : [{consoleId, core}]. Un seul prend la clé de sa ligne ;
+// plusieurs, celle de « Tout mettre à jour » (admin/consoles/CoreUpdates.jsx). Rend `{updated, failed: [{consoleId, core, code}]}`.
+export const UPDATE_ALL = "core-updates";
+export const updateEmulators = (cores, label) => runDownload({ key: cores.length > 1 ? UPDATE_ALL : `cores/${cores[0].consoleId}/${cores[0].core}`, label, source: "official",
+    command: { route: "coreUpdates", body: { cores } } });
 
 // LA FIN D'UNE TÂCHE SUIVIE DÉJÀ LANCÉE (un téléchargement, ou la suppression d'un jeu : DELETE …/roms/{ref} rend
 // l'identifiant de la sienne) : son sujet `download/<id>` jusqu'à `done` ou `failed`. Même forme que runDownload.
-export function followDownload(downloadId, onQueued = null) {
+export function followDownload(downloadId, onQueued = null, onStep = null) {
     return new Promise((resolve) => {
         let told = false;
         const stop = subscribeTopic(`download/${downloadId}`, (step) => {
@@ -81,6 +94,10 @@ export function followDownload(downloadId, onQueued = null) {
             if (step.type === "queued" && !told && step.position > 0) {
                 told = true;
                 onQueued?.(step.position);
+            }
+
+            if (step.type === "progress") {
+                onStep?.(step);
             }
 
             if (step.type === "done" || step.type === "failed") {
@@ -112,14 +129,17 @@ export const downloadTone = (answer) => (answer.ok ? "success" : answer.cancelle
 // L'avis d'un jeu qui attend son tour (onQueued de runDownload).
 export const queuedNotice = (name, position, t) => t("downloads.queued", { name, position });
 
-// LES ÉTAPES D'UN TÉLÉCHARGEMENT, telles que le kernel les dit (`phase`) : « Téléchargement », puis « Décompression » pour
-// un jeu reçu en archive, « Fiche du jeu », « Ajout à la bibliothèque »…
-const PHASE_TEXTS = { download: "downloads.phaseDownload", unpack: "downloads.phaseUnpack", sheet: "downloads.phaseSheet", library: "downloads.phaseLibrary", copy: "downloads.phaseCopy",
-    remove: "downloads.phaseRemove" };
+// LES ÉTAPES D'UN TÉLÉCHARGEMENT, telles que le kernel les dit (`phase`) : « Téléchargement », « Vérification » (l'empreinte
+// d'un gros fichier), « Connexion perdue, nouvel essai » tant que l'autre serveur ne répond pas, « Décompression » pour un
+// émulateur ou un correctif reçu en archive, « Fiche du jeu », « Ajout à la bibliothèque »…
+const PHASE_TEXTS = { download: "downloads.phaseDownload", verify: "downloads.phaseVerify", retry: "downloads.phaseRetry", unpack: "downloads.phaseUnpack",
+    sheet: "downloads.phaseSheet", library: "downloads.phaseLibrary", copy: "downloads.phaseCopy", remove: "downloads.phaseRemove", move: "downloads.phaseMove", update: "downloads.phaseUpdate" };
 export const phaseText = (entry) => PHASE_TEXTS[entry.phase] || PHASE_TEXTS.download;
 // La fiche et la bibliothèque n'ont pas de tailles : elles gardent les octets de l'étape d'avant (`ReportPhase(…, -1, 0)`),
 // et « 4,3 Go sur 4,3 Go » n'y dirait rien.
 export const phaseHasSize = (entry) => entry.phase !== "sheet" && entry.phase !== "library";
+// UNE ÉTAPE FAITE DE PLUSIEURS COPIES les compte (`update` : « 3 sur 12 ») ; toute autre, ses octets.
+export const phaseCounts = (entry) => entry.phase === "update";
 
 // L'ÉTAPE EST UNE VALEUR, PAS UNE CLÉ (`#867` ; le porteur, 2026-12-07 : « il manque les infos sur les étapes ») : les
 // sous-titres ne montrent que les valeurs (`SUBTITLES.noKey`), et l'étape posée en clé d'un `fact` tombait — il ne restait

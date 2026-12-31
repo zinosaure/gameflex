@@ -22,6 +22,29 @@ func TestDeclaredDefault(t *testing.T) {
 	}
 }
 
+// CE QU'ON RÉPOND À UNE OPTION, dans l'ordre : l'appelant, le flux, la langue, la console, son rendu, le cœur. Sans carte graphique, la
+// PSP dit au sien qu'il rend en logiciel : ses fenêtres montraient des rectangles à la place du texte (`#422`).
+func TestTheAnswerToAnOption(t *testing.T) {
+	engine := &Engine{defaults: map[string]string{"ppsspp_software_rendering": "disabled", "ppsspp_cheats": "disabled", "reicast_language": "Default", "dolphin_efb_scale": "1"},
+		resolutions: map[string]string{"dolphin_efb_scale": "3"}}
+	engine.config.ConsoleID, engine.config.Language = "psp", "fr"
+	engine.config.Game.Variables = map[string]string{"pcsx2_bios": "choisi.bin"}
+	for key, want := range map[string]string{
+		"pcsx2_bios": "choisi.bin", "dolphin_efb_scale": "3", "reicast_language": "French", "ppsspp_cheats": "enabled", "ppsspp_software_rendering": "enabled",
+	} {
+		if got, _, known := engine.answer(key); !known || got != want {
+			t.Errorf("%s : %q (%v), attendu %q", key, got, known, want)
+		}
+	}
+	engine.hw = &hwRequest{}
+	if got, _, _ := engine.answer("ppsspp_software_rendering"); got != "disabled" {
+		t.Errorf("avec une carte graphique, la PSP rend avec elle : %q", got)
+	}
+	if got, _, known := engine.answer("inconnue"); known {
+		t.Errorf("une option que le cœur n'a pas déclarée : %q", got)
+	}
+}
+
 // La résolution interne au plus près du flux (#340), sur les déclarations
 // relevées le 2026-10-12 en chargeant chaque cœur du serveur — telles quelles.
 func TestRenderResolutionFollowsTheStream(t *testing.T) {

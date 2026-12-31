@@ -8,6 +8,9 @@ package api
 //     ses portées, et n'ouvre aucune session ;
 //   - JOUER passe par le jeton d'un COMPTE de chez l'ami, qu'un membre d'ici
 //     colle une fois : son serveur l'échange contre une session à son nom.
+//
+// Depuis le chantier 107, ce jeton met le serveur dans la LISTE FE du membre :
+// il l'ajoute lui-même, et le lien des administrateurs est le jumelage (EX).
 
 import (
 	"bytes"
@@ -21,9 +24,13 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"gameflex/federation"
+	"gameflex/federation/conformance"
 	"gameflex/kernel/internal/accounts"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
+	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 )
 
 const federationTestInternal = "secret-interne"
@@ -33,8 +40,8 @@ const federationTestInternal = "secret-interne"
 type identityAccount struct {
 	Username, DisplayName string
 	Consoles              []string
-	// ConnectionExpiresAt — l'échéance de la connexion (chantier 100, S6) ; vide : jusqu'à déconnexion.
-	ConnectionExpiresAt string
+	// PinRequired — la connexion exige « Mon code PIN de fédération » avant chaque lancement (chantier 107).
+	PinRequired bool
 }
 
 // fakeIdentityService — le service d'identité, réduit à ce que le kernel lui
@@ -48,10 +55,18 @@ type fakeIdentityService struct {
 	catalog  map[string]string
 	accounts map[string]identityAccount
 	members  map[string]string
-	down     bool
-	sessions int
+	// registered — le registre des serveurs (chantier 107) : servi avec les comptes de `members` qui les ont dans leur
+	// liste FE ; un serveur ajouté par un membre y entre sans jumelage.
+	registered []federation.Entry
+	down       bool
+	sessions   int
 	// caller — qui la dernière session a présenté au service (#781) : le nom déclaré et l'adresse vue.
 	caller [5]string
+	// pin — « Mon code PIN de fédération » des comptes (chantier 107) ; pinBlocked : l'attente après cinq codes faux ;
+	// pinChecks : les codes jugés.
+	pin        string
+	pinBlocked bool
+	pinChecks  int
 }
 
 func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]identityAccount) *fakeIdentityService {
@@ -75,6 +90,16 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 
 			return
 		}
+		if r.URL.Path == "/internal/federation/servers" {
+			identity.serveRegistry(w)
+
+			return
+		}
+		if r.URL.Path == "/internal/federation/pin" {
+			identity.servePin(w, r)
+
+			return
+		}
 		var body struct {
 			Token      string `json:"token"`
 			From       string `json:"from"`
@@ -87,6 +112,14 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 		switch r.URL.Path {
 		case "/internal/federation/verify":
 			scopes, found := identity.catalog[body.Token]
+			// LE JETON D'UNE CONNEXION À UN COMPTE (chantier 107, FE) : le catalogue de ce compte, comme le rend le
+			// service des comptes.
+			if account, isAccount := identity.accounts[body.Token]; !found && isAccount {
+				_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"label": account.Username, "scopes": "catalog",
+					"kind": "account", "account": account.Username, "consoles": account.Consoles}})
+
+				return
+			}
 			if !found {
 				w.WriteHeader(http.StatusUnauthorized)
 
@@ -106,11 +139,7 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 				Username: account.Username, RoleLevel: accounts.RoleUser, Fed: body.Token[:8],
 				RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour))},
 			})
-			var until any
-			if account.ConnectionExpiresAt != "" {
-				until = account.ConnectionExpiresAt
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"access_token": signed, "connection_expires_at": until, "user": map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"access_token": signed, "pin_required": account.PinRequired, "user": map[string]any{
 				"username": account.Username, "display_name": account.DisplayName, "consoles": account.Consoles,
 			}}})
 		case "/internal/federation/session/revoke":
@@ -130,17 +159,67 @@ func newFakeIdentity(t *testing.T, catalog map[string]string, known map[string]i
 	return identity
 }
 
+// serveRegistry — `/internal/federation/servers` : le registre, chaque serveur avec les membres qui l'ont dans leur
+// liste FE (`members`, « membre|serveur »).
+func (identity *fakeIdentityService) serveRegistry(w http.ResponseWriter) {
+	items := []federation.Entry{}
+	for _, entry := range identity.registered {
+		entry.Accounts = nil
+		for key, token := range identity.members {
+			member, server, _ := strings.Cut(key, "|")
+			if server == jsonNumber(entry.ID) {
+				entry.Accounts = append(entry.Accounts, federation.EntryAccount{Username: member, Account: entry.Account, Token: token})
+			}
+		}
+		items = append(items, entry)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+}
+
 // serveMembers — `/internal/federation/accounts` : les jetons de nos membres
 // pour leurs amis, par « membre|serveur ».
 func (identity *fakeIdentityService) serveMembers(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
+	case http.MethodPost:
+		// UNE ENTRÉE PAR COMPTE FÉDÉRÉ (chantier 107) : l'adresse ET le compte de là-bas.
+		var body struct {
+			Username, Link, Hostname, Token, Account string
+			AccountName                              string `json:"account_name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var added *federation.Entry
+		for index := range identity.registered {
+			if entry := identity.registered[index]; entry.Link == body.Link && entry.Account != "" && strings.EqualFold(entry.Account, body.Account) {
+				added = &identity.registered[index]
+			}
+		}
+		if added == nil {
+			identity.registered = append(identity.registered, federation.Entry{ID: int64(len(identity.registered) + 10), Link: body.Link,
+				Account: body.Account, Code: "nouveau", Hostname: body.Hostname})
+			added = &identity.registered[len(identity.registered)-1]
+		}
+		if body.AccountName != "" {
+			added.AccountName = body.AccountName
+		}
+		identity.members[body.Username+"|"+jsonNumber(added.ID)] = body.Token
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"id": added.ID, "link": added.Link, "account": added.Account,
+			"account_name": added.AccountName, "code": added.Code, "hostname": added.Hostname}})
 	case http.MethodPut:
 		var body struct {
 			Username string `json:"username"`
 			Server   int64  `json:"server"`
 			Token    string `json:"token"`
+			Account  string `json:"account"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		for _, entry := range identity.registered {
+			if entry.ID == body.Server && (entry.Account == "" || !strings.EqualFold(entry.Account, body.Account)) {
+				w.WriteHeader(map[bool]int{true: http.StatusNotFound, false: http.StatusConflict}[entry.Account == ""])
+
+				return
+			}
+		}
 		identity.members[body.Username+"|"+jsonNumber(body.Server)] = body.Token
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodGet, http.MethodDelete:
@@ -158,6 +237,28 @@ func (identity *fakeIdentityService) serveMembers(w http.ResponseWriter, r *http
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"token": token}})
+	}
+}
+
+// servePin — `/internal/federation/pin` : le verdict du service des comptes sur « Mon code PIN de fédération ».
+func (identity *fakeIdentityService) servePin(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Username, Generation, Pin string }
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	identity.pinChecks++
+	refuse := func(status int, code string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"exception": map[string]string{"code": code}})
+	}
+	switch {
+	case identity.pinBlocked:
+		w.Header().Set("Retry-After", "900")
+		refuse(http.StatusTooManyRequests, "pinBlocked")
+	case body.Pin == "":
+		refuse(http.StatusForbidden, "pinRequired")
+	case body.Pin != identity.pin:
+		refuse(http.StatusForbidden, "pinRefused")
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
@@ -193,10 +294,10 @@ const (
 	catalogPlus  = "catalogue-et-consoles"
 	marcAccount  = "marc0001-jeton-de-compte"
 	leaAccount   = "lea00002-jeton-de-compte"
+	ninaAccount  = "nina0003-jeton-de-compte"
 	friendsToken = "jeton-de-marc-chez-l-ami"
-	// marcInvitation — l'invitation du compte de Marc chez l'ami : 22 signes,
-	// comme 16 octets en base64.
-	marcInvitation = "invitation-de-marc-001"
+	// marcCode — le code d'appairage du compte de Marc chez l'ami (chantier 60) : servi une fois.
+	marcCode = "246810"
 )
 
 // federationSurface — CE serveur, vu d'un ami : sa surface fédérée, son service
@@ -204,12 +305,23 @@ const (
 // console), et deux consoles à distance, une PS4 et une PS5.
 func federationSurface(t *testing.T) (*httptest.Server, *fakeIdentityService) {
 	t.Helper()
+	server, identity := federationKernel(t)
+	surface := httptest.NewServer(http.StripPrefix("/api/v1/federation", server.federationRouter()))
+	t.Cleanup(surface.Close)
+
+	return surface, identity
+}
+
+// federationKernel — le kernel de federationSurface, entier : pour l'éprouver par son routeur (Routes).
+func federationKernel(t *testing.T) (*Server, *fakeIdentityService) {
+	t.Helper()
 	server, _ := listingServer(t, "roms/nes/Metroid.nes")
 	identity := newFakeIdentity(t,
 		map[string]string{catalogOnly: "catalog", catalogPlus: "catalog,devices"},
 		map[string]identityAccount{
-			marcAccount: {Username: "marc", DisplayName: "Marc", Consoles: []string{"ps3"}, ConnectionExpiresAt: "2027-01-01T00:00:00Z"},
+			marcAccount: {Username: "marc", DisplayName: "Marc", Consoles: []string{"ps3"}, PinRequired: true},
 			leaAccount:  {Username: "lea", DisplayName: "Léa", Consoles: []string{}},
+			ninaAccount: {Username: "nina", DisplayName: "Nina", Consoles: []string{"nes", "rp-ps5"}},
 		})
 	remoteplay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
@@ -222,10 +334,20 @@ func federationSurface(t *testing.T) (*httptest.Server, *fakeIdentityService) {
 		CredentialURL: identity.URL, InternalSecret: federationTestInternal, JWTSecret: facadeTestSecret,
 		RemoteplayControlURL: remoteplay.URL,
 	}
-	surface := httptest.NewServer(http.StripPrefix("/api/v1/federation", server.federationRouter()))
-	t.Cleanup(surface.Close)
 
-	return surface, identity
+	return server, identity
+}
+
+// LA FÉDÉRATION DU SERVEUR EST CELLE DU TÉLÉPHONE (chantier 107) : la suite du module, contre ce kernel entier — son
+// routeur, son CORS de tête, son service des comptes. Les gestes du serveur principal aussi : Léa, qui n'administre rien ;
+// l'administrateur ; Léa encore, sous une session ouverte ici depuis un autre serveur.
+func TestTheServerSpeaksTheSameFederationAsThePhone(t *testing.T) {
+	server, _ := federationKernel(t)
+	conformance.Run(t, conformance.Kernel{Handler: server.Routes(), Twin: catalogOnly, Account: leaAccount,
+		Member:    testToken(t, auth.Claims{Username: "lea", RoleLevel: accounts.RoleUser}),
+		Admin:     testToken(t, auth.Claims{Username: "gino"}),
+		Federated: testToken(t, auth.Claims{Username: "lea", RoleLevel: accounts.RoleUser, Fed: leaAccount[:8]}),
+	})
 }
 
 func federationCall(t *testing.T, surface *httptest.Server, method, path, token string) (int, map[string]any) {
@@ -249,7 +371,8 @@ func federationCall(t *testing.T, surface *httptest.Server, method, path, token 
 // catalogue et, avec la portée « devices », la liste des consoles à distance
 // (sans clé) ; il n'ouvre aucune session. Le jeton d'un compte ouvre une
 // session à son nom — même sans console : la page dira qu'il n'y lance rien —
-// et n'ouvre pas le catalogue. Un jeton inconnu, ou absent, n'ouvre rien.
+// et, depuis le chantier 107, ce que son compte voit du catalogue (la liste FE
+// du serveur qui le présente). Un jeton inconnu, ou absent, n'ouvre rien.
 func TestLeLienFaitListerEtUnCompteFaitJouer(t *testing.T) {
 	surface, identity := federationSurface(t)
 
@@ -271,8 +394,8 @@ func TestLeLienFaitListerEtUnCompteFaitJouer(t *testing.T) {
 		t.Fatalf("une session pour le jeton du lien = %d, attendu 401", status)
 	}
 
-	if status, _ := federationCall(t, surface, http.MethodGet, "/listing/updated", marcAccount); status != http.StatusUnauthorized {
-		t.Fatalf("le catalogue, avec le jeton d'un compte = %d, attendu 401", status)
+	if status, _ := federationCall(t, surface, http.MethodGet, "/listing/updated", marcAccount); status != http.StatusOK {
+		t.Fatalf("le catalogue, avec le jeton d'un compte = %d, attendu 200", status)
 	}
 	status, body = federationCall(t, surface, http.MethodPost, "/session", marcAccount)
 	session, _ := body["data"].(map[string]any)
@@ -325,7 +448,7 @@ type fakeLender struct {
 	exchanges int
 	alive     string
 	refusing  bool
-	// invited — l'invitation du compte de Marc (chantier 33), servie une fois.
+	// invited — le code d'appairage du compte de Marc, servi une fois.
 	invited bool
 	// consoles — ce que le compte de Marc lance chez lui, À L'INSTANT : ce que
 	// `/api/v1/auth/me` en dit.
@@ -338,25 +461,32 @@ func newFakeLender(t *testing.T) *fakeLender {
 	t.Helper()
 	lender := &fakeLender{consoles: []string{"ps3"}}
 	mux := http.NewServeMux()
+	redeemed := func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+			"kind": "account", "token": friendsToken, "identity": "marc", "hostname": "ami",
+		}})
+	}
+	// Sans jeton, son `/identity` refuse — et dit sa version, que l'on lit avant de lui confier un code.
+	mux.HandleFunc("GET /api/v1/federation/identity", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
 	mux.HandleFunc("POST /api/v1/federation/redeem", func(w http.ResponseWriter, r *http.Request) {
 		lender.mu.Lock()
 		defer lender.mu.Unlock()
-		var body struct{ Code, Kind string }
+		var body struct{ Code, Kind, Username string }
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Code != marcInvitation || lender.invited {
+		if body.Username != "marc" || body.Code != marcCode || lender.invited {
 			w.WriteHeader(http.StatusUnauthorized)
 
 			return
 		}
+		lender.invited = true
 		if body.Kind != "account" {
 			w.WriteHeader(http.StatusConflict)
 
 			return
 		}
-		lender.invited = true
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
-			"kind": "account", "token": friendsToken, "identity": "marc", "hostname": "ami",
-		}})
+		redeemed(w)
 	})
 	mux.HandleFunc("POST /api/v1/federation/session", func(w http.ResponseWriter, r *http.Request) {
 		lender.mu.Lock()
@@ -369,7 +499,8 @@ func newFakeLender(t *testing.T) *fakeLender {
 		lender.exchanges++
 		lender.alive = "session-" + strings.Repeat("x", lender.exchanges)
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
-			"token": lender.alive, "username": "marc", "consoles": []string{"ps3"}, "expiresAt": time.Now().Add(7 * 24 * time.Hour),
+			"token": lender.alive, "username": "marc", "displayName": "Marc", "consoles": []string{"ps3"},
+			"expiresAt": time.Now().Add(7 * 24 * time.Hour),
 		}})
 	})
 	mux.HandleFunc("POST /api/v1/federation/session/revoke", func(w http.ResponseWriter, r *http.Request) {
@@ -393,7 +524,12 @@ func newFakeLender(t *testing.T) *fakeLender {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"username": "marc", "consoles": lender.consoles}})
 	})
-	lender.Server = httptest.NewServer(mux)
+	// UN PAIR DE NOTRE VERSION (chantier 107) : comme le module, il l'annonce sur chaque réponse ; sinon l'échange d'un
+	// code s'arrête à `peerOutdated`.
+	lender.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote.Announce(w.Header())
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(lender.Close)
 
 	return lender
@@ -406,22 +542,26 @@ func (lender *fakeLender) count() int {
 	return lender.exchanges
 }
 
-// borrowing — NOTRE serveur, qui a l'ami au registre (n° 3, avec le jeton du
-// lien) et un service d'identité qui garde les jetons de nos membres.
+// borrowing — NOTRE serveur, qui a l'ami au registre deux fois (chantier 107, une entrée par compte fédéré) : n° 2,
+// jumelé ; n° 3, le compte « marc » de là-bas, que nos membres mettent dans leur liste FE ; et un service d'identité qui
+// garde ces listes.
 func borrowing(t *testing.T, lender *fakeLender) (*fakeIdentityService, func(method, path, caller, body string) (int, map[string]any)) {
 	t.Helper()
 	identity := newFakeIdentity(t, nil, nil)
+	identity.registered = []federation.Entry{{ID: 2, Link: lender.URL, Token: "jeton-du-lien", Hostname: "ami"},
+		{ID: 3, Link: lender.URL, Account: "marc", Code: "ami-marc", Hostname: "ami"}}
 	server := &Server{config: config.Config{
 		JWTSecret: facadeTestSecret, CredentialURL: identity.URL, InternalSecret: federationTestInternal,
 	}}
-	server.serverRegistry.items = []registeredServer{{ID: 3, Link: lender.URL, Token: "jeton-du-lien", Hostname: "ami"}}
-	server.serverRegistry.fetchedAt = time.Now()
 	mux := http.NewServeMux()
 	// Les mêmes gardes qu'api.go : localOnly ferme ces routes à une session
 	// ouverte depuis un autre serveur.
-	mux.HandleFunc("GET /servers/{id}/session", auth.Middleware(facadeTestSecret, localOnly(server.handleServerSession)))
-	mux.HandleFunc("PUT /servers/{id}/account", auth.Middleware(facadeTestSecret, localOnly(server.handleSetServerAccount)))
-	mux.HandleFunc("DELETE /servers/{id}/account", auth.Middleware(facadeTestSecret, localOnly(server.handleForgetServerAccount)))
+	mux.HandleFunc("GET /servers", auth.Middleware(facadeTestSecret, localOnly(server.gestures().Servers)))
+	mux.HandleFunc("POST /servers", auth.Middleware(facadeTestSecret, localOnly(server.gestures().AddAccount)))
+	mux.HandleFunc("GET /servers/{id}/session", auth.Middleware(facadeTestSecret, localOnly(server.gestures().Session)))
+	mux.HandleFunc("PUT /servers/{id}/account", auth.Middleware(facadeTestSecret, localOnly(server.gestures().SetAccount)))
+	mux.HandleFunc("DELETE /servers/{id}/account", auth.Middleware(facadeTestSecret, localOnly(server.gestures().ForgetAccount)))
+	mux.HandleFunc("GET /exchange/servers", auth.Middleware(facadeTestSecret, adminOnly(server.gestures().Twins)))
 
 	return identity, func(method, path, caller, body string) (int, map[string]any) {
 		t.Helper()
@@ -436,36 +576,80 @@ func borrowing(t *testing.T, lender *fakeLender) (*fakeIdentityService, func(met
 	}
 }
 
-// UN MEMBRE COLLE SON JETON, UNE FOIS, ET JOUE CHEZ L'AMI SOUS SON COMPTE : sans
-// jeton, rien que le catalogue (`noFederatedAccount`) ; un jeton que l'ami
-// refuse ne se garde pas ; le bon se garde, et sa première session sert sans
-// nouvel échange ; il n'est qu'à lui ; l'ami le désactive, la page le lit ; il
-// l'oublie, retour au catalogue. Une session ouverte par jeton, venue d'ailleurs,
-// ne confie rien ici.
-func TestUnMembreColleSonJetonEtJoueChezLAmiSousSonCompte(t *testing.T) {
+// UN MEMBRE AJOUTE UN SERVEUR À SA LISTE FE ET Y JOUE SOUS SON COMPTE (chantiers 20 et 107) : un serveur qui n'est
+// pas dans sa liste n'existe pas pour lui, même jumelé ; un accès que l'ami refuse ne se garde pas ; son code d'appairage
+// met son compte de là-bas dans sa liste — à lui seul, sur l'entrée de ce compte —, et sa première session sert sans
+// nouvel échange ; il s'y reconnecte avec un nouveau code, jamais avec un autre compte de là-bas (une autre entrée) ;
+// l'ami le désactive, la page le lit ; il le retire, l'entrée quitte sa liste. Une session ouverte par jeton, venue
+// d'ailleurs, n'ajoute rien ici.
+func TestUnMembreAjouteUnServeurASaListeEtYJoue(t *testing.T) {
 	lender := newFakeLender(t)
 	identity, ask := borrowing(t, lender)
 	marc, lea := facadeTestToken(t, "marc"), facadeTestToken(t, "lea")
+	listed := func(caller string) []any {
+		t.Helper()
+		_, body := ask(http.MethodGet, "/servers", caller, "")
+		list, _ := body["data"].([]any)
 
-	if status, body := ask(http.MethodGet, "/servers/3/session", marc, ""); status != http.StatusNotFound || body["errorCode"] != "noFederatedAccount" {
-		t.Fatalf("avant d'avoir collé un jeton = %d %v", status, body)
+		return list
 	}
-	if status, body := ask(http.MethodPut, "/servers/3/account", marc, `{"token":"un-jeton-faux"}`); status != http.StatusForbidden ||
+
+	if status, body := ask(http.MethodGet, "/servers/2/session", marc, ""); status != http.StatusNotFound || body["errorCode"] != "not_found" {
+		t.Fatalf("un serveur jumelé, hors de sa liste = %d %v", status, body)
+	}
+	if list := listed(marc); len(list) != 0 {
+		t.Fatalf("sa liste avant tout ajout = %v", list)
+	}
+	lender.mu.Lock()
+	lender.refusing = true
+	lender.mu.Unlock()
+	if status, body := ask(http.MethodPost, "/servers", marc, `{"link":"`+lender.URL+`","username":"marc","code":"`+marcCode+`"}`); status != http.StatusForbidden ||
 		body["errorCode"] != "accountRefused" || identity.memberCount() != 0 {
-		t.Fatalf("un jeton que l'ami refuse = %d %v (%d gardé)", status, body, identity.memberCount())
+		t.Fatalf("un accès que l'ami refuse = %d %v (%d gardé)", status, body, identity.memberCount())
 	}
+	lender.mu.Lock()
+	lender.refusing, lender.invited = false, false
+	lender.mu.Unlock()
 
-	status, body := ask(http.MethodPut, "/servers/3/account", marc, `{"token":"  `+friendsToken+`  "}`)
-	if session, _ := body["data"].(map[string]any); status != http.StatusOK || session["username"] != "marc" ||
-		identity.member("marc|3") != friendsToken || lender.count() != 1 {
-		t.Fatalf("le bon jeton = %d %v (gardé %q, %d échange)", status, body, identity.member("marc|3"), lender.count())
+	status, body := ask(http.MethodPost, "/servers", marc, `{"link":"`+lender.URL+`","username":" marc ","code":"246 810"}`)
+	// L'ENTRÉE SE MONTRE SOUS LE NOM AFFICHÉ DE SON COMPTE (le porteur, 2026-12-23) : celui que sa session a dit.
+	if added, _ := body["data"].(map[string]any); status != http.StatusCreated || added["id"] != float64(3) || added["account"] != "marc" ||
+		added["accountName"] != "Marc" || identity.member("marc|3") != friendsToken || lender.count() != 1 {
+		t.Fatalf("son code d'appairage = %d %v (gardé %q, %d échange)", status, body, identity.member("marc|3"), lender.count())
+	}
+	if list := listed(marc); len(list) != 1 || list[0].(map[string]any)["account"] != "marc" || list[0].(map[string]any)["accountName"] != "Marc" {
+		t.Fatalf("sa liste après l'ajout = %v", list)
+	}
+	// LES JUMELAGES SONT À PART (GameFlex EX) : à l'administrateur seul, sans les listes FE ni leurs comptes.
+	if status, _ := ask(http.MethodGet, "/exchange/servers", testToken(t, auth.Claims{Username: "lea", RoleLevel: 2}), ""); status != http.StatusForbidden {
+		t.Fatalf("les jumelages, pour un joueur = %d, attendu 403", status)
+	}
+	_, body = ask(http.MethodGet, "/exchange/servers", marc, "")
+	if twins, _ := body["data"].([]any); len(twins) != 1 || twins[0].(map[string]any)["id"] != float64(2) || twins[0].(map[string]any)["account"] != nil {
+		t.Fatalf("les jumelages, pour l'administrateur = %v", body)
 	}
 	status, body = ask(http.MethodGet, "/servers/3/session", marc, "")
 	if session, _ := body["data"].(map[string]any); status != http.StatusOK || session["token"] != "session-x" || lender.count() != 1 {
 		t.Fatalf("la première partie = %d %v (%d échange(s))", status, body, lender.count())
 	}
-	if status, body := ask(http.MethodGet, "/servers/3/session", lea, ""); status != http.StatusNotFound || body["errorCode"] != "noFederatedAccount" {
-		t.Fatalf("Léa, sans jeton à elle = %d %v", status, body)
+	if status, body := ask(http.MethodGet, "/servers/3/session", lea, ""); status != http.StatusNotFound || body["errorCode"] != "not_found" {
+		t.Fatalf("Léa, sans ce serveur dans sa liste = %d %v", status, body)
+	}
+	if list := listed(lea); len(list) != 0 {
+		t.Fatalf("la liste de Léa = %v", list)
+	}
+
+	// SE RECONNECTER (PUT) : le même accès, à l'adresse de l'entrée — un nouveau code ; un autre compte de là-bas est une
+	// autre entrée, refusée sans rien échanger.
+	if status, body := ask(http.MethodPut, "/servers/3/account", marc, `{"username":"lea","code":"`+marcCode+`"}`); status != http.StatusConflict ||
+		body["errorCode"] != "otherAccount" || lender.count() != 1 {
+		t.Fatalf("se reconnecter avec un autre compte = %d %v (%d échange(s))", status, body, lender.count())
+	}
+	lender.mu.Lock()
+	lender.invited = false
+	lender.mu.Unlock()
+	if status, body := ask(http.MethodPut, "/servers/3/account", marc, `{"username":"marc","code":"`+marcCode+`"}`); status != http.StatusOK || lender.count() != 2 {
+		t.Fatalf("se reconnecter = %d %v (%d échange(s))", status, body, lender.count())
 	}
 
 	lender.mu.Lock()
@@ -477,18 +661,18 @@ func TestUnMembreColleSonJetonEtJoueChezLAmiSousSonCompte(t *testing.T) {
 
 	// Il ne connaît plus le jeton (désactivé) : la connexion ne vaut plus là-bas, c'est révoqué.
 	if status, body := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusOK || body["data"].(map[string]any)["revoked"] != true {
-		t.Fatalf("oublier son jeton = %d %v, attendu 200 révoqué", status, body)
+		t.Fatalf("le retirer de sa liste = %d %v, attendu 200 révoqué", status, body)
 	}
-	if status, body := ask(http.MethodGet, "/servers/3/session", marc, ""); status != http.StatusNotFound || body["errorCode"] != "noFederatedAccount" {
-		t.Fatalf("après l'oubli = %d %v", status, body)
+	if status, body := ask(http.MethodGet, "/servers/3/session", marc, ""); status != http.StatusNotFound || body["errorCode"] != "not_found" {
+		t.Fatalf("après le retrait = %d %v", status, body)
 	}
 
 	visitor := testToken(t, auth.Claims{Username: "marc", Fed: "abcd1234"})
 	lender.mu.Lock()
 	lender.refusing = false
 	lender.mu.Unlock()
-	if status, _ := ask(http.MethodPut, "/servers/3/account", visitor, `{"token":"`+friendsToken+`"}`); status != http.StatusForbidden || identity.memberCount() != 0 {
-		t.Fatalf("une session ouverte par jeton confie un jeton = %d (%d gardé)", status, identity.memberCount())
+	if status, _ := ask(http.MethodPost, "/servers", visitor, `{"link":"`+lender.URL+`","username":"marc","code":"`+marcCode+`"}`); status != http.StatusForbidden || identity.memberCount() != 0 {
+		t.Fatalf("une session ouverte par jeton ajoute un serveur = %d (%d gardé)", status, identity.memberCount())
 	}
 	// Ni ne demande une session chez un troisième avec les jetons rangés ici
 	// (revue de sécurité, 2026-10-28) : elle joue ici, et rien d'autre.
@@ -563,10 +747,10 @@ func TestUneSessionDitQuiLaDemande(t *testing.T) {
 	}
 }
 
-// L'ÉCHÉANCE DE LA CONNEXION, ET SA RÉVOCATION PAR LE JETON MÊME (chantier 100, S4 et S6) : la session dit quand la
-// connexion finit (rien pour « jusqu'à déconnexion ») ; l'appareil qui se déconnecte la révoque, et elle n'ouvre plus
-// rien. Un jeton inconnu ou absent est refusé.
-func TestUneConnexionDitSonEcheanceEtSeRevoque(t *testing.T) {
+// L'EXIGENCE DU CODE PIN DE LA CONNEXION, ET SA RÉVOCATION PAR LE JETON MÊME (chantiers 100 et 107) : la session dit si
+// la connexion exige « Mon code PIN de fédération » ; l'appareil qui se déconnecte la révoque, et elle n'ouvre plus rien.
+// Un jeton inconnu ou absent est refusé.
+func TestUneConnexionDitSonCodePINEtSeRevoque(t *testing.T) {
 	surface, _ := federationSurface(t)
 	call := func(path, token string) (int, map[string]any) {
 		request, _ := http.NewRequest(http.MethodPost, surface.URL+path, nil)
@@ -586,11 +770,11 @@ func TestUneConnexionDitSonEcheanceEtSeRevoque(t *testing.T) {
 		return response.StatusCode, body.Data
 	}
 
-	if status, body := call("/api/v1/federation/session", marcAccount); status != http.StatusOK || body["connectionExpiresAt"] != "2027-01-01T00:00:00Z" {
-		t.Fatalf("la connexion de Marc = %d %v, attendu son échéance", status, body)
+	if status, body := call("/api/v1/federation/session", marcAccount); status != http.StatusOK || body["pinRequired"] != true || body["connectionExpiresAt"] != nil {
+		t.Fatalf("la connexion de Marc = %d, code PIN %v, attendu exigé", status, body["pinRequired"])
 	}
-	if status, body := call("/api/v1/federation/session", leaAccount); status != http.StatusOK || body["connectionExpiresAt"] != nil {
-		t.Fatalf("la connexion de Léa = %d %v, attendu aucune échéance", status, body)
+	if status, body := call("/api/v1/federation/session", leaAccount); status != http.StatusOK || body["pinRequired"] != false {
+		t.Fatalf("la connexion de Léa = %d, code PIN %v, attendu libre", status, body["pinRequired"])
 	}
 	if status, _ := call("/api/v1/federation/session/revoke", ""); status != http.StatusUnauthorized {
 		t.Fatalf("révoquer sans jeton = %d, attendu 401", status)
@@ -626,6 +810,10 @@ func TestSeDeconnecterRevoqueLaConnexionChezLAmi(t *testing.T) {
 	if revoked != 1 || identity.member("marc|3") != "" {
 		t.Fatalf("%d révocation(s) chez l'ami, jeton gardé %q : attendu 1 et oublié", revoked, identity.member("marc|3"))
 	}
+	// Retiré, le serveur n'est plus dans sa liste : le registre se relit.
+	if status, _ := ask(http.MethodDelete, "/servers/3/account", marc, ""); status != http.StatusNotFound {
+		t.Fatalf("le retirer deux fois = %d, attendu 404", status)
+	}
 
 	identity.mu.Lock()
 	identity.members["marc|3"] = friendsToken
@@ -636,5 +824,65 @@ func TestSeDeconnecterRevoqueLaConnexionChezLAmi(t *testing.T) {
 	}
 	if identity.member("marc|3") != "" {
 		t.Fatal("l'ami éteint : le jeton reste gardé ici")
+	}
+}
+
+// LE JETON D'UN COMPTE LIT CE QUE SON COMPTE VOIT (chantier 107, FE) : le listing des seules consoles qu'il peut
+// lancer, sans BIOS, émulateurs, correctifs ni paramètres ; ses consoles Remote Play suivent ses consoles ; les routes
+// de l'échange (GameFlex EX) lui sont fermées. Le jeton du jumelage voit tout.
+func TestLeJetonDUnCompteLitCeQueSonCompteVoit(t *testing.T) {
+	surface, _ := federationSurface(t)
+	read := func(token string) listing.Listing {
+		t.Helper()
+		request, _ := http.NewRequest(http.MethodGet, surface.URL+"/api/v1/federation/listing", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var body struct {
+			Data listing.Listing `json:"data"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("le listing pour %s = %d (%v)", token[:4], response.StatusCode, err)
+		}
+
+		return body.Data
+	}
+
+	if twin := read(catalogOnly); len(twin.Roms["nes"]) != 1 {
+		t.Fatalf("le jumelage ne voit pas tout : %+v", twin.Roms)
+	}
+	nina := read(ninaAccount)
+	if len(nina.Roms["nes"]) != 1 || nina.Header.Sections[listing.Roms].Consoles["nes"] != 1 || len(nina.Bios) != 0 || len(nina.Cores) != 0 {
+		t.Fatalf("Nina (nes) : jeux %+v, en-tête %+v, BIOS %d, émulateurs %d", nina.Roms, nina.Header.Sections[listing.Roms], len(nina.Bios), len(nina.Cores))
+	}
+	if marc := read(marcAccount); len(marc.Roms) != 0 || len(marc.Header.Sections[listing.Roms].Consoles) != 0 {
+		t.Fatalf("Marc (ps3 seulement) voit : %+v %+v", marc.Roms, marc.Header.Sections[listing.Roms])
+	}
+
+	for _, path := range []string{"/roms/nes/Metroid", "/bios/ps1/scph5501.bin", "/cores/nes/x.so", "/bundles/ps5/x.zip", "/params/nes/x",
+		"/patches/nes/x", "/metadata/nes/x/archive", "/metadata/nes/search?q=metroid", "/cheats/nes/x", "/relay/1/listing"} {
+		if status, body := federationCall(t, surface, http.MethodGet, path, ninaAccount); status != http.StatusForbidden || body["errorCode"] != "exchange_only" {
+			t.Errorf("%s avec le jeton d'un compte = %d %v, attendu 403 exchange_only", path, status, body)
+		}
+	}
+	if status, _ := federationCall(t, surface, http.MethodGet, "/identity", ninaAccount); status != http.StatusOK {
+		t.Fatalf("l'identité avec le jeton d'un compte = %d", status)
+	}
+
+	devices := func(token string) int {
+		t.Helper()
+		status, body := federationCall(t, surface, http.MethodGet, "/remoteplay/devices", token)
+		list, _ := body["data"].([]any)
+		if status != http.StatusOK {
+			t.Fatalf("les consoles Remote Play = %d %v", status, body)
+		}
+
+		return len(list)
+	}
+	if twin, nina, marc := devices(catalogOnly), devices(ninaAccount), devices(marcAccount); twin != 2 || nina != 1 || marc != 0 {
+		t.Fatalf("consoles Remote Play : jumelage %d, Nina (rp-ps5) %d, Marc %d ; attendu 2, 1, 0", twin, nina, marc)
 	}
 }

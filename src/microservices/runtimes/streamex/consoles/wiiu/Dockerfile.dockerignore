@@ -4,3 +4,4 @@
 **
 !src/microservices/runtimes/streamex/consoles/wiiu
 !src/microservices/runtimes/streamex/consoles/unpack-emulator.sh
+!src/microservices/runtimes/streamex/consoles/gtk.css

@@ -33,6 +33,12 @@ func TestTheStorageFoldersAreCreatedForTheFolderOwner(t *testing.T) {
 			t.Fatalf("%s appartient à %d, attendu %d", folder, got, want)
 		}
 	}
+	// Un dossier par console (`#1038`), au propriétaire de la section où il est créé.
+	for folder, want := range map[string]uint32{"roms/snes": before, "bios/ps1": 4242, "cores/nes": 4242} {
+		if got := ownerOf(t, filepath.Join(root, folder)); got != want {
+			t.Fatalf("%s appartient à %d, attendu %d", folder, got, want)
+		}
+	}
 }
 
 func ownerOf(t *testing.T, path string) uint32 {

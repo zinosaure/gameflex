@@ -22,6 +22,7 @@ import "C"
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"unsafe"
 )
 
@@ -75,6 +76,19 @@ func New(contextType, major, minor int) (*Context, error) {
 		return nil, fmt.Errorf("gl_context: %s", msg)
 	}
 	return &Context{ptr: ptr}, nil
+}
+
+// HasCard — une vraie carte graphique ouvre-t-elle ce contexte ? Faux sans carte, et quand Mesa dessinerait avec le processeur
+// (llvmpipe) : un cœur qui a son propre rendu logiciel va plus vite avec lui. S'appelle, comme New, sur le fil du moteur.
+func HasCard(contextType, major, minor int) bool {
+	context, err := New(contextType, major, minor)
+	if err != nil {
+		return false
+	}
+	defer context.Destroy()
+	renderer := strings.ToLower(C.GoString(C.gl_context_renderer(context.ptr)))
+
+	return !strings.Contains(renderer, "llvmpipe") && !strings.Contains(renderer, "softpipe")
 }
 
 // Resize (re)creates the FBO the core renders into, at the given size —

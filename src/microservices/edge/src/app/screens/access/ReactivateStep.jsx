@@ -51,22 +51,22 @@ export default function ReactivateStep({ challenge, onSession, onCancel }) {
 
     if (opened) {
         return (
-            <div className="d-flex flex-column gap-3">
-                <h1 className="mb-0 fw-bold">{t("mfa.codesTitle")}</h1>
-                <p className="text-body-secondary mb-2">{t("mfa.codesHelp")}</p>
+            <form onSubmit={(event) => event.preventDefault()}>
+                <h1>{t("mfa.codesTitle")}</h1>
+                <p>{t("mfa.codesHelp")}</p>
                 <RecoveryCodes codes={opened.recovery_codes} onDone={() => onSession(opened)} />
-            </div>
+            </form>
         );
     }
 
     return (
-        <form className="d-flex flex-column gap-3" onSubmit={submit}>
-            <h1 className="mb-0 fw-bold">{t("login.reactivateTitle")}</h1>
-            <p className="text-body-secondary mb-2">{t("login.reactivateHelp")}</p>
+        <form onSubmit={submit}>
+            <h1>{t("login.reactivateTitle")}</h1>
+            <p>{t("login.reactivateHelp")}</p>
             <ButtonSection state={pending ? t("submit.state.pending") : t("submit.reactivate.ready")} reply={error ? { tone: "failed", text: error } : null}>
                 <FormButtons split="25/75">
-                    <FormButton bare id="reactivate-back" type="button" kind="other" label={t("login.reactivateBack")} isReplaced onClick={() => onCancel("")} />
-                    <FormButton bare id="reactivate-submit" label={t("login.reactivate")} isReplaced pending={pending} />
+                    <FormButton id="reactivate-back" type="button" kind="other" label={t("login.reactivateBack")} isReplaced onClick={() => onCancel("")} />
+                    <FormButton id="reactivate-submit" label={t("login.reactivate")} isReplaced pending={pending} />
                 </FormButtons>
             </ButtonSection>
         </form>

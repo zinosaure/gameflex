@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"gameflex/storage"
 )
@@ -256,5 +257,29 @@ func TestForbiddenIsNotTheSameAsRefusedCredentials(t *testing.T) {
 		Name: "kdrive", BaseURL: server.URL, Client: server.Client(),
 	}, ""); err != ErrForbidden {
 		t.Fatalf("sonde = %v, attendu ErrForbidden", err)
+	}
+}
+
+// REPRENDRE UN FICHIER (`#998`) : la suite se demande par `Range` ; un serveur qui l'ignore rend tout, et on lit jusque-là.
+func TestAFileResumesWhereACopyStopped(t *testing.T) {
+	ranges := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ranges {
+			r.Header.Del("Range")
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader("0123456789"))
+	}))
+	defer server.Close()
+	source, _ := New(Config{Name: "nas", BaseURL: server.URL, Client: server.Client()})
+	for _, ranges = range []bool{true, false} {
+		body, err := source.OpenAt("roms/nes/Mario.nes", 6)
+		if err != nil {
+			t.Fatalf("ranges %v : %v", ranges, err)
+		}
+		content, _ := io.ReadAll(body)
+		body.Close()
+		if string(content) != "6789" {
+			t.Errorf("ranges %v : %q, attendu la fin du fichier", ranges, content)
+		}
 	}
 }

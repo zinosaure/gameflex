@@ -15,6 +15,9 @@ const DIRNAME = path.dirname(FILENAME);
 // release n'a pas de dépôt : elle retombe sur les arguments de sa construction (GAMEFLEX_VERSION, GITHUB_COMMIT_SHA).
 const REPO = '/repo';
 
+// Une adresse qui porte l'empreinte de son contenu : `bundle.js?45943f554fd7242a675e`, `fonts/exo2-latin.45943f554fd7242a675e.woff2`.
+const FINGERPRINT = /[.?][0-9a-f]{16,}(\.\w+)?$/;
+
 function readRepo(file) {
     try {
         return fs.readFileSync(path.join(REPO, file), 'utf8').trim();
@@ -79,6 +82,9 @@ const emitBuildInfo = {
 export default (env = {}, argv = {}) => ({
     // `--mode production` de `npm run build` décide ; sinon l'environnement du conteneur.
     mode: argv.mode || process.env.NODE_ENV || 'development',
+    // DU CODE TEL QUEL, EN DÉVELOPPEMENT AUSSI (le porteur, 2026-12-30 : « le temps de chargement est plus long qu'avant ») : le défaut,
+    // `eval`, donnait au navigateur chaque module en texte à relire à chaque ouverture ; ceci, il le garde compilé.
+    devtool: false,
     entry: './app/index.js',
     output: {
         path: path.resolve(DIRNAME, 'dist'),
@@ -94,8 +100,7 @@ export default (env = {}, argv = {}) => ({
         static: [{ directory: path.join(DIRNAME, 'public'), publicPath: '/' }],
         host: '0.0.0.0',
         port: 3000,
-        // Les mêmes raisons que la webapp : pas de rechargement automatique
-        // en boucle derrière un proxy, rien de gardé en cache.
+        // Pas de rechargement automatique en boucle derrière un proxy.
         hot: 'only',
         liveReload: false,
         // Toute adresse de l'application se recharge, même quand son dernier segment a un point (le nom de
@@ -104,7 +109,9 @@ export default (env = {}, argv = {}) => ({
         historyApiFallback: { disableDotRule: true },
         compress: true,
         allowedHosts: 'all',
-        headers: { 'Cache-Control': 'no-store' },
+        // CE QUI PORTE SON EMPREINTE SE GARDE SANS REDEMANDER, LE RESTE SE REDEMANDE (un 304 quand rien n'a bougé) : la règle du frontal d'une
+        // installation publique (shared/webpage). `no-store` refaisait télécharger 2 Mo à chaque ouverture de la page.
+        headers: (req) => ({ 'Cache-Control': FINGERPRINT.test(req.originalUrl || req.url) ? 'public, max-age=31536000, immutable' : 'no-cache' }),
         // Le socket du rechargement à chaud passe par le délai d'ouverture des autres (app/libs/hmr-socket.js, #911).
         client: { webSocketURL: 'auto://0.0.0.0:0/ws', reconnect: 5, webSocketTransport: path.join(DIRNAME, 'app/libs/hmr-socket.js') },
         webSocketServer: { type: 'ws', options: { path: '/ws' } },
@@ -138,14 +145,15 @@ export default (env = {}, argv = {}) => ({
                 exclude: /node_modules/,
                 use: {
                     loader: 'babel-loader',
-                    options: { presets: ['@babel/preset-env', '@babel/preset-react'] },
+                    // Les commentaires, un tiers du code, ne partent pas dans la page.
+                    options: { comments: false, presets: ['@babel/preset-env', '@babel/preset-react'] },
                 },
             },
             { test: /\.css$/, use: ['style-loader', 'css-loader'] },
             // BOOTSTRAP DEPUIS SES SOURCES (styles/bootstrap.scss) : le thème par ses variables.
             // `quietDeps` tait les avertissements de dépréciation de Bootstrap lui-même.
             { test: /\.scss$/, use: ['style-loader', 'css-loader', { loader: 'sass-loader', options: { sassOptions: { quietDeps: true } } }] },
-            { test: /\.(woff|woff2|ttf|eot)$/i, type: 'asset/resource', generator: { filename: 'fonts/[name][ext]' } },
+            { test: /\.(woff|woff2|ttf|eot)$/i, type: 'asset/resource', generator: { filename: 'fonts/[name].[contenthash][ext]' } },
             // LA LICENCE DE GAMEFLEX (chantier 53, P13) : le fichier LICENSE du dépôt, monté en lecture seule à /src/LICENSE
             // (le compose), importé comme texte et inscrit dans le bundle — une seule source, lue au build : une
             // construction qui ne l'a pas échoue au lieu d'afficher une copie périmée.
@@ -154,7 +162,8 @@ export default (env = {}, argv = {}) => ({
     },
     resolve: { extensions: ['.js', '.jsx'] },
     plugins: [
-        new HtmlWebpackPlugin({ template: './public/index.html' }),
+        // `hash` : `bundle.js?<empreinte>`, que la page garde d'une ouverture à l'autre ; une autre version, une autre adresse.
+        new HtmlWebpackPlugin({ template: './public/index.html', hash: true }),
         // LES FICHIERS DE public/ À LA RACINE DE dist/, comme le serveur de développement les sert : les icônes que
         // demandent la page, le manifeste et le service worker ; le service worker lui-même (le push) ; le manifeste
         // de l'installation en application (chantier 56, A8) ; le récepteur Chromecast, une page à part, hors du

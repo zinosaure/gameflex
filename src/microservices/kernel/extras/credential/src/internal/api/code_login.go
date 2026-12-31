@@ -17,6 +17,8 @@ package api
 //     zéro, sinon des essais glissés entre deux connexions du titulaire n'arriveraient jamais au blocage.
 //   - UN SEUL REFUS pour tout — nom inconnu, compte qui attend son lien, root, compte sans double authentification, code
 //     faux, code seul fermé : rien ne dit quels comptes existent ni lesquels ont un code. La cause se lit au journal.
+//   - L'OTP D'UN AUTRE SERVEUR, qui rejoignait celui-ci avec le même nom et le même code (chantier 107), est parti (le
+//     porteur, 2026-12-23) : un autre serveur rejoint un compte par le code de « Fédérer mon compte » seulement.
 
 import (
 	"database/sql"
@@ -44,87 +46,93 @@ func (server *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TROP D'ÉCHECS : ATTENDRE, comme au mot de passe (handleLogin), avant de regarder le code.
-	address := claimedClientAddress(r)
-	if wait := server.logins.wait(body.Username, address); wait > 0 {
-		minutes := int((wait + time.Minute - 1) / time.Minute)
-		slog.Warn("login delayed", "username", body.Username, "how", "code", "from", address, "wait", wait.Round(time.Second))
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	userID, username, err := server.codeOnlyAccount(body.Username, body.Code, claimedClientAddress(r), "code", r.Header.Get("Origin"))
+	var throttled ThrottledError
+	switch {
+	case errors.As(err, &throttled):
+		minutes := int((throttled.Wait + time.Minute - 1) / time.Minute)
+		w.Header().Set("Retry-After", strconv.Itoa(int(throttled.Wait.Seconds())+1))
 		respondErrorCode(w, http.StatusTooManyRequests, "too_many_attempts", fmt.Sprintf("Too many failed sign-ins. Try again in %d minute(s).", minutes))
+	case errors.Is(err, errCodeOnlyRefused):
+		respondErrorCode(w, http.StatusUnauthorized, "login_refused", "Invalid username or code.")
+	case err != nil:
+		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+	default:
+		server.grantSession(w, r, userID, username, "code", nil)
+	}
+}
 
-		return
+// errCodeOnlyRefused — le refus unique du nom et du code seuls.
+var errCodeOnlyRefused = errors.New("invalid username or code")
+
+// codeOnlyAccount — LE COMPTE QUE CE NOM ET CE CODE DE SON APPLICATION OUVRENT, sans mot de passe : la connexion par code
+// seul (handleLoginCode). L'attente de la limite d'aujourd'hui (ThrottledError) avant de regarder le code, puis le refus
+// unique (errCodeOnlyRefused) — un code faux d'un compte qui a la double authentification le rapproche du blocage. `how`
+// le dit au journal (`code`), `origin` aussi.
+func (server *Server) codeOnlyAccount(name, code, address, how, origin string) (int64, string, error) {
+	server.guesses.Lock()
+	defer server.guesses.Unlock()
+	if wait := server.logins.wait(name, address); wait > 0 {
+		slog.Warn("login delayed", "username", name, "how", how, "from", address, "wait", wait.Round(time.Second))
+
+		return 0, "", ThrottledError{Wait: wait}
 	}
 
 	// refuse — le même refus pour tout ; `counted` : un code faux d'un compte qui a la double authentification, qui
 	// rapproche ce compte du blocage.
-	refuse := func(reason string, counted int64) {
-		server.logins.fail(body.Username, address)
+	refuse := func(reason string, counted int64) (int64, string, error) {
+		server.logins.fail(name, address)
 		if counted != 0 {
 			var failures int
 			_, _ = server.db.Exec(`UPDATE users SET code_only_failures = code_only_failures + 1 WHERE id = ?`, counted)
 			if server.db.QueryRow(`SELECT code_only_failures FROM users WHERE id = ?`, counted).Scan(&failures) == nil &&
 				failures == codeOnlyMaxFailures {
-				slog.Warn("code-only sign-in closed: the password reopens it", "username", body.Username, "failures", failures)
+				slog.Warn("code-only sign-in closed: the password reopens it", "username", name, "failures", failures)
 			}
 		}
-		slog.Warn("login refused", "username", body.Username, "how", "code", "reason", reason, "from", address, "origin", r.Header.Get("Origin"))
-		respondErrorCode(w, http.StatusUnauthorized, "login_refused", "Invalid username or code.")
+		slog.Warn("login refused", "username", name, "how", how, "reason", reason, "from", address, "origin", origin)
+
+		return 0, "", errCodeOnlyRefused
 	}
 
 	var userID int64
 	var username, hashedPassword string
 	var roleLevel, failures int
 	err := server.db.QueryRow(`SELECT id, username, hashed_password, role_level, code_only_failures FROM users WHERE username = ?`,
-		body.Username).Scan(&userID, &username, &hashedPassword, &roleLevel, &failures)
+		name).Scan(&userID, &username, &hashedPassword, &roleLevel, &failures)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		refuse("no such account", 0)
-
-		return
+		return refuse("no such account", 0)
 	case err != nil:
-		slog.Error("login failed", "username", body.Username, "how", "code", "error", err)
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
+		slog.Error("login failed", "username", name, "how", how, "error", err)
 
-		return
+		return 0, "", err
 	case hashedPassword == "":
-		refuse("awaiting its invitation link", 0)
-
-		return
+		return refuse("awaiting its invitation link", 0)
 	case roleLevel == auth.RoleRoot:
-		refuse("root signs in with its password", 0)
-
-		return
+		return refuse("root signs in with its password", 0)
 	case failures >= codeOnlyMaxFailures:
-		refuse("code-only sign-in closed: the password reopens it", 0)
-
-		return
+		return refuse("code-only sign-in closed: the password reopens it", 0)
 	}
 
 	record, err := server.loadMfa(userID)
 	if err != nil {
-		respondErrorCode(w, http.StatusInternalServerError, "server_failed", "Internal server error.")
-
-		return
+		return 0, "", err
 	}
 	if record == nil || !record.enabled {
-		refuse("no two-step verification", 0)
-
-		return
+		return refuse("no two-step verification", 0)
 	}
 	secret, ok := server.openSecret(userID, record)
 	if !ok {
-		refuse("no two-step verification", 0)
-
-		return
+		return refuse("no two-step verification", 0)
 	}
-	step, ok := mfa.Verify(secret, body.Code, time.Now(), record.lastStep)
+	step, ok := mfa.Verify(secret, code, time.Now(), record.lastStep)
 	if !ok {
-		refuse("wrong code", userID)
-
-		return
+		return refuse("wrong code", userID)
 	}
 	_, _ = server.db.Exec(`UPDATE user_mfa SET last_step = ? WHERE user_id = ?`, step, userID)
-	server.grantSession(w, r, userID, username, "code", nil)
+
+	return userID, username, nil
 }
 
 // reopenCodeOnly — la connexion habituelle a réussi (le mot de passe, puis le code) : la connexion par code seul se

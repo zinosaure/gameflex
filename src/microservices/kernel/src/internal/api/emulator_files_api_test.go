@@ -14,7 +14,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/federation"
 	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 )
 
 // LES FICHIERS DES ÉMULATEURS DE BUREAU (chantier 29) : rangés dans
@@ -108,6 +110,7 @@ func TestAFriendsEmulatorFileIsImportedAsIs(t *testing.T) {
 	_, _ = entry.Write([]byte("appimage"))
 	_ = writer.Close()
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote.Announce(w.Header())
 		if r.Header.Get("Authorization") != "Bearer jeton" || r.URL.Path != "/api/v1/federation/bundles/ps4/shadps4-linux-sdl-0.19.0.zip" {
 			w.WriteHeader(http.StatusNotFound)
 
@@ -118,7 +121,7 @@ func TestAFriendsEmulatorFileIsImportedAsIs(t *testing.T) {
 	t.Cleanup(peer.Close)
 
 	server, root := listingServer(t)
-	server.serverRegistry.items = []registeredServer{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
+	server.serverRegistry.items = []federation.Entry{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
 	server.serverRegistry.fetchedAt = time.Now()
 	router := chi.NewRouter()
 	router.Post("/servers/{id}/storage/{section}", server.handleRemoteStorageImport)

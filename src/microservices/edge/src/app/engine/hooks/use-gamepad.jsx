@@ -7,17 +7,15 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { gamepadService } from "../stream/remoteplay/service/gamepad.service";
-import Skeleton from "../../skeleton/skeleton.js";
+import { gameNotices } from "../../shell/Toasts.jsx";
 import { debugTrace } from "../../libs/log-store";
+import { labelled } from "../../libs/format.js";
 
 const GamepadContext = createContext(undefined);
 
-// This provider is used outside the Skeleton router tree in some contexts,
-// so `toast` is a small local shim over Skeleton.context — not the shadcn
-// use-toast hook from the source app (never ported, superseded by
-// Skeleton's own toast system, see CODE_CONVENTIONS.md).
+// `toast` is a small local shim over the page's own notices (shell/Toasts.jsx) — not the shadcn use-toast hook from the
+// source app (never ported, see CODE_CONVENTIONS.md).
 export function GamepadProvider({ children }) {
-	const skeletonContext = useContext(Skeleton.context);
 	// Les messages de branchement étaient écrits en anglais, en dur.
 	const { t } = useTranslation();
 	// Stable ref, not a plain function recreated every render — the effect
@@ -28,8 +26,8 @@ export function GamepadProvider({ children }) {
 	// which re-triggers the effect ("Maximum update depth exceeded").
 	const toastRef = useRef();
 	toastRef.current = ({ title, description, duration }) => {
-		skeletonContext.toast.open(
-			description ? `${title} — ${description}` : title,
+		gameNotices.toast.open(
+			labelled(title, description),
 			{ duration: duration || 4000 },
 		);
 	};

@@ -66,3 +66,26 @@ export const gameIndexOf = (games, reference) => games.findIndex((game) => game.
 
 // Le nom d'un disque dans le sélecteur : son étiquette, sinon son numéro.
 export const discName = (rom, index) => rom.discLabel || String(rom.disc || index + 1);
+
+// LA LETTRE SOUS LAQUELLE UN JEU EST RANGÉ (chantier 111, `#1040`) : la première de sa série, sinon de son titre, sans accent. « # » pour un
+// chiffre ou un signe, que l'ordre met avant A ; « … » pour une autre écriture, qu'il met après Z.
+export const letterOf = (game) => {
+    const [first = ""] = (game.sortKey || "").normalize("NFD");
+
+    return /[a-z]/i.test(first) ? first.toUpperCase() : /\p{L}/u.test(first) ? "…" : "#";
+};
+
+// Où commence la lettre d'avant (`step` : -1) ou d'après (1) celle du jeu `index` ; au bout, le premier ou le dernier jeu.
+export function letterJump(letters, index, step) {
+    let at = index;
+
+    while (at >= 0 && at < letters.length && letters[at] === letters[index]) {
+        at += step;
+    }
+
+    if (at < 0 || at >= letters.length) {
+        return step < 0 ? 0 : letters.length - 1;
+    }
+
+    return step < 0 ? letters.indexOf(letters[at]) : at;
+}

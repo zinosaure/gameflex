@@ -10,8 +10,10 @@ import (
 	"github.com/gorilla/websocket"
 
 	"gameflex/facade"
+	"gameflex/federation"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/registry"
+	"gameflex/storage/remote"
 )
 
 // LES AMIS SONT INTERROGÉS EN PARALLÈLE, ET LEUR ORDRE EST GARDÉ (#106).
@@ -23,6 +25,7 @@ import (
 func TestRemoteDevicesAsksEveryFriendAtOnce(t *testing.T) {
 	friend := func(name string, wait time.Duration) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			remote.Announce(writer.Header())
 			time.Sleep(wait)
 			json.NewEncoder(writer).Encode(map[string]any{
 				"data": []map[string]any{{"id": name, "hostName": name}},
@@ -37,16 +40,16 @@ func TestRemoteDevicesAsksEveryFriendAtOnce(t *testing.T) {
 	defer fastest.Close()
 
 	server := &Server{}
-	server.serverRegistry.items = []registeredServer{
-		{ID: 1, Link: slowest.URL, Token: "t", Hostname: "un"},
-		{ID: 2, Link: middle.URL, Token: "t", Hostname: "deux"},
-		{ID: 3, Link: fastest.URL, Token: "t", Hostname: "trois"},
-	}
+	server.serverRegistry.items = inListOf(testMember,
+		federation.Entry{ID: 1, Link: slowest.URL, Token: "t", Hostname: "un"},
+		federation.Entry{ID: 2, Link: middle.URL, Token: "t", Hostname: "deux"},
+		federation.Entry{ID: 3, Link: fastest.URL, Token: "t", Hostname: "trois"},
+	)
 	server.serverRegistry.fetchedAt = time.Now()
 
 	started := time.Now()
 	response := httptest.NewRecorder()
-	server.handleRemoteDevices(response, httptest.NewRequest(http.MethodGet, "/api/v1/servers/remoteplay/devices", nil))
+	asMember(t, testMember, server.handleRemoteDevices)(response, httptest.NewRequest(http.MethodGet, "/api/v1/servers/remoteplay/devices", nil))
 	elapsed := time.Since(started)
 
 	var payload struct {
@@ -143,7 +146,7 @@ func TestPeerDevicesReachOurPageThroughOurChannel(t *testing.T) {
 	// Le jeton de catalogue seul ouvre aussi ce socket depuis le chantier 66 : la portée `devices` est partie.
 
 	client, httpServer := facadeTestServer(t)
-	client.serverRegistry.items = []registeredServer{{ID: 3, Link: surface.URL, Token: "consoles", Hostname: "ami"}}
+	client.serverRegistry.items = inListOf("gino", federation.Entry{ID: 3, Link: surface.URL, Token: "consoles", Hostname: "ami"})
 	client.serverRegistry.fetchedAt = time.Now()
 	connection, _, err := facadeTestDial(t, httpServer, facadeTestToken(t, "gino"))
 	if err != nil {

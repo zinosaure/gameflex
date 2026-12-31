@@ -44,26 +44,27 @@ a phone.
 ## The home screen
 
 The window opens on its home screen, in English, or in French on a system set to French. It looks
-like GameFlex's settings, under the same top bar as GameFlex and the Android app: sections of lines and switches. The
+like GameFlex's settings: bands of lines, under the same top bar. The
 home screen only opens on the PC
 itself; the people on your network only see GameFlex.
 
 | Part | What it does |
 |---|---|
 | **GameFlex › Open GameFlex** | Your games and your settings, in the window. Greyed out while the server is stopped. |
-| **GameFlex › Join a server** | Open another GameFlex in the window, by its address or an invitation link, under your account over there. The servers you joined stay listed. |
-| **Server** | **GameFlex server**: the server's page. **Details**: its state, its address while it runs, its port, its VPN port and its version. **Operations**: **Start the server**, **Stop the server** and **Restart the server**, each after a confirmation. **Report**: **Report a problem** opens a new issue on GitHub. **Invite to join**: the PC's address, as a QR code and as text. **Federated servers**: the GameFlex servers this PC joined — join one with the address and the code of its pairing mode, sign in to it under the PC's administrator account, or remove it (see [Share with friends](federation.md)). **Port**: the port the PC serves GameFlex on (10200 at first); changing it restarts the server. |
+| **Server** | **GameFlex server**: the server's page. **Details**: its state, its address while it runs, its port, its VPN port and its version. **Operations**: **Start the server**, **Stop the server** and **Restart the server**, each after a confirmation. **Report**: **Report a problem** opens a new issue on GitHub. **Invite to join**: the PC's address, as a QR code and as text. **Port**: the port the PC serves GameFlex on (10200 at first); changing it restarts the server. |
 | **Controllers** | **Bluetooth controllers**, when the PC has Bluetooth: pair a controller. |
 | **Root account** | How many administrator and player accounts the server has, and **Reset the root password**: a new password, shown once. |
 | **Storage › Location** | The GameFlex folder: games, BIOS files, emulators, saves and accounts (`~/GameFlex` at first). Changing it restarts the server on the new folder. |
 | **Storage › Disks** | Other game folders on this PC, on another disk or a USB drive. **Add a disk**; a disk's page removes it, and nothing on it is erased. |
 | **About › Update** | The version in use, and installs the latest one. |
+| **About › This device** | The PC's model, system, processor, memory and graphics card, and whether it can run the recent consoles. |
+| **About › How it works** | How the folders are laid out, the first install and federated servers, in a few lines. |
 
 ## First start
 
 1. **Open GameFlex**: the first time, it opens without a password and asks you to create your
    administrator account. You play and set everything up with it.
-2. In **Settings › Members**, create accounts for the people who will play with you.
+2. In **Advanced settings › People › Members**, create accounts for the people who will play with you.
 
 **Root account** on the home screen holds the password of `root`, the recovery account: it signs in
 from the PC or its network only, and only creates administrator accounts, if you lose yours.
@@ -80,28 +81,29 @@ example `/media/games`). The folder needs a `roms/` folder (or `bios/`, `cores/`
 `patches/`) laid out the same way. A read-only disk works: GameFlex never writes to it, except to
 delete a game you ask it to.
 
-After copying files by hand, refresh the library: **Settings › Rescan everything**.
+A game you copy there shows up by itself, a few seconds after its copy ends.
 
 ## Get the emulators
 
-The AppImage carries no emulator. In GameFlex, open **Settings › Consoles**, then the console, and
-open the emulator marked *Not installed*. Under **Get it**, choose a source:
+The AppImage carries no emulator. The first time you play on a console, **Install the emulator and play**
+downloads the one it needs, then starts the game.
+
+To install one ahead of time, open **Advanced settings › Consoles**, the console, **Emulators**, then the line of the emulator
+marked *Not installed*, and choose **Download** from a source:
 
 - **Retro consoles:** the **Official source**, the
   [libretro buildbot](https://buildbot.libretro.com/), or your GameFlex server if you added one.
 - **Recent consoles:** the official streamex package, the same one a server uses, or your GameFlex
   server.
 
-When a console's emulator is missing, **Play** says so, and **Install the emulator** leads to it.
-
-**Play** stays greyed out on a console this machine has no emulator for: PC and Steam games, and every
-recent console on an ARM machine such as a Raspberry Pi. Play them on a federated server.
+A game whose button says **Not on this device** has no emulator for this machine: PC and Steam games, and
+every recent console on an ARM machine such as a Raspberry Pi. Play it on a federated server.
 
 ## Play on the PC
 
 Open a game and press **Play**. A USB controller works as soon as it is plugged in; pair a
 Bluetooth one under **Controllers** on the home screen. Map your controller in
-**Settings › Gamepads**. The game menu opens with **Home** on the controller.
+**My account › Preferences › Gamepads**. The game menu opens with **Home** on the controller.
 
 A recent console plays one game at a time on the PC.
 
@@ -119,7 +121,8 @@ To play away from home, see [Play away from home](remote-access.md).
 
 On the home screen, **About › Update › Check for an update**. When a newer version is there,
 **Install version …** downloads it and checks it, then **Restart GameFlex** starts it. A game in
-progress stops too.
+progress stops too. The bottom of the screen shows the progress and the time left: close it and the download goes on,
+**Cancel** stops it, and the version you have stays.
 
 The AppImage also carries its update address: AppImageUpdate and Gear Lever update it by
 difference. A GameFlex not started from the AppImage cannot update itself, and the page says so.
@@ -138,7 +141,7 @@ the choices of the home screen are kept in `~/.config/gameflex/desktop.json`.
 | What | Where |
 |---|---|
 | Your library: games, BIOS files, emulators, saves, accounts | `~/GameFlex`, or the folder of **Storage › Location** |
-| The home screen's choices (folder, port, disks, joined servers) | `~/.config/gameflex/desktop.json` |
+| The home screen's choices (folder, port, disks) | `~/.config/gameflex/desktop.json` |
 | The recent consoles' emulators, unpacked, and their settings | `~/.local/share/gameflex/` |
 
 ## If something goes wrong
@@ -149,7 +152,7 @@ the choices of the home screen are kept in `~/.config/gameflex/desktop.json`.
 | **Open GameFlex** is greyed out | The server is stopped: **Server › GameFlex server › Start the server**. If it does not start, the home screen says why; if another program uses the port, change **Port**. |
 | Friends cannot open the address | They must be on the same network. Check that your firewall lets the port in (10200 at first). |
 | A disk shows *Missing* | It is unplugged, or the folder has none of `roms`, `bios`, `cores`, `params` or `patches`: choose the folder that contains them. |
-| **Play** is greyed out | No emulator of this console runs on this machine: see [Get the emulators](#get-the-emulators). |
+| A game's button says **Not on this device** | No emulator of its console runs on this machine: see [Get the emulators](#get-the-emulators). |
 
 The other guides' tables still apply: [Troubleshooting](troubleshooting.md).
 

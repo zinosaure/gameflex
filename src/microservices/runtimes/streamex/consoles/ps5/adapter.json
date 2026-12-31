@@ -7,7 +7,7 @@
       { "extension": ".elf" },
       { "extension": ".zar" }
     ],
-    "scan_dir_for": { "filename": "eboot.bin" }
+    "scan_dir_for": [{ "filename": "eboot.bin" }]
   },
   "launch": {
     "bin": "/opt/kyty/kyty_emulator",

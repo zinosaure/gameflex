@@ -12,6 +12,10 @@
 		<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png" />
 		<link rel="icon" type="image/png" sizes="192x192" href="/images/icon-192.png" />
 		<link rel="apple-touch-icon" href="/images/icon-192.png" />
+		<!-- La police des icônes part avec la page : chaque écran en a besoin, et le programme ne la demanderait qu'après lui. -->
+		<% for (const name of Object.keys(compilation.assets).filter((one) => /^fonts\/bootstrap-icons\..*woff2$/.test(one))) { %>
+		<link rel="preload" as="font" type="font/woff2" href="/<%= name %>" crossorigin />
+		<% } %>
 	</head>
 	<body>
 		<div id="root"></div>

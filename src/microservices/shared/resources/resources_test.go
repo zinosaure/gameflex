@@ -22,11 +22,18 @@ import (
 type memorySource struct {
 	name  string
 	files map[string]string
+	// lists — les dossiers listés ; down — la source ne répond plus.
+	lists int
+	down  bool
 }
 
 func (m *memorySource) Name() string { return m.name }
 
 func (m *memorySource) List(dir string) ([]storage.Entry, error) {
+	m.lists++
+	if m.down {
+		return nil, errors.New("connection refused")
+	}
 	dir = strings.Trim(dir, "/")
 	seen := map[string]storage.Entry{}
 	for file, content := range m.files {
@@ -57,12 +64,15 @@ func (m *memorySource) List(dir string) ([]storage.Entry, error) {
 }
 
 func (m *memorySource) Open(p string) (io.ReadCloser, error) {
+	if m.down {
+		return nil, errors.New("connection refused")
+	}
 	content, ok := m.files[strings.Trim(p, "/")]
 	if !ok {
 		return nil, os.ErrNotExist
 	}
 
-	return io.NopCloser(strings.NewReader(content)), nil
+	return storage.WithSize(io.NopCloser(strings.NewReader(content)), int64(len(content))), nil
 }
 
 // fixture — un magasin, un catalogue, et des partages en mémoire rangés par adresse.
@@ -436,5 +446,68 @@ func TestASourceErrorIsClassified(t *testing.T) {
 	}
 	if classify(nil) != "" {
 		t.Error("pas d'erreur, pas de problème")
+	}
+}
+
+// UN JEU D'UNE RESSOURCE SE PRÊTE FICHIER PAR FICHIER (`#998`) : sa taille se lit en l'ouvrant, sans lister un dossier de dix
+// mille jeux ; une source qui ne répond plus est marquée, et la suivante prend le relais, même au milieu d'une copie. Une
+// ressource choisie, elle, ne passe pas la main.
+func TestAGameIsLentFileByFileFromTheSourceThatAnswers(t *testing.T) {
+	f := newFixture(t)
+	game := map[string]string{"roms/nes/Zelda.nes": "ZELDA", "roms/ps1/Crash/Crash.cue": "CUE", "roms/ps1/Crash/pistes/01.bin": "PISTE"}
+	f.shares["ftp://box"] = &memorySource{name: "Box", files: game}
+	f.shares["smb://nas/jeux"] = &memorySource{name: "NAS", files: game}
+	box := f.add(Resource{Name: "Box", Kind: "ftp", Address: "ftp://box"})
+	f.add(Resource{Name: "NAS", Kind: "smb", Address: "smb://nas/jeux"})
+	ids := map[string]string{}
+	for console, items := range f.cat.Listing(nil).Roms {
+		for _, item := range items {
+			ids[console] = item.ID
+		}
+	}
+
+	share := f.shares["ftp://box"]
+	share.lists = 0
+	shelf, err := f.cat.Shelf("nes", ids["nes"], box.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest, err := shelf.Manifest(); err != nil || manifest.Folder || manifest.Size != 5 || share.lists != 0 {
+		t.Fatalf("Zelda = %+v (%v), %d dossiers listés", manifest, err, share.lists)
+	}
+
+	crash, err := f.cat.Shelf("ps1", ids["ps1"], box.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest, err := crash.Manifest(); err != nil || !manifest.Folder || len(manifest.Files) != 2 || manifest.Size != 8 {
+		t.Fatalf("Crash = %+v (%v)", manifest, err)
+	}
+	if _, err := crash.Stat("absent.bin"); !errors.Is(err, os.ErrNotExist) || f.cat.States()[box.ID].Error != "" {
+		t.Fatalf("un fichier absent = %v, la source : %+v", err, f.cat.States()[box.ID])
+	}
+
+	// Box s'arrête au milieu de la copie : la demande en cours échoue et le dit, la suivante trouve NAS.
+	share.down = true
+	if _, err := crash.Open("pistes/01.bin", 0); err == nil || f.cat.States()[box.ID].Error == "" {
+		t.Fatalf("une source arrêtée = %v, %+v", err, f.cat.States()[box.ID])
+	}
+	next, err := f.cat.Shelf("ps1", ids["ps1"], box.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := next.Open("pistes/01.bin", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	if rest, _ := io.ReadAll(body); string(rest) != "STE" || !strings.Contains(next.Key("pistes/01.bin"), "res:") || next.Key("x") == crash.Key("x") {
+		t.Fatalf("la suite chez NAS = %q (%s)", rest, next.Key("pistes/01.bin"))
+	}
+	if _, err := f.cat.Shelf("ps1", ids["ps1"], box.ID, true); err == nil {
+		t.Fatal("une ressource choisie a passé la main")
+	}
+	if _, err := f.cat.Shelf("ps1", "inconnu", 0, false); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("un jeu inconnu = %v", err)
 	}
 }

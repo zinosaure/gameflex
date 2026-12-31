@@ -344,7 +344,7 @@ func TestAPCGameKeepsTheEmulatorAndThePresetOfItsInstallation(t *testing.T) {
 	}
 
 	choices := Choices{Values: map[string]any{"windowsVersion": "win11"}}
-	if err := store.InstallPatch(proton, "", game, "Black Myth Wukong", "installé avec Proton", choices); err != nil {
+	if err := store.InstallPatch(proton, "", game, "Black Myth Wukong", "installé avec Proton", choices, []string{"setup.exe", "updates/patch.exe"}); err != nil {
 		t.Fatalf("InstallPatch: %v", err)
 	}
 	content, err := os.ReadFile(filepath.Join(store.Root, "patches", "pc", game, gamePatchFile))
@@ -356,13 +356,15 @@ func TestAPCGameKeepsTheEmulatorAndThePresetOfItsInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if written.System != "Proton" || written.Name != "Black Myth Wukong" || written.Values["windowsVersion"] != "win11" ||
-		written.Values["frameRate"] != "auto" || written.Values["controller"] != "xbox" || written.Values["internet"] != false ||
-		len(written.Values) != 4 {
+		written.Values["frameRate"] != "auto" || written.Values["internet"] != false || len(written.Values) != 3 {
 		t.Fatalf("le correctif : %s", content)
 	}
 
 	if ref, ok := store.PatchedEmulator(game, []Ref{wine, proton}); !ok || ref != proton {
 		t.Fatalf("l'émulateur du correctif : %+v %v, attendu Proton", ref, ok)
+	}
+	if steps := store.InstallSteps("pc", game); strings.Join(steps, " ") != "setup.exe updates/patch.exe" {
+		t.Fatalf("les étapes de l'installation : %v", steps)
 	}
 	if got := valueAt(store.SettingsFor(proton, "", game), "Environment > GAMEFLEX_PC_WINDOWS"); got != "win11" {
 		t.Fatalf("un lancement sous Proton : GAMEFLEX_PC_WINDOWS %q, attendu win11", got)
@@ -376,8 +378,11 @@ func TestAPCGameKeepsTheEmulatorAndThePresetOfItsInstallation(t *testing.T) {
 	}
 
 	// Réinstallé avec Wine, sans choix : le correctif est réécrit, il désigne Wine, et le choix d'avant n'y est plus.
-	if err := store.InstallPatch(wine, "", game, "Black Myth Wukong", "", Choices{}); err != nil {
+	if err := store.InstallPatch(wine, "", game, "Black Myth Wukong", "", Choices{}, nil); err != nil {
 		t.Fatal(err)
+	}
+	if steps := store.InstallSteps("pc", game); len(steps) != 0 {
+		t.Fatalf("réinstallé par un seul programme : %v", steps)
 	}
 	if ref, ok := store.PatchedEmulator(game, []Ref{wine, proton}); !ok || ref != wine {
 		t.Fatalf("réinstallé avec Wine : %+v %v", ref, ok)
@@ -385,7 +390,7 @@ func TestAPCGameKeepsTheEmulatorAndThePresetOfItsInstallation(t *testing.T) {
 	if got := valueAt(store.SettingsFor(wine, "", game), "Environment > GAMEFLEX_PC_WINDOWS"); got != "win10" {
 		t.Fatalf("réinstallé sans choix : GAMEFLEX_PC_WINDOWS %q, attendu win10", got)
 	}
-	if err := store.InstallPatch(wine, "", "../ailleurs", "", "", Choices{}); err == nil {
+	if err := store.InstallPatch(wine, "", "../ailleurs", "", "", Choices{}, nil); err == nil {
 		t.Fatal("un identifiant qui n'en est pas un")
 	}
 }

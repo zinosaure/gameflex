@@ -1,6 +1,6 @@
 #!/bin/sh
 # L'ASSEMBLAGE DE L'APPDIR, puis l'AppImage (tools/appimage/build.sh le lance dans l'atelier, Dockerfile). Reçoit :
-#   /in/gameflex-desktop   le programme du PC (cmd/desktop, construit dans gameflex-retrogaming)
+#   /in/gameflex-desktop   le programme du PC (cmd/desktop, construit par program.Dockerfile)
 #   /in/web                le bundle d'edge (src/microservices/edge/src/dist)
 #   /in/window             la fenêtre (cmd/desktop/window)
 #   /in/docs               les licences de GameFlex (public/ : LICENSE, LICENSE-BINARIES.md, les notices des tiers)

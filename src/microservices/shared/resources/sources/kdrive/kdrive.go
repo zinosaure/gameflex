@@ -212,7 +212,11 @@ func (s *Source) lookupID(path string) (int64, bool) {
 }
 
 // Open lit un fichier.
-func (s *Source) Open(name string) (io.ReadCloser, error) {
+func (s *Source) Open(name string) (io.ReadCloser, error) { return s.OpenAt(name, 0) }
+
+// OpenAt lit un fichier à partir de `offset` (storage.Resumer) : une copie
+// interrompue reprend sans tout relire (`#998`).
+func (s *Source) OpenAt(name string, offset int64) (io.ReadCloser, error) {
 	trimmed := strings.Trim(strings.ReplaceAll(name, "\\", "/"), "/")
 	cut := strings.LastIndex(trimmed, "/")
 	dir, file := "", trimmed
@@ -231,7 +235,7 @@ func (s *Source) Open(name string) (io.ReadCloser, error) {
 	// maintenant leur numéro en passant, et l'ouverture n'a plus rien à
 	// redemander.
 	if id, known := s.lookupID(trimmed); known {
-		return s.download(id)
+		return s.download(id, offset)
 	}
 
 	parent, err := s.resolve(dir)
@@ -252,7 +256,7 @@ func (s *Source) Open(name string) (io.ReadCloser, error) {
 			continue
 		}
 
-		return s.download(candidate.ID)
+		return s.download(candidate.ID, offset)
 	}
 
 	return nil, fmt.Errorf("kdrive: %s: %w", name, errNotFound)
@@ -399,8 +403,8 @@ func (s *Source) children(id int64) ([]file, error) {
 	}
 }
 
-// download ouvre le contenu d'un fichier.
-func (s *Source) download(id int64) (io.ReadCloser, error) {
+// download ouvre le contenu d'un fichier, à partir de `offset`.
+func (s *Source) download(id, offset int64) (io.ReadCloser, error) {
 	target := baseURL + "/2/drive/" + url.PathEscape(s.driveID) +
 		"/files/" + strconv.FormatInt(id, 10) + "/download"
 
@@ -409,6 +413,7 @@ func (s *Source) download(id int64) (io.ReadCloser, error) {
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+s.token)
+	storage.AskFrom(request, offset)
 
 	response, err := s.client.Do(request)
 	if err != nil {
@@ -420,15 +425,13 @@ func (s *Source) download(id int64) (io.ReadCloser, error) {
 
 		return nil, ErrUnauthorized
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
 		response.Body.Close()
 
 		return nil, fmt.Errorf("kdrive: téléchargement %d : %s", id, response.Status)
 	}
 
-	// La taille vient de la réponse : la demander séparément voulait dire
-	// lister le dossier parent avant chaque téléchargement.
-	return storage.WithSize(response.Body, response.ContentLength), nil
+	return storage.AnsweredFrom(response, offset)
 }
 
 // get interroge l'API, avec une SECONDE CHANCE sur une panne passagère.

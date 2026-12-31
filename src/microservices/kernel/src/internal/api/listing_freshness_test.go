@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,36 +14,26 @@ import (
 	"gameflex/storage/listing"
 )
 
-// askListingUpdated — la question d'un ami : la date du listing.
+// askListingUpdated — la question d'un ami : la date du listing, telle que ce kernel la donne au module.
 func askListingUpdated(t *testing.T, server *Server) time.Time {
 	t.Helper()
-	recorder := httptest.NewRecorder()
-	server.handleFederationListingUpdated(recorder, httptest.NewRequest(http.MethodGet, "/listing/updated", nil))
-	var answer struct {
-		Data struct {
-			UpdatedAt time.Time `json:"updatedAt"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || recorder.Code != http.StatusOK {
-		t.Fatalf("listing/updated = %d %s", recorder.Code, recorder.Body.String())
+	updatedAt, known := federationHost{server: server}.UpdatedAt(context.Background())
+	if !known {
+		t.Fatal("listing/updated : la date n'est pas connue")
 	}
 
-	return answer.Data.UpdatedAt
+	return updatedAt
 }
 
 // copyListing — ce qu'un ami recopie : le listing servi.
 func copyListing(t *testing.T, server *Server) listing.Listing {
 	t.Helper()
-	recorder := httptest.NewRecorder()
-	server.handleFederationListing(recorder, httptest.NewRequest(http.MethodGet, "/listing", nil))
-	var served struct {
-		Data listing.Listing `json:"data"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &served); err != nil || recorder.Code != http.StatusOK {
-		t.Fatalf("listing = %d %s", recorder.Code, recorder.Body.String())
+	served, err := federationHost{server: server}.Listing(context.Background())
+	if err != nil {
+		t.Fatalf("listing : %v", err)
 	}
 
-	return served.Data
+	return served
 }
 
 // LA QUESTION DE FRAÎCHEUR SE RÉPOND DE MÉMOIRE (journal 629) : une fois le

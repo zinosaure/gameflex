@@ -50,6 +50,7 @@ package metadata
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,7 +66,8 @@ import (
 	"strconv"
 	"strings"
 
-	"gameflex/storage"
+	"gameflex/libretro/archive"
+	"gameflex/libretro/discs"
 )
 
 // libretroCheatsTrees, libretroCheatsBase — la liste d'un dossier de `cht/` (l'API des arbres de GitHub, un appel par
@@ -95,11 +97,12 @@ var cheatDevices = map[string]bool{
 }
 
 // LibretroCheats — les `.cht` de la version exacte du jeu, un par appareil, dans l'ordre de leur nom. `serverRoot` : la
-// racine du serveur (le cache des `.dat` et des listes). ErrNoCheats si la base ne connaît pas la version ou n'a pas de
+// racine du serveur (le cache des `.dat` et des listes) ; `played` : la copie jouée d'une archive qui en tient plusieurs
+// (PlayedCopy), dont les codes ne valent pas pour les autres. ErrNoCheats si la base ne connaît pas la version ou n'a pas de
 // codes pour elle ; une autre erreur si elle n'a pas pu être lue (réseau, limite de GitHub).
-func LibretroCheats(ctx context.Context, serverRoot, consoleID, gamePath, reference string) ([][]byte, error) {
+func LibretroCheats(ctx context.Context, serverRoot, consoleID, gamePath, reference, played string) ([][]byte, error) {
 	cacheRoot := filepath.Join(serverRoot, "cache", "metadata", "sources")
-	version, err := exactVersion(ctx, cacheRoot, consoleID, gamePath, reference)
+	version, err := exactVersion(ctx, cacheRoot, consoleID, gamePath, reference, played)
 	if err != nil {
 		return nil, err
 	}
@@ -168,24 +171,31 @@ var cheatNamingFields = []string{"no-intro", "redump"}
 // exactVersion — le système où la base connaît le jeu, et sa version : dans le `.dat` No-Intro ou Redump du système
 // s'il existe, sinon dans ceux de la fiche (par l'empreinte ou un numéro de série, sinon par un nom de fichier
 // identique). os.ErrNotExist n'est jamais rendu : ErrNoCheats le dit.
-func exactVersion(ctx context.Context, cacheRoot, consoleID, gamePath, reference string) (cheatVersion, error) {
+func exactVersion(ctx context.Context, cacheRoot, consoleID, gamePath, reference, played string) (cheatVersion, error) {
 	systems := libretroSystems[consoleID]
 	if len(systems) == 0 {
 		return cheatVersion{}, ErrNoCheats
 	}
 	crcs := []uint32{}
-	if hexadecimal, found := strings.CutPrefix(GameKey(gamePath, reference), "crc-"); found {
+	if played != "" {
+		if crc, ok := romCRC(gamePath, 0, played); ok {
+			crcs = append(crcs, crc)
+		}
+	} else if hexadecimal, found := strings.CutPrefix(GameKey(gamePath, reference), "crc-"); found {
 		if value, err := strconv.ParseUint(hexadecimal, 16, 32); err == nil {
 			crcs = append(crcs, uint32(value))
 		}
 	}
-	if headerless, ok := headerlessCRC(gamePath); ok {
+	if headerless, ok := headerlessCRC(gamePath, played); ok {
 		crcs = append(crcs, headerless)
 	}
 	fileNames := []string{GameName(gamePath), strings.TrimSuffix(filepath.Base(gamePath), filepath.Ext(gamePath))}
+	if played != "" {
+		fileNames = append([]string{strings.TrimSuffix(filepath.Base(played), filepath.Ext(played))}, fileNames...)
+	}
 	serials := []string{}
 	for _, name := range fileNames {
-		serials = append(serials, storage.SerialsIn(name)...)
+		serials = append(serials, discs.SerialsIn(name)...)
 	}
 
 	// 1. Le `.dat` No-Intro ou Redump : s'il existe pour un des systèmes, lui seul décide.
@@ -347,28 +357,23 @@ func withoutLanguages(name string) string {
 
 // headerlessCRC — l'empreinte d'une ROM NES sans son en-tête iNES (16 octets), celle que No-Intro donne à ses `.unh`.
 // Faux pour tout autre fichier : seuls les 16 premiers octets en sont lus.
-func headerlessCRC(gamePath string) (uint32, bool) {
+func headerlessCRC(gamePath, played string) (uint32, bool) {
 	info, err := os.Stat(gamePath)
 	if err != nil || info.IsDir() {
 		return 0, false
 	}
 	var reader io.ReadCloser
-	if strings.EqualFold(filepath.Ext(gamePath), ".zip") {
-		archive, err := zip.OpenReader(gamePath)
+	if archive.Is(gamePath) {
+		opened, err := zip.OpenReader(gamePath)
 		if err != nil {
 			return 0, false
 		}
-		defer archive.Close()
-		var best *zip.File
-		for _, entry := range archive.File {
-			if !entry.FileInfo().IsDir() && (best == nil || entry.UncompressedSize64 > best.UncompressedSize64) {
-				best = entry
-			}
-		}
-		if best == nil || best.UncompressedSize64 > crcSizeLimit {
+		defer opened.Close()
+		game := cmp.Or(archive.Named(opened.File, played), archive.Game(opened.File))
+		if game == nil || game.UncompressedSize64 > crcSizeLimit {
 			return 0, false
 		}
-		if reader, err = best.Open(); err != nil {
+		if reader, err = game.Open(); err != nil {
 			return 0, false
 		}
 	} else {

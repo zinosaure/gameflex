@@ -62,7 +62,7 @@ body:
       id: logs
       attributes:
           label: Logs
-          description: "The output of `./launch.sh logs kernel` (or `docker compose logs --tail 200 gameflex-kernel`), or a log from **Settings › Logs**."
+          description: "The output of `./launch.sh logs kernel` (or `docker compose logs --tail 200 gameflex-kernel`), or a log from **Advanced settings › Optional › Logs**."
           render: shell
     - type: textarea
       id: screenshots

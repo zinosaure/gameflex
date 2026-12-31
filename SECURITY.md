@@ -25,6 +25,10 @@ GameFlex is made for a home network. Some things to know:
 - **The server controls Docker.** The `gameflex-kernel` service uses the Docker socket to start a
   container for each game, which gives it full control of Docker on that computer. Run GameFlex on a
   machine you trust, and never expose port 10201.
+- **A game file found on the Internet can be harmful**: an emulator reads it, and may be tricked by it. A retro game runs
+  locked in: it has no rights and no network, reads your library, writes its own player's saves, and nothing else. So does
+  a Windows game, whose Internet an administrator can open. The emulators of the other recent consoles are not locked in
+  yet: play files you trust there.
 - **Keep GameFlex off the Internet if you can.** To play away from home, the built-in VPN needs a
   single port on your router (UDP 10204 by default), and only the devices you add get in, to GameFlex alone.
 - **Without the VPN, only the web port is meant to be reached from outside**, through an HTTPS

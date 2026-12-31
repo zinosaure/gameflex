@@ -3,7 +3,8 @@ package api
 // LA CONFIGURATION DU SERVEUR (chantier 81 ; le porteur, 2026-11-25 : « On peut
 // mettre les varenv dans une section "Serveur config" dans le settings pour les
 // administrateurs ? ») — son nom, les manettes d'une partie, les parties en même
-// temps par console, le miroir, le GPU des parties (config.Live). Ils ont quitté
+// temps par console, le GPU des parties, les tailles du flux de chaque console
+// (chantier 108) (config.Live). Ils ont quitté
 // le compose : ce qui peut changer en marche se règle dans Réglages ›
 // Configuration du serveur, le compose garde ce qui ne le peut pas.
 //
@@ -14,9 +15,11 @@ package api
 // la réponse, à la partie suivante — chaque lecteur relit config.CurrentLive.
 //
 //	GET /api/v1/retrogaming/storage/server-config   les réglages, et ce que fixe le compose
-//	PUT /api/v1/retrogaming/storage/server-config   {serverName, players, consoleLimits, gpu} — administration
+//	PUT /api/v1/retrogaming/storage/server-config   administration :
+//	    {serverName, players, consoleLimits, gpu, streamSizes, updateCheck}
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -30,6 +33,7 @@ import (
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/config"
 	"gameflex/storage"
+	"gameflex/storage/listing"
 )
 
 var serverConfigMu sync.Mutex
@@ -77,11 +81,7 @@ func writeServerConfig(root string, live config.Live) error {
 	if err != nil {
 		return err
 	}
-	temporary := path + ".part"
-	if err := os.WriteFile(temporary, encoded, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, path); err != nil {
+	if err := storage.WriteFile(path, encoded, 0o644); err != nil {
 		return err
 	}
 	storage.AdoptParentOwner(path)
@@ -93,6 +93,9 @@ func writeServerConfig(root string, live config.Live) error {
 // seule et sans secret (la section Détails de la page).
 type serverConfigView struct {
 	config.Live
+	// GPUs — les cartes graphiques de la machine, par leur nom : la page propose le choix (`#1026`) ; elle demandait leur
+	// adresse PCI à la main.
+	GPUs  []graphicsCard `json:"gpus"`
 	Fixed struct {
 		PublicHost    string `json:"publicHost"`
 		EdgePort      string `json:"edgePort"`
@@ -100,16 +103,36 @@ type serverConfigView struct {
 		Stack         string `json:"stack"`
 		Staging       bool   `json:"staging"`
 		InternalDisks int    `json:"internalDisks"`
+		// Storage — la place du disque du dossier du serveur (`#1027`).
+		Storage storage.Space `json:"storage"`
 	} `json:"fixed"`
 }
 
+// graphicsCard — une carte où faire tourner les parties : l'adresse que garde le réglage, le nom que lit l'administrateur.
+type graphicsCard struct {
+	Address string `json:"address"`
+	Name    string `json:"name"`
+}
+
+func graphicsCards(machine listing.Machine) []graphicsCard {
+	cards := []graphicsCard{}
+	for _, gpu := range machine.GPUs {
+		if gpu.Address != "" {
+			cards = append(cards, graphicsCard{Address: gpu.Address, Name: cmp.Or(gpu.Name, gpu.Vendor)})
+		}
+	}
+
+	return cards
+}
+
 func (server *Server) serverConfigView() serverConfigView {
-	view := serverConfigView{Live: config.CurrentLive()}
+	view := serverConfigView{Live: config.CurrentLive(), GPUs: graphicsCards(listing.ReadMachine())}
 	view.Fixed.PublicHost = server.config.PublicHost
 	view.Fixed.EdgePort = server.config.EdgePort
 	view.Fixed.StorageDir = server.config.StorageHostDir
 	view.Fixed.Stack = server.config.StackName
 	view.Fixed.Staging = server.config.Staging
+	view.Fixed.Storage = storage.SpaceOf(server.storageRoot)
 	if entries, err := os.ReadDir(config.InternalDisksDir); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() {
@@ -129,7 +152,8 @@ func (server *Server) handleGetServerConfig(w http.ResponseWriter, r *http.Reque
 // handlePutServerConfig — PUT /api/v1/retrogaming/storage/server-config. La
 // page envoie le formulaire entier : c'est un seul bouton.
 func (server *Server) handlePutServerConfig(w http.ResponseWriter, r *http.Request) {
-	var live config.Live
+	// Un interrupteur que la page n'envoie pas (une page d'avant, restée ouverte) garde son défaut.
+	live := config.Live{UpdateCheck: true}
 	if err := json.NewDecoder(r.Body).Decode(&live); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid request body")
 
@@ -152,6 +176,6 @@ func (server *Server) handlePutServerConfig(w http.ResponseWriter, r *http.Reque
 	}
 	config.ApplyLive(live)
 	slog.Info("server config set", "serverName", live.ServerName, "players", live.Players,
-		"consoleLimits", live.ConsoleLimits, "gpu", live.GPU, "by", auth.Username(r.Context()))
+		"consoleLimits", live.ConsoleLimits, "gpu", live.GPU, "streamSizes", live.StreamSizes, "updateCheck", live.UpdateCheck, "by", auth.Username(r.Context()))
 	writeJSON(w, http.StatusOK, server.serverConfigView())
 }

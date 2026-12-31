@@ -1,26 +1,21 @@
 /* ===================================================================
-   LE LAUNCHER — CE QUE BOOTSTRAP NE FOURNIT PAS.
-   La règle d'or du porteur (2026-11-12) : « il faut toujours suivre Bootstrap. Rester avec
-   Bootstrap partout. On crée notre propre CSS seulement là où Bootstrap ne fournit pas. »
-   Bootstrap est compilé depuis ses sources avec le thème du launcher (bootstrap.scss) ; les
-   composants (boutons, badges, formulaires, listes, panneaux, onglets, alertes, cartes) sont les
-   siens, dans le JSX. Restent ici : les jetons de disposition (paysage, téléphone en paysage,
-   portrait, téléviseur — toute la taille suit l'échelle posée sur <html>, libs/layout.js), le
-   jeton de la lumière pour la manette, l'en-tête posé sur l'image, les pages qui défilent en
-   vertical et leur parallaxe, la bande en diagonale, la fiche d'un jeu et la place de son logo, le
-   liseré des textes posés sur une image, et quelques tailles fixes (un bouton rond, une vignette).
+   LA PAGE ET LE FRONT — CE QUE BOOTSTRAP NE FOURNIT PAS.
+   Bootstrap est compilé depuis ses sources avec le thème de GameFlex (bootstrap.scss). À côté de lui :
+     appearance.css   ce que chaque joueur choisit : police, couleurs, air, pente (`#1073`)
+     pieces.css       une section, une ligne, un champ, un bouton, une carte, un avis, la feuille du bas
+     bands.css        la barre du haut, les menus des réglages et leurs pages
+     play.css         la page d'une partie : le lancement, le menu, les mesures
+   Ici : les jetons de disposition (paysage, téléphone couché, téléphone debout, téléviseur ; toute la taille suit
+   l'échelle posée sur <html>, libs/layout.js), la lumière de la manette, les pages qui défilent en vertical et leur
+   parallaxe, la bande des fonds d'une console, la fiche d'un jeu et la place de son logo.
    =================================================================== */
 :root {
     --bg: #07080b;
-    --bg-2: #0e1117;
-    --surface: rgba(255, 255, 255, .07);
     --text: #f3f5f9;
-    --text-2: rgba(243, 245, 249, .76);
-    --text-3: rgba(243, 245, 249, .52);
-    --accent: #4c5df2;
-    --accent-2: #8f9dff;
-    --ease: cubic-bezier(.2, .75, .2, 1);
-    --fast: 170ms;
+    --text-2: rgba(243, 245, 249, .8);
+    --text-3: rgba(243, 245, 249, .58);
+    --surface: rgba(255, 255, 255, .07);
+    --ease: cubic-bezier(.2, .8, .2, 1);
     --slow: 460ms;
 
     /* LA HAUTEUR VISIBLE, jamais 100vh (CODE_CONVENTIONS.md) : 100dvh suit la
@@ -30,33 +25,19 @@
     /* paysage (le défaut : le web, la console portable) — dessiné pour 1366 × 768 à l'échelle 1 */
     --safe-x: 2.5rem;
     --safe-y: 1.1rem;
-    --top: 3.5rem;
-    --tab-fs: 1.05rem;
-    --fs: 1rem;
-    --fs-s: .85rem;
-    --name-fs: 3rem;
-    /* La hauteur d'un bouton de Bootstrap à sa taille par défaut : une ligne (1,5), son retrait, sa bordure. */
-    --btn-h: calc(2.25rem + 2px);
+    --name-fs: 3.1rem;
     --pinfo-w: 44rem;
     --vis-h: 100%;
     --panel-h: 76%;
     --panel-x: 64%;
     --panel-top: 9%;
-    --list-w: 40%;
-    --panel-dir: column;
-    --title: 2.8rem;
-    /* Les gestes fixés en bas à gauche, et la fiche entre la barre de la bibliothèque et eux. */
+    --title: 2.9rem;
+    /* Les gestes fixés en bas à gauche, et la fiche entre la barre du haut et eux. */
     --actions-b: calc(var(--safe-y) + 1rem + env(safe-area-inset-bottom));
-    /* L'air entre l'en-tête et la barre de la bibliothèque. */
-    --lbar-gap: 1rem;
-    /* Le haut de la fiche d'un jeu : sous la ligne du haut de la bibliothèque, jamais dessous. */
-    --sheet-top: calc(var(--top) + var(--safe-y) + var(--lbar-gap) + var(--btn-h) + .75rem);
     --sheet-w: 46rem;
     /* La lumière de la manette (`#859`) : l'élément s'inverse — son fond prend la couleur du texte du thème —, un liseré
        fin autour. */
-    --focus-bg: #f3f5f9;
     --focus-line: 0 0 0 1px rgba(255, 255, 255, .3);
-    --lift: 1.04;
     /* UNE TOUCHE DE LA MANETTE À L'ÉCRAN (libs/pad-look.jsx, `#758`) : son disque sombre et translucide, son liseré clair,
        son ombre — et les ronds d'une partie (`.play-btn`, `#926`), au même style. Définis une fois, ici. */
     --pad-disc: rgba(14, 16, 26, .42);
@@ -70,7 +51,7 @@
    couvre le bas. libs/screen-orientation.js de la webapp le décide (le mode « portrait-half », une manette
    branchée, l'écran debout) et pose `data-half-screen` et `--gameflex-covered-height` sur <html>. <body>
    prend la hauteur visible et devient le bloc de référence de ce qui est en `position: fixed` (la page de
-   jeu, les panneaux, les avis) ; sous la manette, du noir. En plein écran, la part cachée devient une
+   jeu, la feuille du bas, les avis) ; sous la manette, du noir. En plein écran, la part cachée devient une
    bordure noire de l'élément. */
 html[data-half-screen] { --gameflex-visible-height: calc(100dvh - var(--gameflex-covered-height)); overflow: hidden; background: #000; }
 html[data-half-screen] body { height: var(--gameflex-visible-height); contain: layout; }
@@ -79,33 +60,26 @@ html[data-half-screen] :not(:root):fullscreen { border-bottom: var(--gameflex-co
 :root.short {
     --safe-x: max(1.4rem, env(safe-area-inset-left), env(safe-area-inset-right));
     --safe-y: .6rem;
-    --top: 2.6rem;
-    --tab-fs: .92rem;
-    --name-fs: 1.75rem;
+    --name-fs: 1.8rem;
     --pinfo-w: 40rem;
     --panel-h: 82%;
     --panel-x: 70%;
     --panel-top: 8%;
-    --panel-dir: row;
     --title: 1.8rem;
     --actions-b: calc(var(--safe-y) + .6rem + env(safe-area-inset-bottom));
-    --lbar-gap: .55rem;
     --sheet-w: 34rem;
 }
 /* LE PORTRAIT DU TÉLÉPHONE : le visuel en haut, la console et ses gestes dessous. */
 :root.portrait {
     --safe-x: 1rem;
     --safe-y: .9rem;
-    --top: 5.3rem;
-    --tab-fs: .84rem;
-    --name-fs: 2.05rem;
+    --name-fs: 2.3rem;
     --pinfo-w: none;
     --vis-h: 70%;
     --panel-h: 74%;
     --panel-x: 50%;
     --panel-top: 13%;
-    --panel-dir: row;
-    --title: 2rem;
+    --title: 2.05rem;
     --sheet-w: none;
 }
 /* LE CURSEUR QUI NE SERT PAS (`#864`, libs/input.js) : caché après trois secondes sans bouger, ou dès qu'une touche ou la
@@ -115,73 +89,31 @@ html[data-half-screen] :not(:root):fullscreen { border-bottom: var(--gameflex-co
 :root.tv {
     --safe-x: 5vw;
     --safe-y: 5vh;
-    --top: 3.4rem;
     --name-fs: 2.9rem;
     --pinfo-w: 40rem;
-    --list-w: 42%;
     --actions-b: calc(var(--safe-y) + .4rem);
     --sheet-w: 40rem;
-    /* À trois mètres, l'anneau d'un champ plus marqué. */
-    --bs-focus-ring-color: rgba(76, 93, 242, .72);
     --focus-line: 0 0 0 2px rgba(255, 255, 255, .6);
-    --lift: 1.07;
 }
 
 html, body { height: 100%; -webkit-font-smoothing: antialiased; }
-body { overflow: hidden; }
-#app { position: fixed; left: 0; right: 0; top: 0; height: var(--gameflex-visible-height); overflow: hidden; background: var(--bs-body-bg); }
+body { overflow: hidden; font-weight: var(--weight); line-height: 1.3; }
+#app { position: fixed; left: 0; right: 0; top: 0; height: var(--gameflex-visible-height); overflow: hidden; background: var(--bg); }
 [data-nav] { outline: none; -webkit-tap-highlight-color: transparent; }
-/* LA LUMIÈRE DE LA MANETTE ET DU CLAVIER, posée une fois pour toute l'interface — un bouton, une touche du clavier à
-   l'écran, une ligne des Réglages, une pastille de la recherche (`#859` ; le porteur, 2026-12-07 : « inversé et surtout pas de contour plus
-   épais sinon ça va décaler les boutons ou texte ») : L'ÉLÉMENT S'INVERSE. Son fond prend la couleur du texte du thème
-   (`--focus-bg`, en voile intérieur : il couvre le fond d'un bouton de toute couleur), son texte celle du thème clair
-   de Bootstrap — les valeurs colorées comprises, que bootstrap.scss y passe au thème clair sous le même sélecteur.
-   Rien ne change de taille : le liseré fin reste, un bouton grandit un peu comme avant. Une entrée qui se règle sur
-   place (SwitchRow : son interrupteur tient la lumière) s'inverse tout entière. Après un toucher ou un clic
-   (`pointing`, libs/input.js), elle ne reste pas ; le clavier et la manette la ramènent. Un champ garde la lumière de
-   Bootstrap. */
-:root:not(.pointing) .is-focus:not(input):not(select):not(textarea), :root:not(.pointing) .gf-row-switch:has(.is-focus) {
-    --text: var(--bs-body-color);
-    --text-2: var(--bs-secondary-color);
-    --text-3: var(--bs-secondary-color);
-    --accent-2: var(--bs-primary-text-emphasis);
-    color: var(--bs-body-color);
-    box-shadow: inset 0 0 0 100vmax var(--focus-bg), var(--focus-line);
-}
-:root:not(.pointing) .btn.is-focus { transform: scale(var(--lift)); }
-.btn { transition: transform var(--fast) var(--ease), box-shadow var(--fast); }
+.min-w-0 { min-width: 0; }
 .bi { line-height: 1; }
-
-/* UN BOUTON QUI NE PORTE QU'UNE ICÔNE (ICON_BUTTON, libs/ui.js) : carré à la hauteur d'un bouton de Bootstrap, à son
-   arrondi, celui des sections (`#882`, bootstrap.scss) — Bootstrap n'a pas de bouton-icône. */
-.btn-icon { width: var(--btn-h); height: var(--btn-h); padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
-
-/* L'EN-TÊTE, posé sur l'image : la marque, les onglets (nav-underline de Bootstrap), les boutons. TRANSPARENT PARTOUT,
-   son voile sombre (ce dégradé-ci, le seul) le garde lisible : sur l'image d'une console comme sur le dégradé d'une page
-   sans image (`.screen.tabbed`, plus bas ; le porteur, 2026-11-14, chantier 53, P13 : « Peut on avoir le header de la
-   même façon que sur les autres pages, en dégradé ? »). */
-.topbar { position: absolute; z-index: 20; left: 0; right: 0; top: 0; height: calc(var(--top) + var(--safe-y)); padding: var(--safe-y) var(--safe-x) 0; display: flex; align-items: center; gap: .9rem;
-    background: linear-gradient(180deg, rgba(5, 6, 9, .78), rgba(5, 6, 9, 0)); }
-.topbar .tabs { flex: 0 0 auto; min-width: 0; scrollbar-width: none; font-size: var(--tab-fs); }
-.topbar .tabs::-webkit-scrollbar { display: none; }
-.brand { display: inline-flex; align-items: center; gap: .55rem; font-size: calc(var(--tab-fs) * 1.15); font-weight: 800; white-space: nowrap; flex: 0 0 auto; margin-right: .6rem; }
-.brand .badge { font-size: .62rem; }
-/* En portrait : la marque et les boutons sur une ligne, les onglets sur la suivante, sur un fond plus dense. */
-:root.portrait .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand clock gear" "tabs tabs tabs"; align-items: center; row-gap: .35rem; column-gap: .6rem;
-    background: linear-gradient(180deg, rgba(5, 6, 9, .88), rgba(5, 6, 9, .6) 75%, rgba(5, 6, 9, 0)); }
-:root.portrait .topbar .brand { grid-area: brand; }
-:root.portrait .topbar .tabs { grid-area: tabs; }
-:root.portrait .topbar [data-key="gear"] { grid-area: gear; }
-:root.portrait .topbar .clock { grid-area: clock; }
-:root.portrait .topbar .spacer { display: none; }
-/* LES ACCUEILS DE LA MACHINE (/desktop, screens/desktop/Shared.jsx) : la marque seule, sans onglets — en portrait, la
-   barre ne garde pas la place de leur ligne (le porteur, 2026-12-10 : « le header a trop d'espace […] Alors que pour
-   l'APK c'est ok »). La hauteur de la barre basse, celle d'une seule ligne. */
-:root.portrait .screen.desktop { --top: 2.6rem; }
-.spacer { flex: 1; }
-/* L'HEURE, SUR TOUTES LES PLATEFORMES, À GAUCHE DE L'ENGRENAGE (le porteur, 2026-11-26 : « l'heure doit être à gauche
-   des 2 boutons dans le header. Pas au milieu » ; il n'en reste qu'un depuis `#894`). */
-.clock { font-variant-numeric: tabular-nums; }
+/* LA LUMIÈRE DE LA MANETTE ET DU CLAVIER, posée une fois pour toute l'interface — un bouton, une touche du clavier à
+   l'écran, une ligne des réglages (`#859` ; le porteur, 2026-12-07 : « inversé et surtout pas de contour plus épais sinon
+   ça va décaler les boutons ou texte ») : L'ÉLÉMENT S'INVERSE. Son fond prend la couleur du texte du thème (`--light`, en
+   voile intérieur : il couvre le fond d'un bouton de toute couleur), son texte celle du thème clair de Bootstrap — les
+   valeurs colorées comprises, que bootstrap.scss y passe au thème clair sous le même sélecteur. RIEN NE CHANGE DE TAILLE.
+   Une ligne, une carte, une bande ont leur forme à elles (pieces.css, bands.css). Après un toucher ou un clic (`pointing`,
+   libs/input.js), elle ne reste pas ; le clavier et la manette la ramènent. Un champ garde son anneau. */
+:root:not(.pointing) .is-focus:not(input):not(select):not(textarea) {
+    color: var(--ink);
+    --bs-btn-focus-box-shadow: inset 0 0 0 100vmax var(--light), var(--focus-line);
+    box-shadow: var(--bs-btn-focus-box-shadow);
+}
 
 /* LES ÉCRANS : une entrée, selon le sens. */
 .screen { position: absolute; inset: 0; z-index: 1; }
@@ -194,7 +126,8 @@ body { overflow: hidden; }
 /* ===================================================================
    LES PAGES QUI DÉFILENT EN VERTICAL (libs/pager.js) — les consoles d'un onglet et les
    fiches d'une bibliothèque : un visuel plein écran par page, une parallaxe, un texte qui
-   s'efface, la bande en diagonale, et les gestes fixés en bas.
+   s'efface, et les gestes fixés en bas. C'est le front de la 0.24.2, que le porteur garde
+   (2026-12-29 : « la version précédente est parfaite pour le défilement des consoles et jeux »).
    =================================================================== */
 .screen.platforms, .screen.library { overflow: hidden; }
 .pager { position: absolute; inset: 0; z-index: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -205,436 +138,115 @@ body { overflow: hidden; }
 .vis-bg.blur { filter: blur(2.4rem) brightness(.5) saturate(1.2); inset: -10%; }
 .vis-bg.photo { animation: inSwap 600ms ease both; }
 .vis-bg .wm { position: absolute; right: 4%; bottom: 18%; font-size: 7rem; font-weight: 900; color: rgba(255, 255, 255, .07); white-space: nowrap; letter-spacing: -.03em; }
-.vis-panel { position: absolute; height: var(--panel-h); aspect-ratio: 5 / 6; left: var(--panel-x); top: var(--panel-top); transform: translateX(-50%); border-radius: var(--gf-radius); background-size: cover; background-position: center;
+.vis-panel { position: absolute; height: var(--panel-h); aspect-ratio: 5 / 6; left: var(--panel-x); top: var(--panel-top); transform: translateX(-50%);
+    border-radius: var(--gf-radius); background-size: cover; background-position: center;
     box-shadow: 0 2rem 5rem rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .08); }
 .pshade { position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(90deg, rgba(7, 8, 11, .88) 0%, rgba(7, 8, 11, .45) 38%, rgba(7, 8, 11, 0) 62%), linear-gradient(0deg, rgba(7, 8, 11, .96) 0%, rgba(7, 8, 11, .35) 34%, rgba(7, 8, 11, 0) 55%); }
 :root.portrait .pshade { background: linear-gradient(0deg, var(--bg) 0%, rgba(7, 8, 11, .9) 34%, rgba(7, 8, 11, 0) 62%); }
 .pdim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 /* Le texte d'une console : en bas à gauche, au-dessus de ses gestes. */
-.pinfo { position: absolute; left: var(--safe-x); right: var(--safe-x); bottom: calc(var(--actions-b) + var(--btn-h) + 1.2rem); max-width: var(--pinfo-w); will-change: transform, opacity; }
-.ptitle { position: relative; display: flex; align-items: center; gap: .7rem; }
-.pname { margin: .3rem 0 .45rem; font-size: var(--name-fs); line-height: 1.04; font-weight: 800; letter-spacing: -.015em; text-wrap: balance; text-shadow: 0 .2rem 1.6rem rgba(0, 0, 0, .5);
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pline { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; font-size: var(--fs); color: var(--text-2); font-weight: 550; position: relative; }
+.pinfo { position: absolute; left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); bottom: calc(var(--actions-b) + var(--btn-h) + 1.2rem);
+    max-width: var(--pinfo-w); will-change: transform, opacity; }
+/* Un titre dont les lignes sont serrées se coupe au ras de ses lettres : le bas d'un « y » ou d'un « g » a sa place (`padding-bottom`). */
+.pname { margin: .3rem 0 .3rem; padding-bottom: .12em; font-size: calc(var(--name-fs) * var(--title-scale)); line-height: 1.04; text-wrap: balance; text-shadow: 0 .2rem 1.6rem rgba(0, 0, 0, .5);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #fff; }
+.pline { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; color: var(--text-2); font-weight: 550; position: relative; }
 .pline > span { position: relative; display: inline-flex; align-items: center; gap: .4rem; }
-.pline > span + span::before { content: "·"; color: var(--text-3); margin-right: .15rem; }
+/* LE POINT SUIT CE QU'IL SÉPARE (`#1022`) : quand la ligne se replie, il la finit au lieu de commencer la suivante. */
+.pline > span:not(:last-child)::after { content: "·"; color: var(--text-3); margin-left: .15rem; }
 /* L'avertissement d'une console expérimentale : du texte simple, en petit, discret. */
-.pnote { color: var(--text-2); max-width: 34rem; line-height: 1.4; text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
-/* LA BANDE DES JAQUETTES (ConsoleVisual.jsx) : des panneaux inclinés côte à côte, un mince trait sombre
-   entre eux, sur un fond sombre ; l'image redressée dans chacun, recadrée. Fixe. */
+.pnote { color: var(--text-2); max-width: 34rem; font-size: var(--small); line-height: 1.4; text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
+/* CE QU'UN ÉCRAN SANS IMAGE DIT, au milieu : aucune console, une bibliothèque qui se lit. */
+.gf-silence { position: absolute; z-index: 2; left: 0; right: 0; top: 50%; padding: 0 2rem; text-align: center; color: var(--text-2); font-size: var(--body); transform: translateY(-50%); }
+.gf-silence small { display: block; max-width: 34rem; margin: .6rem auto 0; color: var(--text-3); font-size: var(--small); line-height: 1.4; }
+/* LA BANDE DES FONDS D'UNE CONSOLE (ConsoleVisual.jsx) : des panneaux côte à côte, un mince trait sombre entre eux, à la
+   pente de l'apparence (le porteur, 2026-12-29 : « Ça fait partie du choix de la pente ») ; l'image redressée dans
+   chacun, recadrée. */
 /* Elle déborde de l'écran, en haut et sur les côtés (le porteur : « que les backgrounds remplissent
    complètement le haut et les côtés ; le bas, on peut le cacher avec l'ombre ») : plus haute (elle commence
-   au-dessus de 0, sous l'en-tête), plus large que l'écran de tan(12°) × sa hauteur de chaque côté, pour que
-   les coins inclinés des panneaux du bord tombent hors de l'écran. Moins de panneaux : ils s'élargissent. */
-/* Le débord sur chaque côté : tan(12°) × la moitié de la hauteur de la bande (1,18 × celle du visuel :
-   tout l'écran en paysage, 70 % en portrait), plus une marge. */
-.vstrip { --strip-x: calc(.125 * var(--gameflex-visible-height) + .5rem); position: absolute; top: -14%; bottom: -4%; left: calc(-1 * var(--strip-x)); right: calc(-1 * var(--strip-x)); gap: .35rem; background: #07080b; }
+   au-dessus de 0, sous l'en-tête), et plus large que l'écran de la tangente de sa pente × la moitié de sa hauteur
+   (1,18 × celle de l'écran) de chaque côté, plus une marge — les coins penchés tombent hors de l'écran. */
+.vstrip { --strip-x: calc(.59 * var(--tan) * var(--gameflex-visible-height) + .35rem); position: absolute; top: -14%; bottom: -4%; left: calc(-1 * var(--strip-x));
+    right: calc(-1 * var(--strip-x)); gap: .35rem; background: #07080b; }
 /* LA BANDE REMPLIT TOUT L'ÉCRAN, en portrait aussi (le porteur, 2026-11-12 : « on peut voir le bas qui est
    coupé ») : son visuel prend toute la hauteur, sans le masque du visuel d'une seule image ; un seul fondu,
    posé sur toute la bande, la fait disparaître dans le fond bien au-dessus du texte — aucun bord net. */
 :root.portrait .pvis:has(> .vstrip) { height: 100%; -webkit-mask-image: none; mask-image: none; }
 .vstrip::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(7, 8, 11, 0) 40%, rgba(7, 8, 11, .75) 62%, var(--bg) 80%); }
 :root:not(.portrait) .vstrip::after { background: linear-gradient(180deg, rgba(7, 8, 11, 0) 45%, rgba(7, 8, 11, .7) 75%, var(--bg) 95%); }
-.vpanel { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; transform: skewX(-12deg); background: var(--surface); }
-.vpanel-img { position: absolute; inset: -6% -45%; transform: skewX(12deg); background-size: cover; background-position: center; animation: inSwap 400ms ease both; }
+.vpanel { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; transform: skewX(var(--lean)); background: var(--surface); }
+.vpanel-img { position: absolute; inset: -6% -45%; transform: skewX(var(--slope)); background-size: cover; background-position: center; animation: inSwap 400ms ease both; }
 /* LES GESTES FIXÉS EN BAS : l'action principale à gauche (Bibliothèque, Jouer), l'engrenage à droite.
    La ligne laisse passer le doigt entre les deux (un glissé y change de page). */
-.pactions { position: absolute; z-index: 15; left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); bottom: var(--actions-b); pointer-events: none; }
-.pactions > * { pointer-events: auto; }
+.pactions { position: absolute; z-index: 15; left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); bottom: var(--actions-b);
+    pointer-events: none; }
+.pactions > *, .pactions > div > * { pointer-events: auto; }
+.pactions > div { pointer-events: none; }
 /* Bibliothèque et Jouer : la moitié de la ligne (w-50), 300 px au plus, jamais plus étroits que leur libellé. */
-.pactions .btn:not(.btn-icon) { max-width: 300px; min-width: fit-content; }
+.pactions .btn:not(.btn-icon) { max-width: 18.75rem; min-width: fit-content; }
 
-/* LA BIBLIOTHÈQUE : la ligne du haut (retour, nom de la console, recherche) posée sur l'image. */
-.lbar { position: absolute; z-index: 18; top: calc(var(--top) + var(--safe-y) + var(--lbar-gap)); left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); }
-/* Le nom de la console, en titre de la ligne : lisible sur toute image (le liseré de texte). */
-.ltitle { font-size: calc(var(--tab-fs) * 1.35); font-weight: 800; color: #fff; }
-/* LE LISERÉ D'UN TITRE POSÉ SUR UNE IMAGE : un trait peint SOUS ses lettres
-   (`paint-order`). Avant Chrome 123 (la WebView d'une télévision ou d'un téléphone qui ne se met plus à jour), le trait
-   passe dessus et noircit le texte : une ombre à sa place. `paint-order` se dit reconnu depuis toujours, pour le SVG ;
-   `light-dark()` est arrivé dans la même version, c'est lui qu'on interroge. */
-.ltitle { text-shadow: 0 0 .15em #07080b, 0 0 .15em #07080b; }
-@supports (color: light-dark(#000, #fff)) {
-    .ltitle { text-shadow: none; -webkit-text-stroke: .2em rgba(7, 8, 11, .8); paint-order: stroke fill; }
-}
 .lstage { position: absolute; inset: 0; }
-/* La fiche tient entre la ligne du haut et la ligne du bas. Le texte, en bas à gauche, jamais coupé ;
+/* La fiche tient entre la barre du haut et la ligne du bas. Le texte, en bas à gauche, jamais coupé ;
    le logo (HeroArt.jsx) en tête en portrait (60 % de la largeur, 20 % de la hauteur au plus), à droite
    en paysage (35 % de la largeur, la hauteur libre au plus), ses proportions gardées. */
-.sbody { top: var(--sheet-top); bottom: calc(var(--actions-b) + var(--btn-h) + 1rem); max-width: none; overflow: hidden; }
+.sbody { top: calc(var(--bar-h) + .5rem); bottom: calc(var(--actions-b) + var(--btn-h) + 1.1rem); max-width: none; overflow: hidden; }
 .stext { min-width: 0; min-height: 0; flex: 0 1 var(--sheet-w); }
 :root.portrait .stext { flex: 0 0 auto; }
 .slogo { min-width: 0; min-height: 0; }
-.slogo .flogo { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; object-position: left center; }
+.slogo .flogo { display: block; min-height: 0; flex: 0 1 auto; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; object-position: left center; }
 :root.portrait .slogo .flogo { max-width: 60%; max-height: calc(var(--gameflex-visible-height) * .2); }
 :root:not(.portrait) .slogo .flogo { max-width: min(100%, 35vw); object-position: right center; }
-.slogo .flogo { min-height: 0; flex: 0 1 auto; }
-.sbody .htitle { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 .2rem 1.6rem rgba(0, 0, 0, .5); }
-.sbody .htitle.long { font-size: calc(var(--title) * .74); }
+.htitle { margin: 0; font-size: calc(var(--title) * var(--title-scale)); line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
+.sbody .htitle { padding-bottom: .12em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 .2rem 1.6rem rgba(0, 0, 0, .5); }
+.sbody .htitle.long { font-size: calc(var(--title) * .74 * var(--title-scale)); }
 /* Sous le titre, NOTRE titre (avec un logo) ou ses mentions (sans logo) : deux lignes au plus. */
-.ownTitle { font-size: var(--fs-s); font-weight: 650; color: var(--text-2); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
+.ownTitle { font-size: var(--small); font-weight: 650; color: var(--text-2); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    overflow-wrap: anywhere;
+    text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
 /* La série, en petit au-dessus du titre, quand elle compte deux jeux ou plus. */
-.fseries { font-size: var(--fs-s); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
-.htitle { margin: 0; font-size: var(--title); line-height: 1.05; font-weight: 800; letter-spacing: -.015em; overflow-wrap: anywhere; }
-.fmeta { display: flex; flex-wrap: wrap; gap: .3rem .6rem; color: var(--text-2); margin: .8rem 0 .7rem; }
-.fmeta span + span::before { content: "·"; color: var(--text-3); margin-right: .6rem; }
-/* LE VISUEL EN TÊTE DE L'ENGRENAGE D'UN JEU (GameBanner, HeroArt.jsx) : le fond du jeu dans un 16:9 de Bootstrap
-   (`ratio`), le logo ou l'icône au centre, par-dessus — ses proportions gardées, une ombre pour se lire sur toute image ;
-   le filigrane d'un jeu sans image, à la taille de ce cadre. Une vignette d'état (une sauvegarde) : petite, au format 4:3
-   (ratio de Bootstrap). */
-.gbanner { background: var(--surface); }
-.gbanner-front { max-width: 70%; max-height: 75%; object-fit: contain; filter: drop-shadow(0 .25rem .75rem rgba(0, 0, 0, .6)); }
-.gbanner .vis-bg .wm { font-size: 3rem; bottom: 8%; }
-.thumb { width: 5.4rem; }
-
-/* LES PANNEAUX : l'offcanvas de Bootstrap — la moitié de l'écran en paysage, tout l'écran en portrait.
-   Au téléviseur, pas de rond de fermeture (Retour est sur la télécommande). */
-:root:not(.portrait) .offcanvas { --bs-offcanvas-width: 50vw; }
-:root.portrait .offcanvas { --bs-offcanvas-width: 100vw; }
-:root.tv .offcanvas .gf-panel-close { display: none; }
-/* Un QR code (libs/share-link.js, qrImage) — celui d'une partie (screens/play/Menu.jsx), l'adresse de ce serveur
-   (Réglages › Inviter) : carré, sur blanc, jamais plus large qu'un téléphone ne le lit bien. */
-.gf-qr { max-width: 18rem; }
-/* LE PANNEAU GLISSE (SidePanel.jsx) : ouvert et fermé par le launcher, il reste visible hors de l'écran avant `.show` et
-   pendant sa sortie — la transition de Bootstrap le fait entrer et sortir par la droite. */
-.offcanvas.npanel { visibility: visible; }
-/* Sous l'en-tête d'un panneau, le padding par défaut du corps et rien de plus (le porteur, chantier 53, P12 : « dans
-   search il faut laisser le padding top par défaut dans offcanvas body ») : sa première section, ou ses tuiles, ne
-   rajoutent pas leur marge du haut. */
-.npanel > .offcanvas-body > :first-child { margin-top: 0 !important; }
-/* LE CLAVIER À L'ÉCRAN (shell/Keyboard.jsx) : le panneau du bas à la hauteur de ses touches, visible pendant son
-   glissement comme un panneau ; ses rangées sur dix colonnes égales — une lettre une colonne, Majuscule, Effacer, ?123
-   et OK une et demie, Espace le reste. */
-.offcanvas.gf-keyboard { visibility: visible; height: auto; }
-.gf-keyboard .gf-keys { max-width: 46rem; }
-.gf-key-row { display: flex; gap: .375rem; justify-content: center; }
-.gf-key { flex: 0 0 calc((100% - 9 * .375rem) / 10); padding-left: 0; padding-right: 0; min-width: 2rem; line-height: 1.2; font-weight: 600; }
-.gf-key.gf-key-wide { flex-basis: calc((100% - 9 * .375rem) / 10 * 1.5 + .1875rem); }
-.gf-key.gf-key-space { flex: 1 1 auto; }
-.gf-key-display { min-height: calc(1.5em + .75rem + 2px); }
-/* Le bouton de manette d'un geste, après le libellé de sa touche, plus petit (Keyboard.jsx, `#859`). */
-.gf-key-glyph { margin-left: .375rem; font-size: .75rem; font-weight: 600; opacity: .8; }
-
-/* LES ÉCRANS À LISTE (En direct, Réglages, Crédits) : la liste à gauche, le détail à droite ; en portrait,
-   l'un sous l'autre. Une mise en page à jetons, que la grille de Bootstrap (par largeur) ne suit pas. */
-.screen.tabbed { display: grid; overflow-x: clip; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: calc(var(--top) + var(--safe-y)) var(--safe-x) var(--safe-y); }
-/* LE FOND DES PAGES SANS IMAGE (le porteur, 2026-11-14, chantier 53, P13 : « rajouter un background d'un dégradé sur les
-   pages afin qu'on puisse faire la différence avec le header ») : un dégradé léger de la couleur primaire du thème vers
-   son fond, DEPUIS LE HAUT DE L'ÉCRAN — la barre du haut, transparente, est posée dessus avec son voile, comme sur
-   l'image d'une console (« Peut on avoir le header de la même façon que sur les autres pages, en dégradé ? ») : ni
-   bande pleine, ni trait. Le contenu défile sous le bord du bas de la barre, jamais sous ses onglets. Posé une fois, ici,
-   sur les écrans à liste : les Réglages, En direct, un onglet sans console. Les écrans à image (les consoles, la
-   bibliothèque, Remote Play : `.screen.platforms`, `.screen.library`) n'en ont pas. Les variables de Bootstrap
-   (`--bs-primary-rgb`, `--bs-body-bg`) : il suit le thème. */
-.screen.tabbed { background: linear-gradient(180deg, rgba(var(--bs-primary-rgb), .2) 0%, rgba(var(--bs-primary-rgb), .07) 40%, rgba(var(--bs-primary-rgb), 0) 100%), var(--bs-body-bg); }
-.gbody { min-height: 0; position: relative; }
-.gbody.list { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); gap: 2.4rem; }
-:root.portrait .gbody.list { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: .9rem; }
-:root.portrait .gbody.list.single { grid-template-rows: minmax(0, 1fr); }
-:root.portrait .lpanel { order: -1; }
-.lcol { overflow-y: auto; scrollbar-width: none; padding: .45rem .3rem 1rem; min-height: 0; }
-.lcol::-webkit-scrollbar { display: none; }
-.lpanel { min-width: 0; min-height: 0; display: flex; flex-direction: var(--panel-dir); align-items: center; justify-content: center; gap: 1.3rem; text-align: center; position: relative; }
-:root.short .lpanel, :root.portrait .lpanel { text-align: left; justify-content: flex-start; align-items: center; }
-.pstill { width: min(100%, 34rem); aspect-ratio: 16 / 9; border-radius: var(--bs-border-radius-lg); position: relative; overflow: hidden; flex: 0 0 auto; box-shadow: 0 1.4rem 3rem rgba(0, 0, 0, .55); background: var(--bg-2); container-type: inline-size; }
-:root.short .pstill { width: 15rem; } :root.portrait .pstill { width: 100%; }
-:root.portrait .lpanel.live { flex-direction: column; align-items: stretch; }
-.ptext { min-width: 0; display: flex; flex-direction: column; align-items: inherit; gap: .45rem; }
-.lpanel .ptext { align-items: center; }
-:root.short .lpanel .ptext, :root.portrait .lpanel .ptext { align-items: flex-start; }
-.ptext h2 { color: #fff; margin: 0; font-size: calc(var(--name-fs) * .62); line-height: 1.12; font-weight: 800; text-wrap: balance; }
-:root.portrait .ptext h2, :root.short .ptext h2 { font-size: 1.25rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pmeta { color: var(--text-2); font-size: var(--fs-s); }
-.ptext .pbtns { margin-top: .5rem; justify-content: inherit; }
-.lpanel .ptext .pbtns { justify-content: center; }
-:root.short .lpanel .ptext .pbtns, :root.portrait .lpanel .ptext .pbtns { justify-content: flex-start; }
-:root.portrait .ptext .pbtns .btn, :root.short .ptext .pbtns .btn { height: 2.4rem; padding: 0 .9rem; }
+.fseries { font-size: .85rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); text-shadow: 0 .1rem .6rem rgba(0, 0, 0, .6); }
+.fmeta { display: flex; flex-wrap: wrap; gap: .3rem .6rem; color: var(--text-2); font-weight: 550; margin: .8rem 0 .7rem; }
+.fmeta span:not(:last-child)::after { content: "·"; color: var(--text-3); margin-left: .6rem; }
+.screen.library .badge { font-size: .78rem; font-weight: 700; padding: .35em .65em; }
+/* LA LETTRE OÙ L'ON SAUTE dans une bibliothèque (L1, R1 ; `#1040`) : au milieu de l'image, le temps de la lire. */
+.lletter { z-index: 20; min-width: 8rem; height: 8rem; padding: 0 1rem; display: grid; place-items: center; font-family: var(--font-title), var(--font), sans-serif;
+    font-weight: var(--title-weight); font-size: 4.5rem; line-height: 1;
+    border-radius: var(--gf-radius); background: rgba(0, 0, 0, .65); animation: lletter 900ms ease forwards; }
+@keyframes lletter { 0%, 70% { opacity: 1; } 100% { opacity: 0; } from, to { transform: translate(-50%, -50%); } }
+/* LE FILIGRANE D'UN JEU SANS IMAGE dans un cadre plus petit que l'écran : une carte, l'art d'une page. */
+.gf-card .vis-bg .wm, .gf-band-art .vis-bg .wm { font-size: 3rem; bottom: 8%; }
+/* LA VIDÉO D'UNE PARTIE EN DIRECT (Live.jsx, SessionVisual) : toute l'image dans sa carte, ses bandes noires plutôt qu'un
+   recadrage — la <video> de GatewayWebRTC ne se dimensionne qu'en largeur, et dépassait. */
+.live-video { background: #000; }
+.live-video video { position: absolute; inset: 0; height: 100%; }
 .art { position: absolute; inset: 0; background-size: cover; background-position: center; }
 .art img, img.art { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; animation: inSwap 300ms ease both; }
-.avatar { width: 3.6rem; height: 3.6rem; }
-/* LES RÉGLAGES DANS UNE BOÎTE (SettingsPage.jsx ; le porteur, 2026-11-13 : « max-width 600px, margin auto,
-   comme l'ancienne interface ») : `w-100 mx-auto` la centrent, Bootstrap n'a pas cette largeur-là. En direct (Live.jsx)
-   pose ses sections dans la même boîte. */
-.settings-box { max-width: 600px; }
-/* LA VIDÉO D'UNE PARTIE EN DIRECT (Live.jsx, SessionVisual) : toute l'image dans la case 16:9 de sa carte, ses bandes
-   noires plutôt qu'un recadrage — la <video> de GatewayWebRTC ne se dimensionne qu'en largeur, et dépassait. */
-.live-video video { position: absolute; inset: 0; height: 100%; }
 
-/* L'ENTRÉE ACTIVE D'UNE LISTE (list-group, partout : les réglages, les panneaux ; le porteur, 2026-11-12 : « juste le
-   border-bottom qui change de couleur ») : ni fond ni boîte ; le trait du bas indigo, qu'une ombre intérieure épaissit
-   d'un pixel sans changer la taille. Le fond transparent et la couleur du trait viennent des variables de Bootstrap
-   (bootstrap.scss) ; une liste « flush » ne donne pas de trait du haut à l'entrée active (celui que Bootstrap ajoute à
-   une liste encadrée). L'entrée EN LUMIÈRE s'inverse, comme tout le reste (`#859`, plus haut). */
-.list-group-flush > .list-group-item.active { margin-top: 0; border-top-width: 0; box-shadow: inset 0 -1px 0 var(--bs-primary); }
-
-/* LA CONNEXION : un fond, le formulaire au milieu. */
-.login { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--safe-y) var(--safe-x); background: radial-gradient(120% 90% at 20% 0%, #1a2150 0%, transparent 60%), var(--bg); }
-.login form { width: min(100%, 24rem); display: flex; flex-direction: column; gap: .8rem; }
+/* LA CONNEXION, ET CE QUI LUI RESSEMBLE (un code, un lien, un serveur qui ne répond pas) : un formulaire au milieu, sur le
+   dégradé d'une bande. */
+.login { position: absolute; inset: 0; display: flex; align-items: safe center; justify-content: center; padding: max(1.5rem, env(safe-area-inset-top)) 1.4rem; overflow-y: auto; scrollbar-width: none;
+    background: radial-gradient(120% 90% at 20% 0%, color-mix(in srgb, var(--band-indigo) 34%, var(--bg)) 0%, transparent 62%), var(--bg); }
+.login form { position: relative; isolation: isolate; width: min(100%, 24rem); display: flex; flex-direction: column; gap: .8rem; }
+.login h1 { margin: 0; font-size: calc(2.2rem * var(--title-scale)); line-height: 1.1; color: #fff; }
+.login h2 { margin: 0; font-size: calc(1.3rem * var(--title-scale)); line-height: 1.2; color: #fff; }
+.login p { margin: 0; color: var(--text-2); }
+.login p b { color: #fff; }
+.login .gf-list { margin-inline: 0; }
+.login .gf-row { padding-inline: 0; }
+.login .gf-link { align-self: flex-start; font-size: var(--small); }
+.login .btn { width: 100%; }
+.login .gf-code { margin-block: .3rem; }
+.login .gf-submit { margin-top: .9rem; }
+/* Couché, un téléphone n'a que 360 points de haut : tout y tient sans défiler. */
+:root.short .login { padding-block: .8rem; }
+:root.short .login form { gap: .5rem; }
+:root.short .login h1 { font-size: calc(1.6rem * var(--title-scale)); }
+:root.short .login .gf-submit { margin-top: .2rem; }
 .splash { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
 
-/* LES FENÊTRES DE SKELETON, PLUS LARGES (`#847` ; le porteur, 2026-12-07 : « rendre les modal un peu plus large (600px avec
-   max width: 90%) ») : 600 px, jamais plus de 90 % de l'écran — téléphone compris, où Bootstrap prenait toute la largeur
-   moins une marge. Écrit ici, pas dans skeleton/ (CODE_CONVENTIONS.md : on n'y touche pas). */
-.modal { --bs-modal-width: 600px; }
-.modal .modal-dialog { max-width: min(var(--bs-modal-width), 90%); margin-left: auto; margin-right: auto; }
-/* LE TOAST DESCEND jusqu'au milieu du haut de l'écran, et y remonte (le porteur, 2026-11-14 : « les toasts avec slide
-   down vers le middle-top ») : toujours là, au-dessus de l'écran et transparent tant qu'il n'a rien à dire. */
-.toast.gf-toast, .toast.gf-toast:not(.show) { display: block; }
-.toast.gf-toast { opacity: 0; visibility: hidden; transform: translateY(calc(-100% - 6rem));
-    transition: transform var(--slow) var(--ease), opacity var(--slow) var(--ease), visibility 0s linear var(--slow); }
-.toast.gf-toast.show { opacity: 1; visibility: visible; transform: none;
-    transition: transform var(--slow) var(--ease), opacity var(--slow) var(--ease), visibility 0s; }
-@media (prefers-reduced-motion: reduce) { .screen.in-fwd, .screen.in-back { animation: none; } .toast.gf-toast { transition: none; } }
-
-/* LE CURSEUR DE SKELETON (Form.Range, ui/Forms.jsx) : le curseur et sa valeur côte à côte. Ce sont
-   les trois règles de skeleton/skeleton.css qui le mettent en ligne — le launcher n'importe pas cette feuille
-   entière, qui changerait le reste de ses écrans (ses focus, ses listes, ses menus). */
-.form-range-group { display: flex; align-items: center; gap: .75rem; }
-.form-range-group .form-range { flex: 1; }
-.form-range-value { width: 88px; flex-shrink: 0; text-align: center; font-family: var(--bs-font-monospace); font-size: .875rem; }
-
-/* L'ÉDITEUR DE DISPOSITION (Réglages › Manettes) : la zone où la manette à l'écran se dessine — ses
-   positions sont relatives à elle, il lui faut une hauteur (Bootstrap n'en fournit pas de cette taille). */
-.layout-stage { min-height: 26rem; }
-
-/* LA PAGE DE JEU (chantier 52, components/Play*.jsx) : la vidéo sur tout l'écran visible, noire dessous,
-   et ce qui se pose dessus. Toujours sombre, dans les deux thèmes : le fond est la vidéo, ou l'image qui
-   l'attend (le fond GameFlex de l'intro), et les textes se lisent dessus. */
-/* UN CALQUE AU-DESSUS DE L'ÉCRAN QUI L'OUVRE (chantier 53, P12 : « quand on ouvre une session, les boutons restent au
-   dessus de l'écran de lancement ») : l'écran du lancement se pose dans la fiche, la console ou En direct, dont la barre
-   du haut et les boutons ont leur rang (.topbar, .lbar, .pactions) — `$zindex-fixed` de Bootstrap (1030) le met au-dessus
-   d'eux tous, sous les panneaux (1045) et les fenêtres de Skeleton. Une fois pour toutes les pages de jeu. */
-.play { position: fixed; inset: 0; z-index: 1030; height: var(--gameflex-visible-height); background: #000; overflow: hidden; color: #fff; touch-action: none; }
-.play.fullscreen { height: 100%; }
-/* Le bouton rond d'un écran de jeu : la croix qui annule un lancement, en haut à droite, et la cloche. Un carré
-   translucide (Bootstrap n'a pas de bouton de cette taille ni de cette transparence). */
-.play-round { width: 3rem; height: 3rem; padding: 0; border-radius: var(--gf-radius); display: inline-flex; align-items: center; justify-content: center;
-    background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); color: #fff; font-size: 1.4rem; transition: opacity 300ms ease; }
-.play-round:hover, .play-round:focus-visible, .play-round.is-focus { background: color-mix(in srgb, var(--accent) 70%, transparent); border-color: var(--accent-2); color: #fff; }
-/* LES RONDS D'UNE PARTIE (`#926` ; le porteur, 2026-12-09 : « avoir 2 boutons en bas à droite (bottom: 15px et right:
-   15px). Le bouton le plus à droite c'est le menu et celui à gauche […] va afficher les autres bouton », « Les boutons
-   seront du même style que les touches mais en plus petit. Et sur fond transparent », puis, le dessin vu, « la taille
-   des boutons plus petits de 15% ») : une ligne de ronds à 15 px du coin, sans fond derrière eux. Chacun est une touche
-   de la manette à l'écran (`--pad-*`) ; une bascule allumée prend l'appui d'une touche, l'indigo du thème. La lumière de
-   la manette est celle de toute l'interface (`.is-focus`, plus haut).
-   LA TAILLE D'AVANT ET UN FONDU À 0,25 (le porteur, 2026-12-09, en recette : « pour les boutons c'est trop petit je
-   trouve. Mettre à la même taille qu'avant. Et l'opacité du fade à 0.25 ») : les 2,75 rem des boutons de l'ancienne
-   barre, au lieu de 31 px (`data-faded`, useFadingButtons ; repliés en s'estompant, PlayShell.jsx). Neuf ronds au plus
-   (le menu, le chevron, cinq raccourcis, la chaleur, la batterie) ne tiennent plus sur une ligne d'un téléphone debout :
-   la ligne part du coin vers la gauche (`row-reverse`, le menu premier dans la page) et ce qui dépasse monte d'une
-   ligne (`wrap-reverse`) — le menu reste dans le coin. */
-.play-buttons { position: absolute; right: 15px; bottom: 15px; z-index: 1003; display: flex; flex-direction: row-reverse; flex-wrap: wrap-reverse;
-    align-items: center; gap: 6px; max-width: calc(100% - 30px); transition: opacity 300ms ease; }
-.play-buttons[data-faded="true"] { opacity: .25; }
-.play-btn { width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none;
-    background: var(--pad-disc); border: 1px solid var(--pad-edge); box-shadow: var(--pad-shadow); color: rgba(255, 255, 255, .88);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, .5); font-size: 1.35rem; line-height: 1; }
-.play-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 85%, transparent); border-color: var(--accent-2); color: #fff; }
-/* L'écran du lancement : le fond de l'intro, la ligne des étapes en bas sur un dégradé, au-dessus de tout. */
-.play-launch { position: absolute; inset: 0; z-index: 1010; overflow: hidden; }
-/* SUR LE FOND GAMEFLEX, LE TEXTE ET LES BOUTONS VONT DANS LA LIGNE DU BAS, JAMAIS AU CENTRE (`#855`) : le logo est peint au
-   milieu de l'image (`LAUNCH_SCREEN_BACKGROUND`, `center / cover`), et ce qui s'y posait le chevauchait. Le lancement
-   (Launch.jsx) et la fin d'une partie (PlayEnd, Play.jsx) s'en servent. */
-.play-line { position: absolute; left: 0; right: 0; bottom: 0; padding: 3rem 1rem max(1rem, env(safe-area-inset-bottom));
-    display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .75)); }
-.play-launch .play-cancel { position: absolute; top: max(.75rem, env(safe-area-inset-top)); right: max(.75rem, env(safe-area-inset-right)); z-index: 1; }
-/* Les performances (screens/play/Stats.jsx) : le panneau sur un voile à 50 % et une ombre sous le texte (le fond est
-   une vidéo dont la clarté varie) ; la vue discrète sans voile, l'ombre seule, en petit. */
-.play-stats { z-index: 1001; max-height: 100%; overflow-y: auto; background: rgba(0, 0, 0, .5); text-shadow: 0 1px 2px rgba(0, 0, 0, .9); }
-.play-stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); column-gap: 2rem; row-gap: .25rem; }
-.play-stats-section { grid-column: 1 / -1; }
-.play-strip { font-size: .65rem; line-height: 14px; text-shadow: 0 0 3px #000, 0 0 1px #000, 0 1px 2px #000; font-variant-numeric: tabular-nums; pointer-events: none; }
-/* La chaleur et la batterie de l'appareil qu'on tient, parmi les ronds qu'on déplie : un rond qu'on ne touche pas,
-   l'icône sur la valeur. */
-.play-power { flex-direction: column; font-size: .6rem; line-height: 1.1; pointer-events: none; }
-.play-power .bi { font-size: .9rem; }
-/* Une lettre de la manette à l'écran (libs/pad-look.jsx) : en gras, un peu plus petite que l'icône. */
-.pad-letter { font-weight: 700; font-size: .8em; line-height: 1; }
-
-/* LA DIRECTION C (« tuiles et groupes », validée par le porteur le 2026-11-13 ; ui/Bricks.jsx et
-   docs/reports/2026-11-13-launcher-modeles/composants.html) : ce que Bootstrap ne fournit pas — le grand titre,
-   le groupe en conteneur arrondi et ses traits en retrait, la pastille de couleur d'une ligne, la tuile. Un seul
-   bord gauche : rien ici n'ajoute de marge à gauche d'un titre, d'un intitulé, d'un groupe ou d'un bouton. */
-/* L'EN-TÊTE D'UNE PAGE DES RÉGLAGES (Bricks.jsx, PageHeader), comme celui de la fiche des jeux : le rond de Retour et
-   le titre (`.ltitle`) sur une ligne, le fil d'Ariane sous le titre, plus petit, dans sa colonne (chantier 53, P13) — et
-   rien d'autre : pas de sous-titre. Aucun trait dessous (le porteur, 2026-11-14 : « Pas de border bottom sous le
-   titre ») ; l'écart d'un groupe (mt-4) le sépare de la première section. */
-.gf-page-header { padding-top: .9rem; }
-/* LE FIL D'ARIANE, sous le titre, PLUS PETIT (le porteur, 2026-11-14, chantier 53, P13 : « en dessous du titre et en
-   plus petit ») : 12 px, la couleur secondaire du thème ; les pages au-dessus, chacune un lien, séparées par « / ». */
-.gf-crumbs { min-width: 0; margin-top: .125rem; font-size: .75rem; line-height: 1.35; --bs-breadcrumb-divider: '/'; }
-/* Les variables de .breadcrumb se posent SUR lui : Bootstrap les y redéfinit (sa marge du bas, 1rem). */
-.gf-crumbs .breadcrumb { --bs-breadcrumb-margin-bottom: 0; --bs-breadcrumb-item-padding-x: .35rem; --bs-breadcrumb-divider-color: var(--bs-tertiary-color); flex-wrap: nowrap; overflow: hidden; }
-.gf-crumbs .breadcrumb-item { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.gf-crumbs a { color: var(--bs-secondary-color); text-decoration: none; }
-.gf-crumbs .gf-crumb-more { color: var(--bs-tertiary-color); }
-/* QUAND MÊME REPLIÉ IL NE TIENT PAS (Crumbs) : la racine et « … » gardent leur largeur, le dernier niveau prend la place
-   qui reste et son nom passe à la ligne — sous son début, après le « / » (le séparateur devient un élément de la ligne,
-   et non plus un flottant que la seconde ligne contournerait). Jamais coupé. */
-.gf-crumbs-wrap .breadcrumb-item { flex: 0 0 auto; }
-.gf-crumbs-wrap .breadcrumb-item:last-child { display: flex; flex: 0 1 auto; white-space: normal; overflow: visible; }
-.gf-crumbs-wrap .breadcrumb-item:last-child > a { min-width: 0; overflow-wrap: anywhere; }
-/* L'intitulé d'un groupe (GROUP_HEADING, libs/ui.js) : mb-3 sous lui, mb-1 quand son aide le suit — défini ici une
-   fois, aucun appelant ne règle cet écart. */
-.gf-group-title { font-size: .8125rem; font-weight: 700; color: var(--text-2); margin-top: 0; margin-bottom: 1rem; }
-.gf-group-title:has(+ .gf-group-help) { margin-bottom: .25rem; }
-.gf-group-help { font-size: .8125rem; color: var(--text-3); margin-top: 0; }
-.gf-list { --bs-list-group-bg: transparent; --bs-list-group-border-width: 0; --bs-list-group-border-radius: 0; background: #151922; border-radius: var(--gf-radius); overflow: hidden; }
-.gf-list > .list-group-item { position: relative; }
-/* LES TRAITS D'UN GROUPE (le porteur, 2026-11-14 : « quand c'est pour les liens, les divisions doivent être remplies de
-   gauche à droite ») : entre deux lignes, d'un bord à l'autre — des liens, des renseignements, des réglages qui
-   s'appliquent sur place. */
-.gf-list > .list-group-item + .list-group-item::before { content: ""; position: absolute; top: 0; right: 0; left: 0; border-top: 1px solid var(--bs-border-color); }
-/* UN GROUPE QUI SERT DE FORMULAIRE (« on n'affiche pas les lignes de division mais on garde un mb-3 ») : TOUT GROUPE QUI
-   TIENT UN CONTRÔLE — un interrupteur, un sélecteur, un champ, une glissière, un choix segmenté, des cases : un input,
-   un select, un textarea — ou le bouton d'un formulaire (ButtonSection), qu'il s'enregistre ou s'applique sur place (le
-   porteur, 2026-11-14 : « Certains formulaires ont toujours la séparation horizontale entre les form groups. Il faut
-   faire comme les autres. » ; « Dans manettes aussi il y a des traits dans le formulaire. »). Reconnu ICI, à ce qu'il
-   contient, et aucune page ne le déclare (Bricks.jsx, Rows) ; l'ancien critère (un SubmitRow, ou un <form> autour)
-   laissait des traits aux groupes qui s'appliquent sur place : le jeton à recopier, l'apparence, les manettes. Ni
-   trait, et un mb-3 (1rem) d'une ligne à l'autre comme de l'encadré à la première : une demi-marge de chaque côté de
-   chaque ligne, une autre dans l'encadré. Un interrupteur n'a jamais d'icône à gauche (« évite de mettre l'icône à gauche
-   quand c'est un Switch dans un formulaire » : il est toujours dans un formulaire, SwitchRow n'en dessine pas), seulement
-   la petite icône d'interrupteur dans sa pastille (plus bas). Seuls les
-   groupes de liens et de renseignements gardent traits et icônes. LES LIGNES D'UN LISTING NE SONT PAS UN FORMULAIRE (le
-   porteur, 2026-12-09 : « je ne comprends pas pourquoi le listing des cheats code n'ont pas la ligne de division ? Comme
-   pour les autres listing ») : une liste garde ses traits, même quand ses lignes sont des interrupteurs (Listing,
-   `gf-listing-rows`). */
-.gf-list:not(.gf-listing-rows):is(:has(> .gf-row-submit), :has(> .list-group-item :is(input, select, textarea))) { padding-block: .5rem; }
-.gf-list:not(.gf-listing-rows):is(:has(> .gf-row-submit), :has(> .list-group-item :is(input, select, textarea))) > .list-group-item { padding-block: .5rem; }
-.gf-list:not(.gf-listing-rows):is(:has(> .gf-row-submit), :has(> .list-group-item :is(input, select, textarea))) > .list-group-item::before { display: none; }
-.gf-row { display: flex; align-items: center; gap: .875rem; padding: .8rem 1rem; color: inherit; text-align: left; width: 100%; }
-.gf-row-stack { display: block; }
-.gf-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.gf-row-label { font-weight: 600; }
-/* LES SOUS-TITRES D'UNE LIGNE — l'aide (`help`) comme la valeur (`value`) des liens, des listes et des renseignements —,
-   UN PEU PLUS PETITS que leur titre (le porteur, 2026-11-19 : « diminue la taille des sous-titres ») : une taille,
-   ici, pour toutes les lignes. Un mot plus long que la ligne (un code de triche en plusieurs parties, une adresse) s'y
-   coupe plutôt que de déborder de l'encadré (le porteur, 2026-12-09, sur « 801D3424+0100+801D3426+… »). */
-.gf-row-help { color: var(--text-3); font-size: .8em; overflow-wrap: anywhere; }
-/* LE PARAGRAPHE QUI CHANGE (RowNote, bricks/RowNote.jsx) : sous le contrôle, de la couleur d'une aide. */
-.gf-row-note { display: block; margin: .5rem 0 0; color: var(--text-3); font-size: .8em; }
-.gf-row-value { color: var(--text-2); white-space: nowrap; font-size: .8em; }
-/* UNE LIGNE « CLÉ : VALEUR » (FactLine, Bricks.jsx) A UNE SEULE APPARENCE, qu'elle soit rangée dans la valeur ou dans
-   l'aide d'une ligne (le porteur, 2026-11-23 : « Pourquoi certains sous-titres sont plus gras que les autres ? ») : la
-   couleur des sous-titres, sa clé en gras. */
-.gf-row .gf-fact { color: var(--text-3); }
-.gf-row-chevron { color: var(--text-3); flex: 0 0 auto; }
-/* LES ÉTATS D'UN ÉLÉMENT (chantier 81, le porteur 2026-11-25) : désactivé — le titre atténué, rien au bord droit (NavRow) ;
-   obsolète — toute la ligne grisée, elle se touche encore (la supprimer). */
-.navrow:disabled .navrow-title { color: var(--text-3); }
-.gf-row-obsolete { opacity: .45; }
-/* UN INTERRUPTEUR (SwitchRow), EN COLONNE (le porteur, 2026-12-09, à l'essai : « Titre (Switch) Sous-titres ») : son
-   libellé, l'interrupteur dessous, à gauche, à sa largeur, puis sa description. */
-/* LE TITRE, LA PASTILLE ET LA DESCRIPTION SERRÉS (le porteur, 2026-12-09 : « trop d'espace entre le titre, pastille et
-   sous-titres ») : un écart de .2rem, et la pastille sans boîte autour d'elle (plus bas) — la boîte de son libellé
-   suivait la hauteur d'une ligne de texte, 4 px de plus que la pastille. */
-.gf-row.gf-row-switch { flex-direction: column; align-items: stretch; gap: .2rem; }
-.gf-row-switch-control { display: flex; justify-content: flex-start; }
-/* Le libellé de Form.SkeletonSwitch a sa marge (`py-2`) : la ligne a déjà la sienne (le porteur, 2026-11-25 : « Les
-   skeletonSwitch dans les panneaux de filtres sont trop espacés »). */
-.gf-row-switch-control label.py-2 { padding-block: 0 !important; }
-/* Son libellé tient un emplacement de texte vide, séparé de la pastille par un `gap-3` : sans lui, la pastille commence
-   au bord du titre. */
-.gf-row-switch-control label { gap: 0 !important; }
-/* L'INTERRUPTEUR EST UNE PASTILLE (le porteur, 2026-12-09 : « remplacer le design du switch par des pastilles vert ou
-   rouge (quand c'est off) ») : la pastille de la fiche d'un jeu (`badge rounded-pill`, les mesures de Bootstrap), verte
-   et son texte allumé (« Activé »), rouge et son texte éteint (« Désactivé ») ; plus de piste ni de bouton qui glisse.
-   L'interrupteur de Skeleton reste dessous — sa case, la manette, le formulaire —, seule son apparence change, ici, pour
-   tous (`:root` passe devant skeleton.css). SON ICÔNE EST DEDANS, À GAUCHE DE SON TEXTE, et la pastille est UN PEU PLUS
-   GROSSE (le porteur, le même jour : « L'icône dans le pastille à gauche. Et le pastille un petit peu plus gros : p-2
-   pour voir », puis « Du coup la classe du pastille : py-1 px-3 », « Pardon, c'est px-2 que je voulais écrire » ; avant, l'icône précédait le titre, « un icone
-   switch devant le titre pour faire savoir que c'est un Switch ») : `bi-toggle-on` allumée, `bi-toggle-off` éteinte —
-   leurs caractères de Bootstrap Icons, posés à la place du bouton qui glissait (`::after`, remis devant le texte par
-   `order`) ; la marge de `py-1 px-2`. */
-:root .form-switch-pill { display: flex; width: auto; height: auto; }
-:root .form-switch-pill .switch-track {
-    position: static; display: inline-flex; align-items: center; gap: .4em; padding: .25rem .5rem; font-size: .75em; font-weight: 700;
-    line-height: 1; color: #fff; background: var(--bs-danger); border: 0; border-radius: var(--bs-border-radius-pill);
-}
-:root .form-switch-pill .switch-track::before { position: static; transform: none; font-size: inherit; letter-spacing: normal; color: inherit; }
-:root .form-switch-pill .switch-track::after {
-    content: "\f5d5"; order: -1; position: static; width: auto; height: auto; background: none; border-radius: 0; transform: none;
-    transition: none; font-family: bootstrap-icons; font-weight: normal; font-size: 1.3em; line-height: 1;
-}
-:root .form-switch-pill input:checked + .switch-track { background: var(--bs-success); }
-:root .form-switch-pill input:checked + .switch-track::before { color: inherit; }
-:root .form-switch-pill input:checked + .switch-track::after { content: "\f5d6"; background: none; transform: none; }
-/* Les valeurs d'une ligne (Pill), sous le titre : en texte coloré, l'une après l'autre, jointes par « • » ; une valeur
-   longue (un chemin, une adresse) passe à la ligne comme une phrase. */
-/* LA VALEUR COLORÉE D'UNE LIGNE (« Installé », « 3 accès ») SERRÉE COMME SES AUTRES LIGNES (le porteur, 2026-11-30 : « le
-   titre "Correctif" et le sous-titre "installé" et le sous-titre description sont beaucoup trop espacés entre les
-   lignes ») : pas de marge à elle, et la taille des sous-titres. */
-.gf-row-pills { display: block; margin: 0; }
-.gf-pill { font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; }
-.gf-pill + .gf-pill::before { content: "•"; margin: 0 .4rem; color: var(--bs-secondary-color); font-weight: 400; }
-/* La fine barre d'un téléchargement sous le texte de sa ligne (NavRow, `progress`) : la `progress` de Bootstrap, 4 px. */
-.gf-progress { height: 4px; margin-top: .375rem; }
-.gf-row.danger .gf-row-label { color: #ff7b7b; }
-.gf-row .form-check { margin: 0; }
-.gf-row .form-switch .form-check-input { width: 2.5em; height: 1.35em; margin-top: 0; }
-/* LA COLONNE DE TÊTE D'UNE LIGNE, UNE LARGEUR (le porteur, 2026-11-23 : « pour tous les éléments : tu peux mettre la
-   colonne icône/image en plus large ») : la pastille, l'avatar et la jaquette la prennent, la vignette d'un état en
-   garde la proportion — définie ICI, une fois. */
-:root { --gf-lead: 2.75rem; }
-.gf-chip { width: var(--gf-lead); height: var(--gf-lead); flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--gf-radius); background: var(--tone); color: #fff; font-size: 1.3rem; }
-/* LA PROGRESSION D'UN TÉLÉCHARGEMENT DANS SA PASTILLE (DownloadRow) : un anneau de sa teinte qui se remplit (`--p`, 0 à
-   100), le pourcentage au centre. Bootstrap n'a pas d'anneau de progression. */
-.gf-chip-progress { position: relative; background: conic-gradient(var(--tone) calc(var(--p) * 1%), #2b3240 0); font-size: .6875rem; font-weight: 700; }
-.gf-chip-progress > span { display: inline-flex; align-items: center; justify-content: center; width: calc(100% - 6px); height: calc(100% - 6px); border-radius: calc(var(--gf-radius) - 3px); background: #151922; }
-.tone-indigo { --tone: #4c5df2; } .tone-teal { --tone: #12998f; } .tone-amber { --tone: #c7841b; } .tone-rose { --tone: #cc4469; }
-.tone-green { --tone: #2f9a5e; } .tone-slate { --tone: #556075; } .tone-violet { --tone: #8457e8; } .tone-sky { --tone: #2f86cf; }
-.gf-avatar { width: var(--gf-lead); height: var(--gf-lead); flex: 0 0 auto; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 1rem; background: #2a3042; color: #fff; }
-/* LA LIGNE D'UNE LISTE VIDE (Bricks.jsx, EmptyRow) : grisée comme une ligne désactivée de Bootstrap, et rien ne s'y
-   touche. */
-.gf-row-empty { color: var(--bs-list-group-disabled-color); pointer-events: none; }
-.gf-row-empty > .gf-chip { opacity: .5; }
-/* LA RECHERCHE D'UNE LISTE (Listing) et la ligne de son résultat, un bloc (`.gf-listing-search`) que suit un trait (`hr`)
-   puis la liste (chantier 53, P12) : le bloc prend son air de lui-même — rien sous un intitulé (il a déjà mb-3), un écart
-   de groupe (mt-4) sous l'en-tête d'une page ou après un autre groupe, mt-3 après le reste (un bouton, des
-   onglets). Aucun appelant ne règle cette marge. */
-.gf-search { position: relative; }
-.gf-listing-search { margin-top: 1rem; }
-.gf-group-title + .gf-listing-search, .gf-group-help + .gf-listing-search { margin-top: 0; }
-.gf-page-header + .gf-listing-search, section + .gf-listing-search { margin-top: 1.5rem; }
-/* LES PASTILLES D'UNE RECHERCHE (SearchChips, `#895` ; la capture du porteur : la recherche des Réglages d'Android), sous
-   son champ : un titre discret et son geste à droite (« Tout effacer », la couleur d'un lien), puis des pastilles
-   arrondies au fond secondaire, à la suite ; la croix d'une pastille est une commande à elle. La lumière de la manette
-   s'y pose comme partout (`.is-focus`, plus haut). */
-.gf-search-chips { margin-top: .875rem; }
-.gf-search-chips-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .5rem; }
-.gf-search-chips-title { font-size: .875rem; color: var(--text-2); }
-.gf-search-chips-list { display: flex; flex-wrap: wrap; gap: .5rem; }
-.gf-search-chip { display: inline-flex; align-items: center; max-width: 100%; border-radius: 50rem; background: var(--bs-secondary-bg); overflow: hidden; }
-.gf-search-chip > button { border: 0; background: transparent; color: var(--text); font-size: .875rem; line-height: 1.25; }
-.gf-search-chip-text { padding: .5rem .875rem; text-align: left; }
-.gf-search-chip-text:has(+ .gf-search-chip-remove) { padding-right: .375rem; }
-.gf-search-chip > .gf-search-chip-remove { padding: .5rem .75rem .5rem .25rem; color: var(--text-2); }
-.gf-search-clear { border: 0; background: transparent; padding: 0; color: var(--bs-link-color); font-size: .875rem; }
-/* LE FILTRE ACCOLÉ À LA RECHERCHE (Listing, `filter`), et LE PROTOCOLE D'UNE ADRESSE (AddressRow), dans l'input-group de Bootstrap : la recherche de Skeleton est
-   enveloppée (Form.Feedback), et l'input-group ne range que ses enfants directs — l'enveloppe prend la place qui reste,
-   son champ perd ses coins gauches. */
-.gf-search.input-group > :last-child, .gf-input-group > :last-child { flex: 1 1 auto; min-width: 0; }
-.gf-search.input-group > :last-child .form-control, .gf-input-group > :last-child .form-control { border-top-left-radius: 0; border-bottom-left-radius: 0; }
-/* LE PORT D'UNE ADRESSE (AddressRow) : cinq chiffres, à côté du serveur. */
-.gf-port { width: 6.5rem; }
-/* La pagination de Skeleton (usePagination) : sa rangée garde ses gouttières à l'intérieur de la boîte. */
-.gf-pager .row { --bs-gutter-x: 0; margin-left: 0; margin-right: 0; }
-/* L'interrupteur de Skeleton (Form.Switch) au bord droit d'une ligne : son libellé sans marge, centré. */
-.gf-row .form-label { margin-bottom: 0; }
-.min-w-0 { min-width: 0; }
-/* Dans un listing, l'image et le texte d'une ligne : sa colonne de gauche (globals/listing.js). */
-.gf-row-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: .875rem; }
-/* Une vignette d'état en tête d'une ligne (Mes sauvegardes, le menu de la partie, Continuer) : plus large que la colonne,
-   dans la proportion des modèles (56 px pour 34). */
-.gf-row > .thumb, .gf-row-main > .thumb { width: calc(var(--gf-lead) * 1.65); }
-/* LA JAQUETTE D'UN JEU en tête de sa ligne (les jeux d'une console, les candidats d'un service ; le modèle 22) : la
-   largeur de la colonne, dans sa proportion (40 × 53). */
-.gf-row > .gf-cover, .gf-row-main > .gf-cover { width: var(--gf-lead); height: calc(var(--gf-lead) * 1.325); flex: 0 0 auto; }
-
-
-/* LE BOUTON D'UN FORMULAIRE, DANS SA PROPRE SECTION (bricks/ButtonSection.jsx, `#844`) : son état, puis sa ligne au-dessus,
-   celle de FormButton (Forms.jsx), puis le bouton. */
-.gf-list > .gf-row-submit { display: block; }
-
+/* L'ANNÉE D'UN CALENDRIER DE SKELETON (Form.Date, Form.DateRange) : son sélecteur est fixé à 85 px, et « 2026 » n'y tient
+   pas à la taille de texte de l'application (« 202 » et la flèche, sur un téléphone). Il prend la largeur de son texte,
+   le mois le reste. Écrit ici, pas dans skeleton/ (CODE_CONVENTIONS.md : on n'y touche pas). */
+.form-select[style*="85px"] { width: auto !important; flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) { .screen.in-fwd, .screen.in-back { animation: none; } }

@@ -14,8 +14,10 @@ func TestStreamSize(t *testing.T) {
 		{"540P", 960, 540, true},
 		{" 720p ", 1280, 720, true},
 		{"1080p", 1920, 1080, true},
-		{"360p", 0, 0, false}, // retiré le 2026-11-30
-		{"480p", 0, 0, false}, // retiré le 2026-09-20
+		{"360p", 640, 360, true},    // revenu le 2026-12-26 (chantier 108)
+		{"2160p", 3840, 2160, true}, // la 4K, le même jour
+		{"console", 0, 0, false},    // la taille de la console n'en est pas une : le jeu la donne
+		{"480p", 0, 0, false},       // retiré le 2026-09-20
 		{"", 0, 0, false},
 	}
 	for _, c := range cases {
@@ -32,7 +34,7 @@ func TestStreamSize(t *testing.T) {
 // cadence absente ou hors des bornes prend 60. Avant, ils rendaient « rien », et chaque appelant mettait
 // le sien (720p à 60, la taille d'époque à 60).
 func TestStreamDefaultIs720pAt60(t *testing.T) {
-	for label, want := range map[string]string{"": "720p", "480p": "720p", "4k": "720p", " 540P ": "540p", "360p": "720p", "1080p": "1080p", "1440p": "1440p"} {
+	for label, want := range map[string]string{"": "720p", "480p": "720p", "4k": "720p", " 540P ": "540p", "360p": "360p", "1080p": "1080p", "1440p": "1440p"} {
 		if got := StreamResolution(label); got != want {
 			t.Errorf("StreamResolution(%q) = %q ; attendu %q", label, got, want)
 		}
@@ -76,7 +78,7 @@ func TestExperimentalConsolesSayWhy(t *testing.T) {
 	want := map[string]string{
 		"ps4": ExperimentalGeneral, "ps5": ExperimentalGeneral, "xbox360": ExperimentalGeneral,
 		"switch": ExperimentalHeavy, "wiiu": ExperimentalFirmware, "switch2": ExperimentalGeneral,
-		"pc": ExperimentalGeneral,
+		"pc": ExperimentalGeneral, PortsID: ExperimentalGeneral,
 	}
 	for _, console := range List() {
 		if console.Experimental != want[console.ID] {
@@ -125,7 +127,7 @@ func TestStreamTiersWidthAndBitrate(t *testing.T) {
 
 // Le Remote Play garde ses modes : 1080p et 60 au plus.
 func TestRemotePlayStaysWithinTheConsoleModes(t *testing.T) {
-	for label, want := range map[string]string{"1440p": "1080p", "1080p": "1080p", "540p": "540p", "": "720p"} {
+	for label, want := range map[string]string{"2160p": "1080p", "1440p": "1080p", "1080p": "1080p", "540p": "540p", "360p": "540p", "": "720p"} {
 		if got := RemotePlayResolution(label); got != want {
 			t.Errorf("RemotePlayResolution(%q) = %q, want %q", label, got, want)
 		}
@@ -133,6 +135,62 @@ func TestRemotePlayStaysWithinTheConsoleModes(t *testing.T) {
 	for fps, want := range map[int]int{120: 60, 60: 60, 30: 30, 0: 60} {
 		if got := RemotePlayFPS(fps); got != want {
 			t.Errorf("RemotePlayFPS(%d) = %d, want %d", fps, got, want)
+		}
+	}
+}
+
+// LES TAILLES D'UNE CONSOLE (chantier 108) : sans réglage, l'échelle de la 0.24.1, la taille de la console en tête pour
+// le rétro ; un réglage se range dans l'ordre de l'échelle, et refuse une taille inconnue, la taille de la console hors du
+// rétro, une liste vide.
+func TestStreamSizesOfAConsole(t *testing.T) {
+	if got := fmt.Sprint(DefaultStreamSizes("snes")); got != "[console 540p 720p 1080p 1440p]" {
+		t.Errorf("DefaultStreamSizes(snes) = %s", got)
+	}
+	if got := fmt.Sprint(DefaultStreamSizes("ps5")); got != "[540p 720p 1080p 1440p]" {
+		t.Errorf("DefaultStreamSizes(ps5) = %s", got)
+	}
+	if got, err := CheckStreamSizes("nes", []string{"1440p", " 360P ", "console", "360p"}); err != nil || fmt.Sprint(got) != "[console 360p 1440p]" {
+		t.Errorf("CheckStreamSizes(nes) = %v, %v", got, err)
+	}
+	for _, refused := range []struct {
+		console string
+		sizes   []string
+	}{{"ps5", []string{"console"}}, {"nes", []string{"480p"}}, {"nes", nil}, {"nes", []string{}}} {
+		if got, err := CheckStreamSizes(refused.console, refused.sizes); err == nil {
+			t.Errorf("CheckStreamSizes(%s, %v) = %v ; attendu un refus", refused.console, refused.sizes, got)
+		}
+	}
+	if got := fmt.Sprint(StreamSizesOf("ps1", nil)); got != "[console 540p 720p 1080p 1440p]" {
+		t.Errorf("StreamSizesOf(ps1, rien) = %s", got)
+	}
+	if got := fmt.Sprint(StreamSizesOf("ps1", []string{"360p"})); got != "[360p]" {
+		t.Errorf("StreamSizesOf(ps1, 360p) = %s", got)
+	}
+}
+
+// LA TAILLE D'UN LANCEMENT, PARMI CELLES PROPOSÉES : la demandée si elle y est ; rien de demandé, le défaut de la console
+// (la sienne au rétro, 720p ailleurs) ; sinon la plus grande en dessous, ou la plus petite.
+func TestOfferedResolution(t *testing.T) {
+	cases := []struct {
+		console, label string
+		offered        []string
+		want           string
+	}{
+		{"snes", "", nil, "console"},
+		{"snes", "1080p", nil, "1080p"},
+		{"ps5", "", nil, "720p"},
+		{"ps5", "console", nil, "720p"}, // la taille de la console n'existe pas hors du rétro
+		{"ps5", "480p", nil, "720p"},    // une taille inconnue : le défaut
+		{"ps5", "2160p", nil, "1440p"},  // la 4K éteinte : la plus grande en dessous
+		{"ps1", "1080p", []string{"360p", "540p"}, "540p"},
+		{"ps1", "", []string{"360p", "540p"}, "540p"},     // la taille de la console éteinte compte pour 720p
+		{"ps1", "360p", []string{"540p", "720p"}, "540p"}, // rien en dessous : la plus petite
+		{"nes", "360p", []string{"console", "1440p"}, "console"},
+		{"nes", "2160p", []string{"console", "1440p"}, "1440p"},
+	}
+	for _, c := range cases {
+		if got := OfferedResolution(c.console, c.label, c.offered); got != c.want {
+			t.Errorf("OfferedResolution(%s, %q, %v) = %q ; attendu %q", c.console, c.label, c.offered, got, c.want)
 		}
 	}
 }

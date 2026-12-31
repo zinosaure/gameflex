@@ -45,14 +45,54 @@ func (server *Server) requiredEmulators(ctx context.Context) []docker.RequiredEm
 	if server.manager == nil {
 		return nil
 	}
-	server.requiredCache.mu.Lock()
-	defer server.requiredCache.mu.Unlock()
-	if server.requiredCache.items == nil || time.Since(server.requiredCache.at) > requiredEmulatorsFresh {
-		server.requiredCache.items = server.manager.RequiredEmulators(ctx)
-		server.requiredCache.at = time.Now()
+	items, _ := server.readImages(ctx)
+
+	return items
+}
+
+// notInstalled — les consoles récentes dont l'image n'est pas sur cette machine (docker.NotInstalled) : la page d'une console
+// donne à l'administrateur la commande qui l'y met (`#1053`).
+func (server *Server) notInstalled(ctx context.Context) []string {
+	switch {
+	case server.consolesAbsent != nil:
+		return server.consolesAbsent(ctx)
+	case server.manager == nil:
+		return []string{}
 	}
 
-	return slices.Clone(server.requiredCache.items)
+	_, absent := server.readImages(ctx)
+
+	return absent
+}
+
+// portsHere — un port tourne-t-il sur ce serveur (docker.PortsInstalled, `#1102`) ? Oui sans Docker à qui le demander (un essai).
+func (server *Server) portsHere() bool {
+	return server.manager == nil || server.manager.PortsInstalled(context.Background())
+}
+
+// requireImage — l'image de la console, avant le BIOS et l'émulateur (docker.ImageReady).
+func (server *Server) requireImage(ctx context.Context, consoleID, core string) error {
+	switch {
+	case server.imageReady != nil:
+		return server.imageReady(ctx, consoleID, core)
+	case server.manager == nil:
+		return nil
+	}
+
+	return server.manager.ImageReady(ctx, consoleID, core)
+}
+
+// readImages — ce qu'attendent les images, et les consoles qui n'en ont pas, relus quand la dernière lecture a vieilli.
+func (server *Server) readImages(ctx context.Context) ([]docker.RequiredEmulator, []string) {
+	cache := &server.requiredCache
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.items == nil || time.Since(cache.at) > requiredEmulatorsFresh {
+		cache.items, cache.absent = server.manager.RequiredEmulators(ctx), server.manager.NotInstalled(ctx)
+		cache.at = time.Now()
+	}
+
+	return slices.Clone(cache.items), slices.Clone(cache.absent)
 }
 
 // requiredEmulatorsFresh — combien de temps les étiquettes lues restent bonnes.
@@ -61,9 +101,10 @@ const requiredEmulatorsFresh = 15 * time.Second
 // requiredEmulatorsCache — la dernière lecture des étiquettes. Zéro-valeur
 // utilisable.
 type requiredEmulatorsCache struct {
-	mu    sync.Mutex
-	at    time.Time
-	items []docker.RequiredEmulator
+	mu     sync.Mutex
+	at     time.Time
+	items  []docker.RequiredEmulator
+	absent []string
 }
 
 // requiredEmulatorFor — celui d'un lancement : l'émulateur choisi, ou le

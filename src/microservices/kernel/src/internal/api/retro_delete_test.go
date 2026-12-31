@@ -10,7 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"gameflex/kernel/internal/retro_files"
 	"gameflex/storage"
+	"gameflex/storage/listing"
 )
 
 // LE DÉBALLÉ D'UN JEU PS4 PART AVEC LUI (chantier 22), et seulement quand
@@ -66,11 +68,24 @@ func TestDeletingAPS4GameRemovesItsUnpackedCopy(t *testing.T) {
 		return err == nil
 	}
 
+	// Parti du disque, il est parti de la liste quand la tâche finit.
+	listed := func(root string, want int) {
+		t.Helper()
+		if got := retro_files.CountCatalog(root); len(got) != 1 || got[0].Count != want {
+			t.Fatalf("%s : %+v, %d attendu", root, got, want)
+		}
+	}
+	server.ensureSelf()
 	remove("Sonic.pkg", "")
+	if games := server.selfItems(listing.Roms, "ps4"); len(games) != 1 || games[0].Name != "FF7" {
+		t.Fatalf("la bibliothèque après la suppression : %+v", games)
+	}
 	if !exists("Sonic") {
 		t.Fatal("le déballé de Sonic est parti alors qu'une copie reste sur le disque ssd")
 	}
+	listed(disk.RomsDir(), 1)
 	remove("Sonic.pkg", "?disk=ssd")
+	listed(disk.RomsDir(), 0)
 	if exists("Sonic") || exists("Sonic.lock") {
 		t.Fatal("le déballé de Sonic reste après la suppression de sa dernière copie")
 	}

@@ -37,8 +37,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gameflex/consoles"
+	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/docker"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/storage"
 	"gameflex/storage/gamestatus"
 	"gameflex/storage/listing"
 )
@@ -70,14 +72,38 @@ func (server *Server) presentDisks(ctx context.Context) []docker.InternalDisk {
 		}
 	}
 	server.freshness.Disks(dirs)
+	server.followDisks(present)
 
 	return present
+}
+
+// findCopy — où se trouve la copie d'un jeu que la page montrait : sur le disque `shown` s'il l'a (`#1067`), sinon là où findRom
+// le trouve.
+func (server *Server) findCopy(ctx context.Context, consoleID, reference, shown string) (path string, isDir bool, disk *docker.InternalDisk, err error) {
+	for _, candidate := range server.presentDisks(ctx) {
+		if shown == "" || candidate.Name != shown {
+			continue
+		}
+		if path, isDir, err := retro_files.ResolveCatalogRom(candidate.RomsDir(), consoleID, reference); err == nil {
+			return path, isDir, &candidate, nil
+		}
+	}
+
+	return server.findRom(ctx, consoleID, reference)
 }
 
 // findRom — où se trouve un jeu : la bibliothèque principale d'abord, puis
 // les disques internes présents dans l'ordre de leur nom. `disk` est nil
 // quand il est dans la bibliothèque principale.
 func (server *Server) findRom(ctx context.Context, consoleID, reference string) (path string, isDir bool, disk *docker.InternalDisk, err error) {
+	if consoles.IsStore(consoleID) {
+		path, found := server.storeGamePaths()[reference]
+		if !found {
+			return "", false, nil, os.ErrNotExist
+		}
+
+		return path, false, nil, nil
+	}
 	path, isDir, err = retro_files.ResolveCatalogRom(server.retroRomsRoot(), consoleID, reference)
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return path, isDir, nil, err
@@ -92,6 +118,19 @@ func (server *Server) findRom(ctx context.Context, consoleID, reference string) 
 	}
 
 	return "", false, nil, os.ErrNotExist
+}
+
+// storeGamePaths — LES JEUX D'UNE BOUTIQUE (Steam, chantier 98), le fichier de chacun par sa référence : ni la bibliothèque
+// ni un disque ne les a. Le manifeste que Steam en garde est le jeu ; sa fiche, ses images et son préréglage se lisent par
+// lui. Il ne se télécharge pas (refuseStoreDownload).
+func (server *Server) storeGamePaths() map[string]string {
+	library := server.selfRoots().Steam
+	paths := map[string]string{}
+	for _, game := range catalog.SteamGames(library) {
+		paths[storage.RomID("steam", game.RelPath)] = filepath.Join(library, game.RelPath)
+	}
+
+	return paths
 }
 
 // diskNamed — le disque `name` s'il est déclaré ET présent ; sinon la
@@ -124,6 +163,7 @@ type internalDiskView struct {
 	Consoles map[string]int `json:"consoles"`
 	// ScannedAt — quand son catalogue a été construit.
 	ScannedAt *time.Time `json:"scannedAt,omitempty"`
+	storage.Space
 }
 
 // handleInternalDisks — GET /api/v1/retrogaming/disks : les disques internes,
@@ -143,6 +183,7 @@ func (server *Server) handleInternalDisks(w http.ResponseWriter, r *http.Request
 func (server *Server) diskView(disk docker.InternalDisk) internalDiskView {
 	view := internalDiskView{Name: disk.Name, Present: disk.Present, Consoles: map[string]int{}}
 	if disk.Present {
+		view.Space = storage.SpaceOf(disk.Dir)
 		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
 			if !consoles.HasInstalls(summary.ID) {
 				view.Consoles[summary.ID] = summary.Count
@@ -164,7 +205,7 @@ func (server *Server) diskView(disk docker.InternalDisk) internalDiskView {
 
 // handleInternalDiskRescan — POST /api/v1/retrogaming/disks/{name}/rescan :
 // relire un disque en entier. Le catalogue se relit déjà de lui-même quand une
-// liste voit un dossier changer ; ce bouton sert à ce qu'il ne voit pas (un
+// liste voit un dossier changer (retro_files) ; ce bouton sert à ce qu'il ne voit pas (un
 // fichier réécrit sur place), et à ce qu'un ami voie ce qu'on a déposé à la
 // main (la date du listing ne relit plus le disque, journal 629).
 func (server *Server) handleInternalDiskRescan(w http.ResponseWriter, r *http.Request) {
@@ -172,14 +213,16 @@ func (server *Server) handleInternalDiskRescan(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if err := retro_files.RescanCatalog(disk.RomsDir()); err != nil {
+	if err := retro_files.RescanCatalog(disk.RomsDir(), nil); err != nil {
 		writeErrorCode(w, http.StatusInternalServerError, "rescan_failed", "rescan failed: "+err.Error())
 
 		return
 	}
 	// Ses autres sections aussi : c'est par ce bouton qu'un BIOS déposé à la
-	// main sur le disque se voit chez un ami.
+	// main sur le disque se voit chez un ami. Et les pages ouvertes relisent
+	// ses consoles.
 	server.readDisks(disk)
+	server.gamesChanged.Mark(diskConsoleIDs(disk)...)
 
 	writeJSON(w, http.StatusOK, map[string]any{"name": disk.Name, "rescanned": true})
 }
@@ -263,13 +306,7 @@ func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]
 		if hidden[disk.Name] {
 			continue
 		}
-		consoleIDs := []string{"pc"}
-		for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
-			if !consoles.HasInstalls(summary.ID) {
-				consoleIDs = append(consoleIDs, summary.ID)
-			}
-		}
-		for _, consoleID := range consoleIDs {
+		for _, consoleID := range diskConsoleIDs(disk) {
 			roms, err := diskRoms(disk, consoleID, "")
 			if err != nil {
 				continue
@@ -286,6 +323,30 @@ func (server *Server) mergedConsoleCounts(ctx context.Context, local map[string]
 	}
 
 	return merged
+}
+
+// diskConsoleIDs — les consoles qu'un disque interne peut porter : PC (ses jeux installés), puis chaque dossier de son
+// catalogue, sauf ceux des consoles à installations (PC les lit déjà).
+func diskConsoleIDs(disk docker.InternalDisk) []string {
+	consoleIDs := []string{"pc"}
+	for _, summary := range retro_files.CountCatalog(disk.RomsDir()) {
+		if !consoles.HasInstalls(summary.ID) {
+			consoleIDs = append(consoleIDs, summary.ID)
+		}
+	}
+
+	return consoleIDs
+}
+
+// hiddenDisksOf — `hide` (répété) : les disques que ce compte a cachés (Réglages › Application). La bibliothèque ne montre
+// pas leurs jeux, son nombre ne les compte pas, la recherche ne les parcourt pas.
+func hiddenDisksOf(r *http.Request) map[string]bool {
+	hidden := map[string]bool{}
+	for _, name := range r.URL.Query()["hide"] {
+		hidden[name] = true
+	}
+
+	return hidden
 }
 
 // withInternalDisks — le listing servi à un ami : la bibliothèque et les

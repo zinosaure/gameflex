@@ -9,6 +9,7 @@ require (
 	gameflex/libretro v0.0.0
 	gameflex/session v0.0.0
 	gameflex/sessionstatus v0.0.0
+	gameflex/storage v0.0.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 )
@@ -40,3 +41,6 @@ replace gameflex/sessionstatus => /shared/sessionstatus
 
 // L'encodeur des parties, partagé avec le PC (chantier 70).
 replace gameflex/ffmpegenc => /shared/ffmpegenc
+
+// L'écriture d'une sauvegarde, celle des deux kernels (storage.WriteFile, `#1028`).
+replace gameflex/storage => /shared/storage

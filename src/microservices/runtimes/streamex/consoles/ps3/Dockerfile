@@ -103,6 +103,7 @@ LABEL gameflex.emulator.file=${RPCS3_APPIMAGE} \
 COPY src/microservices/runtimes/streamex/consoles/unpack-emulator.sh /usr/local/bin/unpack-emulator
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 # FFmpeg, que streamex charge — en bibliothèques partagées, sa licence (la
 # LGPL) le veut ainsi — et sa source (voir streamex/src/Dockerfile).
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/

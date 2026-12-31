@@ -20,7 +20,7 @@ Xenia Canary (Xbox 360). They work the same on a server and in the Android app.
 
 ## Change an emulator's settings
 
-1. Open **Settings › Consoles**, then the console. Under **More**, open its emulator's settings
+1. Open **Advanced settings › Consoles**, then the console: its line unfolds, with its emulator's settings
    (such as **RPCS3 settings**); retro emulators have none. The **File** section shows its state:
    *Missing* (nothing is applied yet) or *Unreadable* (nothing is applied, see below).
 2. **Apply these settings** turns them on or off.

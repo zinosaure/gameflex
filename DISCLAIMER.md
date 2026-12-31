@@ -49,12 +49,12 @@ GameFlex see, host and broker no content: there is no central catalog.
 
 ## Where emulators come from
 
-GameFlex provides an engine, **streamex**, that runs a console's emulator and streams it. The recent
-consoles come as **streamex packages**, published in the
-[gameflex-streamex](https://github.com/zinosaure/gameflex-streamex) repository: streamex's files
-for a console, with that console's emulator inside, already built, in a version tested with
-GameFlex. Your server installs them from **Settings › Consoles**, on each console's page. Retro consoles' libretro cores
-come from the libretro buildbot. You can also bring an emulator yourself, from a federated server.
+GameFlex provides an engine, **streamex**, that runs a console's emulator and streams it. The recent consoles come as
+**streamex packages**, published in the [gameflex-streamex](https://github.com/zinosaure/gameflex-streamex)
+repository: streamex's files for a console, with that console's emulator inside, already built, in a version tested
+with GameFlex. Your server installs them from **Advanced settings › Consoles**, on each console's page. Retro
+consoles' libretro cores come from the libretro buildbot. You can also bring an emulator yourself, from a federated
+server.
 
 Each emulator keeps its own license and terms, and its authors' copyright; the licence notices list
 each one with its official repository. Emulation projects are named in the documentation to tell you

@@ -279,6 +279,33 @@ func TestStateUploadsLandInACopyAndRestore(t *testing.T) {
 	}
 }
 
+// UNE PARTIE NE FAIT RIEN LIRE AU KERNEL : un lien qu'elle pose à la place d'un état ou de sa vignette ne se sert ni ne se copie.
+func TestALinkLeftByAGameLeadsNowhere(t *testing.T) {
+	server, root := savesTestServer(t)
+	here := testToken(t, auth.Claims{Username: "gino"})
+	secret, states := filepath.Join(root, "credential.db"), filepath.Join(root, "saves", "gino", "states", "nes")
+	if err := os.MkdirAll(states, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("les comptes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{".state", ".png"} {
+		if err := os.Symlink(secret, filepath.Join(states, "piege_slot1"+ext)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"/savestate/file", "/savestate/screenshot"} {
+		if answer := savesRequest(t, server.retroRouter(), http.MethodGet, path+"?consoleId=nes&reference=piege&slot=1", here, nil); answer.Code != http.StatusNotFound || strings.Contains(answer.Body.String(), "comptes") {
+			t.Errorf("%s : %d %s", path, answer.Code, answer.Body)
+		}
+	}
+	_ = savesRequest(t, server.savesRouter(), http.MethodPost, "/states/backup", here, []byte(`{"items":[{"consoleId":"nes","reference":"piege","slot":1}]}`))
+	if content, err := os.ReadFile(filepath.Join(root, "saves", "gino", "sources", "local", "states", "nes", "piege_slot1.state")); err == nil {
+		t.Errorf("le backup l'a suivi : %q", content)
+	}
+}
+
 // UN BACKUP EMPORTE SA NOTE (saves/notes.go) : écrite avec lui, relue,
 // corrigée, vidée ; jugée avant le geste ; jamais depuis une session venue
 // d'un autre serveur.

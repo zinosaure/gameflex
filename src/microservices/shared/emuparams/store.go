@@ -221,6 +221,20 @@ func (s Store) completeLocked(ref Ref) error {
 	return s.writeFile(s.emulatorFile(ref), content)
 }
 
+// retiredParams — LES PARAMÈTRES QUE GAMEFLEX NE LIVRE PLUS, par console : leur identifiant, et leur adresse. Le fichier
+// posé chez quelqu'un les a encore : ils ne se lisent plus (readLocked), et l'enregistrement suivant les en ôte ; un
+// préréglage qui les règle n'en dit rien. Un paramètre ajouté à la main sous le même nom, à une autre adresse, reste.
+//
+//   - pc, `controller` (2026-12-30) : la manette dessinée d'un jeu PC, que chaque joueur choisit désormais pour chaque jeu dans
+//     son navigateur (edge, pc-games.js). Les fichiers d'avant le 2026-12-28 y gardaient la Xbox, celle d'office d'alors.
+var retiredParams = map[string]map[string]string{"pc": {"controller": "Environment > GAMEFLEX_PC_CONTROLLER"}}
+
+func isRetiredParam(consoleID, id string) bool {
+	_, retired := retiredParams[consoleID][id]
+
+	return retired
+}
+
 // withMissing — les options de `mine`, plus celles de `theirs` qui lui
 // manquent, chacune à sa place dans l'ordre de `theirs`.
 func withMissing(mine, theirs orderedMap[string]) (orderedMap[string], bool) {
@@ -336,6 +350,11 @@ func (s Store) readLocked(ref Ref) (f file, exists bool, err error) {
 	if err != nil {
 		return file{}, true, fmt.Errorf("%s is unreadable: %w", ref.Emulator+".json", err)
 	}
+	f.Params.drop(func(id string, p param) bool {
+		config, retired := retiredParams[ref.ConsoleID][id]
+
+		return retired && normalConfig(p.Config) == normalConfig(config)
+	})
 
 	return f, true, nil
 }
@@ -532,6 +551,9 @@ func (s Store) presetsLocked(ref Ref, definition file) []Preset {
 		for _, id := range ids {
 			target, known := definition.Params.get(id)
 			if !known {
+				if isRetiredParam(ref.ConsoleID, id) {
+					continue
+				}
 				item.Ignored = append(item.Ignored, id)
 
 				continue
@@ -1014,7 +1036,7 @@ func (s Store) Import(ref Ref, consoleName, name string, values map[string]any) 
 		return Emulator{}, nil, ErrExists
 	}
 
-	kept, ignored := fitLocked(definition, values)
+	kept, ignored := fitLocked(ref.ConsoleID, definition, values)
 	if len(kept.keys) == 0 {
 		return Emulator{}, ignored, &RefusedError{Reasons: []string{"none of these values fits this emulator here"}}
 	}
@@ -1040,7 +1062,7 @@ func (s Store) Import(ref Ref, consoleName, name string, values map[string]any) 
 // celles qu'ils acceptent (dans leur ordre), et les identifiants des autres —
 // un paramètre inconnu ici, ou une valeur qu'il refuse —, dits, pas jetés en
 // silence.
-func fitLocked(definition file, values map[string]any) (orderedMap[any], []string) {
+func fitLocked(consoleID string, definition file, values map[string]any) (orderedMap[any], []string) {
 	kept := orderedMap[any]{}
 	ignored := []string{}
 	for _, paramID := range definition.Params.keys {
@@ -1057,7 +1079,7 @@ func fitLocked(definition file, values map[string]any) (orderedMap[any], []strin
 		kept.set(paramID, accepted)
 	}
 	for paramID := range values {
-		if _, known := definition.Params.get(paramID); !known {
+		if _, known := definition.Params.get(paramID); !known && !isRetiredParam(consoleID, paramID) {
 			ignored = append(ignored, paramID)
 		}
 	}
@@ -1076,7 +1098,7 @@ func (s Store) Fit(ref Ref, values map[string]any) (map[string]any, []string) {
 	defer mu.Unlock()
 
 	definition, _, _ := s.definitionLocked(ref)
-	kept, ignored := fitLocked(definition, values)
+	kept, ignored := fitLocked(ref.ConsoleID, definition, values)
 	if kept.values == nil {
 		return map[string]any{}, ignored
 	}

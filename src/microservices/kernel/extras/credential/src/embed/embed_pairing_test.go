@@ -2,7 +2,7 @@ package embed
 
 // LE CODE D'APPAIRAGE AU TÉLÉPHONE (chantier 60) : les deux modes y sont, par
 // construction, comme au serveur (`#756`) ; un code `federation` y délivre un
-// jeton de catalogue que VerifyCatalogToken reconnaît, jusqu'à sa révocation. Le
+// jeton de catalogue que VerifyFederationToken reconnaît, jusqu'à sa révocation. Le
 // kernel apprend chaque changement par OnPairingChanged, et la valeur d'un code
 // n'y passe jamais.
 
@@ -27,7 +27,7 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	service.OnPairingChanged(func(frame []byte) { frames <- string(frame) })
 	admin := administrator(t, service)
 
-	if _, err := service.RedeemInvitation("123456", "federation", "Salon", "a", "", ""); !errors.Is(err, ErrPairingClosed) {
+	if _, err := service.RedeemInvitation("123456", "federation", "", "Salon", "a", "", "", Twin{}); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("un code federation, mode fermé : %v", err)
 	}
 	fed := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", admin, map[string]any{
@@ -42,14 +42,14 @@ func TestThePhoneHasBothModes(t *testing.T) {
 	if fed.Code != http.StatusCreated || len(fedEnvelope.Item.Code) != 6 {
 		t.Fatalf("le code federation : %d %s", fed.Code, fed.Body.String())
 	}
-	joined, err := service.RedeemInvitation(fedEnvelope.Item.Code, "federation", "Salon", "192.0.2.11", "", "")
+	joined, err := service.RedeemInvitation(fedEnvelope.Item.Code, "federation", "", "Salon", "192.0.2.11", "", "", Twin{})
 	if err != nil || joined.Token == "" || joined.Scopes != "catalog,metadata-providers" {
 		t.Fatalf("l'échange du code federation : %+v %v", joined, err)
 	}
-	if label, scopes, err := service.VerifyCatalogToken(joined.Token); err != nil || label != "Salon" || scopes != "catalog,metadata-providers" {
-		t.Fatalf("le jeton délivré : %q %q %v", label, scopes, err)
+	if verified, err := service.VerifyFederationToken(joined.Token); err != nil || verified.Label != "Salon" || verified.Scopes != "catalog,metadata-providers" {
+		t.Fatalf("le jeton délivré : %+v %v", verified, err)
 	}
-	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", admin, map[string]any{"kind": "account", "duration": "1w"})
+	created := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", admin, map[string]any{"kind": "account"})
 	var envelope struct {
 		Item struct {
 			Code string `json:"code"`
@@ -60,7 +60,7 @@ func TestThePhoneHasBothModes(t *testing.T) {
 		t.Fatalf("le code : %d %s", created.Code, created.Body.String())
 	}
 
-	redeemed, err := service.RedeemInvitation(envelope.Item.Code, "account", "Salon", "192.0.2.10", "", "")
+	redeemed, err := service.RedeemInvitation(envelope.Item.Code, "account", "gino", "Salon", "192.0.2.10", "", "", Twin{})
 	if err != nil || redeemed.Identity != "gino" || redeemed.Token == "" {
 		t.Fatalf("l'échange : %+v %v", redeemed, err)
 	}

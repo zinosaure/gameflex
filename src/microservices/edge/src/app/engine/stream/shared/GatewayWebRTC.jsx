@@ -1,6 +1,6 @@
-import React, { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import Skeleton from "../../../skeleton/skeleton.js";
+import { gameNotices } from "../../../shell/Toasts.jsx";
 import {
     gatewayViewerOffer,
     gatewayViewerDelete,
@@ -11,6 +11,7 @@ import { ICE_SERVERS, NO_POSTER, answerGatewayOffer, applyLowLatencyAnswerSdp } 
 import { plausibleAspect, useGamePixels } from "./hooks/use-game-pixels.js";
 import { CrtPicture } from "./CrtPicture.jsx";
 import { streamHostOrigin } from "../../../libs/server-base.js";
+import { forgetPeer, noteReceived, transportBytes } from "../../../libs/received-bytes.js";
 
 // GatewayVideoScreen — the ONE way any platform (retro-gaming, streamex,
 // remote-play) pulls video/audio from gateway-webrtc. Extracted from
@@ -157,14 +158,16 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
         // onQuality — l'état des paliers (chantier 58), dit par la passerelle
         // sur le canal « control » : `{streams, current, want}`.
         onQuality = null,
-        // onIntro — où ce spectateur en est de l'intro (chantier 35), dit sur
-        // le même canal, AVANT la qualité : `hold` (l'image tenue), `play`,
-        // `switch` (l'attente de l'image clé du jeu), puis `live`. Second
-        // argument : `loading` quand la partie envoie des images mais ne
-        // montre encore rien. Troisième : `minutes` quand l'hôte prévient
-        // que le démarrage se compte en minutes (Box64 au téléphone, #521).
-        // Une passerelle plus ancienne n'en dit rien.
-        onIntro = null,
+        // onPhase — ce spectateur attend-il encore le jeu ? Dit sur le même
+        // canal, AVANT la qualité (gatewaystreams/hold.go) : `hold` (l'image
+        // de l'origine), `switch` (l'attente de l'image clé du jeu), puis
+        // `live`. Second argument : `loading` quand la partie envoie des
+        // images mais ne montre encore rien. Troisième : `minutes` quand
+        // l'hôte prévient que le démarrage se compte en minutes (Box64 au
+        // téléphone, #521). La passerelle d'un serveur ami d'avant le
+        // chantier 114 dit aussi `play` (l'intro qu'elle jouait) ; plus
+        // ancienne encore, elle ne dit rien.
+        onPhase = null,
         // LA VOIX (chantier 71, gatewaystreams/voice.go) : `voices`, la page de jeu négocie la voix — ses pistes de voix
         // ont chacune leur <audio> ; `voicesMuted`, « Entendre les autres » coupé chez elle (la passerelle ne les lui
         // envoie plus non plus).
@@ -215,8 +218,8 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
     // Les pixels du flux par pixel du jeu (#929), 0 inconnu : l'écran cathodique y lit les lignes du jeu.
     const [gameScale, setGameScale] = useState(0);
     const gamePixels = useGamePixels(videoRef, gameAspect, pictureFilter);
-    const onIntroRef = useRef(onIntro);
-    onIntroRef.current = onIntro;
+    const onPhaseRef = useRef(onPhase);
+    onPhaseRef.current = onPhase;
     const keepMutedRef = useRef(keepMuted);
     keepMutedRef.current = keepMuted;
     const onFirstVideoTrackRef = useRef(onFirstVideoTrack);
@@ -228,9 +231,9 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
     // L'origine chez qui vit le viewer courant — null quand c'est le nôtre.
     const viewerHostRef = useRef(null);
     // LE DERNIER VIEWER DE CE COMPOSANT, gardé après qu'il est rendu : le
-    // suivant le cite (`resume`), et la passerelle ne lui rejoue pas l'intro
-    // s'il était arrivé au jeu (chantier 35). Un nouveau composant — une page
-    // qu'on ouvre — n'en a pas, et la voit.
+    // suivant le cite (`resume`), et la passerelle le remet aussitôt dans le
+    // jeu s'il y était arrivé. Un nouveau composant — une page qu'on ouvre —
+    // n'en a pas.
     const lastViewerIdRef = useRef(null);
     // Lu au moment de négocier, pas en dépendance : l'appelant construit
     // l'objet dans son rendu.
@@ -242,15 +245,13 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
     onVideoSilentRef.current = onVideoSilent;
     const onIceConnectionStateChangeRef = useRef(onIceConnectionStateChange);
     onIceConnectionStateChangeRef.current = onIceConnectionStateChange;
-    // L'avis « Touchez l'écran pour activer le son » passe par les avis de la
-    // page (Skeleton.context : ceux de la page de jeu, Play.jsx), et l'écoute
-    // du premier geste se retire avec lui (#761).
+    // L'avis « Touchez l'écran pour activer le son » passe par les avis de
+    // toute l'interface (shell/Toasts.jsx), et l'écoute du premier geste se
+    // retire avec lui (#761).
     const { t } = useTranslation();
     const tRef = useRef(t);
     tRef.current = t;
-    const skeleton = useContext(Skeleton.context);
-    const toastRef = useRef(skeleton?.toast);
-    toastRef.current = skeleton?.toast;
+    const toastRef = useRef(gameNotices.toast);
     const detachSoundGestureRef = useRef(null);
 
     const [isStatsEnabled, setIsStatsEnabled] = useState(false);
@@ -352,6 +353,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
         setGameScale(0);
 
         if (pcRef.current) {
+            forgetPeer(pcRef.current);
             pcRef.current.close();
             pcRef.current = null;
         }
@@ -381,7 +383,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
     // unlike retro/streamex, which always know it up front and never pass
     // this). Falls back to the prop, so retro/streamex are unaffected.
     const createViewer = useCallback(
-        async ({ hasInput = false, username, sessionId: sessionIdOverride, quality = null, preview = false, launch = null, voice = false } = {}) => {
+        async ({ hasInput = false, username, sessionId: sessionIdOverride, quality = null, preview = false, voice = false } = {}) => {
             const effectiveSessionId = sessionIdOverride ?? sessionId;
             // One component instance owns ONE viewer at a time: a platform
             // reconnect calls createViewer again on the SAME mounted
@@ -408,7 +410,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                 // gatewayViewerDelete).
                 viewerHostRef.current = hostRef.current?.origin || streamHostOrigin();
                 gateway = await gatewayViewerOffer(effectiveSessionId, !!hasInput, username, hostRef.current?.origin || null, {
-                    quality, preview, launch, resume: lastViewerIdRef.current, voice,
+                    quality, preview, resume: lastViewerIdRef.current, voice,
                 });
             } catch {
                 gateway = null;
@@ -442,6 +444,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
         }
 
         if (pcRef.current) {
+            forgetPeer(pcRef.current);
             pcRef.current.close();
             pcRef.current = null;
         }
@@ -590,13 +593,16 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                     try {
                         let frames = 0;
                         let bytes = 0;
-                        (await peer.getStats()).forEach((entry) => {
+                        const report = await peer.getStats();
+                        report.forEach((entry) => {
                             const isVideo = entry.kind === "video" || entry.mediaType === "video";
                             if (entry.type === "inbound-rtp" && isVideo) {
                                 frames += entry.framesDecoded || 0;
                                 bytes += entry.bytesReceived || 0;
                             }
                         });
+                        // Les données de la partie (libs/received-bytes.js), du même relevé.
+                        noteReceived(peer, transportBytes(report));
                         inboundSeen = true;
                         if (frames > inboundFrames || bytes > inboundBytes) {
                             inboundFrames = frames;
@@ -741,8 +747,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                     // déclaré, donc aucune reprise — « Waiting for the video… »
                     // jusqu'à ce que le joueur quitte. L'horloge de l'élément y
                     // continuait d'avancer, comme le décrit le second témoin.
-                    // Reproduit dans l'émulateur en lui faisant faire de même
-                    // (tools/webtest/phone-netchange.js, CLOCK=avance).
+                    // Reproduit dans l'émulateur en lui faisant faire de même.
                     //
                     // La source ne se tait jamais d'elle-même : le moteur
                     // envoie chaque trame, la capture X une image toutes les
@@ -984,7 +989,7 @@ const GatewayWebRTC = forwardRef(function GatewayWebRTC(
                                 }
                             });
                         } else if (state?.type === "intro") {
-                            onIntroRef.current?.(state.phase, state.game || null, state.expect || null);
+                            onPhaseRef.current?.(state.phase, state.game || null, state.expect || null);
                         }
                     } catch {
                         // Un message illisible ne dit rien.

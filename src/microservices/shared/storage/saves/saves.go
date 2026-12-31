@@ -22,7 +22,6 @@ package saves
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -168,11 +167,14 @@ var titlesMu sync.Mutex
 
 // KnownGame — ce que `titles.json` garde du jeu d'une sauvegarde : son titre,
 // sa référence dans la bibliothèque, et son chemin depuis le dossier des jeux
-// de la bibliothèque ou de son disque (« ps5/Astro Bot »).
+// de la bibliothèque ou de son disque (« ps5/Astro Bot »). `Copy` : la copie
+// jouée d'une archive qui en tient plusieurs, à son nom dans l'archive
+// (metadata.PlayedCopy, `#1057`) — un état ne se relit qu'avec elle.
 type KnownGame struct {
 	Title string `json:"title"`
 	ID    string `json:"id,omitempty"`
 	Path  string `json:"path,omitempty"`
+	Copy  string `json:"copy,omitempty"`
 }
 
 // Named — une sauvegarde (sa console, son identifiant) et son jeu.
@@ -222,15 +224,15 @@ func Known(tree string) func(console, save string) (KnownGame, bool) {
 }
 
 // Announced — le jeu qu'un envoi annonce avec une sauvegarde (`title`,
-// `gameId`, `path` : ce que la liste de l'expéditeur en disait), pour la copie
-// qui la reçoit. `reference` : l'identifiant que porte déjà la sauvegarde (le
+// `gameId`, `path`, `copy` : ce que la liste de l'expéditeur en disait), pour la
+// copie qui la reçoit. `reference` : l'identifiant que porte déjà la sauvegarde (le
 // rétro), sinon `gameId`.
 func Announced(query url.Values, reference string) KnownGame {
 	if reference == "" {
 		reference = query.Get("gameId")
 	}
 
-	return KnownGame{Title: query.Get("title"), ID: reference, Path: query.Get("path")}
+	return KnownGame{Title: query.Get("title"), ID: reference, Path: query.Get("path"), Copy: query.Get("copy")}
 }
 
 // carryKnown — le jeu d'une sauvegarde suit sa copie d'un rangement à l'autre
@@ -290,28 +292,14 @@ func writeTitles(tree string, games map[string]KnownGame) error {
 		return err
 	}
 
-	return writeAtomically(filepath.Join(tree, titlesFile), raw)
+	return storage.WriteFile(filepath.Join(tree, titlesFile), raw, 0o644)
 }
 
-func writeAtomically(path string, raw []byte) error {
-	partial := path + ".part"
-	if err := os.WriteFile(partial, raw, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(partial, path); err != nil {
-		_ = os.Remove(partial)
-
-		return err
-	}
-
-	return nil
-}
-
-// copyFile — un fichier, écrit à côté puis renommé (une copie coupée ne laisse
-// jamais un demi-fichier sous un nom valide), avec la date de l'original : la
-// date d'une sauvegarde est celle de la partie, pas celle de la copie.
+// copyFile — un fichier (storage.WriteFrom : une copie coupée ne laisse jamais
+// un demi-fichier sous un nom valide), avec la date de l'original : la date
+// d'une sauvegarde est celle de la partie, pas celle de la copie.
 func copyFile(from, to string) error {
-	source, err := os.Open(from)
+	source, err := storage.OpenWritten(from)
 	if err != nil {
 		return err
 	}
@@ -324,24 +312,7 @@ func copyFile(from, to string) error {
 		return err
 	}
 
-	partial := to + ".part"
-	out, err := os.Create(partial)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, source)
-	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(partial)
-		if copyErr != nil {
-			return copyErr
-		}
-
-		return closeErr
-	}
-	if err := os.Rename(partial, to); err != nil {
-		_ = os.Remove(partial)
-
+	if _, err := storage.WriteFrom(to, source, 0o644); err != nil {
 		return err
 	}
 

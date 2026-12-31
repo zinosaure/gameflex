@@ -1,0 +1,75 @@
+/* CE QUI SE CHOISIT DANS L'APPARENCE (`#1073`, libs/appearance.js), ET RIEN D'AUTRE : la police, les couleurs, l'air, la
+   pente, le dessin des titres et des boutons. Chaque choix est une classe de <html> et une suite de variables ; toute
+   l'interface les lit, aucune page ne connaît un choix. Un choix de plus : sa ligne ici, et son nom dans LOOKS.
+     --font, --font-title   la police du texte et celle des titres ; `--title-*` : leur graisse, leur approche, leur échelle
+                            (une police étroite se dessine plus grande), leur penché
+     --weight, --strong     la graisse du texte, et celle d'un mot qui compte
+     --band-*               le fond d'une bande, d'une section, d'une pastille : une couleur par sens (globals/sections.js)
+     --ink-*                la même, claire, pour un trait, une icône ou un mot posé sur le noir
+     --choose, --play, --alert, --danger   les boutons et les contrôles : valider ou choisir, jouer, avertir, détruire
+     --row, --body, --small, --between, --btn-h, --air   la hauteur d'une ligne, les deux tailles de texte, l'écart de deux
+                            sections, la hauteur d'un bouton, l'air sous un titre
+     --slope, --tan         la pente des bandes, en degrés, et sa tangente (posées par libs/appearance.js) */
+:root {
+    --slope: 0deg;
+    --tan: 0;
+    /* Une bande debout penche de `--lean`, une bande couchée trois fois moins (`--lean-flat`) ; la lumière et les images,
+       de `--lean-light` (rien avec les grands titres) ; un bouton et un champ, de `--lean-button` (rien quand ils sont
+       droits). */
+    --lean: calc(var(--slope) * -1);
+    --lean-flat: calc(var(--slope) / -3);
+    --lean-light: var(--lean);
+    --lean-button: 0deg;
+}
+
+/* LA POLICE. */
+.look-font-roboto { --font: Roboto; --font-title: Roboto; --title-weight: 800; --title-spacing: -.015em; --title-scale: 1; --weight: 400; --strong: 600; }
+.look-font-exo { --font: "Exo 2"; --font-title: "Exo 2"; --title-weight: 800; --title-spacing: -.012em; --title-scale: 1; --weight: 450; --strong: 650; }
+.look-font-barlow { --font: Barlow; --font-title: "Barlow Condensed"; --title-weight: 800; --title-spacing: 0; --title-scale: 1.2; --weight: 500; --strong: 700; }
+.look-font-outfit { --font: Outfit; --font-title: Outfit; --title-weight: 700; --title-spacing: -.02em; --title-scale: 1; --weight: 400; --strong: 600; }
+:root.look-titles-straight { --title-style: normal; }
+:root.look-titles-slanted { --title-style: italic; }
+
+/* LES COULEURS. « Monochrome » n'en a pas (le porteur, 2026-12-30 : « De Blanc à Noir en passant pour les variations de gris ») : les bandes vont du
+   gris clair au noir, les textes et les traits du blanc au gris ; seul ce qui détruit ou a échoué garde son rouge, et le blanc plein reste à la
+   lumière de la manette. « Du jeu » prend celles d'un coucher de soleil. `--deep`, `--deeper` : le fond où finit un dégradé. */
+:root { --deep: #131823; --deeper: #0d1119; }
+.look-colors-gameflex {
+    --band-amber: #c7841b; --band-green: #2f9a5e; --band-sky: #2f86cf; --band-rose: #cc4469; --band-indigo: #4c5df2; --band-slate: #556075;
+    --ink-amber: #e5a63f; --ink-green: #4cc383; --ink-sky: #5fb0f0; --ink-rose: #f0718f; --ink-indigo: #8f9dff; --ink-slate: #9aa8bf;
+    --choose: #4c5df2; --play: #198754; --alert: #ffc107; --danger: #dc3545;
+}
+.look-colors-vivid {
+    --band-amber: #c65f00; --band-green: #0a8348; --band-sky: #0d76d2; --band-rose: #d92857; --band-indigo: #6246ff; --band-slate: #55657f;
+    --ink-amber: #ff9d3d; --ink-green: #2fd687; --ink-sky: #4fb0ff; --ink-rose: #ff6f92; --ink-indigo: #a493ff; --ink-slate: #9fb0ca;
+    --choose: #6246ff; --play: #0a8348; --alert: #ffb01f; --danger: #d92a48;
+}
+.look-colors-mono {
+    --band-amber: #8f9299; --band-green: #74777e; --band-sky: #5b5e65; --band-rose: #474a50; --band-indigo: #35373d; --band-slate: #25272c;
+    --ink-amber: #c9ccd2; --ink-green: #e3e5ea; --ink-sky: #b9bcc3; --ink-rose: #a9acb3; --ink-indigo: #d3d6db; --ink-slate: #9a9da4;
+    --choose: #70737b; --play: #80838a; --alert: #d9dce1; --danger: #dc3545;
+}
+:root.look-colors-mono { --deep: #18191c; --deeper: #0f1012; --side: #3a3c41; --bs-link-color-rgb: 211, 214, 219; --bs-link-hover-color-rgb: 255, 255, 255; --bs-success-rgb: 227, 229, 234; }
+.look-colors-game {
+    --band-amber: #b0603f; --band-green: #56528f; --band-sky: #35457f; --band-rose: #9c4a5e; --band-indigo: #6a4a86; --band-slate: #454a78;
+    --ink-amber: #f2b077; --ink-green: #a9a4e6; --ink-sky: #8fa6ec; --ink-rose: #f08fa2; --ink-indigo: #c79ae0; --ink-slate: #a7acd6;
+    --choose: #7a5cc0; --play: #a4532f; --alert: #ffcf7d; --danger: #c23b4b;
+}
+/* LE SENS D'UNE SECTION, SA COULEUR (globals/sections.js) : une classe, posée sur la bande, la page, la section ou la
+   pastille ; ce qu'elle contient lit `--tone` et `--tone-ink`. */
+.tone-amber { --tone: var(--band-amber); --tone-ink: var(--ink-amber); }
+.tone-green { --tone: var(--band-green); --tone-ink: var(--ink-green); }
+.tone-sky { --tone: var(--band-sky); --tone-ink: var(--ink-sky); }
+.tone-rose { --tone: var(--band-rose); --tone-ink: var(--ink-rose); }
+.tone-indigo { --tone: var(--band-indigo); --tone-ink: var(--ink-indigo); }
+.tone-slate { --tone: var(--band-slate); --tone-ink: var(--ink-slate); }
+
+/* L'AIR. */
+.look-spacing-tight { --row: 2.55rem; --body: .94rem; --small: .78rem; --between: 1.45rem; --btn-h: 2.2rem; --air: .4rem; }
+.look-spacing-normal { --row: 3rem; --body: 1.02rem; --small: .84rem; --between: 2.1rem; --btn-h: 2.5rem; --air: .6rem; }
+.look-spacing-airy { --row: 3.6rem; --body: 1.1rem; --small: .9rem; --between: 3rem; --btn-h: 2.9rem; --air: .85rem; }
+
+/* LES BOUTONS ET LES CHAMPS PENCHÉS, comme les bandes. */
+:root.look-buttons-slanted { --lean-button: var(--lean); }
+/* LES GRANDS TITRES, au lieu des bandes, dans les réglages seulement (le porteur, 2026-12-29) : la lumière y est droite. */
+:root.look-menus-titles .gf-settings { --lean-light: 0deg; --lean-button: 0deg; }

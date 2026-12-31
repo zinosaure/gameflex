@@ -115,6 +115,19 @@ type LoadError struct {
 func (e *LoadError) Error() string { return e.Stage + ": " + e.Err.Error() }
 func (e *LoadError) Unwrap() error { return e.Err }
 
+// Refusal — le code que la page sait dire d'un démarrage raté (kernelErrors, edge), et vide pour une erreur qui n'est pas du moteur : le
+// joueur lisait « Failed to load game: retro_load_game returned false » (`#1062`). `message` : celui d'une LoadError, tel quel ou derrière
+// les mots de l'application qui l'a relayé.
+func Refusal(message string) string {
+	for _, refusal := range [][2]string{{"core: ", "emulator_failed"}, {"prepare: ", "game_refused"}, {"game: ", "game_refused"}, {"graphics: ", "graphics_failed"}} {
+		if strings.HasPrefix(message, refusal[0]) || strings.Contains(message, " : "+refusal[0]) || strings.HasPrefix(message, "engine: "+refusal[0]) {
+			return refusal[1]
+		}
+	}
+
+	return ""
+}
+
 // Game — ce qu'on donne au cœur, et où il range ce qu'il écrit lui-même.
 // Prérempli depuis Config ; Config.Prepare peut le modifier une fois le cœur
 // chargé (le serveur y choisit un BIOS).
@@ -123,6 +136,9 @@ type Game struct {
 	Data      []byte // nil : le cœur lira Path lui-même (need_fullpath)
 	SystemDir string // GET_SYSTEM_DIRECTORY : les BIOS
 	SaveDir   string // GET_SAVE_DIRECTORY : ce que le cœur écrit de lui-même
+	// Copy — la copie à jouer d'une archive qui en tient plusieurs, à son nom
+	// dans l'archive (metadata.PlayedCopy, `#1057`) ; vide : le jeu.
+	Copy string
 	// ScratchDir — où préparer le jeu, pour cette partie seulement : sorti de
 	// son archive (archive.Stage), la liste de ses disques et leurs fiches
 	// refaites (discs.Stage).
@@ -148,8 +164,9 @@ type Config struct {
 	// retro_load_game, lue par l'appelant là où il la range.
 	SaveRAM []byte
 	// OnSaveRAM reçoit la sauvegarde de cartouche quand elle a changé — toutes
-	// les trente secondes, et à l'arrêt. L'appelant l'écrit où il veut.
-	OnSaveRAM func(data []byte, reason string)
+	// les trente secondes, et à l'arrêt. L'appelant l'écrit où il veut, à côté
+	// de la boucle ; une erreur la fait redemander au passage suivant.
+	OnSaveRAM func(data []byte, reason string) error
 
 	// StreamFPS — la cadence du flux choisie par le joueur, dans le panneau
 	// des réglages de flux (2026-10-11). Plus basse que celle du cœur, le
@@ -267,7 +284,8 @@ type Engine struct {
 	unknownSeen map[uint32]bool
 	defaults    map[string]string
 	resolutions map[string]string // les valeurs choisies par chooseResolution
-	sramLast    []byte
+	sramLast    []byte            // la dernière sauvegarde de cartouche écrite
+	sramWriting sync.Mutex        // tenu pendant son écriture (keepSaveRAM) ; garde sramLast
 	audioBuf    []int16
 	audioBufMax int
 	// coreSampleRate — la fréquence du son du cœur, que `sound` ramène à
@@ -787,11 +805,12 @@ func (e *Engine) boot() error {
 
 	// DOLPHIN A BESOIN DE SES PROPRES FICHIERS, ET IL LE DIT TROP BAS : une
 	// Wii sans le dossier `Sys` tourne à la bonne cadence et n'envoie que des
-	// images dupliquées. On le dit à notre hauteur.
+	// images dupliquées. On le dit à notre hauteur. Ils viennent avec
+	// l'émulateur depuis `#1059` (biosdir.InstallSystemFiles).
 	if e.config.Core == "dolphin" {
 		sysDir := filepath.Join(game.SystemDir, "dolphin-emu", "Sys")
 		if _, err := os.Stat(filepath.Join(sysDir, "Wii")); err != nil {
-			log.Printf("[engine] dolphin : %s absent — une GameCube démarrera quand même, une Wii n'affichera rien (déposez le dossier Sys de Dolphin dans bios/dolphin-emu/)",
+			log.Printf("[engine] dolphin : %s absent — une GameCube démarrera quand même, une Wii n'affichera rien (retirer l'émulateur et l'installer de nouveau : ses fichiers viennent avec lui)",
 				filepath.Join(sysDir, "Wii"))
 		} else {
 			log.Printf("[engine] dolphin : dossier Sys trouvé (%s)", sysDir)
@@ -866,7 +885,7 @@ func (e *Engine) boot() error {
 // La distinction compte aussi pour qui attend (« rom.ready ») : une image DVD de
 // plusieurs gigaoctets ne passe pas par la mémoire, et l'étape est instantanée.
 func (e *Engine) readGame(game *Game) error {
-	path, dir, err := archive.Stage(game.Path, e.config.ConsoleID, game.SystemDir, game.ScratchDir, e.reads())
+	path, dir, err := archive.Stage(game.Path, e.config.ConsoleID, game.SystemDir, game.ScratchDir, e.reads(), game.Copy)
 	if err != nil {
 		return fmt.Errorf("Failed to extract zipped ROM: %s (%v)", game.Path, err)
 	}
@@ -1095,7 +1114,7 @@ func (e *Engine) loop() {
 
 			if time.Since(lastSRAMFlush) >= sramFlushInterval {
 				lastSRAMFlush = time.Now()
-				e.flushSaveRAM("périodique")
+				e.keepSaveRAM(libretro.SaveRAM(), "périodique", false)
 			}
 
 			// Rarmer POUR L'ÉCHÉANCE : un délai négatif (dette restante)
@@ -1119,7 +1138,7 @@ func (e *Engine) loop() {
 // jusqu'au bout. Aligné le 2026-10-11, après la mort de l'application du S25
 // en quittant une partie PSP — qui n'a pas suffi : voir unloadAfter.
 func (e *Engine) shutdown() {
-	e.flushSaveRAM("fin de partie")
+	e.keepSaveRAM(libretro.SaveRAM(), "fin de partie", true)
 	if e.glContext != nil {
 		libretro.NotifyHWContextDestroy()
 	}
@@ -1210,19 +1229,39 @@ func (e *Engine) restoreSaveRAM() {
 	log.Printf("[engine] sram : %s remis en place", humanBytes(len(e.config.SaveRAM)))
 }
 
-// flushSaveRAM passe la sauvegarde de cartouche à l'appelant si elle a changé
-// depuis la dernière fois — et seulement depuis le fil du moteur : c'est de la
-// mémoire que le cœur fait vivre.
-func (e *Engine) flushSaveRAM(reason string) {
+// keepSaveRAM passe la sauvegarde de cartouche à l'appelant si elle a changé depuis la dernière écrite. `current` se lit
+// sur le fil du moteur (libretro.SaveRAM en rend une copie) : c'est de la mémoire que le cœur fait vivre.
+//
+// L'ÉCRITURE SE FAIT À CÔTÉ DE LA BOUCLE (`#1028`) : elle attend le disque (storage.WriteFile), parfois une seconde sur une
+// carte SD, et le jeu s'arrêtait avec elle. Une à la fois : celle d'avant pas finie, ou refusée (un disque plein), le
+// passage suivant la refait — un refus passait pour une écriture, et la sauvegarde ne repartait plus tant que le jeu n'y
+// touchait pas. `last`, à l'arrêt : attendre la fin de l'écriture en cours, puis écrire sur place.
+func (e *Engine) keepSaveRAM(current []byte, reason string, last bool) {
 	if e.config.OnSaveRAM == nil {
 		return
 	}
-	current := libretro.SaveRAM()
-	if len(current) == 0 || bytes.Equal(current, e.sramLast) {
+	if last {
+		e.sramWriting.Lock()
+	} else if !e.sramWriting.TryLock() {
 		return
 	}
-	e.sramLast = current
-	e.config.OnSaveRAM(current, reason)
+	if len(current) == 0 || bytes.Equal(current, e.sramLast) {
+		e.sramWriting.Unlock()
+
+		return
+	}
+	write := func() {
+		defer e.sramWriting.Unlock()
+		if e.config.OnSaveRAM(current, reason) == nil {
+			e.sramLast = current
+		}
+	}
+	if last {
+		write()
+
+		return
+	}
+	go write()
 }
 
 // watchAlive — LE CŒUR PEUT SE VERROUILLER, ET IL FAUT LE DIRE. Constaté sur

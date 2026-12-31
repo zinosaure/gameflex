@@ -1,6 +1,6 @@
 # Le moteur des ports
 
-Le paquet `cores/ps5/AstroHybrid-Linux-X64-<version>.zip` que déballe l'image `streamex-ports-astrohybrid`. C'est le
+Le paquet `cores/ports/AstroHybrid-Linux-X64-<version>.zip` que déballe l'image `streamex-ports-astrohybrid`. C'est le
 chemin d'[AstroHybrid](https://github.com/jedijak14/AstroHybrid), porté sous Linux et posé sur notre Kyty :
 
 - **AnyPS5** relie le code d'un jeu PS5 (déjà en x86-64) en programme Linux et fournit ses bibliothèques système ;

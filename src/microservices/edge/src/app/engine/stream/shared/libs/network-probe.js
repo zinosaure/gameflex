@@ -1,3 +1,4 @@
+import { capabilities, skipsFrames } from "../../../../libs/capabilities.js";
 import { apiUrl } from "../../../../libs/server-base.js";
 
 const PING_ATTEMPTS = 3;
@@ -82,6 +83,9 @@ function suggestPreset(latencyMs, throughputKbps) {
     return { resolution: "540p", frameRate: "30" };
 }
 
+// L'APPAREIL AUSSI A SA LIMITE (`#1085`) : sur un réseau rapide, la mesure réglait sur 1080p un Raspberry Pi 4, dont l'image saute au-dessus de 720p.
+const withinDevice = (preset) => (preset && skipsFrames(preset.resolution) ? { ...preset, resolution: capabilities().decodesUpTo } : preset);
+
 /**
  * Probes latency + download throughput to the server that serves the game —
  * ours, or the federated one (`host`, `{origin}`, #843) — not the PS5: the
@@ -99,7 +103,7 @@ export async function probeNetworkAndSuggestPreset(host = null) {
     return {
         latencyMs,
         throughputKbps,
-        suggestion: suggestPreset(latencyMs, throughputKbps),
+        suggestion: withinDevice(suggestPreset(latencyMs, throughputKbps)),
     };
 }
 
@@ -130,14 +134,18 @@ const AUTO_BITRATE_MAX = 15000;
 // plafond du 1080p ; en dessous, au rapport des surfaces, la règle des paliers (`consoles.StreamTiers`) : 720p 6 700,
 // 540p 3 800. Le même 540p reçoit ainsi le même débit, lancé tel quel ou choisi comme palier.
 const AUTO_BITRATE_REFERENCE_HEIGHT = 1080;
-const STREAM_HEIGHTS = { "540p": 540, "720p": 720, "1080p": 1080, "1440p": 1440 };
+// 360p et 2160p (la 4K) avec le chantier 108 ; « Résolution de la console » compte pour 720p : son canevas, doublé,
+// s'arrête aux pixels du 720p (canvasFor du rétro).
+const STREAM_HEIGHTS = { console: 720, "360p": 360, "540p": 540, "720p": 720, "1080p": 1080, "1440p": 1440, "2160p": 2160 };
+// Le plus haut débit que les deux kernels acceptent (`consoles.StreamBitrate`) : la 4K s'y arrête.
+const STREAM_BITRATE_MAX = 40000;
 
 // Le plafond d'« Auto » pour une résolution (« 540p ») ; une résolution inconnue garde celui du 1080p.
 export function autoBitrateCeilingOf(resolution) {
     const height = STREAM_HEIGHTS[resolution] || AUTO_BITRATE_REFERENCE_HEIGHT;
     const ceiling = AUTO_BITRATE_MAX * (height / AUTO_BITRATE_REFERENCE_HEIGHT) ** 2;
 
-    return Math.max(AUTO_BITRATE_MIN, Math.round(ceiling / 100) * 100);
+    return Math.min(STREAM_BITRATE_MAX, Math.max(AUTO_BITRATE_MIN, Math.round(ceiling / 100) * 100));
 }
 
 // Le débit d'un flux « Auto » pour un débit mesuré et la résolution du flux, en kbps, arrondi à la centaine.

@@ -116,11 +116,7 @@ func writeSteamPlace(root string, place steamPlaceFile) error {
 	if err != nil {
 		return err
 	}
-	temporary := path + ".part"
-	if err := os.WriteFile(temporary, encoded, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, path); err != nil {
+	if err := storage.WriteFile(path, encoded, 0o644); err != nil {
 		return err
 	}
 	storage.AdoptParentOwner(path)

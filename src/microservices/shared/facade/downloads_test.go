@@ -158,8 +158,8 @@ func TestAnUnqueuedDownloadDoesNotWaitAndTheSameOneIsNotAskedTwice(t *testing.T)
 	waitFor(t, coreStarted, "l'émulateur, pendant le jeu")
 
 	again, _, _ := blockingJob("claude", "roms/psp/a", true)
-	if _, err := downloads.Start(again); err != ErrDownloadPending {
-		t.Fatalf("le même jeu, demandé deux fois : %v", err)
+	if running, err := downloads.Start(again); err != ErrDownloadPending || running != gameID {
+		t.Fatalf("le même jeu, demandé deux fois : %v, %q", err, running)
 	}
 	close(gameRelease)
 	close(coreRelease)

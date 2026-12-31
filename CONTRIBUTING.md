@@ -48,10 +48,11 @@ but the published images do not yet.
       -e GOFLAGS=-mod=readonly -e GOCACHE=/tmp/gocache golang:1.23-bookworm go test ./...
   ```
 
-- **If you changed the web interface,** run its two checks, in throwaway containers:
+- **If you changed the web interface,** run its three checks, in throwaway containers:
 
   ```bash
   tools/audit/eslint.sh
+  docker run --rm --network none -v "$PWD:/repo:ro" node:22-alpine node /repo/tools/audit/styles.mjs
   docker run --rm -i -v "$PWD/src/microservices/edge/src/app:/app:ro" -w /app node:20 \
       node - < tools/audit/i18n.js
   ```

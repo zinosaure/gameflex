@@ -1,11 +1,16 @@
 # ============================================================
 # Development stage: Go + Air for hot-reload
 # ============================================================
-# Debian bookworm (not Alpine) — the libretro bridge uses CGo to dlopen()
+# Debian (not Alpine) — the libretro bridge uses CGo to dlopen()
 # prebuilt Libretro .so cores built against glibc; loading them on Alpine's
 # musl fails at dlopen with missing-symbol errors. Same requirement as the
 # monolith this code was extracted from.
-FROM golang:1.23-bookworm AS dev
+#
+# TRIXIE, PAS BOOKWORM (`#196`) : c'est cette image qui charge les cœurs, et libretro les construit avec un compilateur récent. Le Dolphin
+# de septembre 2026 demande GLIBCXX_3.4.32 ; bookworm s'arrête à 3.4.30, et un serveur neuf ne pouvait plus installer ni la GameCube ni
+# la Wii. trixie donne 3.4.33. Le kernel refuse un cœur trop récent pour elle (`maxCoreGlibcxx`, retro_core_abi.go) : les deux
+# changent ensemble. Il n'y a pas de golang:1.23-trixie.
+FROM golang:1.24-trixie AS dev
 
 # libegl1-mesa-dev/libgles2-mesa-dev/libgbm-dev: headers + .so needed to
 # CGo-compile and link internal/retrogaming/gl_context (headless EGL/GL for
@@ -45,7 +50,7 @@ RUN go mod tidy && CGO_ENABLED=1 go build -o /app/retrogaming ./cmd/retrogaming/
 #  (EGL/GLES/GBM et les pilotes Mesa, pour les cœurs rendus sur GPU) et
 #  ffmpeg, que l'encodeur lance.
 # ════════════════════════════════════════════════════════════════
-FROM golang:1.23-bookworm AS release-builder
+FROM golang:1.24-trixie AS release-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential pkg-config libegl1-mesa-dev libgles2-mesa-dev libgbm-dev \
@@ -56,7 +61,7 @@ WORKDIR /src
 COPY ./microservices/runtimes/retrogaming/src/ ./
 RUN CGO_ENABLED=1 GOFLAGS=-mod=readonly go build -trimpath -ldflags "-s -w" -o /out/retrogaming ./cmd/retrogaming/
 
-FROM debian:bookworm-slim AS release
+FROM debian:trixie-slim AS release
 
 # Même étiquette que l'image de dev : une image de partie n'a pas de conteneur
 # permanent, un élagage la ramasserait (voir plus bas).
@@ -85,7 +90,7 @@ CMD ["sleep", "infinity"]
 # Runtime stage — Go included for manual rebuilds / Air hot-reload
 # (dernière étape : la cible par défaut)
 # ============================================================
-FROM golang:1.23-bookworm
+FROM golang:1.24-trixie
 
 # GARDÉE À L'ABRI DE `docker system prune -a`.
 #

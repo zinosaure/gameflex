@@ -574,6 +574,22 @@ func TestReadMachineFromProcAndSys(t *testing.T) {
 	if len(machine.GPUs) != 2 || machine.GPUs[0].Name != "" || machine.GPUs[1].Name != "" {
 		t.Fatalf("deux cartes AMD = %+v", machine.GPUs)
 	}
+
+	// SON ADRESSE PCI (`#1026`) se lit où mène son lien, comme Linux range ses périphériques ; elle ne va pas dans un listing.
+	write("sys/devices/pci0000:00/0000:0a:00.0/vendor", "0x10de\n")
+	if err := os.MkdirAll(filepath.Join(root, "sys/class/drm/card3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "sys/devices/pci0000:00/0000:0a:00.0"), filepath.Join(root, "sys/class/drm/card3/device")); err != nil {
+		t.Fatal(err)
+	}
+	machine = readMachine(root)
+	if len(machine.GPUs) != 3 || machine.GPUs[2] != (GPU{Vendor: "NVIDIA", Address: "0000:0a:00.0"}) || machine.GPUs[0].Address != "" {
+		t.Fatalf("la carte et son adresse = %+v", machine.GPUs)
+	}
+	if encoded, err := json.Marshal(machine); err != nil || strings.Contains(string(encoded), "0a:00.0") {
+		t.Fatalf("l'adresse voyage dans le listing : %s %v", encoded, err)
+	}
 }
 
 // UN TÉLÉPHONE SNAPDRAGON : son processeur graphique se lit dans le pilote

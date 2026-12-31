@@ -5,7 +5,7 @@
     "rules": [
       { "extension": ".iso" }
     ],
-    "scan_dir_for": { "extension": ".iso" }
+    "scan_dir_for": [{ "extension": ".iso" }]
   },
   "launch": {
     "bin": "/opt/xemu/squashfs-root/AppRun",

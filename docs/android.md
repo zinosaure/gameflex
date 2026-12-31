@@ -35,39 +35,46 @@ It also connects to your GameFlex server at home, to play its games and get its 
 
 The app updates itself: on the home screen, **About** › **Update** › **Check for an update**. It also
 checks when it opens, and when you come back to it after a few hours: an orange exclamation mark at
-the end of the **Update** line means a newer version is ready to install.
+the end of the **Update** line means a newer version is ready to install. While it comes down, the bottom of the screen shows
+its progress and the time left. Close it with Back and the download goes on, on the **Update** line; **Cancel** stops it, and
+the version you have stays. Android then asks you to confirm.
 
 The interface (GameFlex's pages) can be updated without a new app: **About** › **Update** ›
-**Interface** › **Check for a new interface** installs the latest interface made for your version of
+**Interface** › **Look for a new interface** installs the latest interface made for your version of
 the app, from the same place as the app's updates. **Install from a .zip file** installs an
 interface of your own, built from GameFlex's sources (`src/microservices/edge`); one made for another
-version of the app asks before installing, since some screens may not work. **Back to the APK's
-interface** returns to the one the app came with, and so does installing a new version of the app.
+version of the app asks before installing, since some screens may not work. **Go back to the
+app's interface** returns to the one the app came with, and so does installing a new version of the app. The
+home screen always is the one of the app: whatever interface you install, it is there to go back.
 
 ## The home screen
 
-The app opens on its home screen, in English, or in French on a phone set to French. It looks like
-GameFlex's settings, under the same top bar as GameFlex, the PC app and GameFlex OS: sections of lines and switches.
-**Open GameFlex** opens GameFlex itself, your games and your settings (greyed out while the server is stopped). Each
-line opens its own page; the Back button comes back.
+The app opens on its home screen, in English, or in French on a phone set to French: the same one as the PC app and
+GameFlex OS, with what a phone can do. It comes with the app and works while the server is stopped. Each line opens its
+own page; the Back button of the phone goes up one page, and leaves the app from the home screen, while the server keeps
+running.
 
 | Part | What it does |
 |---|---|
-| **GameFlex › Open GameFlex** | Your games and your settings, in the app. |
-| **GameFlex › Join a server** | Open another GameFlex in the app, by its QR code or its address; the servers you joined stay listed. |
-| **GameFlex OS › Configure GameFlex OS** | Sets up a [GameFlex OS](os.md) machine from the phone, as on its own screen. Scan the QR code its TV shows (or type its address), then type the 4-digit code the TV shows next. The TV shows the QR code over any page, a game included, when the machine has no controller, keyboard or mouse; once paired, it names the phone instead, and the machine takes no other phone until it restarts. The machine's home opens in the app, under a back button to the app: before its first administrator account, **GameFlex › Create the administrator** creates it from the phone, then comes back to the machine's home. The paired machines stay listed: a machine's page reopens its settings or forgets it. On the machine, **System › Paired phones** lists the phones and forgets one, except this one. |
-| **Server** | **GameFlex server**: the server's state, and its page. **Details**: its state, its address while it runs, its port, its VPN port and its version. **Operations**: **Start the server**, **Stop the server** and **Restart the server**, each after a confirmation. **Report**: **Report a problem** opens a new issue on GitHub. **Invite to join**: the phone's address, as a QR code and as text, and **Share the address**. **Port**: the port the phone serves GameFlex on. |
-| **Root account** | The root username, how many administrator and player accounts the server has, and **Reset the root password**, shown once in a window with **Copy**. With no administrator yet, it asks you to sign in as root first to create one. |
-| **Storage › Location** | Where your library is, and how much space is left. **Change location** uses another folder: accounts, saves and logs are copied there; games, BIOS files and cores are not. **How it works**, in its Guide section, explains the folders. |
-| **Storage › External disk** | SD cards and USB keys with games. **Add a disk**; a disk's page removes it. |
+| **GameFlex › Open GameFlex** | Your games and your settings, in the app. Greyed out while the server is stopped. |
+| **GameFlex OS › Set up GameFlex OS** | Sets up a [GameFlex OS](os.md) machine from the phone, as on its own screen. Scan the QR code its TV shows (or type its address), then type the 4-digit code the TV shows next. The TV shows the QR code over any page, a game included, when the machine has no controller, keyboard or mouse; once paired, it names the phone instead, and the machine takes no other phone until it restarts. The machine's home opens in the app, under a back button to the app: before its first administrator account, **GameFlex › Create the administrator** creates it from the phone, then comes back to the machine's home. The paired machines stay listed: a machine's line reopens its settings or forgets it. On the machine, **System › Paired phones** lists the phones and forgets one, except this one. |
+| **Server** | **GameFlex server**: the server's state, and its page. **Details**: its state, its address while it runs, its port, its VPN port and its version. **Operations**: **Start the server**, **Stop the server** and **Restart the server**, each after a confirmation. **Report**: **Report a problem** opens a new issue on GitHub. **Invite to join**: the phone's address, as a QR code and as text, and **Share the address**. **Port** and **VPN port**: the ports the phone serves GameFlex on; changing one restarts the server. |
+| **Root account** | How many administrator and player accounts the server has, and **Reset the root password**: a new password, shown once. |
+| **Storage › Location** | Where your library is, how much space is left, and whether the app may read your files. **Choose a folder** uses another one: accounts, saves and logs are copied there; games, BIOS files and emulators are not. |
+| **Storage › Disks** | SD cards and USB keys with games. **Add a disk**; a disk's line removes it, and nothing on it is erased. |
 | **About › Update** | The app's version and build date, and installs the latest version; an orange exclamation mark means one is available. Its **Interface** section updates GameFlex's pages without a new app. |
-| **About › Phone** | The phone's model, Android, processor, memory and GPU, and whether it can run the recent consoles. |
+| **About › This device** | The phone's model, Android, processor, memory and GPU, and whether it can run the recent consoles. |
+| **About › How it works** | How the folders are laid out, the first install and federated servers, in a few lines. |
+
+On a phone whose **Android System WebView** is missing or too old, the home screen cannot show: a small Android window
+starts the server and updates the app instead. Update Android System WebView from the Play Store, or open GameFlex in the
+phone's browser, at `http://127.0.0.1:10200`.
 
 ## First start
 
 1. Open GameFlex: the first time, it opens without a password and asks you to create your
    administrator account. You play and set everything up with it.
-2. In **Settings › Members**, create accounts for the people who will play with you.
+2. In **Advanced settings › People › Members**, create accounts for the people who will play with you.
 
 **Root account** on the home screen holds the password of `root`, the recovery account: it signs in
 from the phone or its network only, and only creates administrator accounts, if you lose yours.
@@ -79,33 +86,39 @@ Your library is the `gameflex` folder of the phone's storage, unless you chose a
 `bios/<console>/` for the BIOS files. See [Organize your library](library.md) and
 [Consoles](consoles.md).
 
-**Games on an SD card or a USB key:** on the home screen, **External disk** › **Add a disk**,
-pick the disk, and give it a name. The disk needs a `roms/` folder (or `bios/`, `cores/`…) laid out
+**Games on an SD card or a USB key:** on the home screen, **Storage › Disks › Add a disk**,
+pick the disk under **Plugged-in disks**, and give it a name. The disk needs a `roms/` folder (or `bios/`, `cores/`…) laid out
 the same way. A read-only disk, such as an NTFS USB key, works: GameFlex never writes to it, except
 to delete a game you ask it to.
 
 ## Get the emulators
 
-In GameFlex, open **Settings › Consoles**, then the console, and open the emulator marked
-*Not installed*. Under **Get it**, choose a source:
+The first time you play on a console, **Install the emulator and play** downloads the one it needs, then
+starts the game.
+
+To install one ahead of time, open **Advanced settings › Consoles**, then the console, and open the emulator
+marked *Not installed*. Under **Get it**, choose a source:
 
 - **Retro consoles:** the **Official source**, the
   [libretro buildbot](https://buildbot.libretro.com/), or your GameFlex server if you added one.
 - **Recent consoles:** your GameFlex server. It gives the version for phones of the same emulator
   your server uses.
 
-When a console's emulator is missing, **Play** says so, and **Install the emulator** leads to it.
+A game whose button says **Not on this device** has no emulator for phones: play it on a federated server.
 
 ## Play on the phone
 
 Open a game and press **Play**.
 
 - **The on-screen controller** appears on the touchscreen. It hides when you connect a Bluetooth or
-  USB controller; map your controller in **Settings › Gamepads**.
+  USB controller; map your controller in **My account › Preferences › Gamepads**.
 - **The game menu:** touch the menu button, at the bottom right of the screen, or, on a
   controller, press **Home**, on every console (in Remote Play, Home first offers **PS** or **Menu**).
-- **A controller that clips onto the phone:** in **Settings › Application › Orientation** (or **Stream settings › Video › Orientation** in the game menu), choose **Half-mode**. The game fills the top half, above the
-  controller.
+- **Leave without stopping:** press **Home** on the phone. The game goes on in a small window, whether it runs on the phone or on a server; touch
+  the window to come back. In Chrome, put the game in full screen first (**Stream › Fullscreen** in the game menu).
+- **A controller that clips onto the phone:** in **My account › Preferences › Application › Orientation**, choose
+  **Half-mode**. The game fills the top half, above the controller. The app keeps this choice; a browser keeps it as long as
+  the tab is open.
 
 ## Play together: your phone as the server
 
@@ -114,25 +127,22 @@ While the app runs, other devices on **the same Wi-Fi** can join the games of yo
 **To invite someone to a game:**
 
 1. Start the game on your phone.
-2. Open the game menu, then **Send the link** (or **Copy the link**, or show the **QR code**).
+2. Open the game menu, then **Session › Players and invites**: **Send the link** (or **Copy the link**, or show the **QR
+   code**).
 3. Your friend opens the link in a browser. They arrive as a spectator, with no account needed. To
    play, they sign in, then press **Take the controller**, or, when all places are taken, touch your
-   line in **Players**, in the game menu, to ask for your controller: a bell rings on your phone, and
-   you answer from its menu.
+   line in **Players and invites**, in the game menu, to ask for your controller: a bell rings on your
+   phone, and you answer at the top of your game, or from its menu.
 
-**To let someone use GameFlex on their own device:** create an account for them in **Settings ›
-Members**. They open the address shown under **Invite to join** on the home screen, or in **Settings ›
-Invite**, such as `http://192.168.1.40:10200`, or scan its QR code, and sign in. They can then join or watch the
-games in progress from the dashboard.
+**To let someone use GameFlex on their own device:** create an account for them in **Advanced settings › People ›
+Members**. They open the address shown under **Invite to join** on the home screen, such as
+`http://192.168.1.40:10200`, or scan its QR code, and sign in. They can then join or watch the games in progress from
+**Live**.
 
-**If they have the app too**, they join from it rather than from a browser: on their home screen,
-**Join a server**, then **Scan a QR code** (Google's reader, which needs Google Play services and
-installs itself the first time), or type its address and press **Join**. The app checks that a GameFlex
-answers there, then opens it: they play under their account on your phone, as in a browser. To come
-back to their own home screen: the Back button, or **Settings › App home**. The servers they joined
-stay listed under **Servers you joined**, where a server's page opens it again or removes it; **Open GameFlex**, on
-their home screen, brings back their own GameFlex. Someone without the app, or with an iPhone, scans the same QR code
-with the camera and joins in the browser.
+**If they have a GameFlex of their own** (the app, the desktop app or GameFlex OS), they play on your phone from it
+with a federated account: see
+[Play on a friend's server](federation.md#play-on-a-friends-server-federate-your-account). Someone without it, or with
+an iPhone, scans the same QR code with the camera and joins in the browser.
 
 Good to know:
 
@@ -140,34 +150,33 @@ Good to know:
   join it: the number of players depends on the console.
 - **Sound for the others:** the first time someone joins from another device, Android asks you to
   allow screen recording. Allow it, or they hear nothing.
-- **The phone keeps serving with the screen off.** A notification, *GameFlex — server*, shows it
+- **The phone keeps serving with the screen off.** A notification, *GameFlex: server*, shows it
   runs; its **Stop** button stops everything.
 - **Use a network you trust.** On your Wi-Fi, anyone can read the list of your games and their
   files from the phone, without an account.
 
 ## Connect to your GameFlex server
 
-1. On your server, turn on pairing mode: **Settings › Federation › Start sharing › Deliver a new access to this
-   server**, then **Turn on pairing mode**. It shows a 6-digit code and its address, for five minutes.
-2. On the phone, open **Settings › Federation › Joined servers › Join another GameFlex server**: your server, in
-   pairing mode, is listed on your home network; choose it, or type its address. Type the code, and press **Save**.
-   An invitation (QR code) or an address and a token work too, under **Other ways**.
+Your phone and your server share through the federation, like two servers. Each way is set up with a 6-digit code that
+works once, for 5 minutes, and both need the same version of the federation:
 
-The server's games appear in your libraries and in the catalog. To play them on the server, which
-streams them to the phone, sign in at that server once: on the server, **Settings › Profile › Federation › Allow a
-remote connection › Deliver a new federated connection**, then **Turn on pairing mode**; on the phone, **Settings ›
-Profile › Federation › Sign in to a federated server**, the server, and the code. You can also copy a game to the
-phone, to play it without the server.
+- **Copy games from one to the other:** twin them. One shows a code (**Advanced settings › Federation › Federate my
+  content**), the other types it with the address (**Advanced settings › Federation › Add a federation**). Each then sees
+  the other's games, emulators and BIOS files, and copies the ones you choose: see
+  [Twin two servers](federation.md#twin-two-servers-federate-your-content).
+- **Play your server's games from the phone:** add your account of that server. The server shows the code (**My account ›
+  Federation › Federate my account**), the phone types it (**My account › Federation › Add a federated account**), then
+  **Switch server**, under your name in **My account**, opens it: the games run there, with your saves. See
+  [Play on a friend's server](federation.md#play-on-a-friends-server-federate-your-account).
 
-The name your server shows for the phone is the phone's name, set in **Settings › Server configuration › Identity** on
-the phone (empty: the name of the device in Android).
+Away from home, the phone reaches your server through its [VPN](remote-access.md) or its public address.
 
 ## Remote Play: your PS4 or PS5
 
-The phone connects to your own PlayStation 4 or 5 on the same network. Open **Settings › Remote
-Play › Add a console**, and follow the steps: the console's address (or **Discover consoles on the
+The phone connects to your own PlayStation 4 or 5 on the same network. Open **Advanced settings › Consoles ›
+Remote Play › Add a console**, and follow the steps: the console's address (or **Discover consoles on the
 network**), your PSN ID (**Get it by signing in to PSN**), and the PIN code the console shows in its
-**Settings › Remote Play › Add Device**. Then, in the **Remote Play** tab, **Turn on** and **Play**.
+**Settings › Remote Play › Add Device**. Then open **Remote Play**, at the top of the screen, **Turn on** and **Play**.
 See [Remote Play](remote-play.md).
 
 ## Known limitations

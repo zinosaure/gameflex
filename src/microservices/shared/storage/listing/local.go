@@ -1,11 +1,12 @@
 package listing
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gameflex/storage/foldersize"
 )
 
 // LocalTree — une section rangée par console sur le disque de cette machine :
@@ -41,7 +42,7 @@ func LocalTree(root string) map[string][]Item {
 					}
 				}
 				sort.Strings(item.Files)
-				item.Size = treeSize(path)
+				item.Size = foldersize.Tree(path)
 			} else if info, err := entry.Info(); err == nil {
 				item.Files = []string{entry.Name()}
 				item.Size = info.Size()
@@ -51,31 +52,6 @@ func LocalTree(root string) map[string][]Item {
 	}
 
 	return items
-}
-
-// treeSize — le poids d'une arborescence ; un sous-dossier illisible compte
-// pour zéro plutôt que de faire disparaître l'élément.
-func treeSize(dir string) int64 {
-	var total int64
-	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if entry.IsDir() {
-			if path != dir && hidden(entry.Name()) {
-				return fs.SkipDir
-			}
-
-			return nil
-		}
-		if info, err := entry.Info(); err == nil && !hidden(entry.Name()) {
-			total += info.Size()
-		}
-
-		return nil
-	})
-
-	return total
 }
 
 func hidden(name string) bool {

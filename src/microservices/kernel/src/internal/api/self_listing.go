@@ -9,15 +9,18 @@ package api
 // la fédération sert à un ami.
 //
 // IL SUIT CE QUE GAMEFLEX ÉCRIT : un jeu importé ou supprimé, un cœur
-// téléchargé, des paramètres enregistrés refont leur section (refreshSelf).
-// Ce qu'on dépose à la main sur le disque attend un parcours : « Rescan all »,
-// ou l'icône à côté d'un sélecteur de source, qui ne refait que sa section.
+// téléchargé, des paramètres enregistrés refont leur section (refreshSelf) ;
+// et ce qu'on dépose à la main, que le système annonce (dropped_files.go,
+// chantier 111). « Rescan all » reste pour ce qu'il n'annonce pas : ce qu'une
+// autre machine écrit sur un partage réseau.
 
 import (
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -79,9 +82,14 @@ func (server *Server) selfRoots() libraryRoots {
 	}
 }
 
-// selfSection — une section de ce serveur, lue sur le disque.
+// selfSection — une section de ce serveur, lue sur le disque : ce qu'on vient d'y écrire y est.
 func (server *Server) selfSection(section string) map[string][]listing.Item {
-	return librarySection(server.selfRoots(), section)
+	roots := server.selfRoots()
+	if section == listing.Roms {
+		retro_files.RefreshCatalog(roots.Roms)
+	}
+
+	return librarySection(roots, section)
 }
 
 // romItems — les jeux d'UNE console d'une bibliothèque, avec leurs
@@ -112,7 +120,7 @@ func romItems(roots libraryRoots, consoleID string) []listing.Item {
 	for _, rom := range roms {
 		items = append(items, listing.Item{
 			ID: rom.Reference, Name: rom.Title, Files: rom.Files, Dir: rom.Folder, Size: rom.SizeBytes,
-			Reports: gamestatus.Public(reports[rom.Reference]), Engine: rom.Engine,
+			Reports: gamestatus.Public(reports[rom.Reference]), Engine: rom.Engine, Console: rom.Console,
 		})
 	}
 
@@ -240,8 +248,27 @@ func paramsItems(inventory []emuparams.Shared) map[string][]listing.Item {
 func (server *Server) rebuildSelf(sections ...string) error {
 	selfMu.Lock()
 	defer selfMu.Unlock()
+	if len(sections) == 0 || slices.Contains(sections, listing.Roms) {
+		// Ce que les dates ne disent pas : un fichier réécrit sur place, par cette machine ou par une autre.
+		if err := retro_files.RescanCatalog(server.retroRomsRoot(), nil); err != nil {
+			slog.Warn("library not read again", "error", err)
+		}
+		// Toute console qui a, ou avait, des jeux : les pages ouvertes les relisent.
+		server.gamesChanged.Mark(server.listedConsoles()...)
+		defer func() { server.gamesChanged.Mark(server.listedConsoles()...) }()
+	}
 
 	return server.rebuildSelfLocked(sections...)
+}
+
+// listedConsoles — les consoles qui ont des jeux dans le listing de ce serveur.
+func (server *Server) listedConsoles() []string {
+	header, err := listing.LoadHeader(listingCacheDir, listing.SelfKey)
+	if err != nil {
+		return nil
+	}
+
+	return slices.Collect(maps.Keys(header.Sections[listing.Roms].Consoles))
 }
 
 func (server *Server) rebuildSelfLocked(sections ...string) error {
@@ -268,12 +295,30 @@ func (server *Server) rebuildSelfLocked(sections ...string) error {
 	return nil
 }
 
-// refreshSelf — après ce que GameFlex vient d'écrire : la section touchée.
-// L'écriture elle-même a réussi ; un listing qui ne suit pas se dit au
-// journal, et le bouton le rattrapera.
+// refreshSelf — après ce que GameFlex vient d'écrire, ou qu'on vient de poser :
+// la section touchée, si elle a changé (listing.Update). L'écriture elle-même
+// a réussi ; un listing qui ne suit pas se dit au journal, et le bouton le
+// rattrapera.
 func (server *Server) refreshSelf(sections ...string) {
-	if err := server.rebuildSelf(sections...); err != nil {
-		slog.Warn("self listing not refreshed", "sections", sections, "error", err)
+	selfMu.Lock()
+	defer selfMu.Unlock()
+	if !listing.Scanned(listingCacheDir, listing.SelfKey) {
+		if err := server.rebuildSelfLocked(); err != nil {
+			slog.Warn("self listing not built", "error", err)
+		}
+		server.gamesChanged.Mark(server.listedConsoles()...)
+
+		return
+	}
+	defer server.rememberSelfListing()
+	for _, section := range sections {
+		changed, err := listing.Update(listingCacheDir, listing.SelfKey, section, server.selfSection(section), time.Now())
+		if err != nil {
+			slog.Warn("self listing not refreshed", "section", section, "error", err)
+		}
+		if section == listing.Roms {
+			server.gamesChanged.Mark(changed...)
+		}
 	}
 }
 
@@ -319,14 +364,21 @@ func (server *Server) selfSectionAll(section string) map[string][]listing.Item {
 	return items
 }
 
-// startSelfListing — au démarrage : le listing s'il manque, sinon seulement
-// son en-tête (la version a pu changer, la machine aussi — et sa date avance
-// alors, pour qu'un ami le voie). En fond : un premier parcours d'une grande
-// bibliothèque ne retient pas le démarrage. Puis la date que rend la question
-// d'un ami, tenue en mémoire dès lors (listing_freshness.go).
+// startSelfListing — au démarrage : le listing s'il manque, sinon son en-tête
+// (la version a pu changer, la machine aussi — et sa date avance alors, pour
+// qu'un ami le voie) et ce qu'on a posé dans la bibliothèque pendant l'arrêt
+// (dropped_files.go). En fond : un premier parcours d'une grande bibliothèque
+// ne retient pas le démarrage. Puis la date que rend la question d'un ami,
+// tenue en mémoire dès lors (listing_freshness.go).
 func (server *Server) startSelfListing() {
+	retro_files.OnChange(server.gamesMoved)
+	retro_files.PortsHere(server.portsHere)
+	kept := filepath.Join(server.storageRoot, "cache", "games")
+	retro_files.KeepIn(kept)
+	retro_files.Sizes.Open(filepath.Join(kept, "sizes.json"), server.sizesArrived)
 	go func() {
 		defer server.startListingFreshness()
+		server.startLibraryWatch()
 		if !listing.Scanned(listingCacheDir, listing.SelfKey) {
 			started := time.Now()
 			server.ensureSelf()
@@ -339,6 +391,7 @@ func (server *Server) startSelfListing() {
 			server.selfServer(), &machine, time.Now()); err != nil {
 			slog.Warn("self listing header not refreshed", "error", err)
 		}
+		server.refreshSelf(droppedSections...)
 	}()
 }
 
@@ -355,6 +408,21 @@ func (server *Server) handleSelfListing(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusOK, header)
+}
+
+// handlePublicListing — GET /api/v1/retrogaming/listing/public, SANS COMPTE (chantier 107, À propos › Ce serveur) :
+// l'en-tête du listing réduit à ce qu'un visiteur peut lire (listing.Header.Public) — son nom, sa version, ses consoles
+// et leurs jeux, sa machine ; ni adresse, ni chemin, ni date.
+func (server *Server) handlePublicListing(w http.ResponseWriter, r *http.Request) {
+	server.ensureSelf()
+	header, err := listing.LoadHeader(listingCacheDir, listing.SelfKey)
+	if err != nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "games_not_ready", "the listing of this server is not built yet")
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, header.Public())
 }
 
 // handleSelfRescan — POST /api/v1/retrogaming/listing/rescan[?section=…] :

@@ -17,6 +17,7 @@ import (
 	"gameflex/kernel/internal/retro_files"
 	"gameflex/resources"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
 
 	"github.com/go-chi/chi/v5"
@@ -144,26 +145,33 @@ func TestAFriendSeesTheResourcesBehindTheLibrary(t *testing.T) {
 	}
 }
 
-// UN AMI TÉLÉCHARGE UN JEU QU'UNE RESSOURCE SEULE PORTE, par la route habituelle ; un jeu que personne n'a reste un 404.
+// UN AMI TÉLÉCHARGE UN JEU QU'UNE RESSOURCE SEULE PORTE, comme un jeu d'ici ; un jeu que personne n'a n'existe pas.
 func TestAFriendDownloadsAGameOnlyAResourceHas(t *testing.T) {
 	server, _ := listingServer(t, "roms/nes/Mario.nes")
 	withDisks(server)
 	withShare(t, server, &shareInMemory{name: "NAS", files: map[string]string{"roms/nes/Zelda.nes": "ZELDA"}})
 
-	router := chi.NewRouter()
-	router.Get("/roms/{consoleId}/{ref}", server.handleFederationRom)
-	get := func(ref string) *httptest.ResponseRecorder {
+	shelf := func(name string) (gamecopy.Shelf, error) {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.SetPathValue("consoleId", "nes")
+		request.SetPathValue("ref", storage.RomID("nes", name))
+
+		return federationHost{server: server}.RomShelf(request)
+	}
+
+	for name, want := range map[string]string{"Zelda.nes": "ZELDA", "Mario.nes": "x"} {
+		lent, err := shelf(name)
+		if err != nil {
+			t.Fatalf("%s : %v", name, err)
+		}
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/roms/nes/"+ref, nil))
-
-		return recorder
+		if err := gamecopy.Download(recorder, httptest.NewRequest(http.MethodGet, "/", nil), lent); err != nil || recorder.Body.String() != want ||
+			recorder.Header().Get("Content-Disposition") != "attachment; filename="+name {
+			t.Fatalf("%s : %v, %q, %v", name, err, recorder.Body.String(), recorder.Header())
+		}
 	}
-
-	if got := get(storage.RomID("nes", "Zelda.nes")); got.Code != http.StatusOK || got.Body.String() != "ZELDA" {
-		t.Fatalf("Zelda : %d %q", got.Code, got.Body.String())
-	}
-	if got := get(storage.RomID("nes", "Metroid.nes")); got.Code != http.StatusNotFound {
-		t.Fatalf("Metroid : %d, attendu 404", got.Code)
+	if _, err := shelf("Metroid.nes"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Metroid : %v, attendu qu'il n'existe pas", err)
 	}
 }
 
@@ -231,7 +239,7 @@ func TestAResourceGameIsImportedIntoTheLibrary(t *testing.T) {
 		}
 	}
 
-	_ = retro_files.RescanCatalog(server.retroRomsRoot())
+	_ = retro_files.RescanCatalog(server.retroRomsRoot(), nil)
 	if again := list("nes"); len(again) != 1 || !again[0].Here {
 		t.Fatalf("Zelda devrait être « déjà ici » : %+v", again)
 	}
@@ -241,7 +249,7 @@ func TestAResourceGameIsImportedIntoTheLibrary(t *testing.T) {
 }
 
 // LE CATALOGUE TÉLÉCHARGE UN JEU D'UNE RESSOURCE par sa référence `res<id>:` (le ticket du navigateur passe par
-// serveRomFile) ; une ressource qui ne l'a pas répond 404, comme une référence d'une ressource inconnue.
+// serveRomFile), entier ou repris ; une ressource qui ne l'a pas répond 404, comme une référence d'une ressource inconnue.
 func TestTheCatalogDownloadsAResourceGameByItsReference(t *testing.T) {
 	server, _ := listingServer(t, "roms/nes/Mario.nes")
 	withDisks(server)
@@ -249,17 +257,23 @@ func TestTheCatalogDownloadsAResourceGameByItsReference(t *testing.T) {
 	_, catalog, _ := server.externalResources()
 	views, _ := catalog.Views()
 	id := views[0].ID
-	get := func(reference string) *httptest.ResponseRecorder {
+	get := func(reference, resumed string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
-		server.serveRomFile(recorder, httptest.NewRequest(http.MethodGet, "/", nil), "nes", reference)
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("Range", resumed)
+		server.serveRomFile(recorder, request, "nes", reference)
 
 		return recorder
 	}
-	if got := get(resources.Reference(id, storage.RomID("nes", "Zelda.nes"))); got.Code != http.StatusOK || got.Body.String() != "ZELDA" {
+	zelda := resources.Reference(id, storage.RomID("nes", "Zelda.nes"))
+	if got := get(zelda, ""); got.Code != http.StatusOK || got.Body.String() != "ZELDA" {
 		t.Fatalf("Zelda : %d %q", got.Code, got.Body.String())
 	}
+	if got := get(zelda, "bytes=2-"); got.Code != http.StatusPartialContent || got.Body.String() != "LDA" {
+		t.Fatalf("la suite de Zelda : %d %q", got.Code, got.Body.String())
+	}
 	for _, reference := range []string{resources.Reference(id, storage.RomID("nes", "Metroid.nes")), resources.Reference(id+7, storage.RomID("nes", "Zelda.nes"))} {
-		if got := get(reference); got.Code != http.StatusNotFound {
+		if got := get(reference, ""); got.Code != http.StatusNotFound {
 			t.Fatalf("%s : %d, attendu 404", reference, got.Code)
 		}
 	}

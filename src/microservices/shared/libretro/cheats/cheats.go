@@ -48,6 +48,16 @@ var (
 	ErrNotYours = errors.New("this cheat code was not added by this account")
 )
 
+// SaveRefusal — le code d'un refus de Save, que la page dit dans sa langue (kernelErrors, edge) : le code tapé, ou
+// l'écriture.
+func SaveRefusal(err error) string {
+	if errors.Is(err, ErrEmpty) || errors.Is(err, ErrTooLong) {
+		return "bad_cheat"
+	}
+
+	return "cheats_write"
+}
+
 // Code — un code d'une seule ligne : ses parties, une par ligne dans le panneau de la page, jointes par « + », comme
 // dans les .cht de RetroArch. Aucun cœur ne coupe sur un retour à la ligne : fceumm et nestopia coupent sur « +,;._ »,
 // snes9x sur « +,.; », genesis_plus_gx et picodrive sur « + », gambatte remplace « + » par « ; ». Vide ou trop long :

@@ -173,14 +173,14 @@ func TestCreatingACodeOpensItsMode(t *testing.T) {
 	}
 	federated := thirdMember
 	federated.Federated = true
-	if recorder := as(server.handleCreatePairingCode, federated, `{"kind":"account","duration":"1w"}`, ""); recorder.Code != http.StatusForbidden {
+	if recorder := as(server.handleCreatePairingCode, federated, `{"kind":"account"}`, ""); recorder.Code != http.StatusForbidden {
 		t.Fatalf("une session ouverte par jeton crée un code : %d", recorder.Code)
 	}
 	if frame := frameOf(t, server); frame.Server != nil || len(frame.Accounts) != 0 {
 		t.Fatalf("un refus a ouvert un mode : %+v", frame)
 	}
 
-	code := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	code := newCode(t, server, invitee, `{"kind":"account"}`)
 	until := pairingStamp(clock.Now().Add(5 * time.Minute))
 	frame := frameOf(t, server)
 	if frame.Server != nil || len(frame.Accounts) != 1 || frame.Accounts[0].Username != "marc" || frame.Accounts[0].OpenUntil != until || code.ExpiresAt != until {
@@ -195,13 +195,13 @@ func TestCreatingACodeOpensItsMode(t *testing.T) {
 // À CINQ MINUTES, LE CODE ÉCHOIT ET SON MODE S'ÉTEINT ; la base l'oublie.
 func TestACodeAndItsModeLastFiveMinutes(t *testing.T) {
 	server, clock := pairingServer(t)
-	code := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	code := newCode(t, server, invitee, `{"kind":"account"}`)
 	clock.Advance(5 * time.Minute)
 	frame := frameOf(t, server)
 	if len(frame.Accounts) != 0 || len(frame.Codes) != 0 || endedReason(frame, code.ID) != pairingExpired {
 		t.Fatalf("à cinq minutes : %+v", frame)
 	}
-	if _, err := server.RedeemInvitation(code.Code, InvitationAccount, "Gamebox", "a", "", ""); err == nil {
+	if _, err := server.RedeemInvitation(code.Code, InvitationAccount, "", "Gamebox", "a", "", "", Twin{}); err == nil {
 		t.Fatal("un code échu a servi")
 	}
 	var rows int
@@ -215,7 +215,7 @@ func TestACodeAndItsModeLastFiveMinutes(t *testing.T) {
 func TestUsingOrCancellingACodeClosesItsMode(t *testing.T) {
 	server, _ := pairingServer(t)
 	used := newCode(t, server, inviter, `{"kind":"federation","scopes":["catalog"]}`)
-	if _, err := server.RedeemInvitation(used.Code, InvitationFederation, "Gamebox", "a", "", ""); err != nil {
+	if _, err := server.RedeemInvitation(used.Code, InvitationFederation, "", "Gamebox", "a", "", "", Twin{}); err != nil {
 		t.Fatal(err)
 	}
 	if frame := frameOf(t, server); frame.Server != nil || len(frame.Closed) != 1 || frame.Closed[0].Reason != pairingUsed {
@@ -230,7 +230,7 @@ func TestUsingOrCancellingACodeClosesItsMode(t *testing.T) {
 	if frame.Server != nil || endedReason(frame, cancelled.ID) != pairingCancelled || frame.Closed[len(frame.Closed)-1].Reason != pairingOwner {
 		t.Fatalf("après l'annulation : %+v", frame)
 	}
-	if _, err := server.RedeemInvitation(cancelled.Code, InvitationFederation, "Gamebox", "a", "", ""); !errors.Is(err, ErrPairingClosed) {
+	if _, err := server.RedeemInvitation(cancelled.Code, InvitationFederation, "", "Gamebox", "a", "", "", Twin{}); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("le code annulé : %v", err)
 	}
 
@@ -248,33 +248,35 @@ func TestUsingOrCancellingACodeClosesItsMode(t *testing.T) {
 	}
 }
 
-// LE MODE D'UNE SORTE N'OUVRE PAS L'AUTRE : un code de compte ne s'échange pas comme un code d'accès.
+// LE MODE D'UNE SORTE N'OUVRE PAS L'AUTRE : un code de compte ne s'échange pas comme un code d'accès, ni l'inverse.
+// LE REFUS DIT QUE C'EST L'AUTRE SORTE QUI ATTEND (`#159` ; le porteur, 2026-12-11, un code de « Fédérer mon compte »
+// tapé dans « Rejoindre un serveur » : « Ce serveur n'est pas en mode appairage ») — sans rien compter.
 func TestPairingCodesNeedTheModeOfTheirKind(t *testing.T) {
 	server, _ := pairingServer(t)
-	code := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
-	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", "a", "", ""); !errors.Is(err, ErrPairingClosed) {
+	code := newCode(t, server, invitee, `{"kind":"account"}`)
+	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "Gamebox", "a", "", "", Twin{}); !errors.Is(err, ErrPairingOtherKind) {
 		t.Fatalf("le mode compte ouvre les codes d'accès : %v", err)
+	}
+	if failures := server.pairing.failures[InvitationFederation]; failures != 0 {
+		t.Fatalf("le refus a compté %d essais faux", failures)
+	}
+
+	other, _ := pairingServer(t)
+	access := newCode(t, other, inviter, `{"kind":"federation"}`)
+	if _, err := other.RedeemInvitation(access.Code, InvitationAccount, "marc", "Téléphone", "a", "", "", Twin{}); !errors.Is(err, ErrPairingOtherKind) {
+		t.Fatalf("le mode serveur ouvre les codes de compte : %v", err)
 	}
 }
 
-// UN CODE SERT UNE FOIS : le jeton de catalogue sous son nom et ses portées,
-// `ended` dit à qui, puis plus rien. La liste et la révocation ne le voient pas.
+// UN CODE SERT UNE FOIS : l'accès sous son nom et ses portées, `ended` dit à qui, puis plus rien. Ici, celui d'un
+// appareil (un client de la fédération), qui n'apporte pas de jumelage.
 func TestPairingCodeIsRedeemedOnce(t *testing.T) {
 	server, _ := pairingServer(t)
 	server.openMode(PairingScopeServer, inviter)
 	code := newCode(t, server, inviter, `{"kind":"federation","scopes":["catalog","metadata-providers"]}`)
-	_, link := createInvitation(t, server, inviter, `{"kind":"federation","label":"Lien"}`)
-
-	list := adminCall(server, server.handleListInvitations, http.MethodGet, "", "")
-	if strings.Contains(list.Body.String(), `"label":""`) || !strings.Contains(list.Body.String(), "Lien") {
-		t.Fatalf("la liste montre le code : %s", list.Body.String())
-	}
-	if recorder := adminCall(server, server.handleRevokeInvitation, http.MethodDelete, fmt.Sprint(code.ID), ""); recorder.Code != http.StatusNotFound {
-		t.Fatalf("la révocation voit le code : %d", recorder.Code)
-	}
 
 	// SANS NOM (chantier 106) : l'accès prend celui du serveur qui échange.
-	redeemed, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", "192.168.1.20", "client", "")
+	redeemed, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "Gamebox", "192.168.1.20", "client", "", Twin{})
 	if err != nil || redeemed.Identity != "Gamebox" || redeemed.Scopes != "catalog,metadata-providers" {
 		t.Fatalf("échange : %+v %v", redeemed, err)
 	}
@@ -293,13 +295,8 @@ func TestPairingCodeIsRedeemedOnce(t *testing.T) {
 		t.Fatal("la trame porte la valeur du code")
 	}
 	// Servi, il a refermé son mode : un second échange trouve le mode fermé.
-	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", "192.168.1.20", "", ""); !errors.Is(err, ErrPairingClosed) {
+	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "Gamebox", "192.168.1.20", "", "", Twin{}); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("second échange : %v", err)
-	}
-
-	// L'invitation en lien suit son chemin, inchangée.
-	if _, err := server.RedeemInvitation(link.Code, InvitationFederation, "", "a", "", ""); err != nil {
-		t.Fatalf("le lien de 22 caractères : %v", err)
 	}
 }
 
@@ -308,32 +305,35 @@ func TestPairingCodeIsRedeemedOnce(t *testing.T) {
 func TestAccountPairingCode(t *testing.T) {
 	server, _ := pairingServer(t)
 	server.openMode(PairingScopeAccount, invitee)
-	first := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
-	second := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	first := newCode(t, server, invitee, `{"kind":"account"}`)
+	second := newCode(t, server, invitee, `{"kind":"account"}`)
 	if reason := endedReason(frameOf(t, server), first.ID); reason != pairingCancelled {
 		t.Fatalf("le premier code : %q", reason)
 	}
-	if _, err := server.RedeemInvitation(first.Code, InvitationAccount, "Gamebox", "a", "", ""); !errors.Is(err, ErrInvitationRefused) && first.Code != second.Code {
+	if _, err := server.RedeemInvitation(first.Code, InvitationAccount, "", "Gamebox", "a", "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) && first.Code != second.Code {
 		t.Fatalf("le premier code vaut encore : %v", err)
 	}
 
-	// L'ÉCHANGE FAIT NAÎTRE LA CONNEXION (chantier 90) : sous le nom et pour la durée du code, au compte de son auteur.
-	redeemed, err := server.RedeemInvitation(second.Code, InvitationAccount, "Gamebox", "a", "", "")
+	// SANS LE NOM DU COMPTE, OU AVEC UN AUTRE (chantier 107) : un essai faux, et le code vaut encore.
+	for _, name := range []string{"", "admin"} {
+		if _, err := server.RedeemInvitation(second.Code, InvitationAccount, name, "Gamebox", "a", "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
+			t.Fatalf("le code de marc tapé avec %q : %v, attendu un refus", name, err)
+		}
+	}
+	// L'ÉCHANGE FAIT NAÎTRE LA CONNEXION (chantier 90) : sous le nom de qui l'échange, au compte de l'auteur du code, sans
+	// échéance (chantier 107).
+	redeemed, err := server.RedeemInvitation(second.Code, InvitationAccount, " Marc ", "Gamebox", "a", "", "", Twin{})
 	if err != nil || redeemed.Identity != "marc" || len(redeemed.Token) != 64 {
 		t.Fatalf("échange : %+v %v", redeemed, err)
 	}
-	var label, expiresAt string
-	if err := server.db.QueryRow(`SELECT label, expires_at FROM account_tokens WHERE token = ? AND user_id = 2`, redeemed.Token).Scan(&label, &expiresAt); err != nil || label != "Gamebox" {
-		t.Fatalf("la connexion née du code : %q %q (%v)", label, expiresAt, err)
+	var label string
+	if err := server.db.QueryRow(`SELECT label FROM account_tokens WHERE token = ? AND user_id = 2`, redeemed.Token).Scan(&label); err != nil || label != "Gamebox" {
+		t.Fatalf("la connexion née du code : %q (%v)", label, err)
 	}
 	if answer := sessionCall(server, redeemed.Token); answer.Code != http.StatusOK {
 		t.Fatalf("la session de la connexion née du code : %d %s", answer.Code, answer.Body.String())
 	}
-	if recorder := as(server.handleCreatePairingCode, invitee, `{"kind":"account"}`, ""); recorder.Code != http.StatusBadRequest {
-		t.Fatalf("un code de compte sans durée : %d, attendu 400", recorder.Code)
-	}
-
-	third := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	third := newCode(t, server, invitee, `{"kind":"account"}`)
 	if recorder := as(server.handleCancelPairingCode, thirdMember, "", fmt.Sprint(third.ID)); recorder.Code != http.StatusNotFound {
 		t.Fatalf("un autre annule le code : %d", recorder.Code)
 	}
@@ -341,7 +341,7 @@ func TestAccountPairingCode(t *testing.T) {
 		t.Fatalf("l'auteur annule : %d", recorder.Code)
 	}
 	// Annulé, il a refermé le mode du compte de son auteur.
-	if _, err := server.RedeemInvitation(third.Code, InvitationAccount, "Gamebox", "a", "", ""); !errors.Is(err, ErrPairingClosed) {
+	if _, err := server.RedeemInvitation(third.Code, InvitationAccount, "", "Gamebox", "a", "", "", Twin{}); !errors.Is(err, ErrPairingClosed) {
 		t.Fatalf("code annulé : %v", err)
 	}
 }
@@ -358,7 +358,7 @@ func TestConcurrentPairingRedeemsHaveOneWinner(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			_, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", fmt.Sprintf("10.0.0.%d", index), "", "")
+			_, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "Gamebox", fmt.Sprintf("10.0.0.%d", index), "", "", Twin{})
 			results <- err
 		}()
 	}
@@ -400,16 +400,16 @@ func TestFiveWrongFederationCodesCloseTheServerMode(t *testing.T) {
 	server.openMode(PairingScopeServer, inviter)
 	server.openMode(PairingScopeAccount, invitee)
 	code := newCode(t, server, inviter, `{"kind":"federation"}`)
-	accountCode := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	accountCode := newCode(t, server, invitee, `{"kind":"account"}`)
 	wrong := wrongCode(code.Code, accountCode.Code)
 
 	for index := range 4 {
-		if _, err := server.RedeemInvitation(wrong, InvitationFederation, "x", fmt.Sprintf("10.0.1.%d", index), "", ""); !errors.Is(err, ErrInvitationRefused) {
+		if _, err := server.RedeemInvitation(wrong, InvitationFederation, "", "x", fmt.Sprintf("10.0.1.%d", index), "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
 			t.Fatalf("faux %d : %v", index, err)
 		}
 	}
 	server.openMode(PairingScopeServer, inviter)
-	if _, err := server.RedeemInvitation(wrong, InvitationFederation, "x", "10.0.1.9", "", ""); !errors.Is(err, ErrInvitationRefused) {
+	if _, err := server.RedeemInvitation(wrong, InvitationFederation, "", "x", "10.0.1.9", "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
 		t.Fatalf("cinquième faux : %v", err)
 	}
 
@@ -417,13 +417,14 @@ func TestFiveWrongFederationCodesCloseTheServerMode(t *testing.T) {
 	if frame.Server != nil || endedReason(frame, code.ID) != pairingTooManyFailures || len(frame.Accounts) != 1 || len(frame.Codes) != 1 {
 		t.Fatalf("après cinq faux : %+v", frame)
 	}
-	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "x", "a", "", ""); !errors.Is(err, ErrPairingClosed) {
+	// Le mode compte, lui, attend toujours : le refus le dit (`#159`).
+	if _, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "x", "a", "", "", Twin{}); !errors.Is(err, ErrPairingOtherKind) {
 		t.Fatalf("le bon code, après : %v", err)
 	}
 
 	// Rouvert, son compteur repart de zéro.
 	server.openMode(PairingScopeServer, inviter)
-	if _, err := server.RedeemInvitation(wrong, InvitationFederation, "x", "10.0.2.1", "", ""); !errors.Is(err, ErrInvitationRefused) {
+	if _, err := server.RedeemInvitation(wrong, InvitationFederation, "", "x", "10.0.2.1", "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
 		t.Fatal(err)
 	}
 	if frameOf(t, server).Server == nil {
@@ -439,15 +440,15 @@ func TestFiveWrongAccountCodesCloseEveryAccountMode(t *testing.T) {
 	server.openMode(PairingScopeAccount, invitee)
 	server.openMode(PairingScopeAccount, thirdMember)
 	federationCode := newCode(t, server, inviter, `{"kind":"federation"}`)
-	accountCode := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
+	accountCode := newCode(t, server, invitee, `{"kind":"account"}`)
 
 	// La mauvaise sorte : un faux au compteur `account`, le code federation reste.
-	if _, err := server.RedeemInvitation(federationCode.Code, InvitationAccount, "x", "10.0.3.0", "", ""); !errors.Is(err, ErrInvitationRefused) {
+	if _, err := server.RedeemInvitation(federationCode.Code, InvitationAccount, "", "x", "10.0.3.0", "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
 		t.Fatalf("mauvaise sorte : %v", err)
 	}
 	wrong := wrongCode(federationCode.Code, accountCode.Code)
 	for index := range 4 {
-		if _, err := server.RedeemInvitation(wrong, InvitationAccount, "x", fmt.Sprintf("10.0.3.%d", index+1), "", ""); !errors.Is(err, ErrInvitationRefused) {
+		if _, err := server.RedeemInvitation(wrong, InvitationAccount, "", "x", fmt.Sprintf("10.0.3.%d", index+1), "", "", Twin{}); !errors.Is(err, ErrInvitationRefused) {
 			t.Fatalf("faux %d : %v", index, err)
 		}
 	}
@@ -456,7 +457,7 @@ func TestFiveWrongAccountCodesCloseEveryAccountMode(t *testing.T) {
 	if len(frame.Accounts) != 0 || frame.Server == nil || endedReason(frame, accountCode.ID) != pairingTooManyFailures || len(frame.Closed) != 2 {
 		t.Fatalf("après cinq faux : %+v", frame)
 	}
-	if _, err := server.RedeemInvitation(federationCode.Code, InvitationFederation, "Gamebox", "a", "", ""); err != nil {
+	if _, err := server.RedeemInvitation(federationCode.Code, InvitationFederation, "", "Gamebox", "a", "", "", Twin{}); err != nil {
 		t.Fatalf("le code federation, après : %v", err)
 	}
 }
@@ -466,13 +467,13 @@ func TestFiveWrongAccountCodesCloseEveryAccountMode(t *testing.T) {
 func TestPairingCodeOutsideAnyModeIsLocked(t *testing.T) {
 	server, _ := pairingServer(t)
 	for range 10 {
-		if _, err := server.RedeemInvitation("123456", InvitationAccount, "x", "10.0.0.1", "", ""); !errors.Is(err, ErrPairingClosed) {
+		if _, err := server.RedeemInvitation("123456", InvitationAccount, "", "x", "10.0.0.1", "", "", Twin{}); !errors.Is(err, ErrPairingClosed) {
 			t.Fatalf("hors mode : %v", err)
 		}
 	}
 	server.openMode(PairingScopeAccount, invitee)
-	code := newCode(t, server, invitee, `{"kind":"account","duration":"1w"}`)
-	if _, err := server.RedeemInvitation(code.Code, InvitationAccount, "x", "10.0.0.1", "", ""); err != nil {
+	code := newCode(t, server, invitee, `{"kind":"account"}`)
+	if _, err := server.RedeemInvitation(code.Code, InvitationAccount, "marc", "x", "10.0.0.1", "", "", Twin{}); err != nil {
 		t.Fatalf("le frein a compté les essais hors mode : %v", err)
 	}
 
@@ -483,65 +484,66 @@ func TestPairingCodeOutsideAnyModeIsLocked(t *testing.T) {
 	if recorder.Code != http.StatusLocked || !strings.Contains(recorder.Body.String(), "pairingClosed") {
 		t.Fatalf("route interne : %d %s", recorder.Code, recorder.Body.String())
 	}
+
+	// Un mode compte ouvert : le code d'accès est refusé en 423 aussi, mais la route dit que c'est l'autre sorte (`#159`).
+	newCode(t, server, invitee, `{"kind":"account"}`)
+	recorder = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"code":"123456","kind":"federation","from":"x","address":"a"}`))
+	request.Header.Set("X-Internal-Secret", testInternalSecret)
+	server.handleRedeemInvitation(recorder, request)
+	if recorder.Code != http.StatusLocked || !strings.Contains(recorder.Body.String(), `"pairingOtherKind"`) {
+		t.Fatalf("route interne, l'autre sorte ouverte : %d %s", recorder.Code, recorder.Body.String())
+	}
 }
 
-// L'ADMINISTRATION À DISTANCE CHOISIE À LA CRÉATION (chantier 73) suit l'invitation et le code d'appairage jusqu'à l'accès
-// qu'ils font naître ; coupée, l'accès naît sans. Jamais accordée depuis une session venue d'ailleurs.
-func TestRemoteAdministrationTravelsWithInvitationAndPairingCode(t *testing.T) {
+// « EXIGER MON CODE PIN DE FÉDÉRATION POUR LANCER LES JEUX » CHOISI À « FÉDÉRER MON COMPTE » (chantier 107 ; le porteur,
+// 2026-12-23) suit le code d'appairage jusqu'à la connexion qu'il fait naître ; coupé, elle naît sans. Un accès délivré
+// à un serveur (EX) ne le porte pas : il ne fait lancer personne.
+func TestThePinRequirementTravelsWithThePairingCode(t *testing.T) {
 	server, _ := pairingServer(t)
-	rightOf := func(token string) int {
-		var allowed int
-		_ = server.db.QueryRow(`SELECT remote_admin FROM federation_tokens WHERE token_hash = ?`, hashToken(token)).Scan(&allowed)
-		return allowed
+	requiredOf := func(token string) int {
+		required := -1
+		_ = server.db.QueryRow(`SELECT pin_required FROM account_tokens WHERE token = ?`, token).Scan(&required)
+		return required
 	}
-	_, link := createInvitation(t, server, inviter, `{"kind":"federation","label":"Tablette","remote_admin":true}`)
-	redeemed, err := server.RedeemInvitation(link.Code, InvitationFederation, "", "a", "", "")
-	if err != nil || rightOf(redeemed.Token) != 1 {
-		t.Fatalf("invitation avec l'administration : %v, droit %d", err, rightOf(redeemed.Token))
+	server.openMode(PairingScopeAccount, invitee)
+	guarded := newCode(t, server, invitee, `{"kind":"account","pin_required":true}`)
+	if redeemed, err := server.RedeemInvitation(guarded.Code, InvitationAccount, "marc", "Kiosque", "a", "", "", Twin{}); err != nil || requiredOf(redeemed.Token) != 1 {
+		t.Fatalf("un code qui exige le code PIN : %v", err)
 	}
-	_, plain := createInvitation(t, server, inviter, `{"kind":"federation","label":"Télé"}`)
-	if redeemed, _ := server.RedeemInvitation(plain.Code, InvitationFederation, "", "a", "", ""); rightOf(redeemed.Token) != 0 {
-		t.Fatal("une invitation sans l'administration la donne")
+	server.openMode(PairingScopeAccount, invitee)
+	plain := newCode(t, server, invitee, `{"kind":"account","pin_required":false}`)
+	if redeemed, err := server.RedeemInvitation(plain.Code, InvitationAccount, "marc", "Télé", "b", "", "", Twin{}); err != nil || requiredOf(redeemed.Token) != 0 {
+		t.Fatalf("un code sans l'exigence la donne : %v", err)
 	}
-	server.openMode(PairingScopeServer, inviter)
-	code := newCode(t, server, inviter, `{"kind":"federation","remote_admin":true}`)
-	if redeemed, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", "a", "", ""); err != nil || rightOf(redeemed.Token) != 1 {
-		t.Fatalf("code d'appairage avec l'administration : %v", err)
-	}
-	federated := inviter
-	federated.Federated = true
-	if code, _ := createInvitation(t, server, federated, `{"kind":"federation","label":"x","remote_admin":true}`); code != http.StatusForbidden {
-		t.Fatalf("depuis une session venue d'ailleurs : %d, attendu 403", code)
+	var stored int
+	federation := newCode(t, server, inviter, `{"kind":"federation","pin_required":true}`)
+	if err := server.db.QueryRow(`SELECT pin_required FROM invitations WHERE id = ?`, federation.ID).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("un code de serveur garde l'exigence : %d (%v)", stored, err)
 	}
 }
 
-// « PEUT ME RELAYER » CHOISI À LA CRÉATION (chantier 83 ; le porteur, 2026-11-26) suit l'invitation et le code d'appairage
-// comme l'administration ; coupé, l'accès naît sans. Jamais accordé depuis une session venue d'ailleurs.
-func TestRelayTravelsWithInvitationAndPairingCode(t *testing.T) {
+// « PEUT ME RELAYER » CHOISI À LA CRÉATION (chantier 83 ; le porteur, 2026-11-26) suit le code d'appairage jusqu'à
+// l'accès qu'il fait naître ; coupé, l'accès naît sans. Jamais accordé depuis une session venue d'ailleurs.
+func TestRelayTravelsWithThePairingCode(t *testing.T) {
 	server, _ := pairingServer(t)
 	relayOf := func(token string) int {
 		var allowed int
 		_ = server.db.QueryRow(`SELECT relay_allowed FROM federation_tokens WHERE token_hash = ?`, hashToken(token)).Scan(&allowed)
 		return allowed
 	}
-	_, link := createInvitation(t, server, inviter, `{"kind":"federation","label":"Tablette","relay_allowed":true}`)
-	redeemed, err := server.RedeemInvitation(link.Code, InvitationFederation, "", "a", "", "")
-	if err != nil || relayOf(redeemed.Token) != 1 {
-		t.Fatalf("invitation avec le relais : %v, droit %d", err, relayOf(redeemed.Token))
-	}
-	_, plain := createInvitation(t, server, inviter, `{"kind":"federation","label":"Télé"}`)
-	if redeemed, _ := server.RedeemInvitation(plain.Code, InvitationFederation, "", "a", "", ""); relayOf(redeemed.Token) != 0 {
-		t.Fatal("une invitation sans le relais le donne")
-	}
-	server.openMode(PairingScopeServer, inviter)
 	code := newCode(t, server, inviter, `{"kind":"federation","relay_allowed":true}`)
-	if redeemed, err := server.RedeemInvitation(code.Code, InvitationFederation, "Gamebox", "a", "", ""); err != nil || relayOf(redeemed.Token) != 1 {
+	if redeemed, err := server.RedeemInvitation(code.Code, InvitationFederation, "", "Gamebox", "a", "", "", Twin{}); err != nil || relayOf(redeemed.Token) != 1 {
 		t.Fatalf("code d'appairage avec le relais : %v", err)
+	}
+	plain := newCode(t, server, inviter, `{"kind":"federation"}`)
+	if redeemed, _ := server.RedeemInvitation(plain.Code, InvitationFederation, "", "Télé", "a", "", "", Twin{}); relayOf(redeemed.Token) != 0 {
+		t.Fatal("un code sans le relais le donne")
 	}
 	federated := inviter
 	federated.Federated = true
-	if code, _ := createInvitation(t, server, federated, `{"kind":"federation","label":"x","relay_allowed":true}`); code != http.StatusForbidden {
-		t.Fatalf("depuis une session venue d'ailleurs : %d, attendu 403", code)
+	if recorder := as(server.handleCreatePairingCode, federated, `{"kind":"federation","relay_allowed":true}`, ""); recorder.Code != http.StatusForbidden {
+		t.Fatalf("depuis une session venue d'ailleurs : %d, attendu 403", recorder.Code)
 	}
 }
 

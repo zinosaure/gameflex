@@ -9,7 +9,7 @@ import (
 )
 
 // LE SERVEUR REVALIDE CE QUE LE FORMULAIRE VÉRIFIE (`#808`) — les règles de l'adresse de Réglages › Ressources
-// (edge : settings/people/externalResources.jsx, `hostProblem` et `portProblem`), sur l'adresse recomposée qu'il envoie :
+// (edge : admin/extension/ExternalResources.jsx, `hostProblem` et `portProblem`), sur l'adresse recomposée qu'il envoie :
 // le protocole du genre, un nom de serveur ou une adresse IP (IPv6 entre crochets), un port de 1 à 65535, le partage
 // pour Samba, aucun chemin pour FTP et SFTP (le dossier a son champ), des chiffres pour kDrive.
 

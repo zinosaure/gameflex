@@ -190,3 +190,43 @@ func TestAPCGameUpdatesAreTheProgramsOfItsUpdatesFolder(t *testing.T) {
 		t.Fatalf("a source without a folder has no updates: %v", got)
 	}
 }
+
+// UNE INSTALLATION EN PLUSIEURS ÉTAPES (`#1103`) : ce que la source d'un jeu PC peut lancer, les moins profonds d'abord — ni un fichier caché, ni ce qui est rangé trop
+// loin ; dans une ISO, comme si elle était un dossier. Et les étapes proposées d'abord : l'installateur, puis les mises à jour.
+func TestTheProgramsOfAPCSourceCanBeInstallSteps(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Hades")
+	for _, name := range []string{
+		"setup.exe", "readme.txt", "data.dat", ".cache/hidden.exe", "updates/patch_1.1.exe", "updates/settings.cmd", "_Redist/PhysX.msi", "_Redist/Install all.BAT",
+		"_Redist/vc/2019/vc_redist.exe", "a/b/c/d/deep.exe",
+	} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), []byte("MZ"))
+	}
+	if got, program := PCSource(filepath.Join(dir, "setup.exe"), "Hades/setup.exe"); got != dir || program != "setup.exe" {
+		t.Fatalf("sa source : %q %q", got, program)
+	}
+	if got := PCPrograms(dir, "setup.exe"); strings.Join(got, "|") !=
+		"setup.exe|_Redist/Install all.BAT|_Redist/PhysX.msi|updates/patch_1.1.exe|updates/settings.cmd|_Redist/vc/2019/vc_redist.exe" {
+		t.Fatalf("ses programmes : %q", got)
+	}
+	if got := PCFirstSteps(dir, "setup.exe"); strings.Join(got, " ") != "setup.exe updates/patch_1.1.exe updates/settings.cmd" {
+		t.Fatalf("les étapes proposées : %q", got)
+	}
+
+	disc := filepath.Join(root, "Disque")
+	writeFile(t, filepath.Join(disc, "updates", "patch.exe"), []byte("MZ"))
+	fakePCISO(t, filepath.Join(disc, "Jeu.iso"), true, map[string][]byte{"Setup.exe": []byte("MZ"), "Autorun.inf": []byte("…"), "Extra/Bonus.msi": []byte("…"), "Extra/Go.cmd": []byte("…")})
+	if got := PCPrograms(disc, "Jeu.iso"); strings.Join(got, " ") != "Jeu.iso/Setup.exe updates/patch.exe Jeu.iso/Extra/Bonus.msi Jeu.iso/Extra/Go.cmd" {
+		t.Fatalf("ceux d'une ISO : %q", got)
+	}
+	if got := PCFirstSteps(disc, "Jeu.iso"); strings.Join(got, " ") != "Jeu.iso/Setup.exe updates/patch.exe" {
+		t.Fatalf("les étapes proposées d'une ISO : %q", got)
+	}
+
+	// Une source posée seule dans roms/pc n'a pas de dossier à elle.
+	alone := filepath.Join(root, "setup_tool.exe")
+	writeFile(t, alone, []byte("MZ"))
+	if got, program := PCSource(alone, "setup_tool.exe"); got != "" || program != "" || len(PCPrograms(got, program)) != 0 {
+		t.Fatalf("une source seule : %q %q", got, program)
+	}
+}

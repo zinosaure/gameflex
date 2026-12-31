@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { explained } from "../../../../libs/api.js";
 
 // The retro-gaming-only actions that used to live inline in
 // use-retro-streaming-connection.js — save/load state, cheats, fast-
@@ -19,12 +20,19 @@ import { useCallback, useRef, useState } from "react";
 // Assez pour un aller-retour WS jusqu'au conteneur, bien trop court pour
 // qu'on attende devant un menu.
 const DISKS_ANSWER_TIMEOUT_MS = 2500;
+// Un état attend le disque de l'hôte (jusqu'à 100 Mo, sur une carte SD) ; au-delà, il ne répondra plus.
+const STATE_ANSWER_TIMEOUT_MS = 30_000;
+
+// UN REFUS DE L'HÔTE, DANS LA LANGUE DE LA PAGE (`#1028`) : `detail`, sa raison (libs/api.js, explained), vide quand il n'en
+// donne pas — la page dit alors ce qui a échoué. Son texte à lui s'affichait tel quel : de l'anglais avec un chemin du
+// serveur (« No save state found in slot 0: open /saves/… »), du français dans toutes les langues au téléphone.
+const refusalOf = ({ code = "", core = "", stateCore = "", error = "" }) => ({ code, core, stateCore, detail: explained(code, error) });
 
 export function useRetrogamingSaveStates({ sendSignaling }) {
 	// Set right before sending, cleared (and called) by whichever of
 	// "savestate"/"loadstate"/"error" comes back next — the backend only
-	// ever has one request in flight at a time per session.
-	const pendingStateCallbackRef = useRef(null);
+	// ever has one request in flight at a time per session. `{ onResult, timer }`.
+	const pendingStateRef = useRef(null);
 	// Same one-at-a-time assumption, for "setcheats" instead of save/load.
 	const pendingCheatsCallbackRef = useRef(null);
 	// Idem pour les disques. Le menu ne pose qu'une question à la fois — il
@@ -82,14 +90,21 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 		setRewindSupported(!!msg.rewindSupported);
 	}, []);
 
+	const answerState = useCallback((refusal, info = null) => {
+		const asked = pendingStateRef.current;
+
+		pendingStateRef.current = null;
+		clearTimeout(asked?.timer);
+		asked?.onResult(refusal, info);
+	}, []);
+
 	// Called by the parent hook's ws.onmessage — returns true if this hook
 	// consumed the message (so the parent knows not to also handle it).
 	const handleMessage = useCallback((msg) => {
 		switch (msg.type) {
 			case "savestate":
 			case "loadstate":
-				pendingStateCallbackRef.current?.(null, msg.info);
-				pendingStateCallbackRef.current = null;
+				answerState(null, msg.info);
 				return true;
 			case "cheats":
 				setAppliedCheats(msg.cheats || []);
@@ -107,15 +122,12 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 				pendingDisksCallbackRef.current = null;
 				return true;
 			case "error":
-				if (pendingStateCallbackRef.current) {
-					// Le message entier en troisième : un refus codé
-					// (`state-refused`, #396) s'y lit avec ses versions.
-					pendingStateCallbackRef.current(msg.error, null, msg);
-					pendingStateCallbackRef.current = null;
+				if (pendingStateRef.current) {
+					answerState(refusalOf(msg));
 					return true;
 				}
 				if (pendingCheatsCallbackRef.current) {
-					pendingCheatsCallbackRef.current(msg.error, null);
+					pendingCheatsCallbackRef.current(refusalOf(msg), null);
 					pendingCheatsCallbackRef.current = null;
 					return true;
 				}
@@ -131,33 +143,45 @@ export function useRetrogamingSaveStates({ sendSignaling }) {
 			default:
 				return false;
 		}
-	}, []);
+	}, [answerState]);
 
-	// onResult(error, info, answer) — error is the backend's message string
-	// (or null on success), info is the ack string (e.g. "saved"/"loaded"),
-	// answer the whole error message (its `code`, when it has one).
+	// onResult(refusal, info) — refusal is null on success (refusalOf), info is
+	// the ack string (e.g. "saved"/"loaded").
 	// slot — 0-9; slot 0 is the save-on-quit slot, and the server accepts an
 	// explicit write to it too (a controller button's "quick save #auto", #105;
 	// stream_session.go handleSaveState).
-	const saveState = useCallback(
-		(slot, onResult) => {
-			pendingStateCallbackRef.current = onResult;
-			sendSignaling({ type: "savestate", slot });
+	// TOUJOURS RÉPONDU (`#1028`) : le socket coupé ou l'hôte muet est un refus
+	// aussi. « Quitter » attendait sans fin l'état à sauver en partant. La
+	// réponse qui viendrait après reste attendue, sans suite : une erreur que
+	// personne n'attend fait quitter la partie.
+	const askState = useCallback(
+		(type, slot, onResult) => {
+			const silent = () => onResult(refusalOf({ code: "peer_unreachable" }), null);
+
+			clearTimeout(pendingStateRef.current?.timer);
+			pendingStateRef.current = null;
+			if (!sendSignaling({ type, slot })) {
+				silent();
+
+				return;
+			}
+			const timer = setTimeout(() => {
+				pendingStateRef.current = { onResult: () => {} };
+				silent();
+			}, STATE_ANSWER_TIMEOUT_MS);
+
+			pendingStateRef.current = { onResult, timer };
 		},
 		[sendSignaling],
 	);
 
-	const loadState = useCallback(
-		(slot, onResult) => {
-			pendingStateCallbackRef.current = onResult;
-			sendSignaling({ type: "loadstate", slot });
-		},
-		[sendSignaling],
-	);
+	const saveState = useCallback((slot, onResult) => askState("savestate", slot, onResult), [askState]);
+
+	const loadState = useCallback((slot, onResult) => askState("loadstate", slot, onResult), [askState]);
 
 	// Sends the FULL desired cheat list every time (not incremental) — the
 	// backend resets and re-applies the whole list on every call, matching
-	// how RetroArch itself re-syncs cheats. onResult(error, cheats) — cheats
+	// how RetroArch itself re-syncs cheats. onResult(refusal, cheats) — cheats
 	// is the list actually applied (echoed back), only meaningful on
 	// success.
 	const setCheats = useCallback(

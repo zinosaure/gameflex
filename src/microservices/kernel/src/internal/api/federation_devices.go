@@ -39,9 +39,12 @@ import (
 
 	"gameflex/consoles"
 	"gameflex/facade"
+	"gameflex/federation"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/retro_files"
+	"gameflex/libretro/coreabi"
 	"gameflex/storage"
+	"gameflex/storage/gamecopy"
 	"gameflex/storage/listing"
 	"gameflex/storage/remote"
 )
@@ -88,7 +91,25 @@ func (server *Server) handleFederationDevices(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	writeJSON(w, http.StatusOK, devices)
+	writeJSON(w, http.StatusOK, devicesFor(r, devices))
+}
+
+// devicesFor — les consoles Remote Play que voit le porteur : toutes pour un jumelage ; pour le jeton d'une connexion à
+// un compte (chantier 107, FE), celles des consoles que ce compte peut lancer.
+func devicesFor(r *http.Request, list []federationDevice) []federationDevice {
+	access := federation.AccessOf(r)
+	if access.Exchange() {
+		return list
+	}
+	grants := access.Consoles
+	kept := []federationDevice{}
+	for _, device := range list {
+		if consoles.Allows(grants, "rp-"+strings.ToLower(device.HostType)) {
+			kept = append(kept, device)
+		}
+	}
+
+	return kept
 }
 
 // remoteplayDevices demande la liste au service remote-play par le plan
@@ -152,11 +173,41 @@ var (
 	remoteplayDevicesRetryMax   = time.Minute
 )
 
+// peerFromTopic — le pair que nomme le sujet `servers/<id>/devices` (facadeTopic), ou faux : un serveur qui n'est pas dans
+// la liste FE de `member` (chantier 107) ne s'écoute pas. Il s'écoute avec SON jeton : ce que le serveur montre à son
+// compte.
+func (server *Server) peerFromTopic(topic, member string) (federation.Entry, bool) {
+	raw, found := strings.CutPrefix(topic, "servers/")
+	if !found {
+		return federation.Entry{}, false
+	}
+	raw, found = strings.CutSuffix(raw, "/devices")
+	if !found {
+		return federation.Entry{}, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return federation.Entry{}, false
+	}
+	registered, err := federation.MemberServers(server.kiosk(), member)
+	if err != nil {
+		return federation.Entry{}, false
+	}
+	for _, entry := range registered {
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+
+	return federation.Entry{}, false
+}
+
 // serveFederationDevices — le socket d'un ami : l'instantané de la route en HTTP tout de suite, puis chaque liste
-// que pousse le service, dans la même projection (federationDevice : ni clé d'appairage, ni compte PSN). Le jeton se
-// revérifie à chaque battement, comme celui des parties ; seul un refus ferme.
+// que pousse le service, dans la même projection (federationDevice : ni clé d'appairage, ni compte PSN). UNE RÉVOCATION
+// MORD AUSSI UN SOCKET OUVERT : le jeton se revérifie à chaque battement ; seul un refus ferme (une panne du service
+// d'identité ne coupe pas l'ami, comme pour les autres routes du catalogue).
 func (server *Server) serveFederationDevices(w http.ResponseWriter, r *http.Request) {
-	token := auth.BearerToken(r)
+	token := federation.AccessOf(r).Token
 	first, err := server.remoteplayDevices()
 	follow := !errors.Is(err, errNoRemoteplay)
 	if err != nil {
@@ -171,13 +222,13 @@ func (server *Server) serveFederationDevices(w http.ResponseWriter, r *http.Requ
 	defer cancel()
 
 	var mu sync.Mutex
-	latest := peerDevices(first)
+	latest := peerDevices(devicesFor(r, first))
 	wake := make(chan struct{}, 1)
 
 	if follow {
 		go server.followRemoteplayDevices(ctx, func(list []federationDevice) {
 			mu.Lock()
-			latest = peerDevices(list)
+			latest = peerDevices(devicesFor(r, list))
 			mu.Unlock()
 
 			select {
@@ -194,11 +245,11 @@ func (server *Server) serveFederationDevices(w http.ResponseWriter, r *http.Requ
 		return latest
 	}, func() bool {
 		verified, err := server.verifyFederationToken(token)
-		if errors.Is(err, errFederationDenied) {
+		if errors.Is(err, federation.ErrRefused) {
 			return false
 		}
 
-		return err != nil || hasScope(verified.Scopes, scopeCatalog)
+		return err != nil || verified.Grants(federation.ScopeCatalog)
 	})
 }
 
@@ -317,8 +368,9 @@ type remoteDevice struct {
 // forme complète ; les mêler ici obligerait à choisir laquelle des deux
 // formes rendre, et l'une des deux y perdrait.
 func (server *Server) handleRemoteDevices(w http.ResponseWriter, r *http.Request) {
-	// Les consoles Remote Play ne se relaient jamais (chantier 83) : les pairs directs seulement.
-	registered, err := server.directServers()
+	// LES CONSOLES DES SERVEURS DE MA LISTE FE (chantier 107), chacun lu avec mon jeton là-bas : il montre celles des
+	// consoles que mon compte y peut lancer. Elles ne se relaient jamais (chantier 83).
+	registered, err := federation.MemberServers(server.kiosk(), auth.Username(r.Context()))
 	if err != nil || len(registered) == 0 {
 		writeJSON(w, http.StatusOK, []remoteDevice{})
 		return
@@ -349,7 +401,7 @@ func (server *Server) handleRemoteDevices(w http.ResponseWriter, r *http.Request
 }
 
 // devicesOf — les consoles à distance d'UN ami, identifiants préfixés.
-func devicesOf(entry registeredServer) []remoteDevice {
+func devicesOf(entry federation.Entry) []remoteDevice {
 	client, err := remote.New(entry.Link, entry.Token)
 	if err != nil {
 		return nil
@@ -375,7 +427,7 @@ func devicesOf(entry registeredServer) []remoteDevice {
 		// page s'en sert pour chercher une session dans NOTRE façade. Sans
 		// préfixe, une console de là-bas pourrait se voir attribuer une partie
 		// d'ici.
-		device.ID = remoteReference(entry.ID, device.ID)
+		device.ID = federation.RemoteReference(entry.ID, device.ID)
 		devices = append(devices, remoteDevice{
 			federationDevice: federationDevice(device),
 			Source:           entry.Hostname,
@@ -407,21 +459,21 @@ func devicesOf(entry registeredServer) []remoteDevice {
 // liste ne dirait plus chez qui un fichier manque, ce qui est justement la
 // question qu'on se pose en la regardant.
 func (server *Server) handleRemoteStorageCores(w http.ResponseWriter, r *http.Request) {
-	server.serveRemoteStorage(w, r, listing.Cores, func(_ registeredServer, items map[string][]listing.Item) any {
+	server.serveRemoteStorage(w, r, listing.Cores, func(_ federation.Entry, items map[string][]listing.Item) any {
 		return coresSectionsFrom(items)
 	})
 }
 
 func (server *Server) handleRemoteStorageBios(w http.ResponseWriter, r *http.Request) {
-	server.serveRemoteStorage(w, r, listing.Bios, func(_ registeredServer, items map[string][]listing.Item) any {
+	server.serveRemoteStorage(w, r, listing.Bios, func(_ federation.Entry, items map[string][]listing.Item) any {
 		return biosSectionsFrom(items)
 	})
 }
 
 func (server *Server) handleRemoteStorageRoms(w http.ResponseWriter, r *http.Request) {
-	server.serveRemoteStorage(w, r, listing.Roms, func(entry registeredServer, items map[string][]listing.Item) any {
+	server.serveRemoteStorage(w, r, listing.Roms, func(entry federation.Entry, items map[string][]listing.Item) any {
 		// Le statut de ses consoles (chantier 30) est dans l'en-tête de la copie.
-		header, _ := server.copies().Header(peerOf(entry))
+		header, _ := server.copies().Header(entry.Peer())
 
 		return remote.RomSections(items, header.Statuses)
 	})
@@ -429,14 +481,14 @@ func (server *Server) handleRemoteStorageRoms(w http.ResponseWriter, r *http.Req
 
 func (server *Server) serveRemoteStorage(
 	w http.ResponseWriter, r *http.Request, section string,
-	shape func(registeredServer, map[string][]listing.Item) any,
+	shape func(federation.Entry, map[string][]listing.Item) any,
 ) {
-	entry, ok := server.registeredByID(w, r)
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), r.PathValue("id"))
 	if !ok {
 		return
 	}
 
-	items, err := server.copies().SectionAll(peerOf(entry), section)
+	items, err := server.copies().SectionAll(entry.Peer(), section)
 	if err != nil {
 		// UN PAIR MUET N'EST PAS UNE PANNE D'ICI. Les refus légitimes se
 		// confondent, et c'est voulu : il est éteint, ou son jeton n'accorde
@@ -453,45 +505,6 @@ func (server *Server) serveRemoteStorage(
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"consoles": shape(entry, items)})
-}
-
-// registeredByID résout UN pair par son identifiant, et répond lui-même en cas
-// d'échec.
-//
-// Extrait parce que trois routes le faisaient déjà à la main : un registre
-// illisible et un identifiant inconnu ne doivent pas avoir trois nuances de
-// message selon la route qui les rencontre.
-func (server *Server) registeredByID(w http.ResponseWriter, r *http.Request) (registeredServer, bool) {
-	return server.registeredByIDValue(w, r.PathValue("id"))
-}
-
-// registeredByIDValue — la même résolution, pour un identifiant qui arrive
-// ailleurs que dans le chemin (le `?server=` de la liste des jeux).
-func (server *Server) registeredByIDValue(w http.ResponseWriter, raw string) (registeredServer, bool) {
-	wanted, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "invalid server id")
-
-		return registeredServer{}, false
-	}
-
-	// Un serveur tout juste ajouté ne doit pas être « inconnu » pendant les
-	// 10 s du cache : `find` relit une fois (#230).
-	entry, found, err := server.serverRegistry.find(server.fetchRegisteredServers, func(candidate registeredServer) bool {
-		return candidate.ID == wanted
-	})
-	if err != nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "server_failed", "cannot read the server registry")
-
-		return registeredServer{}, false
-	}
-	if !found {
-		writeErrorCode(w, http.StatusNotFound, "not_found", "unknown server")
-
-		return registeredServer{}, false
-	}
-
-	return entry, true
 }
 
 // biosBelongsTo — ce BIOS est-il attendu par cette console ?
@@ -516,12 +529,12 @@ func biosBelongsTo(consoleID, name string) bool {
 // vérité ne va que re-télécharger la dernière version de ce fichier » (le porteur, chantier 15). La page l'appelle aussi
 // juste après avoir ajouté le serveur : c'est la copie prise à l'ajout.
 func (server *Server) handleRemoteRescan(w http.ResponseWriter, r *http.Request) {
-	entry, ok := server.registeredByID(w, r)
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), r.PathValue("id"))
 	if !ok {
 		return
 	}
 
-	header, err := server.copies().Refresh(peerOf(entry))
+	header, err := server.copies().Refresh(entry.Peer())
 	if err != nil {
 		refused := remote.Refusal(err)
 		writeErrorCode(w, refused.Status, codeOr(refused.Code, "peer_failed"), refused.Message)
@@ -588,18 +601,12 @@ func (server *Server) handleRemoteStorageImport(w http.ResponseWriter, r *http.R
 		ConsoleID string `json:"consoleId"`
 		Name      string `json:"name"`
 		// UN JEU NE SE DÉSIGNE PAS COMME UN CŒUR. Son identifiant chez l'autre
-		// est une RÉFÉRENCE de catalogue, et le nom du fichier à écrire ici se
-		// déduit de son titre. `Files` ne sert qu'à connaître l'extension d'un
-		// jeu mono-fichier : sans « .nes », aucun cœur ne le chargera (même
-		// leçon que l'en-tête de disposition corrigé le 2026-09-02).
-		Reference string   `json:"reference"`
-		Title     string   `json:"title"`
-		Files     []string `json:"files"`
+		// est une RÉFÉRENCE de catalogue ; son nom ici est celui que l'autre lui
+		// donne (son manifeste), et son titre sert à recopier sa fiche.
+		Reference string `json:"reference"`
+		Title     string `json:"title"`
 		// Source — la source choisie, quand le serveur en propose plusieurs (chantier 61, listing.Item.Sources).
 		Source string `json:"source"`
-		// Folder — le pair l'annonce en dossier : il arrivera zippé et se
-		// dépliera, même avec un seul fichier à sa racine (un `.iso` PSP).
-		Folder bool `json:"folder"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "corps illisible")
@@ -625,34 +632,18 @@ func (server *Server) handleRemoteStorageImport(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if section == "roms" {
-		// Le nom de fichier est DÉRIVÉ, puis vérifié — jamais recopié tel
-		// quel : il vient d'une page, et il sert à écrire sur le disque.
-		files := body.Files
-		if body.Folder {
-			files = nil // un dossier garde son titre, sans extension
-		}
-		derived, err := storage.RomFileName(body.Title, files)
-		if err != nil {
-			writeErrorCode(w, http.StatusBadRequest, "peer_failed", err.Error())
+	if section == "roms" && body.Reference == "" {
+		writeErrorCode(w, http.StatusBadRequest, "bad_request", "reference est requise pour un jeu")
 
-			return
-		}
-		if body.Reference == "" {
-			writeErrorCode(w, http.StatusBadRequest, "bad_request", "reference est requise pour un jeu")
-
-			return
-		}
-		// Une fois dérivé, le jeu suit le même chemin que les autres : le
-		// contrôle d'existence et la réponse n'ont pas à connaître trois cas.
-		body.Name = derived
-	} else if body.Name == "" {
+		return
+	}
+	if section != "roms" && body.Name == "" {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "name est requis")
 
 		return
 	}
 
-	entry, ok := server.registeredByID(w, r)
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -664,11 +655,16 @@ func (server *Server) handleRemoteStorageImport(w http.ResponseWriter, r *http.R
 		return
 	}
 	client = client.PreferSource(body.Source)
+	if section == "roms" {
+		server.importPeerGame(w, r, entry, client, body.ConsoleID, body.Reference, body.Title)
+
+		return
+	}
 
 	// Le nom devient un chemin : il passe par le registre, jamais tel quel.
 	var target string
 	var open func() (io.ReadCloser, error)
-	policy := zipPolicyFor(section, body.Name, body.Files, body.Folder)
+	policy := zipPolicyFor(section, body.Name)
 	switch section {
 	case "cores":
 		// UN FICHIER D'ÉMULATEUR DE BUREAU (chantier 29) : rangé sous son nom,
@@ -697,23 +693,11 @@ func (server *Server) handleRemoteStorageImport(w http.ResponseWriter, r *http.R
 		}
 		target = filepath.Join(server.retroBiosRoot(), body.ConsoleID, body.Name)
 		open = func() (io.ReadCloser, error) { return client.OpenBios(body.ConsoleID, body.Name) }
-	case "roms":
-		// PAS DE CONTRÔLE CONTRE LE REGISTRE ICI, et c'est la différence de
-		// fond avec les deux autres : le registre déclare quels cœurs et quels
-		// BIOS une console attend, donc un nom inventé s'y heurte. Personne ne
-		// déclare la liste des jeux qui existent — c'est le catalogue de
-		// l'autre serveur qui la porte, et c'est lui qui répondra 404 si la
-		// référence ne lui dit rien. Ce qui est vérifié ici, c'est le seul
-		// élément dangereux : le nom du fichier qu'on va écrire (`romFileName`).
-		target = filepath.Join(server.retroRomsRoot(), body.ConsoleID, body.Name)
-		open = func() (io.ReadCloser, error) {
-			return client.OpenRom(body.ConsoleID, body.Reference)
-		}
 	default:
 		// FILET, et non validation : le garde en tête de fonction a déjà
 		// tranché. Il reste parce qu'un `switch` sans défaut laisserait
 		// `target` et `open` vides, et on écrirait alors n'importe où.
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "section inconnue : cores, bios ou roms")
+		writeErrorCode(w, http.StatusBadRequest, "bad_request", "section inconnue : cores ou bios")
 
 		return
 	}
@@ -724,70 +708,96 @@ func (server *Server) handleRemoteStorageImport(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// CE QU'ON FAIT D'UNE ARCHIVE DÉPEND DE LA SECTION, et pour un jeu du
-	// nombre de fichiers que le pair annonce — pas de sa signature (voir
-	// `zipPolicy`). Une liste vide ou d'un seul élément veut dire « un
-	// fichier » : on garde l'archive telle quelle, ce qui est la forme normale
-	// d'une ROM. C'est aussi le repli le plus sûr quand le pair n'annonce
-	// rien : un cœur sait lire un jeu zippé, il ne sait pas lire un dossier
-	// nommé « … .zip ».
 	written, err := importIntoLibrary(r.Context(), open, target, policy)
+	if errors.Is(err, coreabi.ErrIncompatible) {
+		writeErrorCode(w, http.StatusPreconditionFailed, "emulator_incompatible", err.Error())
+
+		return
+	}
 	if err != nil {
 		writeErrorCode(w, http.StatusBadGateway, "peer_failed", err.Error())
 
 		return
 	}
-	// UN JEU TÉLÉCHARGÉ EMPORTE SA FICHE (chantier 57, décision 10) : la copie de celle de son serveur, sous la
-	// référence qu'il prend ici (la console et son nom sur le disque) ; un échec ne fait qu'une ligne au journal.
-	if section == "roms" {
-		// L'ÉTAPE « fiche du jeu » (le porteur, 2026-11-17 : « C'est quoi l'étape après décompression ? ») : jusqu'à une minute.
-		facade.ReportPhase(r.Context(), "sheet", -1, 0)
-		server.copyPeerSheet(r.Context(), entry, body.ConsoleID, target, storage.RomID(body.ConsoleID, body.Name), body.Reference, body.Title)
-	}
-
+	server.completeCore(r.Context(), section, body.Name)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"section": section, "consoleId": body.ConsoleID, "name": body.Name,
 		"sizeBytes": written, "source": entry.Hostname,
 	})
 }
 
-// importIntoLibrary écrit ce que le pair envoie, sans jamais laisser de
-// demi-fichier derrière soi.
+// importPeerGame — UN JEU D'UN JUMEAU, FICHIER PAR FICHIER (`#998`, gamecopy) : son manifeste, puis chacun de ses fichiers,
+// vérifié ; une coupure garde ce qui est descendu, et la même copie relancée reprend là. Pas de contrôle contre le registre :
+// personne ne déclare la liste des jeux qui existent, c'est le catalogue de l'autre qui la porte.
+func (server *Server) importPeerGame(w http.ResponseWriter, r *http.Request, entry federation.Entry, client *remote.Server, consoleID, reference, title string) {
+	name, written, err := server.copyGame(r.Context(), client.GameOrigin(consoleID, reference), consoleID, entry.Peer().GameKey(consoleID, reference))
+	if err != nil {
+		failure := remote.CopyFailure(err)
+		writeErrorCode(w, failure.Status, failure.Code, failure.Message)
+
+		return
+	}
+	// UN JEU TÉLÉCHARGÉ EMPORTE SA FICHE (chantier 57, décision 10) : la copie de celle de son serveur, sous la
+	// référence qu'il prend ici (la console et son nom sur le disque) ; un échec ne fait qu'une ligne au journal.
+	// L'ÉTAPE « fiche du jeu » (le porteur, 2026-11-17 : « C'est quoi l'étape après décompression ? ») : jusqu'à une minute.
+	facade.ReportPhase(r.Context(), "sheet", -1, 0)
+	server.copyPeerSheet(r.Context(), entry, consoleID, filepath.Join(server.retroRomsRoot(), consoleID, name), storage.RomID(consoleID, name), reference, title)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"section": "roms", "consoleId": consoleID, "name": name, "sizeBytes": written, "source": entry.Hostname,
+	})
+}
+
+// handleRemoteCopyDiscard — DELETE /api/v1/servers/{id}/storage/roms?consoleId=&reference= (administrateur) : ce qui est
+// descendu d'un jeu d'un jumeau, sa copie arrêtée en route, s'efface (issue #185).
+func (server *Server) handleRemoteCopyDiscard(w http.ResponseWriter, r *http.Request) {
+	entry, ok := federation.ExchangeServer(w, server.kiosk(), r.PathValue("id"))
+	if !ok {
+		return
+	}
+	consoleID, reference := r.URL.Query().Get("consoleId"), r.URL.Query().Get("reference")
+	server.discardCopy(w, consoleID, entry.Peer().GameKey(consoleID, reference))
+}
+
+func (server *Server) discardCopy(w http.ResponseWriter, consoleID, key string) {
+	if !consoles.Exists(consoleID) {
+		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "console inconnue")
+
+		return
+	}
+	if err := gamecopy.Discard(filepath.Join(server.retroRomsRoot(), consoleID), key); err != nil {
+		failure := remote.CopyFailure(err)
+		writeErrorCode(w, failure.Status, failure.Code, failure.Message)
+
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// copyGame — le jeu de cette origine (un jumeau, une ressource externe) rangé dans la bibliothèque ; `from` le désigne chez
+// elle, pour qu'une copie interrompue ne se reprenne qu'avec lui. Sa progression est celle du téléchargement suivi.
+func (server *Server) copyGame(ctx context.Context, origin gamecopy.Origin, consoleID, from string) (name string, written int64, err error) {
+	return gamecopy.Into(ctx, origin, filepath.Join(server.retroRomsRoot(), consoleID), gamecopy.Options{Origin: from, Step: func(phase string, received, total int64) {
+		facade.ReportPhase(ctx, phase, received, total)
+	}})
+}
+
+// importIntoLibrary écrit ce que le pair envoie, un émulateur, un BIOS ou un
+// correctif, sans jamais laisser de demi-fichier derrière soi. Un jeu, lui, se
+// copie fichier par fichier (copyGame, `#998`).
 //
-// CE QUI ARRIVE N'EST PAS TOUJOURS UN FICHIER. `OpenRom` et `OpenBios` disent
-// dans leur propre commentaire qu'un jeu multi-fichiers et un dump en dossier
-// arrivent ZIPPÉS — le serveur d'en face les assemble à la volée — et que
-// « c'est à celui qui range de décider quoi en faire ». C'est ici, ce
-// décideur.
-//
-// LA SIGNATURE NE SUFFIT PAS À DÉCIDER, et j'ai eu tort de le croire.
-//
-// J'avais écrit que les quatre premiers octets faisaient autorité, contre la
-// liste de fichiers « qui fait l'aller-retour par le navigateur ». C'est faux
-// pour un jeu : un `.zip` EST la forme normale d'une ROM — les cœurs libretro
-// les lisent zippées, et une bibliothèque entière est en `.zip`. La signature
-// ne distingue donc pas « ce jeu est une archive » de « ce dossier a été zippé
-// à la volée » : les deux commencent par `PK\x03\x04`.
-//
-// Le seul discriminant est le NOMBRE DE FICHIERS que le catalogue du pair
-// annonce, ce que #154 disait déjà avant que je ne le remplace par mon
-// raisonnement sur les octets. D'où une politique explicite, choisie par
-// l'appelant :
+// CE QUI ARRIVE N'EST PAS TOUJOURS UN FICHIER : un dump de BIOS en dossier
+// arrive ZIPPÉ — le serveur d'en face l'assemble à la volée. La signature dit
+// s'il y a une archive ; c'est l'appelant qui dit quoi en faire :
 //
 //   - `zipRefuse`  un cœur. Un `.so` ne peut pas être une archive : la recevoir
 //     signifie qu'on reçoit autre chose, et mieux vaut refuser que poser un
 //     fichier qui mentira au premier lancement.
-//   - `zipKeep`    une ROM d'un seul fichier, ou un BIOS dont le nom DÉCLARÉ
-//     finit par « .zip » (`neogeo.zip`, que le registre attend tel quel).
-//     L'archive est le fichier attendu : on l'écrit telle quelle. La déplier
-//     produirait un dossier portant « .zip » dans son nom, que le scanner
-//     prendrait pour un jeu multi-fichiers — et, pour la Neo-Geo, un BIOS que
-//     le cœur ne trouverait plus.
-//   - `zipExpand`  plusieurs fichiers, ou un dump de BIOS en dossier. Là
-//     l'archive est un emballage, et le dossier est le résultat attendu.
-//
-// La signature garde donc un rôle — dire s'il y a une archive — mais c'est
-// l'appelant qui dit quoi en faire.
+//   - `zipKeep`    un BIOS dont le nom DÉCLARÉ finit par « .zip » (`neogeo.zip`,
+//     que le registre attend tel quel), un paquet d'émulateur : l'archive est
+//     le fichier attendu, on l'écrit telle quelle.
+//   - `zipExpand`  un dump de BIOS en dossier, un correctif à plusieurs
+//     fichiers : l'archive est un emballage, le dossier est le résultat.
 type zipPolicy int
 
 const (
@@ -796,32 +806,12 @@ const (
 	zipExpand
 )
 
-// zipPolicyFor — la règle, nommée et testable.
-//
-// Elle vit dans une fonction plutôt qu'en ligne dans le handler parce que je
-// l'ai écrite À L'ENVERS une première fois (décider sur la signature du flux au
-// lieu du nombre de fichiers annoncé), et que rien ne l'avait rattrapée : une
-// règle qu'aucun test ne tient se reperd.
-//
-// Une liste vide compte comme UN fichier : c'est le repli le plus sûr quand un
-// pair n'annonce rien, puisqu'un cœur sait lire un jeu zippé mais pas un
-// dossier nommé « … .zip ».
-//
-// LE NOMBRE NE SUFFIT PAS POUR AUTANT : `files` ne liste que la racine, et un
-// jeu PSP rangé dans son dossier n'y a qu'un `.iso`. Le pair l'envoie pourtant
-// zippé, puisque c'est un dossier — `folder` le dit, et il l'emporte
-// (2026-10-10).
-//
-// LE NOM COMPTE AUSSI, pour les BIOS. Le registre en déclare un qui EST une
-// archive — `neogeo.zip` — et le déplier donnerait un dossier `neogeo.zip/` que
-// le cœur ne trouverait pas. Ce cas ne se devine pas du flux : il se lit du nom
-// attendu, donc de chez nous.
-func zipPolicyFor(section, name string, files []string, folder bool) zipPolicy {
+// zipPolicyFor — la règle, nommée et testable. LE NOM COMPTE pour les BIOS : le registre en déclare un qui EST une archive,
+// `neogeo.zip` ; le déplier donnerait un dossier `neogeo.zip/` que le cœur ne trouverait pas.
+func zipPolicyFor(section, name string) zipPolicy {
 	switch {
 	case section == "cores":
 		return zipRefuse
-	case section == "roms" && !folder && len(files) <= 1:
-		return zipKeep
 	case section == "bios" && strings.HasSuffix(strings.ToLower(name), ".zip"):
 		return zipKeep
 	default:
@@ -893,6 +883,14 @@ func importIntoLibrary(
 
 		return 0, fmt.Errorf("téléchargement interrompu : %w", err)
 	}
+	// UN CŒUR SE JUGE COMME CELUI DE LIBRETRO : un ami peut prêter celui d'une autre machine, un Raspberry Pi le sien (`#1060`).
+	if policy == zipRefuse {
+		if err := verifyCoreABI(partial); err != nil {
+			_ = os.Remove(partial)
+
+			return 0, err
+		}
+	}
 	if written == 0 {
 		_ = os.Remove(partial)
 
@@ -929,10 +927,9 @@ func importIntoLibrary(
 
 // expandZipInto déplie une archive dans un DOSSIER, et rend le total écrit.
 //
-// Le dossier EST le jeu : c'est la forme que le scanner reconnaît (un `.cue`
-// et ses pistes, un dump en plusieurs morceaux), et c'est aussi ce que
-// `serveDirectoryAsZip` produit dans l'autre sens — les deux opérations sont
-// donc symétriques, entrée par entrée.
+// Le dossier EST le BIOS (un dump et ses fichiers compagnons) ou le correctif,
+// et c'est ce que `gamecopy.Download` produit dans l'autre sens : les deux
+// opérations sont symétriques, entrée par entrée.
 //
 // CHAQUE NOM D'ENTRÉE EST UNE ENTRÉE HOSTILE tant qu'il n'a pas été vérifié :
 // il vient de l'archive d'un autre serveur, et « ../../databases » y passerait
@@ -993,7 +990,7 @@ func expandZipInto(ctx context.Context, archivePath, targetDir string) (int64, e
 		// `extractCore` n'a de spécifique à un cœur que son nom : il ouvre une
 		// entrée, l'écrit en `.part`, puis renomme. Le réemployer évite un
 		// second exemplaire de cette écriture atomique.
-		// Pas de vérificateur : ce sont des fichiers de jeu ou de BIOS, pas des
+		// Pas de vérificateur : ce sont des fichiers de BIOS ou de correctif, pas des
 		// bibliothèques à charger.
 		written, err := extractCore(entry, destination, nil, report)
 		if err != nil {
@@ -1009,149 +1006,4 @@ func expandZipInto(ctx context.Context, archivePath, targetDir string) (int64, e
 	}
 
 	return total, nil
-}
-
-// ── Où joindre un serveur enregistré ─────────────────────────────────────
-
-// knownServer — l'adresse d'un serveur, et ce que la copie de son listing dit
-// de lui.
-//
-// PAS SON JETON. Celui-ci ouvre le catalogue de quelqu'un d'autre et ne sort
-// jamais de la base ; l'adresse, elle, est ce que quelqu'un a tapé pour
-// l'ajouter, et la page en a besoin pour parler directement là-bas.
-type knownServer struct {
-	ID       int64        `json:"id"`
-	Link     string       `json:"link"`
-	Hostname string       `json:"hostname"`
-	Listing  *peerListing `json:"listing,omitempty"`
-	// RelayedBy — un serveur qu'un ami nous relaie (chantier 83) : le nom de cet ami ; la page le marque d'une icône de
-	// relais.
-	RelayedBy string `json:"relayedBy,omitempty"`
-	// State — sa dernière réponse, retenue par les copies (chantier 100, idée 1) : `online`, `offline`, `refused`, vide
-	// tant qu'on ne lui a rien demandé. Dans la liste, sans rien lui demander : la marque verte ou rouge de sa ligne.
-	State string `json:"state,omitempty"`
-	// Online — il a répondu à l'instant : seulement quand on vient de le lui
-	// demander (handleKnownServer), jamais dans la liste, qui ne demande rien
-	// à personne.
-	Online *bool `json:"online,omitempty"`
-	// Refused — il a répondu, et refuse le jeton du LIEN (chantier 20) : il
-	// l'a révoqué. Ses jeux ne se lisent plus d'ici, quels que soient les
-	// comptes de nos membres chez lui. Seulement avec Online, pour la même
-	// raison.
-	Refused bool `json:"refused,omitempty"`
-	// Resources — ce qu'il offre à ses émulateurs de bureau, tel qu'il le
-	// déclare (sessionstatus.Resources), relayé sans être relu : une partie
-	// lancée chez lui joue avec. Avec Online seulement ; absent s'il ne le
-	// déclare pas.
-	Resources json.RawMessage `json:"resources,omitempty"`
-}
-
-// peerListing — ce que la copie du listing d'un ami dit de lui (chantier 15) :
-// sa date, sa version, sa machine, ce que notre jeton nous ouvre chez lui, ses
-// jeux par console, et ce que notre accès y laisse lancer (chantier 66).
-// Absent tant qu'on n'a pas de copie.
-type peerListing struct {
-	UpdatedAt time.Time        `json:"updatedAt"`
-	Server    *listing.Server  `json:"server,omitempty"`
-	Machine   *listing.Machine `json:"machine,omitempty"`
-	Scopes    []string         `json:"scopes"`
-	// Consoles — ses jeux par console, comptés par sa copie (2026-11-15) : la
-	// bibliothèque d'une console réunit ceux d'ici et les siens, et son bouton
-	// « Bibliothèque (N) » les compte sans lire leurs listes. Sans lui, un
-	// téléphone sans jeu à lui voyait ce bouton grisé sur chaque console.
-	Consoles map[string]int `json:"consoles"`
-	// Lent — parmi eux, ceux qu'il prête sans les lancer (ses ressources externes, `#808`) : la bibliothèque les retire.
-	Lent map[string]int `json:"lent,omitempty"`
-	// Granted, Disabled — ce que notre accès chez lui laisse lancer, et ce qu'il a coupé pour tout son serveur
-	// (chantier 66) : la page grise Jouer (« fédération désactivée », « console désactivée »). Granted nul : il ne
-	// l'a pas dit.
-	Granted  []string `json:"granted"`
-	Disabled []string `json:"disabled"`
-	// RelayAllowed — notre accès chez lui nous laisse le relayer à nos appareils (chantier 83).
-	RelayAllowed bool `json:"relayAllowed,omitempty"`
-}
-
-// listingOf — l'en-tête de la copie d'un ami, à la forme de knownServer.
-func (server *Server) listingOf(entry registeredServer) *peerListing {
-	header, ok := server.copies().Header(peerOf(entry))
-	if !ok {
-		return nil
-	}
-	scopes := header.Scopes
-	if scopes == nil {
-		scopes = []string{}
-	}
-	consoles := header.Sections[listing.Roms].Consoles
-	if consoles == nil {
-		consoles = map[string]int{}
-	}
-
-	disabled := header.DisabledConsoles
-	if disabled == nil {
-		disabled = []string{}
-	}
-
-	return &peerListing{UpdatedAt: header.UpdatedAt, Server: header.Server, Machine: header.Machine, Scopes: scopes, Consoles: consoles,
-		Lent: header.Sections[listing.Roms].Lent, Granted: header.Consoles, Disabled: disabled, RelayAllowed: header.RelayAllowed}
-}
-
-// handleKnownServer — GET /api/v1/servers/{id} : CE serveur, vérifié chez lui
-// à l'instant — la date de son listing et ce que le jeton du lien nous y ouvre
-// (`Copies.Check`, sans la minute), et s'il répond. La fiche d'un de ses jeux
-// s'en sert avant Play : un serveur éteint, ou qui a révoqué notre lien, ne
-// lance rien — et le dit (relevé par le porteur le 2026-10-13 : Play restait,
-// et le lancement échouait chez lui). Un refus du jeton est une réponse : il
-// répond, et ne nous ouvre plus rien.
-func (server *Server) handleKnownServer(w http.ResponseWriter, r *http.Request) {
-	// LA FICHE D'UN SERVEUR RELIT LE REGISTRE (chantier 106) : la page y écrit directement (son nom, changé), et la
-	// mémoire de dix secondes le montrerait encore sous l'ancien. Une relecture par ouverture de sa fiche.
-	server.serverRegistry.forget()
-	entry, ok := server.registeredByID(w, r)
-	if !ok {
-		return
-	}
-	_, err := server.copies().Check(peerOf(entry))
-	refused := errors.Is(err, remote.ErrDenied)
-	online := err == nil || refused
-
-	known := knownServer{
-		ID: entry.ID, Link: entry.Link, Hostname: entry.Hostname, Listing: server.listingOf(entry),
-		Online: &online, Refused: refused,
-	}
-	if online {
-		if resources, ok := remote.PeerResources(peerOf(entry)); ok {
-			known.Resources = resources
-		}
-	}
-
-	writeJSON(w, http.StatusOK, known)
-}
-
-// handleKnownServers — GET /api/v1/servers.
-//
-// Réservée aux MEMBRES, pas aux administrateurs, et c'est la différence avec
-// /api/v1/server-registry : ajouter un serveur est une décision de
-// machine, emprunter une console est un geste de joueur. Un membre a besoin
-// de savoir où joindre le serveur d'une console qu'on lui montre.
-//
-// Pourquoi une route plutôt que l'adresse dans l'URL de streaming : parce que
-// la page enverrait alors le jeton de compte de CE serveur à l'adresse écrite
-// dans l'URL. Une adresse forgée récolterait le jeton. L'identifiant, lui, ne
-// se résout qu'ici.
-func (server *Server) handleKnownServers(w http.ResponseWriter, r *http.Request) {
-	registered, err := server.registeredServers()
-	if err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "server_failed", "cannot read the server registry")
-		return
-	}
-
-	servers := make([]knownServer, 0, len(registered))
-	for _, entry := range registered {
-		servers = append(servers, knownServer{
-			ID: entry.ID, Link: entry.Link, Hostname: entry.Hostname, Listing: server.listingOf(entry), RelayedBy: entry.RelayedBy,
-			State: server.copies().State(peerOf(entry)),
-		})
-	}
-
-	writeJSON(w, http.StatusOK, servers)
 }

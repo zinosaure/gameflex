@@ -1,7 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { copyTextToClipboard } from "../libs/share-link.js";
-import { toast } from "../shell/Shell.jsx";
+import { toast } from "../shell/Toasts.jsx";
 import { FieldButton } from "./FieldButton.jsx";
 import { TextRow } from "./TextRow.jsx";
 

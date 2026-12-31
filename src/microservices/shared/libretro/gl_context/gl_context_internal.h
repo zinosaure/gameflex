@@ -33,6 +33,7 @@ typedef unsigned char GLubyte;
 #define GL_COLOR_BUFFER_BIT         0x00004000
 #define GL_DEPTH_BUFFER_BIT         0x00000100
 #define GL_STENCIL_BUFFER_BIT       0x00000400
+#define GL_RENDERER                 0x1F01
 
 typedef void (*PFNGENFRAMEBUFFERS)(GLsizei n, GLuint *ids);
 typedef void (*PFNBINDFRAMEBUFFER)(GLenum target, GLuint fb);
@@ -46,6 +47,7 @@ typedef void (*PFNCLEARCOLOR)(float r, float g, float b, float a);
 typedef void (*PFNCLEAR)(GLbitfield mask);
 typedef void (*PFNREADPIXELS)(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *pixels);
 typedef void (*PFNFINISH)(void);
+typedef const GLubyte *(*PFNGETSTRING)(GLenum name);
 typedef GLenum (*PFNGETERROR)(void);
 typedef void (*PFNDELETEFRAMEBUFFERS)(GLsizei n, const GLuint *ids);
 typedef void (*PFNDELETERENDERBUFFERS)(GLsizei n, const GLuint *ids);
@@ -79,6 +81,7 @@ struct gl_context {
     PFNCLEAR glClear;
     PFNREADPIXELS glReadPixels;
     PFNFINISH glFinish;
+    PFNGETSTRING glGetString;
     PFNGETERROR glGetError;
     PFNDELETEFRAMEBUFFERS glDeleteFramebuffers;
     PFNDELETERENDERBUFFERS glDeleteRenderbuffers;

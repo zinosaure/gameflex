@@ -10,11 +10,13 @@ import { markActivity } from "../../shared/activity-store.js";
 // locally which one was driving. Input is now gated where it belongs —
 // server-side, on who holds the pad — and a pad is taken by an explicit
 // POST, never inferred here.
-import { CONSOLE_GAMEPAD_ORDER, CONSOLE_PADS, CONSOLE_PROFILE_NAMES } from "../controllers/index.js";
-import { RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/Controllers.jsx";
+import { CONSOLE_PADS, CONSOLE_PROFILE_NAMES } from "../controllers/index.js";
+import { drawnButtons } from "../controllers/profile-buttons.js";
+import { RETRO_CONTROLLER_PRESET_MAP } from "../../../controllers/wires.js";
 import { useStreamexPhysicalInput } from "./use-streamex-physical-input.js";
-import { keysOfText } from "../keyboard-text.js";
-import { createPadTranslator, gameKeysOf, mappedProfile, KEYBOARD_MOUSE_CONSOLES, padMappingOf, withMouseMode } from "../pad-mapping.js";
+import { strokeOf } from "../keyboard-text.js";
+import { createMouseMode, KEYBOARD_MOUSE_CONSOLES } from "../pc-games.js";
+import MousePad from "../controllers/Mouse.jsx";
 
 // Une touche tapée par l'entrée « Clavier » : tenue ce temps-là, puis lâchée
 // ce temps-là avant la suivante — plus qu'une image à 30 images/s.
@@ -52,16 +54,12 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	// from !isWatching during a loan only (#274).
 	const { isWatching = false, drivesPad = !isWatching, onPadPress = null } = options;
 	const token = readToken();
-	// LE PROFIL DE LA CONSOLE (/profile.json), LE MAPPAGE DU JEU retenu par ce navigateur (pad-mapping.js, vide pour
-	// tout jeu qui n'en a pas), et le mode souris du menu de la partie : le profil que les manettes lisent en découle. Un
-	// jeu PC ou Steam n'y garde que ses touches (gameKeysOf, #879).
+	// LE PROFIL DE LA CONSOLE (/profile.json), que les manettes lisent : ce que chaque bouton envoie. Celui d'un jeu PC ou
+	// Steam suit la manette que le joueur a choisie, et la page le connaît (drawnButtons).
 	const pad = session.pad || session.consoleId;
 	const pcGame = KEYBOARD_MOUSE_CONSOLES.has(session.consoleId);
 	const [profile, setProfile] = useState([]);
-	const [mapping, setMapping] = useState({});
-	const [mouseMode, setMouseMode] = useState(false);
-	const effectiveMapping = useMemo(() => (mouseMode ? withMouseMode(mapping, pad) : mapping), [mapping, mouseMode, pad]);
-	const profileButtons = useMemo(() => mappedProfile(pcGame ? gameKeysOf(profile) : profile, effectiveMapping), [pcGame, profile, effectiveMapping]);
+	const profileButtons = useMemo(() => (pcGame ? drawnButtons(pad) : profile), [pcGame, pad, profile]);
 	// The page says when to connect (onConnect): once this tab's gateway
 	// viewer exists, or after its deadline (StreamingShell's gate).
 	const [connectRequested, setConnectRequested] = useState(false);
@@ -115,7 +113,7 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	}, [sendMessage]);
 
 	useEffect(() => {
-		if (!session.id) {
+		if (!session.id || pcGame) {
 			return;
 		}
 
@@ -126,7 +124,6 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 			.then((answer) => {
 				if (!cancelled) {
 					setProfile(answer.buttons || []);
-					setMapping(padMappingOf(session.consoleId, session.reference, pad));
 				}
 			})
 			.catch(() => { });
@@ -134,26 +131,28 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [session.id, session.consoleId, session.reference, pad]);
+	}, [session.id, pcGame]);
 
 	// P6 — the pads only send on CHANGE (no continuous neutral polling —
 	// see controllers/Xbox.jsx's own stick/button state guards), so a
 	// stamp here is a real human touch; the shell drains the store onto
 	// the façade WS at most once a minute.
-	//
-	// Tout passe par la TRADUCTION du mappage (pad-mapping.js createPadTranslator) : un clic, la molette, un stick qui
-	// bouge la souris ou tient des touches. Sans mappage, elle laisse tout passer tel quel.
 	const sendMessageRef = useRef(sendMessage);
 	sendMessageRef.current = sendMessage;
-	const translatorRef = useRef(null);
-	translatorRef.current ??= createPadTranslator((payload, options) => sendMessageRef.current(payload, options));
-	useEffect(() => translatorRef.current.configure(effectiveMapping), [effectiveMapping]);
-	// La page quittée, rien ne reste tenu : ni touche, ni clic, ni souris qui glisse.
-	useEffect(() => () => translatorRef.current.reset(), []);
 	const sendInput = useCallback((payload, options) => {
 		markActivity();
-		translatorRef.current.send(payload, options);
+		sendMessageRef.current(payload, options);
 	}, []);
+	// LE MODE SOURIS d'un jeu PC ou Steam (pc-games.js) : ce qu'une manette branchée et la souris à l'écran y font. La page quittée, il ne tient plus rien.
+	const mouseRef = useRef(null);
+	mouseRef.current ??= createMouseMode(sendInput);
+	useEffect(() => () => mouseRef.current.reset(), []);
+
+	// CE QUI S'ÉCRIT DANS UN CHAMP D'UNE FENÊTRE (`#1101`, screens/play/Typing.jsx), d'un trait : elle met les touches en file. `stroke` : une touche, ce qu'on
+	// tient avec elle autour (« Ctrl » et A).
+	const type = useCallback((payloads) => payloads.forEach((payload) => sendInput(payload, { ordered: true })), [sendInput]);
+	const stroke = useCallback((code, held = []) => type([...held.map((key) => `kd,${key}`), `kd,${code}`, `ku,${code}`, ...held.map((key) => `ku,${key}`)]), [type]);
+	const write = useCallback((text) => [...text].forEach((character) => type(strokeOf(character))), [type]);
 
 	// LE CLAVIER DU TÉLÉPHONE (#420). Un téléphone n'a pas de clavier à
 	// brancher, et la fenêtre « Create Profile » de Xenia ne se remplit qu'au
@@ -165,24 +164,15 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	// émulateur qui lit l'état du clavier une fois par image ne verrait pas
 	// une touche enfoncée et relâchée entre deux lectures.
 	const typeText = useCallback(async (text) => {
-		const { keys, missing } = keysOfText(text);
-		const press = (code, down) => sendInput(`${down ? "kd" : "ku"},${code}`, { ordered: true });
 		const pause = () => new Promise((resolve) => setTimeout(resolve, TYPING_STEP_MS));
-		for (const { code, shift } of [...keys, { code: "Enter", shift: false }]) {
-			if (shift) {
-				press("ShiftLeft", true);
-			}
-			press(code, true);
+		for (const strokes of [...[...text].map(strokeOf), ["kd,Enter", "ku,Enter"]]) {
+			const released = strokes.findIndex((payload) => payload.startsWith("ku,"));
+			type(released < 0 ? strokes : strokes.slice(0, released));
 			await pause();
-			press(code, false);
-			if (shift) {
-				press("ShiftLeft", false);
-			}
+			type(released < 0 ? [] : strokes.slice(released));
 			await pause();
 		}
-
-		return { missing };
-	}, [sendInput]);
+	}, [type]);
 
 	// The physical controller and the keyboard, read by the SESSION rather
 	// than by the on-screen pad. They used to live inside the pad component,
@@ -190,15 +180,14 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	// plugging one in silenced it (2026-08-25).
 	useStreamexPhysicalInput({
 		enabled: drivesPad,
-		// La manette que le jeu lit, comme le dessin (controller-layout.js) : celle d'un port, sinon de la console.
-		order: CONSOLE_GAMEPAD_ORDER[pad],
-		// SES TOUCHES (`#922`) : la correspondance réglée pour la manette virtuelle de ce dessin (la même que sur la console
-		// du téléphone : RETRO_CONTROLLER_PRESET_MAP), comme le panneau de la manette du menu de la partie. Un jeu PC ou Steam
-		// aussi (question 1 (a) de l'issue #106) : la manette vers la Xbox de sa partie, puis son préréglage, qui dit ce que
-		// fait chaque bouton dans le jeu (profileButtons).
-		controllerName: RETRO_CONTROLLER_PRESET_MAP[pad] || null,
+		// SES TOUCHES (`#922`) : la correspondance réglée pour la manette virtuelle que le jeu lit, celle de ce dessin (la même
+		// que sur la console du téléphone : RETRO_CONTROLLER_PRESET_MAP), comme le panneau de la manette du menu de la partie. Un
+		// jeu PC ou Steam aussi (question 1 (a) de l'issue #106).
+		controllerName: RETRO_CONTROLLER_PRESET_MAP[pad] || "xbox",
+		pc: pcGame,
 		profileNames: CONSOLE_PROFILE_NAMES[pad],
 		profileButtons,
+		mouse: mouseRef.current,
 		sendInput,
 		onPadPress,
 	});
@@ -221,16 +210,7 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 	const onConnect = useCallback(() => setConnectRequested(true), []);
 	const onDisconnect = useCallback(() => { }, []);
 
-	// P4 — contract actions the shell triggers; the request messages ride
-	// the child, as intents (sessionSend), so the hook only carries the platform-
-	// side follow-ups.
-	const onSlotGiveaway = useCallback(() => {
-		// No-op by design: the queue moved the seat, and this tab's socket
-		// stays as it is — nothing to tear down (unlike retro's relay, the
-		// child never needs a cedeslot message from this side anymore).
-	}, []);
-	const hasFreeSlots = useCallback(() => session.openSlots ?? 0, [session.openSlots]);
-	const onMonitoringResource = useCallback((open, powerOnly = false) => {
+	const onMonitoringResource = useCallback((open) => {
 		// eslint-disable-next-line react-hooks/rules-of-hooks -- PlayShell appelle ce relevé à chaque rendu, sans condition
 		const { serverStatus, devicePower } = useSessionStats({
 			platform: "streamex",
@@ -242,7 +222,6 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 			setStatsMonitoring,
 			intervalMs: 5000,
 			open,
-			powerOnly,
 		});
 		// `.data` — ET PAS L'ENVELOPPE. Le kernel répond `{success, data}` :
 		// étaler la réponse entière donnait un objet à deux clés dont aucune
@@ -271,8 +250,6 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 		onConnect,
 		onLeave: () => { },
 		onDisconnect,
-		onSlotGiveaway,
-		hasFreeSlots,
 		onMonitoringResource,
 		title: session.title,
 		// The video surface belongs to the page now (SessionStream) — no ref,
@@ -387,11 +364,15 @@ export function useStreamexInput({ screenRef, session, t, options = {} }) {
 			touch: drivesPad ? { send: sendTouch } : null,
 			// L'entrée « Clavier » du menu (#420) — celui qui tient une
 			// manette seulement, comme la souris.
-			keyboard: drivesPad ? { typeText } : null,
-			// LE MODE SOURIS d'un jeu PC ou Steam (le porteur, 2026-12-05 : « un mode souris où le stick droit bouge la
-			// souris » ; KEYBOARD_MOUSE_CONSOLES), allumé depuis le menu de la partie : le stick droit bouge la souris, R3
-			// clique à gauche, L3 à droite (withMouseMode, #878).
-			mouseMode: drivesPad && KEYBOARD_MOUSE_CONSOLES.has(session.consoleId) ? { set: setMouseMode } : null,
+			keyboard: drivesPad ? { typeText, stroke, write } : null,
+			// L'INSTALLATION EN PLUSIEURS ÉTAPES (`#1103`) : passer à celle d'après, sans attendre la fin de celle-ci (son numéro).
+			nextStep: drivesPad && pcGame ? (number) => sendInput(`ns,${number}`, { ordered: true }) : null,
+			// LE MODE SOURIS d'un jeu PC ou Steam (KEYBOARD_MOUSE_CONSOLES), allumé depuis le menu de la partie, ou d'office pour installer. La manette dessinée
+			// devient alors une souris (`#1100`) ; `openKeyboard` : ce que fait son bouton « Clavier ».
+			mouseMode: drivesPad && pcGame ? {
+				set: mouseRef.current.set,
+				drawn: (openKeyboard) => <MousePad point={mouseRef.current.point} sendInput={sendInput} openKeyboard={openKeyboard} />,
+			} : null,
 		},
 	};
 }

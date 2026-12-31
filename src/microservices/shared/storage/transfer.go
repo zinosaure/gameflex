@@ -14,7 +14,9 @@ package storage
 // un serveur muet l'est tout de suite.
 
 import (
+	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"time"
@@ -38,6 +40,61 @@ func NewTransferClient() *http.Client {
 			MaxIdleConnsPerHost:   4,
 		},
 	}
+}
+
+// OpenAt — un fichier d'une source, à partir de `offset`. L'appelant ferme.
+func OpenAt(source Opener, path string, offset int64) (io.ReadCloser, error) {
+	if resumer, ok := source.(Resumer); ok && offset > 0 {
+		return resumer.OpenAt(path, offset)
+	}
+	body, err := source.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return Forward(body, offset)
+}
+
+// Forward — un contenu ouvert à son début, amené à `offset` : déplacé quand il
+// le permet, sinon lu jusque-là. Fermé si l'on n'y arrive pas.
+func Forward(body io.ReadCloser, offset int64) (io.ReadCloser, error) {
+	if offset == 0 {
+		return body, nil
+	}
+	if seeker, ok := body.(io.Seeker); ok {
+		if at, err := seeker.Seek(offset, io.SeekStart); err == nil && at == offset {
+			return body, nil
+		}
+	}
+	if _, err := io.CopyN(io.Discard, body, offset); err != nil {
+		body.Close()
+
+		return nil, err
+	}
+
+	return body, nil
+}
+
+// AskFrom — demander un fichier à partir de `offset` (`Range`) ; le lire avec
+// AnsweredFrom.
+func AskFrom(request *http.Request, offset int64) {
+	if offset > 0 {
+		request.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+}
+
+// AnsweredFrom — le contenu rendu, à partir de `offset`, avec la taille que la
+// réponse annonce : la demander séparément voulait dire lister le dossier
+// parent avant chaque téléchargement. Un serveur qui ignore `Range` répond 200
+// et le fichier entier : on lit jusque-là.
+func AnsweredFrom(response *http.Response, offset int64) (io.ReadCloser, error) {
+	if response.StatusCode != http.StatusPartialContent {
+		if _, err := Forward(response.Body, offset); err != nil {
+			return nil, err
+		}
+	}
+
+	return WithSize(response.Body, response.ContentLength), nil
 }
 
 // SizedReadCloser — un flux qui sait ce qu'il pèse.
@@ -64,10 +121,16 @@ func WithSize(body io.ReadCloser, size int64) SizedReadCloser {
 	return sizedBody{ReadCloser: body, size: size}
 }
 
-// SizeOf — ce que ce flux annonce, ou -1.
+// SizeOf — ce que ce flux annonce : sa réponse (WebDAV, kDrive), ou le fichier
+// ouvert (Samba, SFTP, le disque) ; -1 sinon.
 func SizeOf(body io.ReadCloser) int64 {
 	if sized, ok := body.(SizedReadCloser); ok {
 		return sized.Size()
+	}
+	if file, ok := body.(interface{ Stat() (fs.FileInfo, error) }); ok {
+		if info, err := file.Stat(); err == nil && !info.IsDir() {
+			return info.Size()
+		}
 	}
 
 	return -1

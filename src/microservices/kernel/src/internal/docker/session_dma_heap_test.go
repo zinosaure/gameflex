@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gameflex/consoles"
 	"gameflex/kernel/internal/config"
 )
 
@@ -26,17 +27,17 @@ func TestSessionDmaHeapDevicesOnlyWhenTheHostHasIt(t *testing.T) {
 	}
 }
 
-// CE QU'UN PORT DE LA PS5 MONTE (chantier 91) : les jeux de la PS5 en lecture seule, son dossier par compte, et — le
+// CE QU'UN JEU PS5 PORTÉ MONTE (chantier 91, `#1102`) : les jeux de la PS5 en lecture seule, le dossier du port par compte, et — le
 // port rendu par Kyty — les sauvegardes et les shaders de la PS5 du compte, ceux que l'émulateur monte : la même
 // partie et les mêmes shaders d'un côté et de l'autre.
-func TestAPS5PortMountsTheSavesAndShadersOfThePS5(t *testing.T) {
+func TestAPortedPS5GameMountsTheSavesAndShadersOfThePS5(t *testing.T) {
 	configuration := config.Config{StorageHostDir: "/hote"}
-	emulator, ok := streamexEmulatorFor("ps5", "AstroHybrid (streamex)")
+	emulator, ok := streamexEmulatorFor(consoles.PortsID, "AstroHybrid (streamex)")
 	if !ok {
-		t.Fatal("le port n'est pas un émulateur de la PS5")
+		t.Fatal("aucune image ne fait tourner ce port")
 	}
 	targets := map[string]string{}
-	for _, mounted := range portMounts(configuration, SpawnSpec{Console: "ps5", Username: "gino"}, emulator) {
+	for _, mounted := range portMounts(configuration, SpawnSpec{Console: consoles.PortsID, GameConsole: "ps5", Username: "gino"}, emulator) {
 		targets[mounted.Target] = mounted.Source
 	}
 	for target, source := range map[string]string{
@@ -51,7 +52,7 @@ func TestAPS5PortMountsTheSavesAndShadersOfThePS5(t *testing.T) {
 	}
 }
 
-// LES PARTIES QUE KYTY REND ont le tas : la PS5, par son émulateur ou son port (chantiers 89, 91).
+// LES PARTIES QUE KYTY REND ont le tas : les jeux PS5, par leur émulateur ou un port (chantiers 89, 91).
 func TestOnlyKytySessionsGetTheDmaHeap(t *testing.T) {
 	for console, want := range map[string]bool{"ps5": true, "ps4": false, "switch": false} {
 		if got := sessionRendersWithKyty(console); got != want {

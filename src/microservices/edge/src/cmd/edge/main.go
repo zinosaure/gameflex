@@ -54,7 +54,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           handler,
+		Handler:           webpage.Compress(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

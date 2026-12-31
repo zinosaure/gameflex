@@ -108,7 +108,10 @@ const INTERNAL = /\b(streamex|listing|kernel|compose|webrtc|libretro|turnip|adre
 const WHO = /ici, on voit|here you see|c'est l'administrateur qui|administrateur de là-bas doit|administrator over there must/i;
 // `\b` ne connaît que l'ASCII : « Requêtes » y finirait sur le mot « tes ». Les limites se disent en lettres Unicode.
 const TU = /(?<!\p{L})(tu|toi|ton|ta|tes)(?!\p{L})|\p{L}+(es|is)-(en|le|la|les|moi)(?!\p{L})/iu;
-const rules = { phrases: 0, longueur: 0, "qui-fait-quoi": 0, tutoiement: 0, "nom-interne": 0, renvoi: 0 };
+// Le tiret long entre deux mots (« Mario — Nintendo 64 ») : le deux-points, une virgule ou des parenthèses le remplacent.
+// Un « — » seul, qui tient la place d'une valeur absente, n'en est pas un.
+const LONG_DASH = /\s—\s|^—\s|\s—$/;
+const rules = { phrases: 0, longueur: 0, "qui-fait-quoi": 0, tutoiement: 0, "nom-interne": 0, renvoi: 0, "tiret-long": 0 };
 const advise = (rule, language, key, text) => {
     rules[rule]++;
     console.log(`AVIS ${rule} ${language} ${key} : ${text.length > 140 ? `${text.slice(0, 137)}…` : text}`);
@@ -136,6 +139,9 @@ LANGUAGES.forEach((language, index) => {
         if (INTERNAL.test(text)) {
             advise("nom-interne", language, key, text);
         }
+        if (LONG_DASH.test(text)) {
+            advise("tiret-long", language, key, text);
+        }
         for (const path of text.matchAll(new RegExp(`${settings}((?: › [^›.,;:)—]+)+)`, "g"))) {
             const unknown = path[1].split(" › ").slice(1).map((part) => part.trim()).filter((part) => !labels.has(part));
 
@@ -150,6 +156,19 @@ LANGUAGES.forEach((language, index) => {
         }
     }
 });
+
+// LE MÊME TIRET, ÉCRIT DANS LE CODE : « `${titre} — ${état}` » n'est dans aucun fichier de langue (le nom d'une sauvegarde dans
+// sa fenêtre de confirmation, trouvé le 2026-12-27). Les commentaires et les messages de la console ne s'affichent pas ; le
+// catalogue des modèles est une page du développeur.
+const CODE_DASH = /(["'`])(?:(?!\1)[^\n])*\s—\s(?:(?!\1)[^\n])*\1/;
+for (const file of files.filter((name) => !name.includes(`admin${path.sep}templates`) && !name.startsWith(`skeleton${path.sep}`))) {
+    const lines = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, "")).split("\n");
+    lines.forEach((line, index) => {
+        if (CODE_DASH.test(line.replace(/(^|\s)\/\/.*$/, "")) && !/console\.|logThrottled|new Error\(/.test(lines.slice(Math.max(0, index - 4), index + 1).join(" "))) {
+            advise("tiret-long", "code", `${file}:${index + 1}`, line.trim());
+        }
+    });
+}
 
 console.log(`${checked} clé(s) vérifiée(s) dans ${files.length} fichier(s) — ${missing} manquante(s)`);
 console.log(`Règles d'écriture : ${Object.entries(rules).map(([rule, count]) => `${rule} ${count}`).join(", ")} (avis, sans échec)`);

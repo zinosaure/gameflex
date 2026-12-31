@@ -197,8 +197,8 @@ func TestRemoteplayLaunchCarriesTheChosenStream(t *testing.T) {
 			if body.HostID != "192.168.1.12" {
 				t.Fatalf("hostId = %q", body.HostID)
 			}
-			if err := server.askRemoteplayHandshake("id_60aac685aa380173dbdb4cc2fa7dc2c0", 9601, "claude", body.remoteplayStream); err != nil {
-				t.Fatalf("poignée de main : %v", err)
+			if wantsPasscode, err := server.askRemoteplayHandshake("id_60aac685aa380173dbdb4cc2fa7dc2c0", 9601, "claude", body.remoteplayStream); err != nil || wantsPasscode {
+				t.Fatalf("poignée de main : %v (code demandé : %v)", err, wantsPasscode)
 			}
 
 			stream, ok := handshake["stream"].(map[string]any)

@@ -108,14 +108,14 @@ func TestAPCGameKeepsTheEmulatorOfItsInstallation(t *testing.T) {
 	const wukong, fc = "02c4079c-119d-5a12-b91b-a990c171807a", "b7003154-6908-51f6-8fd4-c32dbc14765e"
 	at := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
 
-	if err := writePCInstallPatch(store, "", "", wukong, "Black Myth Wukong", emuparams.Choices{}, at); err != nil {
+	if err := writePCInstallPatch(store, "", "", wukong, "Black Myth Wukong", emuparams.Choices{}, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	if got := PCInstalledCores(root, nil, []string{wukong, fc}); got[wukong] != "Wine (streamex)" || len(got) != 1 {
 		t.Fatalf("installé sans émulateur demandé : %v, attendu Wine pour lui seul", got)
 	}
 	choices := emuparams.Choices{Values: map[string]any{"windowsVersion": "win11"}}
-	if err := writePCInstallPatch(store, "Proton (streamex)", "", wukong, "Black Myth Wukong", choices, at); err != nil {
+	if err := writePCInstallPatch(store, "Proton (streamex)", "", wukong, "Black Myth Wukong", choices, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	if got := PCInstalledCores(root, nil, []string{wukong}); got[wukong] != "Proton (streamex)" {
@@ -126,7 +126,7 @@ func TestAPCGameKeepsTheEmulatorOfItsInstallation(t *testing.T) {
 		!strings.Contains(string(content), "Installed with Proton (streamex) on 2026-12-09") {
 		t.Fatalf("le correctif : %s %v", content, err)
 	}
-	if err := writePCInstallPatch(store, "Absent (streamex)", "", fc, "FC 27", emuparams.Choices{}, at); err == nil {
+	if err := writePCInstallPatch(store, "Absent (streamex)", "", fc, "FC 27", emuparams.Choices{}, nil, at); err == nil {
 		t.Fatal("un émulateur sans paramètres")
 	}
 }

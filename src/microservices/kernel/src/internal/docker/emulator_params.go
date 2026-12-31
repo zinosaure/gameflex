@@ -159,13 +159,13 @@ func PCInstalledCores(root string, patchDirs []string, references []string) map[
 }
 
 // WritePCInstallPatch — le correctif du jeu PC `reference` (`title`) à son installation, dans la bibliothèque :
-// l'émulateur de `core`, et son préréglage avec les choix de l'installation.
-func WritePCInstallPatch(core, engine, reference, title string, choices emuparams.Choices) error {
+// l'émulateur de `core`, son préréglage avec les choix de l'installation, et ses étapes (`steps`, depuis la source du jeu ; aucune pour un seul programme).
+func WritePCInstallPatch(core, engine, reference, title string, choices emuparams.Choices, steps []string) error {
 	return writePCInstallPatch(emuparams.Store{Root: config.StorageDir, AfterWrite: storage.AdoptParentOwner}, core, engine,
-		reference, title, choices, time.Now())
+		reference, title, choices, steps, time.Now())
 }
 
-func writePCInstallPatch(store emuparams.Store, core, engine, reference, title string, choices emuparams.Choices, at time.Time) error {
+func writePCInstallPatch(store emuparams.Store, core, engine, reference, title string, choices emuparams.Choices, steps []string, at time.Time) error {
 	// Sans cœur demandé, la partie prend le premier de la console (streamexEmulatorFor) : le correctif aussi.
 	if cores := StreamexCores("pc"); core == "" && len(cores) > 0 {
 		core = cores[0]
@@ -177,5 +177,5 @@ func writePCInstallPatch(store emuparams.Store, core, engine, reference, title s
 	description := fmt.Sprintf("Installed with %s on %s: every launch of this game uses this emulator and these settings; "+
 		"installing it again rewrites them.", core, at.Format("2006-01-02"))
 
-	return store.InstallPatch(ref, engine, reference, title, description, choices)
+	return store.InstallPatch(ref, engine, reference, title, description, choices, steps)
 }

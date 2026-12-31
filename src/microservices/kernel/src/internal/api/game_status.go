@@ -426,10 +426,10 @@ func (server *Server) gamesHere(ctx context.Context, consoleID string) map[strin
 
 // ── Le listing ─────────────────────────────────────────────────────────
 
-// refreshConsoleRoms — les jeux d'UNE console dans le listing de ce serveur,
-// avec leurs signalements : ce que les amis recopient. Le fichier des statuts
-// est déjà écrit ; le listing se refait sous son verrou, après lui, et un
-// « Rescan all » qui croise relit donc le fichier à jour.
+// refreshConsoleRoms — les jeux d'UNE console dans le listing de ce serveur (et de celle qui les montre aussi, « PC (Ports) »),
+// avec leurs signalements : ce que les amis recopient, s'ils ont changé. Le
+// fichier des statuts est déjà écrit ; le listing se refait sous son verrou,
+// après lui, et un « Rescan all » qui croise relit donc le fichier à jour.
 func (server *Server) refreshConsoleRoms(consoleID string) {
 	selfMu.Lock()
 	defer selfMu.Unlock()
@@ -440,9 +440,16 @@ func (server *Server) refreshConsoleRoms(consoleID string) {
 
 		return
 	}
-	items := romItems(server.selfRoots(), consoleID)
-	if err := listing.SaveConsoleSection(listingCacheDir, listing.SelfKey, listing.Roms, consoleID, items, time.Now()); err != nil {
-		slog.Warn("self listing not refreshed", "console", consoleID, "error", err)
+	roots := server.selfRoots()
+	retro_files.RefreshCatalog(roots.Roms)
+	for _, shown := range consoles.WithShowing([]string{consoleID}) {
+		changed, err := listing.UpdateConsole(listingCacheDir, listing.SelfKey, listing.Roms, shown, romItems(roots, shown), time.Now())
+		if err != nil {
+			slog.Warn("self listing not refreshed", "console", shown, "error", err)
+		}
+		if changed {
+			server.gamesChanged.Mark(shown)
+		}
 	}
 	server.rememberSelfListing()
 }

@@ -100,15 +100,10 @@ var (
 // relevé le 2026-09-15). Faux ici, et l'appelant dit que l'image n'est pas
 // installée.
 func (dockerClient *Client) EnsureImageBuilt(imageName string) bool {
-	target, ok := buildTargets[imageName]
+	target, ok := buildRecipe(imageName)
 	if !ok {
-		slog.Warn("session image not installed — no build recipe here, pull or build it with docker compose",
+		slog.Warn("session image not installed — this installation cannot build it, pull it with docker compose",
 			"image", imageName)
-		return false
-	}
-	if _, err := os.Stat(target.context); err != nil {
-		slog.Warn("session image not installed — this installation has no build context, pull or build it with docker compose",
-			"image", imageName, "context", target.context)
 		return false
 	}
 
@@ -123,6 +118,17 @@ func (dockerClient *Client) EnsureImageBuilt(imageName string) bool {
 	}()
 
 	return true
+}
+
+// buildRecipe — de quoi construire cette image ici : sa recette, et les sources qu'elle demande (la pile de dev).
+func buildRecipe(imageName string) (buildTarget, bool) {
+	target, ok := buildTargets[imageName]
+	if !ok {
+		return buildTarget{}, false
+	}
+	_, err := os.Stat(target.context)
+
+	return target, err == nil
 }
 
 // buildOnce runs buildImage for imageName, or — if another goroutine is

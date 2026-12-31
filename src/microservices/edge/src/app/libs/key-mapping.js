@@ -1,12 +1,13 @@
 import { deleteKeyMapping, saveKeyMapping } from "./api.js";
-import { AUTO_MAP_CONTROLLERS, defaultMappingForController } from "../engine/controllers/default-mapping.js";
+import { MAPPING_VERSION } from "../engine/controllers/former-mapping.js";
+import { CONTROLLER_PRESETS } from "../engine/controllers/presets.js";
 import { padButtons } from "../engine/libs/gamepad-preferences.js";
+import { connectedGamepads } from "../engine/libs/key-mapping.js";
 
-// LA CORRESPONDANCE DES TOUCHES D'UNE MANETTE PHYSIQUE (libs/key-mapping.js de la webapp) : pour un
-// appareil (`gamepad.id`) et une manette virtuelle, `{ "<bouton ou accord>": "<nom du bouton virtuel>" }`,
-// gardée sur le compte (`/key-mapping`, le service des comptes) — elle vaut donc aussi pour les parties
-// que la webapp ouvre. Les correspondances par défaut (« Auto ») sont celles du moteur, lues dans
-// son propre fichier (engine/controllers/default-mapping.js).
+// CE QU'UN JOUEUR RÈGLE LUI-MÊME DES BOUTONS D'UNE MANETTE PHYSIQUE, OU DU CLAVIER : pour un appareil (`gamepad.id`) et une
+// manette virtuelle, `{ "<bouton ou accord>": "<nom du bouton virtuel>" }`, gardé sur le compte (`/key-mapping`, le service
+// des comptes). Seulement ce qui diffère : le reste suit la table par défaut, qui s'adapte à la console et à la manette
+// (engine/controllers/default-mapping.js, chantier 112).
 
 // L'IDENTIFIANT DU CLAVIER, celui d'une manette, les manettes branchées : ceux du moteur (engine/libs/key-mapping.js),
 // une seule définition — les Réglages et une partie reconnaissent un appareil de la même façon, sinon une correspondance
@@ -16,27 +17,20 @@ import { padButtons } from "../engine/libs/gamepad-preferences.js";
 export { connectedGamepads, gamepadDeviceId, getKeyboardDeviceId as keyboardDeviceId, loadKeyMapping } from "../engine/libs/key-mapping.js";
 export { deleteKeyMapping };
 
-// Lier un bouton virtuel à une entrée : celle qu'il avait part, l'entrée prend ce seul bouton.
+// Lier un bouton virtuel à une entrée : celle qu'on lui avait réglée part, l'entrée prend ce seul bouton. `v` : la version de ce
+// qui s'enregistre (former-mapping.js convertit les autres).
 export function remapKey(mapping, deviceId, deviceType, controllerName, buttonName, input) {
     const next = Object.fromEntries(Object.entries(mapping).filter(([, name]) => name !== buttonName));
     next[input] = buttonName;
 
-    return { mapping: next, saved: saveKeyMapping(deviceId, deviceType, controllerName, next) };
+    return { mapping: next, saved: saveKeyMapping(deviceId, deviceType, controllerName, { ...next, v: MAPPING_VERSION }) };
 }
 
-// « Auto » : la correspondance par défaut, pour chaque manette virtuelle qui en a une. Le nombre écrit.
-export async function applyAutoMapping(deviceId, deviceType = "gamepad") {
-    let applied = 0;
+// « Auto » : la table par défaut, pour toutes les manettes virtuelles — ce qu'on avait réglé s'oublie. Faux si une n'a pas pu.
+export async function applyAutoMapping(deviceId) {
+    const answers = await Promise.all(Object.keys(CONTROLLER_PRESETS).map((controllerName) => deleteKeyMapping(deviceId, controllerName)));
 
-    for (const controllerName of AUTO_MAP_CONTROLLERS) {
-        const mapping = defaultMappingForController(controllerName);
-
-        if (mapping && (await saveKeyMapping(deviceId, deviceType, controllerName, mapping)).ok) {
-            applied += 1;
-        }
-    }
-
-    return applied;
+    return answers.every((answer) => answer.ok);
 }
 
 // ÉCOUTER UN ACCORD AU CLAVIER : les touches enfoncées ensemble (« ControlLeft+KeyA »), finies au
@@ -83,9 +77,8 @@ export function captureKeyboardChord({ onChange, onDone, idleMs = 8000 }) {
     return stop;
 }
 
-// ÉCOUTER UN BOUTON sur une manette, tel qu'elle l'envoie — sans l'échange A/B ni les rôles (#105 : le bouton qui joue
-// Home, M1 ou M2) : le premier appuyé, rendu à son relâchement (`onDone(rang)`) ; rien pendant `idleMs` :
-// `onDone(null)`. Rend de quoi l'arrêter.
+// ÉCOUTER UN BOUTON sur une manette, tel qu'elle l'envoie, sans les rôles (#105 : le bouton qui joue Home, M1 ou M2) : le
+// premier appuyé, rendu à son relâchement (`onDone(rang)`) ; rien pendant `idleMs` : `onDone(null)`. Rend de quoi l'arrêter.
 export function captureGamepadButton(gamepadIndex, { onDone, idleMs = 8000 }) {
     const started = performance.now();
     let raf = 0;
@@ -124,6 +117,34 @@ export function captureGamepadButton(gamepadIndex, { onDone, idleMs = 8000 }) {
     raf = requestAnimationFrame(check);
 
     return () => cancelAnimationFrame(raf);
+}
+
+// LES APPUIS DE TOUTES LES MANETTES (`#949`) : chaque bouton qui s'enfonce, sa manette et son heure. Réglages › Manettes ›
+// Manettes connectées relie le dernier à la manette Bluetooth que la machine a lue au même appui. Ce qui est enfoncé au
+// départ (le bouton qui a lancé l'écoute) ne compte pas ; une manette que le navigateur révèle par cet appui, si. Rend
+// `{ presses, stop }`.
+export function watchPadPresses() {
+    const pressed = (button) => Boolean(button?.pressed) || (typeof button?.value === "number" && button.value > 0.5);
+    const read = (pad) => Array.from(pad.buttons || []).map(pressed);
+    const previous = new Map(connectedGamepads().map((pad) => [pad.index, read(pad)]));
+    const presses = [];
+    let raf = 0;
+
+    const check = () => {
+        for (const pad of connectedGamepads()) {
+            const was = previous.get(pad.index) || [];
+            const now = read(pad);
+
+            if (now.some((down, at) => down && !was[at])) {
+                presses.push({ index: pad.index, id: pad.id, at: performance.now() });
+            }
+            previous.set(pad.index, now);
+        }
+        raf = requestAnimationFrame(check);
+    };
+    raf = requestAnimationFrame(check);
+
+    return { presses: () => [...presses], stop: () => cancelAnimationFrame(raf) };
 }
 
 // ÉCOUTER UN ACCORD sur une manette : chaque bouton enfoncé s'ajoute (« 4+5 ») ; l'accord est fini

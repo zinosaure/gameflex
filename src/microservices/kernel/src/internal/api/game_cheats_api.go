@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
-
 	"gameflex/consoles"
 	"gameflex/kernel/internal/auth"
 	"gameflex/kernel/internal/docker"
@@ -69,7 +67,8 @@ func (server *Server) handleGameCheatsDownload(w http.ResponseWriter, r *http.Re
 	}
 	defer cheats.LockFolder(dir)()
 
-	contents, err := metadata.LibretroCheats(r.Context(), roots.Server, consoleID, gamePath, reference)
+	contents, err := metadata.LibretroCheats(r.Context(), roots.Server, consoleID, gamePath, reference,
+		server.playedCopy(r.Context(), auth.Username(r.Context()), consoleID, reference, gamePath, r.URL.Query().Get("language")))
 	if errors.Is(err, metadata.ErrNoCheats) {
 		writeErrorCode(w, http.StatusNotFound, "no_cheats", "libretro-database has no cheats for this version of the game")
 
@@ -157,7 +156,7 @@ func (server *Server) downloadPeerCheats(w http.ResponseWriter, r *http.Request,
 // chaque code (cheats.Lent). Le jeu se désigne par son `gameId`, que le dossier porte : un jeu sans codes prête une liste
 // vide. En lecture seule.
 func (server *Server) handleFederationCheats(w http.ResponseWriter, r *http.Request) {
-	consoleID, gameKey := chi.URLParam(r, "consoleId"), chi.URLParam(r, "gameId")
+	consoleID, gameKey := r.PathValue("consoleId"), r.PathValue("gameId")
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 

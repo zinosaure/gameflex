@@ -46,7 +46,7 @@ import (
 	"time"
 	"unicode"
 
-	"gameflex/storage"
+	"gameflex/libretro/discs"
 )
 
 // libretroDatabaseBase — le dossier `metadat/` du dépôt ; remplaçable dans un
@@ -125,7 +125,7 @@ func libretroDatabaseText(ctx context.Context, cacheRoot, consoleID, gameKey str
 	}
 	serials := []string{}
 	for _, name := range gameNames {
-		serials = append(serials, storage.SerialsIn(name)...)
+		serials = append(serials, discs.SerialsIn(name)...)
 	}
 
 	// Les identifiants d'abord, sur tous les systèmes de la console : un nom
@@ -227,7 +227,7 @@ func (index *databaseIndex) cachedFranchise(gameName string) string {
 	}
 
 	franchise := ""
-	if entry := index.byIdentifier(0, false, storage.SerialsIn(gameName)); entry != nil {
+	if entry := index.byIdentifier(0, false, discs.SerialsIn(gameName)); entry != nil {
 		franchise = entry.franchise
 	} else if entry := index.byGameName(gameName); entry != nil {
 		franchise = entry.franchise

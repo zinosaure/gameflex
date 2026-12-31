@@ -14,6 +14,7 @@
 // Par défaut — donc dans un navigateur — tout est disponible : c'est le
 // comportement d'aujourd'hui, et rien ne bouge.
 
+import { ask } from "./ask.js";
 import { CLIENT } from "./client.js";
 
 export const WEB_DEFAULTS = {
@@ -60,10 +61,10 @@ export const WEB_DEFAULTS = {
     // faux seulement tant que le service des comptes de l'hôte n'est pas ouvert.
     issuesCatalogTokens: true,
 
-    // CETTE PAGE S'OUVRE-T-ELLE SUR LE COMPTE DU PROPRIÉTAIRE, sans connexion ? GameFlex OS, la clé USB (chantier 93 ; le
-    // porteur, 2026-11-30 : « Oui, comme une console ») : son hôte le déclare à la seule page de la machine, qui prend
-    // alors le jeton du propriétaire (Login.jsx) ; un invité du réseau se connecte toujours.
-    ownerSignIn: false,
+    // LA MACHINE SE SOUVIENT-ELLE DE SA SESSION ? GameFlex OS (chantier 93 ; le porteur, 2026-11-30 : « Oui, comme une
+    // console ») : il s'ouvre sur le compte qui s'y est connecté en dernier, sans son mot de passe, et sur la connexion quand on
+    // s'en est déconnecté (`#975`). Son hôte le déclare à la seule page de la machine ; un invité du réseau se connecte toujours.
+    consoleSession: false,
 
     // SEUL UN ADMINISTRATEUR LANCE ? Sur un serveur, non : tout compte y lance
     // une partie, une à la fois. Sur un téléphone, oui (décidé le 2026-10-08,
@@ -93,9 +94,9 @@ export const WEB_DEFAULTS = {
     // « Désactiver mon compte » dans Réglages › Profil : partout, sauf sur le PC et GameFlex OS, que leur hôte le dit
     // faux (`#978`) — la machine s'ouvre sur son compte.
     deactivateSelf: true,
-    // Par les fenêtres de l'application plutôt que par le SDK Cast de Chrome, qu'elles n'ont pas (#124) : la page leur
-    // parle par le lien réservé `gameflex://cast` (cast.js) — la WebView du téléphone caste par Android, la fenêtre du
-    // PC ouvre Chrome. Déclaré par requête, chez elles comme chez un serveur rejoint — comme `appHomeLink`.
+    // Par la WebView du téléphone plutôt que par le SDK Cast de Chrome, qu'elle n'a pas (#124) : la page lui parle par le
+    // lien réservé `gameflex://cast` (cast.js), et elle caste par Android. Déclaré par requête, chez elle comme chez un
+    // serveur rejoint — comme `appHomeLink`. La fenêtre du PC n'a plus de cast du tout (`castToTv` faux, `#979`).
     castLink: false,
     // La page rend-elle le son, et peut-elle donc le couper ? Sur un
     // appareil, c'est le haut-parleur qui joue la partie — couper la page ne
@@ -113,6 +114,9 @@ export const WEB_DEFAULTS = {
     // pour de bon ; à défaut on retombe sur une rotation CSS qui ne tourne
     // que la vidéo, laissant le menu droit et le cadre hors de l'écran.
     screenOrientation: false,
+    // LA PLUS GRANDE IMAGE QUE CET APPAREIL SUIT (« 720p »), quand il ne suit pas toute l'échelle du flux (`#1085`) : un Raspberry Pi 4, que
+    // son hôte déclare à sa seule page. Vide : rien à en dire. Lue par `skipsFrames`.
+    decodesUpTo: "",
     // L'hôte donne-t-il la batterie et la chaleur du TÉLÉPHONE QU'ON TIENT
     // (sujet `power/…`) ? Le kernel du téléphone, à sa propre WebView
     // seulement (2026-10-29). C'est aussi « sommes-nous dans l'application » :
@@ -192,6 +196,9 @@ export const WEB_DEFAULTS = {
     // au client de la fédération, ni le Catalogue de Réglages › Ce serveur, qui télécharge par le navigateur (#865), ni
     // Google Cast (#868).
     consoleWindow: false,
+    // LE NOM BLUETOOTH D'UNE MANETTE (`#949`) : la machine lit ses manettes Bluetooth (GameFlex OS, l'AppImage) et cette page
+    // est la sienne ; Réglages › Manettes › Manettes connectées propose de les reconnaître.
+    controllerNames: false,
 };
 
 // CE QUE DÉCLARE LE CLIENT DE LA FÉDÉRATION, à la place de son hôte : il n'en a pas. Rien de ce qui demande un kernel ou un
@@ -259,7 +266,7 @@ export async function refreshCapabilities() {
     }
 
     try {
-        const response = await fetch("/api/v1/capabilities", { cache: "no-store" });
+        const response = await ask("/api/v1/capabilities", { cache: "no-store" });
         const declared = response.ok ? (await response.json())?.capabilities : null;
 
         if (declared && typeof declared === "object") {
@@ -286,6 +293,11 @@ export function brandName(edition = capabilities().edition) {
 export function can(name) {
     return !!capabilities()[name];
 }
+
+/** Une taille de flux que cet appareil ne suit pas (`decodesUpTo`) : son image saute. « Résolution de la console » n'en est jamais une. */
+export const skipsFrames = (resolution) => parseInt(resolution, 10) > (parseInt(capabilities().decodesUpTo, 10) || Infinity);
+/** Ce qui le dit sous la taille choisie : dans les réglages du flux et dans le menu d'une partie. */
+export const skipsFramesNote = (resolution, t) => (skipsFrames(resolution) ? t("gear.skipsFrames", { resolution: capabilities().decodesUpTo }) : null);
 
 /**
  * CE QUI SE TOUCHE À L'ÉCRAN A LIEU D'ÊTRE — partout, sauf sur l'écran de GameFlex OS sans dalle tactile : on y joue à

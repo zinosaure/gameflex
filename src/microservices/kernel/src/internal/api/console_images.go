@@ -77,9 +77,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"gameflex/consoles"
+	"gameflex/federation"
 	"gameflex/metadata"
 	"gameflex/storage/remote"
 )
@@ -118,7 +117,7 @@ func serveChangingImage(w http.ResponseWriter, r *http.Request, path string) {
 }
 
 func (server *Server) handleConsoleImage(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
 
 	path, err := metadata.ConsoleImage(r.Context(), server.storageRoot, consoleID, width)
@@ -139,7 +138,7 @@ func (server *Server) handleConsoleImage(w http.ResponseWriter, r *http.Request)
 }
 
 func (server *Server) handleConsoleImageSource(w http.ResponseWriter, r *http.Request) {
-	source, err := metadata.ConsoleImageAttribution(server.storageRoot, chi.URLParam(r, "consoleId"))
+	source, err := metadata.ConsoleImageAttribution(server.storageRoot, r.PathValue("consoleId"))
 	switch {
 	case errors.Is(err, metadata.ErrUnknownConsole):
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
@@ -158,7 +157,7 @@ func (server *Server) handleConsoleImageSource(w http.ResponseWriter, r *http.Re
 // handleConsoleImageUpload — le corps de la requête EST l'image (PNG, JPEG
 // ou WebP), reconnue à son contenu.
 func (server *Server) handleConsoleImageUpload(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	content, ok := readConsoleImageBody(w, r)
 	if !ok {
 		return
@@ -185,7 +184,7 @@ func (server *Server) handleConsoleImageUpload(w http.ResponseWriter, r *http.Re
 }
 
 func (server *Server) handleConsoleImageDelete(w http.ResponseWriter, r *http.Request) {
-	err := metadata.RemoveManualConsoleImage(server.storageRoot, chi.URLParam(r, "consoleId"))
+	err := metadata.RemoveManualConsoleImage(server.storageRoot, r.PathValue("consoleId"))
 	switch {
 	case errors.Is(err, metadata.ErrUnknownConsole):
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
@@ -203,7 +202,7 @@ const backgroundSeedWait = 8 * time.Second
 
 // handleConsoleBackgrounds — GET …/backgrounds : les siennes, sinon celles du premier serveur fédéré qui en prête.
 func (server *Server) handleConsoleBackgrounds(w http.ResponseWriter, r *http.Request) {
-	slots, err := metadata.ShownBackgrounds(r.Context(), server.storageRoot, server.metadataAccounts(), chi.URLParam(r, "consoleId"), backgroundSeedWait, server.metadataPeers)
+	slots, err := metadata.ShownBackgrounds(r.Context(), server.storageRoot, server.metadataAccounts(), r.PathValue("consoleId"), backgroundSeedWait, server.metadataPeers)
 	if errors.Is(err, metadata.ErrUnknownConsole) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return
@@ -215,7 +214,7 @@ func (server *Server) handleConsoleBackgrounds(w http.ResponseWriter, r *http.Re
 // fédéré qui prête le fond (la liste le nomme), relayée telle quelle.
 func (server *Server) handleConsoleBackground(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("server"); raw != "" {
-		server.relayConsoleBackground(w, r, raw, chi.URLParam(r, "consoleId"), chi.URLParam(r, "name"))
+		server.relayConsoleBackground(w, r, raw, r.PathValue("consoleId"), r.PathValue("name"))
 		return
 	}
 
@@ -226,10 +225,10 @@ func (server *Server) handleConsoleBackground(w http.ResponseWriter, r *http.Req
 // (GET /api/v1/federation/metadata/{consoleId}/backgrounds/{name}), sans `?server=` : un ami ne fait pas lire ce
 // serveur chez SES pairs.
 func (server *Server) serveConsoleBackground(w http.ResponseWriter, r *http.Request) {
-	consoleID := chi.URLParam(r, "consoleId")
+	consoleID := r.PathValue("consoleId")
 	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
 
-	path, err := metadata.ConsoleBackground(server.storageRoot, consoleID, chi.URLParam(r, "name"), width)
+	path, err := metadata.ConsoleBackground(server.storageRoot, consoleID, r.PathValue("name"), width)
 	switch {
 	case errors.Is(err, metadata.ErrUnknownConsole):
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
@@ -246,9 +245,9 @@ func (server *Server) serveConsoleBackground(w http.ResponseWriter, r *http.Requ
 	serveChangingImage(w, r, path)
 }
 
-// relayConsoleBackground — l'image `name` du fond d'une console chez le serveur fédéré `raw` de mon registre : 400 une
-// console inconnue, 404 un nom qui n'est pas celui d'une image du fond (rien ne part chez lui), puis les refus du relais
-// (403, 404, 502).
+// relayConsoleBackground — l'image `name` du fond d'une console chez le serveur jumelé `raw` (GameFlex EX) : celui
+// que la liste nomme (metadataPeers) ; 400 une console inconnue, 404 un nom qui n'est pas celui d'une image du fond
+// (rien ne part chez lui), puis les refus du relais (403, 404, 502).
 func (server *Server) relayConsoleBackground(w http.ResponseWriter, r *http.Request, raw, consoleID, name string) {
 	if !consoles.Exists(consoleID) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
@@ -258,18 +257,18 @@ func (server *Server) relayConsoleBackground(w http.ResponseWriter, r *http.Requ
 		writeErrorCode(w, http.StatusNotFound, "no_image", "no image")
 		return
 	}
-	entry, found := server.registeredByIDValue(w, raw)
+	entry, found := federation.ExchangeServer(w, server.kiosk(), raw)
 	if !found {
 		return
 	}
 
-	server.answerRelay(w, entry, consoleID, remote.RelayConsoleBackground(w, r, peerOf(entry), consoleID, name))
+	server.answerRelay(w, entry, consoleID, remote.RelayConsoleBackground(w, r, entry.Peer(), consoleID, name))
 }
 
 // handleFederationConsoleBackgrounds — GET /api/v1/federation/metadata/{consoleId}/backgrounds : LE FOND QUE CE
 // SERVEUR PRÊTE (`#740`), le sien seulement — son remplissage par défaut compris, jamais celui d'un autre serveur.
 func (server *Server) handleFederationConsoleBackgrounds(w http.ResponseWriter, r *http.Request) {
-	slots, err := metadata.ConsoleBackgrounds(server.storageRoot, server.metadataAccounts(), chi.URLParam(r, "consoleId"), backgroundSeedWait)
+	slots, err := metadata.ConsoleBackgrounds(server.storageRoot, server.metadataAccounts(), r.PathValue("consoleId"), backgroundSeedWait)
 	if errors.Is(err, metadata.ErrUnknownConsole) {
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
 		return
@@ -297,7 +296,7 @@ func writeBackgroundError(w http.ResponseWriter, err error) {
 // backgroundSlot — l'emplacement de l'adresse, 1 à 8. Faux après avoir
 // répondu 400.
 func backgroundSlot(w http.ResponseWriter, r *http.Request) (int, bool) {
-	slot, err := strconv.Atoi(chi.URLParam(r, "slot"))
+	slot, err := strconv.Atoi(r.PathValue("slot"))
 	if err != nil || slot < 1 || slot > metadata.BackgroundSlotCount {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "a background slot is 1 to 8")
 		return 0, false
@@ -310,7 +309,7 @@ func backgroundSlot(w http.ResponseWriter, r *http.Request) (int, bool) {
 // demandé (la page cherche ce qu'on tape).
 func (server *Server) handleConsoleBackgroundSearch(w http.ResponseWriter, r *http.Request) {
 	found, err := metadata.SearchBandImages(r.Context(), filepath.Join(server.storageRoot, "cache", "metadata", "sources"), server.metadataAccounts(),
-		chi.URLParam(r, "consoleId"), r.URL.Query().Get("q"))
+		r.PathValue("consoleId"), r.URL.Query().Get("q"))
 	switch {
 	case errors.Is(err, metadata.ErrUnknownConsole):
 		writeErrorCode(w, http.StatusBadRequest, "console_unknown", "unknown console")
@@ -335,7 +334,7 @@ func (server *Server) handleConsoleBackgroundSet(w http.ResponseWriter, r *http.
 		return
 	}
 
-	written, err := metadata.SetConsoleBackground(server.storageRoot, chi.URLParam(r, "consoleId"), slot, content)
+	written, err := metadata.SetConsoleBackground(server.storageRoot, r.PathValue("consoleId"), slot, content)
 	if err != nil {
 		writeBackgroundError(w, err)
 		return
@@ -350,7 +349,7 @@ func (server *Server) handleConsoleBackgroundSlotReset(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	if err := metadata.ResetConsoleBackgroundSlot(server.storageRoot, chi.URLParam(r, "consoleId"), slot); err != nil {
+	if err := metadata.ResetConsoleBackgroundSlot(server.storageRoot, r.PathValue("consoleId"), slot); err != nil {
 		writeBackgroundError(w, err)
 		return
 	}
@@ -362,7 +361,7 @@ func (server *Server) handleConsoleBackgroundSlotReset(w http.ResponseWriter, r 
 // aussitôt) relance le remplissage par défaut et l'attend
 // (backgroundSeedWait).
 func (server *Server) handleConsoleBackgroundsReset(w http.ResponseWriter, r *http.Request) {
-	if err := metadata.ResetConsoleBackgrounds(server.storageRoot, chi.URLParam(r, "consoleId")); err != nil {
+	if err := metadata.ResetConsoleBackgrounds(server.storageRoot, r.PathValue("consoleId")); err != nil {
 		writeBackgroundError(w, err)
 		return
 	}
@@ -401,7 +400,7 @@ func (server *Server) readGameChosenImage(w http.ResponseWriter, r *http.Request
 	}
 	var content []byte
 	if chosen.FromServer() {
-		if !metadata.IsImageKind(chi.URLParam(r, "kind")) {
+		if !metadata.IsImageKind(r.PathValue("kind")) {
 			writeErrorCode(w, http.StatusBadRequest, "bad_request", "unknown image kind")
 			return nil, false
 		}
@@ -409,7 +408,7 @@ func (server *Server) readGameChosenImage(w http.ResponseWriter, r *http.Request
 		if !found {
 			return nil, false
 		}
-		content, err = metadata.FetchPeerImage(r.Context(), peer, consoleID, chosen.Reference, chi.URLParam(r, "kind"))
+		content, err = metadata.FetchPeerImage(r.Context(), peer, consoleID, chosen.Reference, r.PathValue("kind"))
 	} else {
 		content, err = fetchChosenImage(r.Context(), chosen.Source, chosen.URL)
 	}

@@ -43,6 +43,8 @@ type gamePatch struct {
 	System      string         `json:"system"`
 	Description string         `json:"description,omitempty"`
 	Values      map[string]any `json:"values"`
+	// Steps — les programmes de l'installation d'un jeu PC, dans leur ordre, quand elle en a plusieurs (`#1103`, InstallPatch).
+	Steps []string `json:"steps,omitempty"`
 }
 
 // gamePatchOf — le correctif de ce jeu pour cet émulateur : celui de la
@@ -78,9 +80,9 @@ func (s Store) gamePatchOf(definition file, consoleID, game string) (*gamePatch,
 // champ par champ. Une installation suivante le réécrit ; un lancement ne le touche pas, ses choix ne valent que pour lui.
 
 // InstallPatch — écrit dans la bibliothèque le correctif du jeu `game` pour l'émulateur `ref` : `name` (le nom du jeu),
-// `description`, et chaque champ de son préréglage, les choix de l'installation (`choices`) par-dessus. Un correctif
-// précédent n'y entre pas : l'installation part du fichier de l'émulateur et de son moteur.
-func (s Store) InstallPatch(ref Ref, engine, game, name, description string, choices Choices) error {
+// `description`, chaque champ de son préréglage, les choix de l'installation (`choices`) par-dessus, et ses étapes (`steps`, vide pour un seul programme). Un
+// correctif précédent n'y entre pas : l'installation part du fichier de l'émulateur et de son moteur.
+func (s Store) InstallPatch(ref Ref, engine, game, name, description string, choices Choices, steps []string) error {
 	if !validGame(game) {
 		return fmt.Errorf("game patch %q: not a game identifier", game)
 	}
@@ -95,7 +97,7 @@ func (s Store) InstallPatch(ref Ref, engine, game, name, description string, cho
 	if err != nil {
 		return err
 	}
-	patch := gamePatch{Name: name, System: definition.System, Description: description, Values: map[string]any{}}
+	patch := gamePatch{Name: name, System: definition.System, Description: description, Values: map[string]any{}, Steps: steps}
 	for _, id := range definition.Params.keys {
 		if !offered(id, definition.Params.values[id], engine, nil) {
 			continue
@@ -121,28 +123,50 @@ func (s Store) InstallPatch(ref Ref, engine, game, name, description string, cho
 // `system` : celui de l'installation d'un jeu PC (InstallPatch). Le premier correctif trouvé, comme gamePatchOf : celui
 // de la bibliothèque, sinon celui d'un disque. false : aucun correctif, illisible, ou d'aucun de ces émulateurs.
 func (s Store) PatchedEmulator(game string, refs []Ref) (Ref, bool) {
-	if !validGame(game) || len(refs) == 0 {
+	if len(refs) == 0 {
 		return Ref{}, false
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, dir := range append([]string{filepath.Join(s.Root, "patches")}, s.PatchDirs...) {
-		content, err := os.ReadFile(filepath.Join(dir, refs[0].ConsoleID, game, gamePatchFile))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		var patch gamePatch
-		if err != nil || json.Unmarshal(content, &patch) != nil {
-			return Ref{}, false
-		}
+	if patch, ok := s.firstPatchLocked(refs[0].ConsoleID, game); ok {
 		for _, ref := range refs {
 			if definition, _, err := s.definitionLocked(ref); err == nil && strings.EqualFold(definition.System, patch.System) {
 				return ref, true
 			}
 		}
-
-		return Ref{}, false
 	}
 
 	return Ref{}, false
+}
+
+// InstallSteps — les étapes de la dernière installation du jeu `game` de cette console (InstallPatch) ; aucune quand elle n'a lancé qu'un programme. Un correctif
+// vient aussi d'un ami : ce qu'il nomme se vérifie avant de se lancer.
+func (s Store) InstallSteps(consoleID, game string) []string {
+	mu.Lock()
+	defer mu.Unlock()
+	patch, _ := s.firstPatchLocked(consoleID, game)
+
+	return patch.Steps
+}
+
+// firstPatchLocked — le premier correctif du jeu `game`, quel que soit son émulateur, comme gamePatchOf : celui de la bibliothèque, sinon celui d'un disque.
+// Faux sans correctif, ou illisible.
+func (s Store) firstPatchLocked(consoleID, game string) (gamePatch, bool) {
+	if !validGame(game) {
+		return gamePatch{}, false
+	}
+	for _, dir := range append([]string{filepath.Join(s.Root, "patches")}, s.PatchDirs...) {
+		content, err := os.ReadFile(filepath.Join(dir, consoleID, game, gamePatchFile))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		var patch gamePatch
+		if err != nil || json.Unmarshal(content, &patch) != nil {
+			return gamePatch{}, false
+		}
+
+		return patch, true
+	}
+
+	return gamePatch{}, false
 }

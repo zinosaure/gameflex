@@ -17,6 +17,8 @@ package api
 //     lancé ;
 //   - `downloads` — les téléchargements de ce compte qui tournent ou attendent
 //     dans la file, leur rang et leur progression, à chaque changement ;
+//   - `library` — par console, l'instant où ses jeux ont changé (chantier 111,
+//     dropped_files.go) : la page relit celles qui ont bougé ;
 //   - `pairing` — les modes découverte et les codes d'appairage (chantier 60,
 //     pairing.go) : le mode compte et les codes de cette connexion, le mode
 //     serveur et les codes `federation` en plus pour un administrateur ;
@@ -26,6 +28,8 @@ package api
 // Commandes :
 //
 //   - `launch` — le corps de l'ancien `POST /api/v1/launch` ;
+//   - `launch.answer` {launchId, answer} — la réponse à une question que ce lancement a posée sur l'id de sa commande : le
+//     code de connexion d'une console Remote Play (gameflex/facade, questions.go) ;
 //   - `session.stop` {platform, sessionId} — réservé au propriétaire ;
 //   - `download` {route, …} — un téléchargement en tâche de fond
 //     (facadeDownload), réservé aux administrateurs ; un jeu prend la file ;
@@ -46,6 +50,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,6 +59,7 @@ import (
 	"gameflex/consoles"
 	"gameflex/facade"
 	"gameflex/kernel/internal/auth"
+	"gameflex/storage"
 	"gameflex/storage/listing"
 )
 
@@ -100,6 +106,7 @@ func (server *Server) handleFacadeWebSocket(w http.ResponseWriter, r *http.Reque
 		},
 		Commands: map[string]func(*facade.Conn, facade.Request){
 			"launch":           server.facadeLaunch,
+			"launch.answer":    server.questions.AnswerCommand,
 			"session.stop":     server.facadeStop,
 			"session.standby":  server.facadeStandby,
 			"download":         server.facadeDownload,
@@ -125,20 +132,16 @@ func (server *Server) facadeTopic(conn *facade.Conn, wanted facade.Subscription,
 			})
 		}, 0, ""
 
-	// LES PARTIES D'UN PAIR (`#747`, federation_sessions.go) et L'ÉTAT DE SES CONSOLES (`#750`, federation_devices.go) :
-	// tant que la page y est abonnée, le socket du pair, ouvert avec notre jeton chez lui, qui ne sort pas d'ici.
+	// L'ÉTAT DES CONSOLES D'UN PAIR (`#750`, federation_devices.go) : tant que la page y est abonnée, le socket du pair,
+	// ouvert avec notre jeton chez lui, qui ne sort pas d'ici.
 	case strings.HasPrefix(wanted.Topic, "servers/"):
-		peer, kind, found := server.peerFromTopic(wanted.Topic)
+		peer, found := server.peerFromTopic(wanted.Topic, viewer.username)
 		if !found {
 			return nil, http.StatusNotFound, "server not found"
 		}
-		follow := facade.FollowPeerSessions
-		if kind == "devices" {
-			follow = facade.FollowPeerDevices
-		}
 
 		return func(ctx context.Context) {
-			follow(ctx, conn, wanted.Topic, peer.Link, peer.Token)
+			facade.FollowPeerDevices(ctx, conn, wanted.Topic, peer.Link, peer.Token)
 		}, 0, ""
 
 	case strings.HasPrefix(wanted.Topic, "status/"):
@@ -187,6 +190,34 @@ func (server *Server) facadeTopic(conn *facade.Conn, wanted facade.Subscription,
 
 		return func(ctx context.Context) {
 			server.followResources(ctx, conn)
+		}, 0, ""
+
+	case wanted.Topic == "space":
+		// LE DOSSIER DE GAMEFLEX BIENTÔT PLEIN (`#1042`, storage.LowSpace), à un administrateur, avant que ses sauvegardes ne soient
+		// refusées : relu quand une partie change et quand un téléchargement avance, jamais à l'horloge.
+		if !server.connAdmin(conn) {
+			return nil, http.StatusForbidden, "administrators only"
+		}
+
+		return func(ctx context.Context) {
+			sessions := server.pool.Subscribe()
+			defer server.pool.Unsubscribe(sessions)
+			downloads, stop := server.downloads.Watch()
+			defer stop()
+
+			facade.PushOnChange(ctx, conn, facade.Push{Type: "space", Topic: "space"}, facade.Either(ctx, sessions, downloads), func() any {
+				return storage.LowSpace(server.storageRoot, filepath.Join(server.storageRoot, "saves"))
+			})
+		}, 0, ""
+
+	case wanted.Topic == "library":
+		return func(ctx context.Context) {
+			wake, stop := server.gamesChanged.Watch()
+			defer stop()
+
+			facade.PushOnChange(ctx, conn, facade.Push{Type: "library", Topic: "library"}, wake, func() any {
+				return server.gamesChanged.Read()
+			})
 		}, 0, ""
 
 	case wanted.Topic == "pairing":
@@ -339,6 +370,7 @@ func (server *Server) facadeLaunch(conn *facade.Conn, request facade.Request) {
 
 	launchID := newLaunchID()
 	server.launches.open(launchID)
+	defer server.questions.Open(conn, request, launchID)()
 	body["launchId"] = launchID
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -346,15 +378,6 @@ func (server *Server) facadeLaunch(conn *facade.Conn, request facade.Request) {
 
 		return
 	}
-
-	// LE FOND DE L'ÉCRAN DE LANCEMENT (chantier 35) : la passerelle ouvre le
-	// flux du lancement, puis la page en apprend l'identifiant — par un
-	// premier message, sans étape, qui part avant tout le reste. Elle s'y
-	// branche aussitôt et y tient l'image de l'intro, même pendant un
-	// lancement qui ne publie aucune étape (le Remote Play, qui réveille une
-	// console). Chaque étape porte ensuite le même identifiant.
-	server.announceLaunchStream(launchID)
-	conn.Send(facade.Push{Type: "progress", ID: request.ID, LaunchID: launchID})
 
 	// Les étapes, sur l'id de la commande. Elles s'arrêtent d'elles-mêmes
 	// quand le lancement se termine, ou avec la connexion.
@@ -368,8 +391,6 @@ func (server *Server) facadeLaunch(conn *facade.Conn, request facade.Request) {
 	// lancement remote-play, qui ne publie aucune étape) : celui qui
 	// écoutait attendait alors jusqu'à l'expiration du salon.
 	server.launches.settle(launchID, status, answer)
-	// Et son flux avec lui : rattaché à la partie, ou refermé.
-	server.settleLaunchStream(launchID, status, answer)
 
 	conn.Send(facade.Push{Type: "reply", ID: request.ID, Status: status, LaunchID: launchID, Data: json.RawMessage(answer)})
 }
@@ -450,6 +471,8 @@ func newLaunchID() string {
 //
 //   - `cores` {body} — un cœur chez libretro, ou un émulateur chez son éditeur
 //     (handleStorageCoreDownload) ;
+//   - `coreUpdates` {body} — des cœurs d'ici, dans leur dernière version
+//     (handleCoresUpdate) ;
 //   - `server` {server, section, body} — un cœur, un BIOS, un correctif ou un
 //     jeu pris chez un serveur fédéré (handleRemoteStorageImport) ;
 //   - `disk` {disk, section, body} — la même chose depuis un disque interne
@@ -496,6 +519,9 @@ func (server *Server) facadeDownload(conn *facade.Conn, request facade.Request) 
 	case "cores":
 		path = "/api/v1/retrogaming/storage/cores"
 		handler = adminOnly(server.refreshing(sectionNamed(listing.Cores), server.handleStorageCoreDownload))
+	case "coreUpdates":
+		path = "/api/v1/retrogaming/storage/cores/updates"
+		handler = adminOnly(server.refreshing(sectionNamed(listing.Cores), server.handleCoresUpdate))
 	case "server":
 		if command.Server == "" || command.Section == "" {
 			conn.Reply(request.ID, http.StatusBadRequest, facade.ErrorBody("bad_request", "server and section are required"))
@@ -535,7 +561,7 @@ func (server *Server) facadeDownload(conn *facade.Conn, request facade.Request) 
 		path = "/api/v1/retrogaming/storage/official/patches"
 		handler = adminOnly(server.refreshing(sectionNamed(listing.Patches), server.handleOfficialPatchImport))
 	default:
-		conn.Reply(request.ID, http.StatusBadRequest, facade.ErrorBody("bad_request", "route must be cores, server, disk, resource or official"))
+		conn.Reply(request.ID, http.StatusBadRequest, facade.ErrorBody("bad_request", "route must be cores, coreUpdates, server, disk, resource or official"))
 
 		return
 	}
@@ -568,7 +594,7 @@ func (server *Server) facadeDownload(conn *facade.Conn, request facade.Request) 
 		},
 	})
 	if errors.Is(err, facade.ErrDownloadPending) {
-		conn.Reply(request.ID, http.StatusConflict, facade.ErrorBody("download_failed", err.Error()))
+		conn.Reply(request.ID, http.StatusConflict, facade.PendingBody(downloadID))
 
 		return
 	}

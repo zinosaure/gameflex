@@ -127,18 +127,25 @@ sed -i "s|^hdd_path = .*|hdd_path = \"$XDG_DATA_HOME/xemu/xemu/xbox_hdd.qcow2\"|
 # xemu dessine la console (640x480) multipliée par `surface_scale`. On prend
 # le multiple le plus proche de la hauteur du flux, et à égalité le plus
 # petit : 360p, 540p et 720p → ×1, 1080p → ×2. Le téléphone suit la même
-# règle (GlibcGuest.xemuSurfaceScale). Le fichier persiste d'une partie à
-# l'autre et xemu le réécrit : la clé se remplace, ou s'ajoute à sa section.
+# règle (GlibcGuest.xemuSurfaceScale).
 SURFACE_SCALE=$(( (RES_H + 239) / 480 ))
 [ "$SURFACE_SCALE" -lt 1 ] && SURFACE_SCALE=1
 XEMU_TOML="$XDG_DATA_HOME/xemu/xemu/xemu.toml"
-if grep -q '^surface_scale *=' "$XEMU_TOML"; then
-  sed -i "s/^surface_scale *=.*/surface_scale = ${SURFACE_SCALE}/" "$XEMU_TOML"
-elif grep -q '^\[display\.quality\]' "$XEMU_TOML"; then
-  sed -i "/^\[display\.quality\]/a surface_scale = ${SURFACE_SCALE}" "$XEMU_TOML"
-else
-  printf '\n[display.quality]\nsurface_scale = %s\n' "$SURFACE_SCALE" >> "$XEMU_TOML"
-fi
+# xemu_set <section> <clé> <valeur> : le fichier persiste d'une partie à
+# l'autre et xemu le réécrit ; la clé se remplace, ou s'ajoute à sa section.
+xemu_set() {
+  if grep -q "^$2 *=" "$XEMU_TOML"; then
+    sed -i "s/^$2 *=.*/$2 = $3/" "$XEMU_TOML"
+  elif grep -qF "[$1]" "$XEMU_TOML"; then
+    sed -i "/^\[${1//./\\.}\]/a $2 = $3" "$XEMU_TOML"
+  else
+    printf '\n[%s]\n%s = %s\n' "$1" "$2" "$3" >> "$XEMU_TOML"
+  fi
+}
+xemu_set display.quality surface_scale "$SURFACE_SCALE"
+# LE MENU DE XEMU se montrait au-dessus de la console pendant ses cinq
+# premières secondes (#1070).
+xemu_set display.ui show_menubar false
 echo "[entry] xemu surface scale → ×${SURFACE_SCALE} (stream ${RES_W}x${RES_H})"
 
 # ── SDL2: audio + controller mapping ──

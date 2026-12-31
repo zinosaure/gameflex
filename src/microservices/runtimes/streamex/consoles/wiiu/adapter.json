@@ -9,7 +9,7 @@
       { "extension": ".iso" },
       { "extension": ".rpx" }
     ],
-    "scan_dir_for": { "extension": ".wux" }
+    "scan_dir_for": [{ "extension": ".wux" }, { "extension": ".wud" }, { "extension": ".wua" }, { "extension": ".iso" }, { "extension": ".rpx" }]
   },
   "launch": {
     "bin": "/opt/cemu/squashfs-root/AppRun",

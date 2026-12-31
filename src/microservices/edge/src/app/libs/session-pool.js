@@ -5,9 +5,8 @@ import { getPublicSession, readToken } from "./api.js";
 import { streamAuthToken } from "./server-base.js";
 import { federatedId, federatedServers } from "./federated-host.js";
 import { onDeviceGameStarted } from "../engine/libs/device-stream.js";
-import { federationSession, onFederationSessionChanged, peerOrigin } from "./federation.js";
+import { federationSession, needsFederatedSignIn, onFederationSessionChanged, peerOrigin, useFederationSession } from "./federation.js";
 import { kernelChannel, kernelReachable, useKernelChannel, useKernelTopic } from "./kernel-channel.js";
-import { CLIENT, followClientSessions } from "./client.js";
 
 // LA LISTE DES SESSIONS, pour toute l'application (montée une fois dans
 // l'AppShell d'index.js, pas par page) — toutes les sessions, quelle que soit
@@ -102,34 +101,78 @@ export function SessionPoolProvider({ children }) {
 }
 
 // useFederatedSessions() — LES PARTIES D'AILLEURS (chantier 9, C9-P5), celles
-// des serveurs fédérés où l'on a un compte collé : le pool de la page de jeu,
-// et « En direct » (screens/live/Live.jsx), qui les montre à côté des nôtres.
+// des serveurs de ma liste : le pool de la page de jeu, et « En direct »
+// (screens/live/Live.jsx) quand on explore l'un d'eux.
 //
 // Le tableau de bord ne montrait que nos propres sessions : une partie
 // lancée sur un serveur fédéré n'apparaissait ni dans « Live Now » ni dans
 // « Mes sessions », donc il n'y avait aucun moyen d'y revenir — quitter la
 // page, c'était perdre la partie de vue (signalé le 2026-09-07).
 //
-// CÔTÉ NAVIGATEUR : la page écoute l'hôte avec la session que notre kernel
-// échange chez lui contre le jeton de NOTRE compte de chez lui
-// (federationSession, chantier 20), comme elle y jouera.
-//
-// SANS COMPTE COLLÉ CHEZ LUI (`#747`, le porteur : « Je dois pouvoir voir la
-// vidéo mais je ne peux pas rejoindre car j'ai pas le token »), ses parties
-// arrivent par NOTRE canal : le sujet `servers/<id>/sessions`, que notre kernel
-// tient avec son jeton de catalogue (facade.FollowPeerSessions). Elles portent
-// `watchOnly` : elles se regardent, elles ne se rejoignent pas. Un serveur
-// s'écoute par l'un OU l'autre chemin, jamais les deux : pas de doublon.
+// CÔTÉ NAVIGATEUR : la page écoute l'hôte avec la session de NOTRE compte de
+// chez lui (federationSession, chantier 20), comme elle y jouera. Chaque
+// serveur de ma liste en a une (chantier 107) : ses parties se rejoignent
+// autant qu'elles se regardent, et il n'y a plus de partie à regarder seule
+// (`#963`). Une connexion qu'il refuse ne montre rien : sa page demande un
+// nouveau code.
 //
 // UNE ÉCOUTE, PLUS UN SONDAGE. Cette liste était redemandée toutes les cinq
 // secondes, au motif qu'un canal permanent vers chaque serveur ami
 // coûterait plus cher. La règle du projet a tranché depuis (« rien en
 // polling », 2026-10-08), et un canal coûte maintenant ce qu'il doit : le
-// même socket que la page ouvrira de toute façon pour y jouer.
-export function useFederatedSessions() {
+// même socket que la page ouvrira de toute façon pour y jouer. Un serveur
+// éteint se réessaie à un pas qui double, borné, comme tout socket perdu.
+//
+// `enabled` : faux, rien ne s'écoute — le menu sans compte (À propos se lit sans compte), qui n'a pas de serveurs.
+const PEER_RETRY_FIRST_MS = 2000;
+const PEER_RETRY_MAX_MS = 60000;
+
+// followPeerSessions(server, onList) — les parties d'UN serveur, poussées ; rend de quoi arrêter.
+function followPeerSessions(server, onList) {
+    let stopped = false;
+    let retry = null;
+    let wait = PEER_RETRY_FIRST_MS;
+    let leave = () => {};
+
+    const open = async () => {
+        const opened = await federationSession(server.id);
+
+        if (stopped) {
+            return;
+        }
+        if (!opened.ok) {
+            // Refusée, elle ne se redemande pas : un nouveau code la rendra (onFederationSessionChanged).
+            if (!needsFederatedSignIn(opened.code)) {
+                retry = setTimeout(open, wait);
+                wait = Math.min(wait * 2, PEER_RETRY_MAX_MS);
+            }
+
+            return;
+        }
+        const channel = kernelChannel({ origin: peerOrigin(server, opened.session), token: opened.session.token });
+        channel.retain();
+        const unsubscribe = channel.subscribe("sessions", null, onList);
+        leave = () => {
+            unsubscribe();
+            channel.release();
+        };
+    };
+    open();
+
+    return () => {
+        stopped = true;
+        clearTimeout(retry);
+        leave();
+    };
+}
+
+export function useFederatedSessions({ enabled = true } = {}) {
     const [federatedSessions, setFederatedSessions] = useState({});
 
     useEffect(() => {
+        if (!enabled) {
+            return undefined;
+        }
         let cancelled = false;
         let subscriptions = [];
 
@@ -140,60 +183,29 @@ export function useFederatedSessions() {
 
         const listen = async () => {
             const servers = await federatedServers();
-            // TOUS À LA FOIS : un ami éteint ne retient pas les autres.
-            const opened = await Promise.all((servers || []).map(
-                async (server) => [server, await federationSession(server.id)],
-            ));
             if (cancelled) {
                 return;
             }
             drop();
             setFederatedSessions({});
-            const homeToken = readToken() || "";
 
-            for (const [server, result] of opened) {
-                // Avec un compte chez lui, son canal ; sans (pas de jeton collé,
-                // il le refuse, ou il ne répond pas), le nôtre, qui le relaie.
-                const watchOnly = !result.ok;
-                // PRÉFIXÉ, comme partout : deux serveurs frappent les
-                // mêmes identifiants, et c'est ce préfixe qui dit à la
-                // page de streaming chez qui aller. `source` : le nom du
-                // serveur, que la carte affiche ; `peer` : où notre kernel
-                // va chercher l'image du jeu (romSource, la fiche d'un jeu
-                // fédéré).
-                const onList = (list) => {
-                    const found = (Array.isArray(list) ? list : []).map((session) => ({
-                        ...session,
-                        id: federatedId(server.id, session.id),
-                        childSessionId: session.childSessionId
-                            ? federatedId(server.id, session.childSessionId)
-                            : undefined,
-                        source: server.hostname,
-                        peer: server.id,
-                        ...(watchOnly ? { watchOnly: true } : {}),
-                    }));
-                    setFederatedSessions((previous) => ({ ...previous, [server.id]: found }));
-                };
-
-                // LE CLIENT DE LA FÉDÉRATION n'a pas de kernel qui relaie (B3.6) : sans compte, le socket du serveur
-                // même, avec le jeton de l'accès qu'il a délivré à l'appareil (followClientSessions).
-                if (watchOnly && CLIENT) {
-                    subscriptions.push(followClientSessions(server.id, onList));
-                    continue;
-                }
-                if (watchOnly && !kernelReachable(homeToken)) {
-                    continue;
-                }
-                const channel = watchOnly
-                    ? kernelChannel({ origin: "", token: homeToken })
-                    : kernelChannel({ origin: peerOrigin(server, result.session), token: result.session.token });
-                channel.retain();
-                const unsubscribe = channel.subscribe(watchOnly ? `servers/${server.id}/sessions` : "sessions", null, onList);
-                subscriptions.push(() => {
-                    unsubscribe();
-                    channel.release();
-                });
-            }
+            // PRÉFIXÉ, comme partout : deux serveurs frappent les mêmes
+            // identifiants, et c'est ce préfixe qui dit à la page de
+            // streaming chez qui aller. `source` : le nom du serveur, que la
+            // carte affiche ; `peer` : où notre kernel va chercher l'image
+            // du jeu (romSource, la fiche d'un jeu fédéré).
+            subscriptions = (servers || []).map((server) => followPeerSessions(server, (list) => {
+                const found = (Array.isArray(list) ? list : []).map((session) => ({
+                    ...session,
+                    id: federatedId(server.id, session.id),
+                    childSessionId: session.childSessionId
+                        ? federatedId(server.id, session.childSessionId)
+                        : undefined,
+                    source: server.hostname,
+                    peer: server.id,
+                }));
+                setFederatedSessions((previous) => ({ ...previous, [server.id]: found }));
+            }));
         };
         listen();
 
@@ -206,9 +218,25 @@ export function useFederatedSessions() {
             stopListening();
             drop();
         };
-    }, []);
+    }, [enabled]);
 
-    return useMemo(() => Object.values(federatedSessions).flat(), [federatedSessions]);
+    return useMemo(() => (enabled ? Object.values(federatedSessions).flat() : []), [federatedSessions, enabled]);
+}
+
+// CE SERVEUR FÉDÉRÉ RÉPOND-IL, À L'INSTANT (l'en-tête, shell/Shell.jsx) ? Ce qu'en dit le canal que la page garde ouvert chez lui, sans rien lui
+// redemander : `true`, `false`, ou null tant qu'il n'a rien dit ; sans compte chez lui, il n'y a pas de canal.
+export function useServerAnswers(server) {
+    const { session } = useFederationSession(server?.id || null);
+    const channel = useKernelChannel(session ? { origin: peerOrigin(server, session), token: session.token } : null);
+    const [answers, setAnswers] = useState(null);
+
+    useEffect(() => {
+        setAnswers(null);
+
+        return channel?.onReach(setAnswers);
+    }, [channel]);
+
+    return answers;
 }
 
 // useSessionPool() — the whole live list (both platforms).

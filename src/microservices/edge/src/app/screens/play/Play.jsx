@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { SessionPoolProvider, isOwnSession, useResolvedSession } from "../../libs/session-pool.js";
@@ -8,19 +8,18 @@ import { clearStreamBase, setStreamBase } from "../../libs/server-base.js";
 import { kernelSnapshot } from "../../libs/kernel-channel.js";
 import { loadHostCapabilities } from "../../libs/capabilities.js";
 import { useLaunchProgress } from "../../engine/stream/shared/hooks/use-launch-progress.js";
-import { stopSession } from "../../libs/play.js";
+import { sessionGame, stopSession } from "../../libs/play.js";
+import { withDrawnPad } from "../../engine/stream/streamex/pc-games.js";
 import { GamepadProvider } from "../../engine/hooks/use-gamepad.jsx";
-import { LAUNCH_SCREEN_BACKGROUND } from "../../engine/stream/shared/launch-backdrop.js";
-import { readToken, reportPresence, tokenUsername } from "../../libs/api.js";
-import { useAuth } from "../../libs/data.jsx";
-import Skeleton from "../../skeleton/skeleton.js";
-import { useScreenInput } from "../../libs/input.js";
-import PlayLaunch from "./Launch.jsx";
+import { readToken, reportPresence } from "../../libs/api.js";
+import { useAuth, useConsoles } from "../../libs/data.jsx";
+import { focusElement, useScreenInput } from "../../libs/input.js";
+import PlayLaunch, { LaunchFrame } from "./Launch.jsx";
 import PlayShell from "./PlayShell.jsx";
-import { useNotices } from "./Notices.jsx";
 import { useButton } from "../../libs/ui.js";
-import { fullscreenElement, restoreKeptOrientation } from "../../libs/orientation.js";
-import { restoreFullscreen } from "../../libs/fullscreen.js";
+import { noGameVideo, readsGameVideo } from "../../libs/game-video.js";
+import { lendScreen } from "../../libs/fullscreen.js";
+import { pagePath } from "../../libs/server-route.js";
 
 // LA PAGE D'UNE PARTIE — /play/<session> (libs/play.js) — pour les trois plateformes, pour jouer comme
 // pour regarder. Aucun rôle dans l'adresse : propriétaire, joueur ou spectateur, c'est le serveur qui le
@@ -30,6 +29,7 @@ import { restoreFullscreen } from "../../libs/fullscreen.js";
 // ailleurs (un serveur fédéré, `srv<id>:…`), et suit le
 // lancement en cours ; la coquille (PlayShell.jsx) fait le reste.
 export default function Play() {
+    const game = useLocation().state?.game || null;
     // Les capacités de l'hôte, que le moteur lit (`can`) : lues une fois, comme la webapp au démarrage.
     const [ready, setReady] = useState(false);
 
@@ -41,16 +41,10 @@ export default function Play() {
     // avant ») : la rotation et le plein écran choisis dans la partie ne valent que pour elle. La page quittée, quelle
     // qu'en soit la façon (Quitter, le retour, la fin de la session, une autre adresse), l'orientation de Réglages ›
     // Application revient, et le plein écran tel qu'il était en ouvrant la page.
-    useEffect(() => {
-        const wasFullscreen = Boolean(fullscreenElement());
-
-        return () => {
-            restoreKeptOrientation().finally(() => restoreFullscreen(wasFullscreen));
-        };
-    }, []);
+    useEffect(lendScreen, []);
 
     if (!ready) {
-        return <div className="play" style={{ background: LAUNCH_SCREEN_BACKGROUND }}></div>;
+        return <div className="play"><LaunchFrame game={game} /></div>;
     }
 
     return (
@@ -60,24 +54,27 @@ export default function Play() {
     );
 }
 
-// LA FIN D'UNE PARTIE, OU CE QUI L'EMPÊCHE — dite en clair, et un bouton pour partir (B aussi). Dans la ligne du bas, comme
-// l'écran du lancement : au centre, ils chevauchaient le logo peint dans le fond (`#855`).
-function PlayEnd({ reason, onLeave }) {
+// LA FIN D'UNE PARTIE, OU CE QUI L'EMPÊCHE — dite en clair, et un bouton pour partir (B aussi), sur le cadre du lancement : le jeu
+// qu'on quitte, ses bandes éteintes.
+function PlayEnd({ game, reason, onLeave }) {
     const { t } = useTranslation();
     const button = useButton();
+    const leave = useRef(null);
 
     useScreenInput({ back: onLeave, switchTab: () => {}, select: () => {}, start: () => {} });
 
     useEffect(() => {
-        document.querySelector('[data-key="pe-leave"]')?.focus();
+        focusElement(leave.current, true);
     }, []);
 
     return (
-        <div className="play" style={{ background: LAUNCH_SCREEN_BACKGROUND }} data-nav-layer>
-            <div className="play-line">
-                <p className="fw-semibold m-0" style={{ maxWidth: "35rem" }}>{reason}</p>
-                <button type="button" className={`${button("main")} mt-2`} data-nav data-key="pe-leave" onClick={onLeave}>{t("play.back")}</button>
-            </div>
+        <div className="play">
+            <LaunchFrame game={game}>
+                <div className="launch-step" role="alert">
+                    <b>{reason}</b>
+                    <div className="launch-gestures"><button type="button" ref={leave} className={button("main")} data-nav data-key="pe-leave" onClick={onLeave}>{t("play.back")}</button></div>
+                </div>
+            </LaunchFrame>
         </div>
     );
 }
@@ -152,9 +149,14 @@ function PlayRoute() {
         host: federatedHost?.link ? { origin: federatedHost.link, token: federatedHost.token } : null,
         waitingOn: downloadProgress,
     });
+    // Le jeu que montre l'écran du lancement : celui d'où l'on vient (libs/play.js, launchedGame), sinon celui de la partie trouvée.
+    const consoles = useConsoles();
+    const came = location.state?.game || null;
+    const game = useMemo(() => came || (resolvedSession ? sessionGame(resolvedSession, consoles) : null), [came, resolvedSession, consoles]);
     // L'INVITÉ ANONYME D'UN AUTRE APPAREIL EST PARTI (`#756`) : sa branche (`?guest=1&host=…`, deviceSession.js) demandait
-    // un jeton de joueur au téléphone sans compte. Comme au serveur, on regarde sans compte et on joue avec le sien.
-    const session = resolvedSession;
+    // un jeton de joueur au téléphone sans compte. Comme au serveur, on regarde sans compte et on joue avec le sien. Un jeu PC
+    // ou Steam montre la manette que CE joueur a choisie.
+    const session = useMemo(() => withDrawnPad(resolvedSession), [resolvedSession]);
 
     // Chez un hôte fédéré, c'est SON jeton et SON nom qui valent (#235) — jamais le nôtre, qu'il ne sait pas lire.
     const token = federatedId ? (federatedHost?.token || "") : authToken;
@@ -193,11 +195,6 @@ function PlayRoute() {
     const reportIdle = useCallback(() => reportPresence({ type: "idle" }), []);
 
     const [terminateReason, setTerminateReason] = useState(null);
-    // LES AVIS DE LA PAGE (Notices.jsx) — ici, pour que le Remote Play (GamepadProvider) les ouvre aussi.
-    const notices = useNotices();
-    // Le contexte de Skeleton, pour le moteur partagé (le Remote Play lit `Skeleton.context`) : la fenêtre de
-    // l'application (index.js), et les avis de la page de jeu à la place des siens.
-    const skeleton = useContext(Skeleton.context);
 
     // Le retour arrière (plus bas) : ce que PlayShell en fait, et le départ en cours, qui ne se garde plus.
     const backRef = useRef(null);
@@ -224,7 +221,7 @@ function PlayRoute() {
         if (steps > 0) {
             leavingRef.current = true;
             window.addEventListener("popstate", () => {
-                if (to || `${window.location.pathname}${window.location.search}` !== back) {
+                if (to || `${pagePath()}${window.location.search}` !== back) {
                     go();
                 }
             }, { once: true });
@@ -267,6 +264,12 @@ function PlayRoute() {
         }
     }, [isRequestTimeout, t]);
 
+    // REJOINDRE OU REGARDER SANS POUVOIR LIRE L'IMAGE (`#1023`) : la page le dit au lieu d'attendre sans fin. « Jouer » l'a
+    // déjà vérifié (libs/play.js) : ici, ce sont les liens, En direct et le Remote Play.
+    useEffect(() => {
+        readsGameVideo().then((reads) => !reads && setTerminateReason(noGameVideo()));
+    }, []);
+
     // Le pincement et le double tap zooment : ils se battent avec la manette à l'écran.
     useEffect(() => {
         const prevent = (event) => event.preventDefault();
@@ -278,7 +281,7 @@ function PlayRoute() {
 
     // L'ÉCHEC PASSE AVANT L'ATTENTE : une attente sans fin ne dit ni ce qu'on attend, ni qu'on a cessé.
     if (terminateReason) {
-        return <PlayEnd reason={terminateReason} onLeave={onTerminate} />;
+        return <PlayEnd game={game} reason={terminateReason} onLeave={onTerminate} />;
     }
 
     // ANNULER AVANT QUE LA PAGE N'AIT SA PARTIE (#287) : la partie existe déjà chez son hôte ; à nous,
@@ -302,41 +305,34 @@ function PlayRoute() {
     if (!session) {
         return (
             <div className="play">
-                <PlayLaunch
-                    label={launchFailure ? t("play.failed") : t(launchSteps.length ? "play.launching" : "play.connecting")}
-                    steps={launchSteps}
-                    failure={launchFailure}
-                    backdrop={launchId ? { launch: { streamId: launchId, username: tokenUsername() } } : null}
-                    onCancel={cancelBeforeSession}
-                />
+                <PlayLaunch game={game} label={launchFailure ? t("play.failed") : t(launchSteps.length ? "play.launching" : "play.connecting")} steps={launchSteps} failure={launchFailure}
+                    onCancel={cancelBeforeSession} />
             </div>
         );
     }
 
     return (
-        <Skeleton.context.Provider value={{ ...skeleton, ...notices.context }}>
-            <GamepadProvider>
-                <PlayShell
-                    key={session.id}
-                    notices={notices}
-            leaveRef={leaveRef}
-            backRef={backRef}
-            user={shellUser}
-            token={token}
-            session={session}
-            setTerminateReason={setTerminateReason}
-            onTerminate={onTerminate}
-            reportPlaying={reportPlaying}
-            reportIdle={reportIdle}
-            onWatchingChange={handleWatchingChange}
-            wantsPlay={wantsPlay}
-            onPlayIntentSent={dropPlayIntent}
-            launchSteps={launchSteps}
-            launchId={launchId}
-            watchOnly={watchOnly}
-            hostName={federatedHost?.hostname || ""}
-                />
-            </GamepadProvider>
-        </Skeleton.context.Provider>
+        <GamepadProvider>
+            <PlayShell
+                key={session.id}
+                leaveRef={leaveRef}
+                backRef={backRef}
+                user={shellUser}
+                token={token}
+                session={session}
+                game={game}
+                setTerminateReason={setTerminateReason}
+                onTerminate={onTerminate}
+                reportPlaying={reportPlaying}
+                reportIdle={reportIdle}
+                onWatchingChange={handleWatchingChange}
+                wantsPlay={wantsPlay}
+                onPlayIntentSent={dropPlayIntent}
+                launchSteps={launchSteps}
+                launchId={launchId}
+                watchOnly={watchOnly}
+                hostName={federatedHost?.hostname || ""}
+            />
+        </GamepadProvider>
     );
 }

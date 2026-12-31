@@ -59,11 +59,10 @@ type Claims struct {
 	// ici (LoadToken) comme au kernel (auth.Admit). Absente, elle vaut 0 : les
 	// jetons signés avant elle valent tant que le compte n'a rien coupé.
 	Gen int `json:"gen,omitempty"`
-	// Acc — L'ACCÈS DÉLIVRÉ par lequel le serveur ami a ouvert la session
-	// (chantier 66, l'identifiant de son jeton de catalogue) : le kernel ne
-	// lance que les consoles que cet accès laisse lancer. 0 : une connexion
-	// ordinaire.
-	Acc int64 `json:"acc,omitempty"`
+	// Adm — la session d'une connexion (Fed) ADMINISTRE d'ailleurs (le porteur, 2026-12-25) : « Ce serveur peut
+	// m'administrer », allumé sur cette connexion, et le compte administrateur. Elle garde son rang tant que les deux
+	// tiennent. Faux : une session qui joue, ou une connexion ordinaire.
+	Adm bool `json:"adm,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -93,14 +92,14 @@ func sign(secret string, claims Claims) (string, error) {
 }
 
 // CreateFederatedToken — la session qu'un autre serveur ouvre ici avec le jeton
-// d'un compte (chantier 20). Elle n'est JAMAIS administrateur, même si le compte
-// l'est : le jeton se prête au serveur de son propriétaire, et tous les membres
-// de ce serveur passent par lui. Ses consoles, elles, restent celles du compte.
+// d'un compte (chantier 20). Elle est signée au rang de joueur, et LoadToken l'y
+// garde : elle joue ; seule la session d'administration que la connexion permet
+// (CreateRemoteAdminToken) administre. Ses consoles restent celles du compte.
 // Elle ne dure pas plus que le jeton. `generation` est celle du jeton du compte
 // (Fed) ; `sessions`, celle des sessions du compte (Gen) : réinitialisé, le
 // compte coupe aussi ces sessions-là, et le serveur de l'ami en rouvre une avec
 // le jeton, qui vaut encore.
-func CreateFederatedToken(secret string, userID int64, username, generation string, sessions int, access int64, lifetime time.Duration) (string, error) {
+func CreateFederatedToken(secret string, userID int64, username, generation string, sessions int, lifetime time.Duration) (string, error) {
 	if lifetime > TokenLifetime {
 		lifetime = TokenLifetime
 	}
@@ -109,7 +108,28 @@ func CreateFederatedToken(secret string, userID int64, username, generation stri
 		RoleLevel: RoleUser,
 		Fed:       generation,
 		Gen:       sessions,
-		Acc:       access,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   fmt.Sprintf("%d", userID),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(lifetime)),
+		},
+	}
+	return sign(secret, claims)
+}
+
+// CreateRemoteAdminToken — la session d'administration à distance qu'une connexion ouvre ici (le porteur, 2026-12-25) :
+// au compte de la connexion (`userID`, `username`, son rang, la génération de ses sessions), qui porte la génération de
+// la connexion (`fed`). LoadToken la refuse dès que l'interrupteur est coupé, la connexion révoquée ou le compte
+// rétrogradé.
+func CreateRemoteAdminToken(secret string, userID int64, username string, roleLevel, generation int, fed string, lifetime time.Duration) (string, error) {
+	if lifetime > TokenLifetime {
+		lifetime = TokenLifetime
+	}
+	claims := Claims{
+		Username:  username,
+		RoleLevel: roleLevel,
+		Fed:       fed,
+		Gen:       generation,
+		Adm:       true,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   fmt.Sprintf("%d", userID),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(lifetime)),
@@ -174,9 +194,11 @@ type Principal struct {
 	// Generation — la génération des sessions du compte (chantier 55), celle que
 	// porte le jeton présenté.
 	Generation int
-	// Access — l'accès délivré par lequel le serveur ami a ouvert la session (chantier 66) : d'où vient une
-	// administration à distance, pour le journal (chantier 73).
-	Access int64
+	// Connection — la connexion du compte (`account_tokens.id`) qui a ouvert une session fédérée.
+	Connection int64
+	// RemoteAdmin — la session administre d'ailleurs, par la connexion `Connection` (le porteur, 2026-12-25) : pour le
+	// journal. Elle reste Federated : elle ne gère pas le compte.
+	RemoteAdmin bool
 }
 
 func (p Principal) IsAdmin() bool { return p.RoleLevel <= RoleAdmin }
@@ -247,49 +269,34 @@ func LoadToken(db *sql.DB, secret string, token string) (Principal, error) {
 		return Principal{}, ErrAccountDeactivated
 	}
 	principal.Generation = generation
-	// UNE SESSION OUVERTE PAR JETON SUIT SON JETON (chantier 20) : révoqué,
-	// régénéré ou échu, il ne la porte plus — et elle n'est jamais
-	// administrateur ici non plus. La page du serveur qui l'a ouverte apprend
-	// ainsi (401) qu'il faut la redemander.
-	// SAUF SI L'ACCÈS PAR LEQUEL ELLE EST VENUE L'A REÇU (chantier 73, coupé par défaut, accordé accès par accès) :
-	// l'administration à distance rend alors à la session le rang du compte — lue à chaque requête, couper
-	// l'interrupteur la ramène tout de suite au rang de joueur.
-	// UNE SESSION SUIT SA CONNEXION (chantier 90) : celle dont le jeton commence par sa génération — révoquer ou
-	// régénérer une connexion ne coupe que les siennes. Une connexion « jusqu'à déconnexion » (chantier 100) d'abord :
-	// son échéance est vide.
+	// UNE SESSION OUVERTE PAR JETON SUIT SON JETON (chantier 20) : révoqué, il
+	// ne la porte plus — et elle joue, au rang de joueur, sauf la session
+	// d'administration que sa connexion permet (`adm`, plus bas). La page du
+	// serveur qui l'a ouverte apprend ainsi (401) qu'il faut la redemander.
+	// UNE SESSION SUIT SA CONNEXION (chantier 90) : celle dont le jeton commence
+	// par sa génération — révoquer une connexion ne coupe que les siennes. Une
+	// connexion n'a plus d'échéance : elle vaut tant qu'elle est là.
 	if claims.Fed != "" {
-		var expiresAt sql.NullString
-		err := db.QueryRow(`SELECT expires_at FROM account_tokens WHERE user_id = ? AND substr(token, 1, 8) = ?
-			ORDER BY expires_at IS NULL DESC, expires_at DESC LIMIT 1`, principal.ID, claims.Fed).Scan(&expiresAt)
-		if err != nil || len(claims.Fed) != 8 || !stillValid(expiresAt) {
+		var allowed bool
+		err := db.QueryRow(`SELECT id, remote_admin = 1 FROM account_tokens WHERE user_id = ? AND substr(token, 1, 8) = ? LIMIT 1`,
+			principal.ID, claims.Fed).Scan(&principal.Connection, &allowed)
+		if err != nil || len(claims.Fed) != 8 {
 			return Principal{}, ErrInvalidToken
 		}
-		if !RemoteAdministration(db, claims.Acc) {
+		// L'ADMINISTRATION À DISTANCE SUIT SON INTERRUPTEUR (le porteur, 2026-12-25) : une session `adm` garde le rang du
+		// compte tant que sa connexion le permet et qu'il administre ; coupé, ou rétrogradé, elle ne vaut plus, et la page
+		// qui administrait l'apprend (401). Jamais root, qui ne se connecte que d'ici.
+		if claims.Adm {
+			if !allowed || !principal.IsAdmin() || principal.IsRoot() {
+				return Principal{}, ErrInvalidToken
+			}
+			principal.RemoteAdmin = true
+		} else {
 			principal.RoleLevel = RoleUser
 		}
 		principal.Federated = true
-		principal.Access = claims.Acc
 	}
 	return principal, nil
-}
-
-// RemoteAdministration — l'accès délivré `access` laisse-t-il administrer (chantier 73) ? Sans accès, révoqué ou en
-// erreur : non.
-func RemoteAdministration(db *sql.DB, access int64) bool {
-	var allowed int
-
-	return access != 0 && db.QueryRow(`SELECT remote_admin FROM federation_tokens WHERE id = ?`, access).Scan(&allowed) == nil && allowed == 1
-}
-
-// stillValid — l'échéance d'une connexion (UTC, RFC 3339) est-elle encore devant ? Vide : une connexion « jusqu'à
-// déconnexion » (chantier 100), qui vaut tant qu'elle existe — révoquée, sa ligne n'est plus là.
-func stillValid(expiresAt sql.NullString) bool {
-	if !expiresAt.Valid {
-		return true
-	}
-	until, err := time.Parse(time.RFC3339Nano, expiresAt.String)
-
-	return err == nil && time.Now().Before(until)
 }
 
 func parseInt64(raw string) (int64, error) {

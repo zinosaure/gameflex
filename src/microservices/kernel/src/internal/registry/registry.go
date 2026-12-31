@@ -121,6 +121,8 @@ type Pool struct {
 	mu          sync.Mutex
 	sessions    map[string]*Session
 	subscribers map[chan struct{}]bool
+	// ended — appelé quand une partie quitte la liste (OnEnded) ; nil, personne n'écoute.
+	ended func(id string)
 }
 
 func NewPool() *Pool {
@@ -195,9 +197,22 @@ func (pool *Pool) ActiveCount(platform string) int {
 // AddPlayer/RemovePlayer for that).
 func (pool *Pool) Unregister(id string) {
 	pool.mu.Lock()
+	_, known := pool.sessions[id]
 	delete(pool.sessions, id)
+	ended := pool.ended
 	pool.mu.Unlock()
 	pool.notify()
+	if known && ended != nil {
+		ended(id)
+	}
+}
+
+// OnEnded — `callback(id)` après chaque partie retirée de la liste (Unregister), hors du verrou : le kernel y ferme
+// l'historique qu'une page a laissé ouvert (chantier 109).
+func (pool *Pool) OnEnded(callback func(id string)) {
+	pool.mu.Lock()
+	pool.ended = callback
+	pool.mu.Unlock()
 }
 
 // List order is deterministic (oldest session first) — Go map iteration

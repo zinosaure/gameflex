@@ -15,6 +15,7 @@ import {
 } from "../../../libs/key-mapping.js";
 import { saveControllerMappings, getDefaultControllerMappings } from "../../../types/controller-mapping.js";
 import { markActivity } from "../../shared/activity-store.js";
+import { labelled } from "../../../../libs/format.js";
 // v1 (chantier-3): the client-side input priority gate is gone. It existed
 // because every tab of a player kept its role, so the page had to decide
 // locally which one was driving. Input is now gated where it belongs —
@@ -144,7 +145,7 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 	// even reached "Connecting...", straight to stuck "Disconnected".
 	const toast = useCallback(
 		({ title, description, variant }) => {
-			context.toast.open(description ? `${title} — ${description}` : title, {
+			context.toast.open(labelled(title, description), {
 				variant: variant === "destructive" ? "error" : "normal",
 			});
 		},
@@ -250,16 +251,7 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 	const onLeave = useCallback(() => { }, []);
 	const onDisconnect = useCallback(() => { }, []);
 
-	// P5 — contract actions the shell triggers; the request messages ride
-	// the child, as intents (sessionSend), so the hook only carries the platform-
-	// side follow-ups. No swap (single pad, the owner IS the only slot)
-	// and no free-slot join.
-	const onSlotGiveaway = useCallback(() => {
-		// Rien de ce côté, comme streamex : le child a changé de main, il refuse les touches de cet onglet pendant le
-		// prêt et les reprend quand la manette revient (chantier 69).
-	}, []);
-	const hasFreeSlots = useCallback(() => 0, []);
-	const onMonitoringResource = useCallback((open, powerOnly = false) => {
+	const onMonitoringResource = useCallback((open) => {
 		// eslint-disable-next-line react-hooks/rules-of-hooks -- PlayShell appelle ce relevé à chaque rendu, sans condition
 		const { serverStatus, devicePower } = useSessionStats({
 			platform: "remoteplay",
@@ -271,7 +263,6 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 			setStatsMonitoring,
 			intervalMs: 5000,
 			open,
-			powerOnly,
 		});
 		// `.data` — le kernel répond `{success, data}`. Voir use-streamex-input,
 		// où le même oubli donnait un tiret sur chaque ligne mesurée.
@@ -307,8 +298,6 @@ export function useRemotePlayInput({ screenRef, session, context, t, options = {
 		onConnect,
 		onLeave,
 		onDisconnect,
-		onSlotGiveaway,
-		hasFreeSlots,
 		onMonitoringResource,
 		title: session.title,
 		// The browser-to-gateway leg is UNIVERSAL: the gateway serves the same

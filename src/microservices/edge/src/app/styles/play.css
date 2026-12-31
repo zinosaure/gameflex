@@ -1,0 +1,248 @@
+/* LA PAGE DE JEU (chantier 52, components/Play*.jsx) : la vidéo sur tout l'écran visible, noire dessous,
+   et ce qui se pose dessus. Le fond est la vidéo, ou l'image du jeu qui l'attend, et les textes se lisent dessus. */
+/* UN CALQUE AU-DESSUS DE L'ÉCRAN QUI L'OUVRE (chantier 53, P12 : « quand on ouvre une session, les boutons restent au
+   dessus de l'écran de lancement ») : l'écran du lancement se pose dans la fiche, la console ou En direct, dont la barre
+   du haut et les boutons ont leur rang (.topbar, .lbar, .pactions) — `$zindex-fixed` de Bootstrap (1030) le met au-dessus
+   d'eux tous, sous les panneaux (1045) et les fenêtres de Skeleton. Une fois pour toutes les pages de jeu. */
+.play { position: fixed; inset: 0; z-index: 1030; height: var(--gameflex-visible-height); background: #000; overflow: hidden; color: #fff; touch-action: none; }
+.play.fullscreen { height: 100%; }
+/* LE CHAMP INVISIBLE où un clavier écrit pour le jeu (`#1101`, Typing.jsx) : en haut, un navigateur n'a pas à déplacer la page pour le montrer ; 16 px, l'iPhone
+   n'agrandit pas la page en y entrant. */
+.play-typing { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; }
+/* CE QUI PASSE DEVANT UN JEU (Bands.jsx) : une bande en haut de son image, le reste reste visible — qui, ou le temps qui reste, puis ce que c'est,
+   puis ses boutons, dessous sur un téléphone debout. Les avis se posent sous elle. */
+.play-band { position: absolute; z-index: 1008; left: 50%; top: max(.7rem, env(safe-area-inset-top)); width: min(44rem, 100% - 1.4rem); display: flex; align-items: center; flex-wrap: wrap;
+    gap: .55rem .9rem;
+    padding: .65rem .8rem .7rem 1rem; isolation: isolate; color: #fff; transform: translateX(-50%); animation: play-band .3s var(--ease); }
+.play-band::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 12px; box-shadow: 0 .6rem 1.8rem rgba(0, 0, 0, .5); transform: skewX(var(--lean-light));
+    background: linear-gradient(100deg, color-mix(in srgb, var(--tone, var(--band-slate)) 78%, #07080b) 0%, var(--deep) 46%, var(--deeper) 100%); }
+.play-band-text { flex: 1 1 13rem; min-width: 0; }
+.play-band-text > b { display: block; font-size: var(--body); font-weight: var(--strong); line-height: 1.25; overflow-wrap: anywhere; }
+.play-band-text > small { display: block; margin-top: .1rem; color: rgba(255, 255, 255, .78); font-size: var(--small); line-height: 1.3; }
+.play-band-count { flex: none; min-width: 2.1rem; font-family: var(--font-title), var(--font), sans-serif; font-weight: var(--title-weight); font-size: 1.7rem; line-height: 1;
+    font-variant-numeric: tabular-nums; text-align: center; }
+.play-band > .gf-row-actions { flex: 0 1 auto; }
+:root.portrait .play-band > .gf-row-actions { flex: 1 0 100%; }
+:root.portrait .play-band > .gf-row-actions > .btn { flex: 1 1 auto; padding-inline: .9rem; }
+:root:has(.play-band) .gf-toasts { top: calc(max(.7rem, env(safe-area-inset-top)) + 5.4rem); }
+:root.portrait:has(.play-band .gf-row-actions) .gf-toasts { top: calc(max(.7rem, env(safe-area-inset-top)) + 8.4rem); }
+@keyframes play-band { from { opacity: 0; transform: translate(-50%, -3rem); } }
+/* LES RONDS D'UNE PARTIE (`#926` ; le porteur, 2026-12-09 : « avoir 2 boutons en bas à droite (bottom: 15px et right:
+   15px). Le bouton le plus à droite c'est le menu et celui à gauche […] va afficher les autres bouton », « Les boutons
+   seront du même style que les touches mais en plus petit. Et sur fond transparent », puis, le dessin vu, « la taille
+   des boutons plus petits de 15% ») : une ligne de ronds à 15 px du coin, sans fond derrière eux. Chacun est une touche
+   de la manette à l'écran (`--pad-*`) ; une bascule allumée prend l'appui d'une touche, l'indigo du thème. La lumière de
+   la manette est celle de toute l'interface (`.is-focus`, plus haut).
+   LA TAILLE D'AVANT ET UN FONDU À 0,25 (le porteur, 2026-12-09, en recette : « pour les boutons c'est trop petit je
+   trouve. Mettre à la même taille qu'avant. Et l'opacité du fade à 0.25 ») : les 2,75 rem des boutons de l'ancienne
+   barre, au lieu de 31 px (`data-faded`, useFadingButtons ; repliés en s'estompant, PlayShell.jsx). UNE SEULE LIGNE, du coin vers la gauche
+   (`row-reverse`, le menu premier dans la page) : le menu, le chevron et six raccourcis y tiennent sur un téléphone debout ; un de
+   plus, ou un écran plus étroit, et chacun rétrécit de quelques pixels. */
+.play-buttons { position: absolute; right: 15px; bottom: 15px; z-index: 1003; display: flex; flex-direction: row-reverse;
+    align-items: center; gap: 4px; max-width: calc(100% - 30px); transition: opacity 300ms ease; }
+.play-buttons[data-faded="true"] { opacity: .25; }
+.play-btn { width: 2.75rem; aspect-ratio: 1; min-width: 0; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto;
+    background: var(--pad-disc); border: 1px solid var(--pad-edge); box-shadow: var(--pad-shadow); color: rgba(255, 255, 255, .88);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .5); font-size: 1.35rem; line-height: 1; }
+.play-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--choose) 85%, transparent); border-color: var(--ink-indigo); color: #fff; }
+/* ── L'ÉCRAN DU LANCEMENT ── (Launch.jsx) l'image du jeu, coupée en six bandes que chaque étape allume. UNE SEULE IMAGE dessous ; une
+   bande éteinte est un voile posé dessus, un trait noir les sépare : rien à recouper, même sur un petit téléphone. Il couvre la manette
+   dessinée et les ronds ; le menu, que Home et Échap ouvrent aussi pendant l'attente, passe devant lui. */
+.play-launch { position: absolute; inset: 0; z-index: 1004; overflow: hidden; background: #05060a; color: #fff; --blade: calc((100% + 2 * var(--over)) / 6); --seam: .56rem;
+    transition: opacity .3s ease .2s; }
+.launch-image, .launch-image > .vstrip { position: absolute; inset: 0; }
+.launch-blades { position: absolute; inset: 0; }
+.launch-blades > i { position: absolute; top: 0; bottom: 0; left: calc(var(--i) * var(--blade) - var(--over)); width: var(--blade); overflow: hidden; border-right: var(--seam) solid #05060a;
+    transform: skewX(var(--lean)); transition: border-width .28s var(--ease); }
+.launch-blades > i:last-child { border-right: 0; }
+.launch-blades > i::before { content: ""; position: absolute; inset: 0 -2px; background: rgba(7, 8, 12, .76); transition: opacity .5s, bottom .35s; }
+.launch-blades > .lit::before { opacity: 0; }
+/* Celle où l'on en est respire ; elle se remplit par le bas quand on sait combien il en reste. */
+.launch-blades > .active::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0));
+    animation: launch-breath 1.3s ease-in-out infinite alternate; }
+.launch-blades > .filling::before { bottom: calc(var(--share) * 100%); }
+.launch-blades > .bad::before { background: color-mix(in srgb, var(--danger) 78%, rgba(7, 8, 12, .4)); }
+@keyframes launch-breath { from { opacity: .15; } to { opacity: 1; } }
+.launch-shade { position: absolute; inset: 0; background: linear-gradient(0deg, rgba(5, 6, 10, .97) 0%, rgba(5, 6, 10, .82) 30%, rgba(5, 6, 10, 0) 64%); transition: opacity .25s; }
+/* L'origine : l'image que la passerelle donne, sur une ombre qui la garde lisible devant un ciel clair. */
+.launch-origin { position: absolute; left: 0; right: 0; top: 0; padding: max(1.1rem, env(safe-area-inset-top)) 5rem 3rem max(var(--safe-x), env(safe-area-inset-left)); pointer-events: none;
+    background: linear-gradient(180deg, rgba(5, 6, 10, .8), rgba(5, 6, 10, .5) 52%, rgba(5, 6, 10, 0)); }
+.launch-origin > img { display: block; height: 2.75rem; max-width: 100%; object-fit: contain; object-position: left center; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .8)); }
+.launch-cancel { position: absolute; z-index: 1; top: max(1.1rem, env(safe-area-inset-top)); right: max(var(--safe-x), env(safe-area-inset-right)); }
+.launch-text { position: absolute; left: max(var(--safe-x), env(safe-area-inset-left)); right: max(var(--safe-x), env(safe-area-inset-right)); bottom: max(1.6rem, env(safe-area-inset-bottom));
+    max-width: 46rem; transition: opacity .2s; }
+.play-title { margin: 0; font-size: calc(2.3rem * var(--title-scale)); line-height: 1.04; color: #fff; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 .2rem 1.6rem rgba(0, 0, 0, .5);
+    padding-bottom: .14em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.launch-facts { margin: .2rem 0 0; color: var(--text-2); font-weight: 550; }
+.launch-step { min-height: 4.4rem; margin-top: 1.3rem; }
+.launch-step > b { display: block; font-family: var(--font-title), var(--font), sans-serif; font-weight: var(--title-weight); font-style: var(--title-style); letter-spacing: var(--title-spacing);
+    font-size: calc(1.18rem * var(--title-scale));
+    line-height: 1.2; overflow-wrap: anywhere; }
+.launch-step > small { display: block; min-height: 1.35em; margin-top: .15rem; color: var(--text-2); font-size: .95rem; line-height: 1.35; overflow-wrap: anywhere; }
+.launch-gestures { display: flex; flex-wrap: wrap; gap: .7rem .8rem; margin: .9rem 0 .4rem; }
+.launch-gestures:empty { display: none; }
+.launch-strokes { display: flex; gap: .35rem; max-width: 40rem; margin-top: .8rem; }
+.launch-strokes > i { position: relative; flex: 1; height: .42rem; border-radius: 2px; background: rgba(255, 255, 255, .2); transform: skewX(calc(var(--slope) * -2.9)); overflow: hidden; }
+.launch-strokes > i::before { content: ""; position: absolute; inset: 0; background: #fff; transform: scaleX(0); transform-origin: 0 0; transition: transform .35s; }
+.launch-strokes > .lit::before { transform: none; }
+.launch-strokes > .filling::before { transform: scaleX(var(--share)); }
+.launch-strokes > .active::before { transform: none; animation: launch-breath 1.3s ease-in-out infinite alternate; }
+.launch-strokes > .bad { background: var(--danger); }
+/* LE JEU EST LÀ : les bandes s'allument et se rejoignent, le texte s'en va, puis l'écran laisse voir le jeu — qui a déjà ses touches. */
+.play-launch.gf-done { opacity: 0; pointer-events: none; }
+.play-launch.gf-done .launch-blades > i { border-right-width: 0; }
+.play-launch.gf-done .launch-blades > i::before { transition-duration: .2s; }
+.play-launch.gf-done :is(.launch-text, .launch-shade, .launch-cancel) { opacity: 0; }
+:root.short .launch-text { bottom: max(1rem, env(safe-area-inset-bottom)); }
+:root.short .play-title { font-size: calc(1.8rem * var(--title-scale)); }
+:root.short .launch-step { min-height: 3rem; margin-top: .55rem; }
+:root.short .launch-gestures { margin: .5rem 0 .2rem; }
+:root.short .launch-origin { padding-bottom: 2.4rem; }
+:root.land .play-title, :root.tv .play-title { font-size: calc(3.1rem * var(--title-scale)); }
+:root.land .launch-text, :root.tv .launch-text { bottom: 2.75rem; }
+:root.land .launch-origin > img, :root.tv .launch-origin > img { height: 3.2rem; }
+:root.land .launch-origin, :root.tv .launch-origin { padding-top: 1.6rem; }
+:root.land .launch-cancel, :root.tv .launch-cancel { top: 1.6rem; }
+/* Raccourci par un clavier (un code PIN, dans nos applications), l'écran n'a plus de haut : l'origine y laisse la place au texte. */
+@media (max-height: 17rem) { .launch-origin { display: none; } }
+@media (prefers-reduced-motion: reduce) { .launch-blades > .active::after, .launch-strokes > .active::before { animation: none; } }
+
+/* ── LE MENU D'UNE PARTIE ── (screens/play/menu/Frame.jsx) cinq icônes nues au bas de l'image, puis le panneau de celle où l'on appuie. Le
+   même debout et couché ; seules ses mesures changent. */
+.play-menu { --icon-h: 3.5rem; --icon-w: 5.4rem; --icon-gap: .5rem; --foot: .45rem; --void: .7rem; --menu-side: .9rem; --menu-w: 40rem; position: absolute; inset: 0; z-index: 1005; }
+:root.portrait .play-menu { --icon-h: 3.9rem; --icon-gap: .3rem; --foot: .7rem; --void: .7rem; --menu-side: .7rem; --menu-w: 100%; }
+:root.land .play-menu, :root.tv .play-menu { --icon-h: 5.1rem; --icon-w: 6.5rem; --icon-gap: .65rem; --foot: 1.5rem; --void: .9rem; --menu-side: 1.5rem; }
+.play-menu { --bottom: calc(var(--foot) + env(safe-area-inset-bottom)); }
+/* Sous les icônes, l'image s'assombrit juste assez pour qu'un blanc s'y lise, même sur un jeu tout clair. */
+.play-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 10rem; pointer-events: none;
+    background: linear-gradient(0deg, rgba(5, 6, 10, .88) 0%, rgba(5, 6, 10, .74) 38%, rgba(5, 6, 10, 0) 100%); }
+:root.short .play-floor { height: 7.4rem; }
+/* Le titre du jeu et l'heure, en haut, sur la même ombre : couché et sur un grand écran. */
+.play-sign::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: 6rem;
+    background: linear-gradient(180deg, rgba(5, 6, 10, .8), rgba(5, 6, 10, .5) 45%, rgba(5, 6, 10, 0)); }
+.play-sign { position: absolute; isolation: isolate; left: 0; right: 0; top: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 2rem;
+    padding: max(.75rem, env(safe-area-inset-top)) max(1.4rem, env(safe-area-inset-right)) 0 max(1.4rem, env(safe-area-inset-left));
+    pointer-events: none; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 1rem rgba(0, 0, 0, .7); transition: opacity .2s; }
+.play-sign > div { min-width: 0; }
+.play-sign b { display: block; overflow: hidden; font-family: var(--font-title), var(--font), sans-serif; font-weight: var(--title-weight); font-style: var(--title-style);
+    letter-spacing: var(--title-spacing); font-size: calc(1.1rem * var(--title-scale)); line-height: 1.2;
+    text-overflow: ellipsis; white-space: nowrap; }
+.play-sign small, .play-sign .clock { font-size: .9rem; font-weight: 550; white-space: nowrap; }
+.play-under { transition: opacity .2s; }
+.play[data-covered] :is(.play-sign, .play-under) { opacity: 0; }
+:root.land .play-sign, :root.tv .play-sign { padding: 1.6rem var(--safe-x) 0; }
+:root.land .play-sign b, :root.tv .play-sign b { font-size: calc(1.35rem * var(--title-scale)); }
+.play-row { position: absolute; left: var(--menu-side); right: var(--menu-side); bottom: var(--bottom); display: flex; justify-content: center; gap: var(--icon-gap); pointer-events: none;
+    animation: play-row .26s var(--ease); }
+@keyframes play-row { from { opacity: 0; transform: translateY(130%); } }
+/* UNE ICÔNE EST NUE : seule celle qu'on a ouverte, ou qu'on a dans la lumière, prend un fond. */
+.play-icon { position: relative; isolation: isolate; flex: 0 1 var(--icon-w); min-width: 0; height: var(--icon-h); padding: 0; border: 0; background: none; color: #fff; display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: .3rem;
+    font: inherit; font-size: 1.62rem; line-height: 1; cursor: pointer; pointer-events: auto; transition: opacity .14s; }
+:root.portrait .play-icon { flex: 1 1 0; }
+:root.portrait .play-icon > span { font-size: clamp(10px, 3.3vw, .78rem); }
+.play-icon::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: var(--gf-radius); transform: skewX(var(--lean-light)); opacity: 0; transition: opacity .14s;
+    background: linear-gradient(200deg, color-mix(in srgb, var(--tone) 92%, #fff), color-mix(in srgb, var(--tone) 62%, #07080b) 55%, color-mix(in srgb, var(--tone) 40%, #07080b)); }
+.play-icon > .bi { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75)); }
+.play-icon > span { max-width: 100%; overflow: hidden; font-size: max(.78rem, 10.5px); font-weight: 700; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+.play-icon > .gf-badge { top: -.1rem; right: auto; left: calc(50% + .55rem); font-style: normal; }
+:root.land .play-icon, :root.tv .play-icon { font-size: 2rem; gap: .44rem; }
+:root.land .play-icon > span, :root.tv .play-icon > span { font-size: .88rem; }
+.gf-inside .play-icon:not([aria-expanded="true"]) { opacity: .74; }
+.play-icon[aria-expanded="true"]::before { opacity: 1; }
+/* La pointe du panneau, vers son icône. */
+.play-icon[aria-expanded="true"]::after { content: ""; position: absolute; left: calc(50% - .55rem); bottom: calc(100% + var(--void) - .55rem); border: .55rem solid transparent;
+    border-top-color: var(--tone-ink); border-bottom: 0; animation: gf-veil .2s; }
+@media (hover: hover) { .play-icon:hover::before { opacity: .28; } .play-icon[aria-expanded="true"]:hover::before { opacity: 1; } }
+:root:not(.pointing) .play-icon.is-focus { box-shadow: none; color: var(--ink); }
+:root:not(.pointing) .play-icon.is-focus::before { opacity: 1; background: var(--light); }
+:root:not(.pointing) .play-icon.is-focus > .bi { filter: none; }
+:root:not(.pointing) .play-icon.is-focus > span { text-shadow: none; }
+/* LE MÊME AIR DE CHAQUE CÔTÉ (le porteur, 2026-12-30 : « les espacement ne sont pas égaux entre l'axe X et Y ») : `--pad`, ce qu'une ligne d'un mot a
+   au-dessus et au-dessous de ses lettres (hautes de 0,74 fois leur corps), est aussi ce qui les sépare des bords. */
+.play-panel { --pad: calc((var(--row) - var(--body) * .74) / 2); --row-x: calc(var(--pad) - .1rem);
+    position: absolute; left: 50%; bottom: calc(var(--bottom) + var(--icon-h) + var(--void)); width: min(var(--menu-w), 100% - 2 * var(--menu-side)); display: flex;
+    flex-direction: column; padding: 0 0 4px; overflow: hidden;
+    border-radius: var(--gf-radius); background: rgba(11, 14, 20, .965); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .13), inset 0 -4px 0 var(--tone-ink), 0 1rem 2.6rem rgba(0, 0, 0, .55);
+        translate: -50% 0; animation: play-panel .22s var(--ease); }
+@keyframes play-panel { from { opacity: 0; transform: translateY(.7rem); } }
+/* SON EN-TÊTE : le titre, ses valeurs dessous, un trait et son ombre ; les lignes qui défilent passent sous lui. */
+.play-panel-head { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: .7rem; padding: calc(var(--pad) * .68) var(--pad) calc(var(--pad) * .68);
+    border-bottom: 1px solid rgba(255, 255, 255, .2);
+    background: rgba(255, 255, 255, .055); box-shadow: 0 .4rem 1rem rgba(0, 0, 0, .65); }
+:root.short .play-panel-head { padding-block: calc(var(--pad) * .5); }
+.play-panel-head > div { flex: 1; min-width: 0; }
+.play-panel-head b { display: block; overflow: hidden; font-family: var(--font-title), var(--font), sans-serif; font-weight: var(--title-weight); font-style: var(--title-style);
+    letter-spacing: var(--title-spacing); font-size: calc(min(1.5rem, 6.4vw) * var(--title-scale)); line-height: 1.15;
+    color: #fff; text-overflow: ellipsis; white-space: nowrap; }
+.play-panel-head .gf-band-facts { margin-top: .1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Revenir et refermer : au doigt et à la souris. À la manette, B fait les deux. */
+.play-panel-turn { flex: none; width: 2.2rem; height: 2.2rem; margin: -.3rem 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 1.05rem;
+    line-height: 1; cursor: pointer; }
+.play-panel-turn:first-child { margin-left: -.6rem; margin-right: -.3rem; }
+.play-panel-turn:last-child { margin-left: auto; margin-right: -.55rem; }
+@media (hover: hover) { .play-panel-turn:hover { background: rgba(255, 255, 255, .1); color: #fff; } }
+/* CE QUI SUIT SE DEVINE : le bas de la liste s'efface, un chevron dit qu'il en reste. */
+.play-lines { flex: 0 1 auto; min-height: 0; padding: 0 var(--pad); overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; --edge-low: 0px;
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - var(--edge-low)), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - var(--edge-low)), transparent); }
+.play-lines[hidden] { display: none; }
+.play-lines::-webkit-scrollbar { display: none; }
+.play-lines.gf-below { --edge-low: 2rem; }
+.play-panel-more { position: absolute; left: 0; right: 0; bottom: .55rem; font-size: 1rem; line-height: 1; text-align: center; color: #fff; opacity: 0; pointer-events: none;
+    transition: opacity .16s; }
+.play-lines.gf-below:not([hidden]) ~ .play-panel-more { opacity: .85; }
+/* CE QUI MANQUE À CET AIR EN HAUT ET EN BAS D'UNE PAGE : tout, à des cartes, un message, une image ; ce qu'on a retiré à une ligne d'un mot en la serrant ; ce
+   qu'une ligne de deux ou trois n'a pas (`--two`) ; un champ a le sien. */
+.play-lines > div { --blank: calc(var(--body) * .24); --above: var(--pad); --below: var(--pad); padding-block: var(--above) var(--below);
+    --two: max(.2rem, calc((var(--row) * var(--tight, 1) - var(--body) * 1.22 - var(--small) * 1.3 - .08rem) / 2)); }
+.play-lines > div:has(> :is(p, .play-strip-head):first-child) { --above: calc(var(--pad) - var(--blank)); }
+.play-lines > div:has(> .gf-list:first-child > .gf-row:not(.gf-field):first-child) { --above: calc(var(--row) * (1 - var(--tight, 1)) / 2); }
+.play-lines > div:has(> .gf-list:first-child > .gf-row:not(.gf-field):first-child :is(.gf-row-value, .gf-row-help), > .gf-list:first-child > .gf-drop:first-child) {
+    --above: calc(var(--pad) - var(--two) - var(--blank)); }
+.play-lines > div:has(> .gf-list:first-child > .gf-field:first-child, > form:first-child > .gf-list:first-child > .gf-field:first-child) { --above: calc(var(--pad) - .5rem - var(--blank)); }
+.play-lines > div:has(> .gf-list:last-child > .gf-row:not(.gf-field):last-child) { --below: calc(var(--row) * (1 - var(--tight, 1)) / 2); }
+.play-lines > div:has(> .gf-section:last-child > .gf-list:last-child > .gf-row:not(.gf-field):last-child) { --below: calc(var(--pad) * .4); }
+.play-lines > div:has(> .gf-list:last-child > .gf-row:not(.gf-field):last-child :is(.gf-row-value, .gf-row-help), > .gf-list:last-child > .gf-drop:last-child) {
+    --below: calc(var(--pad) - var(--two) - var(--blank)); }
+.play-lines > div:has(> .gf-list:last-child > .gf-field:last-child) { --below: calc(var(--pad) - .5rem); }
+/* Dans une partie, une ligne garde l'air qu'on a choisi, serré debout du pas qu'il faut (`--tight`) ; les valeurs d'un réglage ouvert ont le leur, celui
+   des réglages (pieces.css, `.gf-set`). */
+.play-lines .gf-row:not(.gf-field):not(.gf-set) { min-height: max(calc(var(--row) * var(--tight, 1)), 2rem); padding-block: var(--two); }
+.play-lines .gf-section { margin-top: calc(var(--between) * .55); }
+.play-lines > div > .gf-section:first-child, .play-lines > div > form:first-child > .gf-section:first-child { margin-top: 0; }
+/* Rien à montrer : un fond uni, dont on voit les quatre bords. */
+.play-lines .gf-empty { background: color-mix(in srgb, var(--tone) 24%, transparent); }
+.play-strip-head { margin: 0 0 .45rem; }
+.play-lines .gf-slides { margin-bottom: .45rem; }
+.play-lines .gf-qr { margin: .7rem auto 0; }
+:root.short .play-lines .gf-qr { max-width: 9.2rem; padding: .5rem; }
+/* Sur un côté, à toute la hauteur : les réglages de la manette dessinée, quand elle a tout l'écran (Réglages › Manettes › Disposition). */
+.play-panel.play-panel-side { left: auto; right: max(.7rem, env(safe-area-inset-right)); top: .7rem; bottom: .7rem; width: min(24rem, 100% - 1.4rem); translate: none; }
+.play-panel.play-panel-side.at-start { left: max(.7rem, env(safe-area-inset-left)); right: auto; }
+/* LE MENU OUVERT, la manette dessinée s'efface, les ronds et les mesures aussi ; le jeu, lui, reste à l'écran. */
+.play.gf-menu [data-streaming-strip] { opacity: .13; pointer-events: none; transition: opacity .2s; }
+.play.gf-menu.gf-menu-in [data-streaming-strip] { opacity: 0; }
+.play.gf-menu :is(.play-buttons, .play-stats, [data-stats-strip="landscape"]) { opacity: 0; pointer-events: none; }
+/* Pendant le lancement, il prend la place de son texte et de sa croix ; l'origine garde la sienne, celle du titre. */
+.play.gf-menu :is(.launch-text, .launch-cancel) { opacity: 0; pointer-events: none; }
+.play.gf-launching .play-sign > div:first-child { visibility: hidden; }
+/* EN VIGNETTE, LE JEU SEUL (`#1096`) : une partie qu'on quitte par Home se réduit en une petite fenêtre d'Android, la page entière avec elle (Chrome en
+   plein écran, GameFlex MB, GameFlex FE). Sa taille la dit ; un téléphone couché, même le clavier sorti, est toujours plus large. */
+@media (max-width: 420px) and (max-height: 240px) {
+    .play > :not(:first-child, .play-launch), :root:has(.play) .gf-toasts { display: none; }
+}
+
+/* LES MESURES (screens/play/Stats.jsx) : toutes, une par ligne, sur leur fond, en haut à gauche ; elles se font plus petites sur un téléphone couché, où
+   elles tiennent toutes (`--lines`, combien), et laissent passer le doigt vers la manette. La vue discrète n'a pas de fond, l'ombre seule. */
+.play-stats { position: absolute; z-index: 1001; left: max(.6rem, env(safe-area-inset-left)); top: max(.6rem, env(safe-area-inset-top)); max-width: min(25rem, 100% - 1.2rem);
+    padding: .5em .9em .6em; border-radius: var(--gf-radius); background: rgba(7, 8, 11, .8); color: var(--text-2);
+    font-size: min(.82rem, calc((var(--gameflex-visible-height) - 1.2rem) / var(--lines) / 1.3)); line-height: 1.24;
+    font-variant-numeric: tabular-nums; pointer-events: none; }
+.play-stats b { margin-left: .35em; font-weight: var(--strong); color: var(--ink-indigo); }
+.play-stats-section { color: var(--text-3); font-size: .86em; font-weight: 700; text-transform: uppercase; }
+.play-stats-section:not(:first-child) { margin-top: .5em; }
+.play-strip { font-size: .65rem; line-height: 14px; text-shadow: 0 0 3px #000, 0 0 1px #000, 0 1px 2px #000; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* Une lettre de la manette à l'écran (libs/pad-look.jsx) : en gras, un peu plus petite que l'icône. */
+.pad-letter { font-weight: 700; font-size: .8em; line-height: 1; }
+

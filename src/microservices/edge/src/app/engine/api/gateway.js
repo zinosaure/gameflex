@@ -10,8 +10,14 @@
 //
 // La passerelle du serveur que la page vise : la nôtre (un chemin relatif), ou celle de l'hôte d'une partie fédérée
 // pendant sa page (apiUrl, wsUrl : server-base.js).
+import { CLIENT } from "../../libs/client.js";
 import { apiUrl, wsUrl } from "../../libs/server-base.js";
 import { playedHost, readToken } from "../../libs/api.js";
+
+// L'ORIGINE (chantier 114) : le logo de GameFlex et l'adresse du dépôt, une image que la passerelle embarque et que la page ne
+// change pas (gatewaystreams/origin.go) — l'écran du lancement la pose dans son coin (screens/play/Launch.jsx). CELLE DE CE SERVEUR,
+// même pour une partie chez un ami ; au client de la fédération, qui n'a pas de passerelle à lui, celle de l'ami (`host`).
+export const originPicture = (host = "") => (CLIENT ? `${host || apiUrl("")}/api/v1/gateway-webrtc/origin` : "/api/v1/gateway-webrtc/origin");
 
 // Lue à chaque appel, jamais figée à l'import : la page de jeu pose l'hôte d'une partie fédérée en arrivant.
 const BASE = () => apiUrl("/api/v1/gateway-webrtc/streams");
@@ -28,13 +34,11 @@ const streamsBase = (origin) => (origin ? `${origin}/api/v1/gateway-webrtc/strea
 // `quality` — celle que la page veut d'emblée (`sd` pour une vignette de
 // *Live now*, chantier 31) ; absente : le flux de la partie.
 //
-// L'INTRO (chantier 35) : `preview` — une vignette, qui n'ouvre pas la
-// partie : pas d'intro ; `launch` — le lancement d'où vient la page (le fond
-// de son écran et la page de jeu la jouent ensemble) ; `resume` — le
-// spectateur que celui-ci remplace dans la même page : une négociation
-// reprise ne la rejoue pas.
+// L'ATTENTE DU JEU (gatewaystreams/hold.go) : `preview` — une vignette, qui
+// n'attend pas qu'il se montre ; `resume` — le spectateur que celui-ci remplace
+// dans la même page : une négociation reprise y retourne aussitôt.
 // `voice` — la page de jeu négocie la voix (chantier 71) : la piste de son micro et celles des voix des autres.
-export async function gatewayViewerOffer(sessionId, hasInput, username, origin = null, { quality = null, preview = false, launch = null, resume = null, voice = false } = {}) {
+export async function gatewayViewerOffer(sessionId, hasInput, username, origin = null, { quality = null, preview = false, resume = null, voice = false } = {}) {
     const token = origin ? null : (playedHost()?.token || readToken());
 
     try {
@@ -49,7 +53,6 @@ export async function gatewayViewerOffer(sessionId, hasInput, username, origin =
                 ...(username ? { username } : {}),
                 ...(quality ? { quality } : {}),
                 ...(preview ? { preview: true } : {}),
-                ...(launch ? { launch } : {}),
                 ...(resume ? { resume } : {}),
                 ...(voice ? { voice: true } : {}),
             }),

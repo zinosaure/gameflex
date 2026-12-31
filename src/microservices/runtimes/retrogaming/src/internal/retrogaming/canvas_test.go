@@ -3,6 +3,8 @@ package retrogaming
 import (
 	"math"
 	"testing"
+
+	"gameflex/consoles"
 )
 
 // #908 — LE CANEVAS ENCODÉ : le double du jeu sous la résolution choisie, sa taille sinon, la résolution choisie pour
@@ -91,5 +93,26 @@ func TestTheStreamSaysHowManyOfItsPixelsMakeAGamePixel(t *testing.T) {
 		if got := gameScale(c.canvasH, c.gameH, c.shown); got != c.want {
 			t.Errorf("%s : %d, attendu %d", c.name, got, c.want)
 		}
+	}
+}
+
+// « RÉSOLUTION DE LA CONSOLE » EN PLEINE PARTIE (chantier 108) : le plafond se retire, et le canevas suit le jeu ; une
+// taille inconnue ne change rien.
+func TestTheConsoleResolutionLiftsTheCeiling(t *testing.T) {
+	session := &emulationSession{capW: 1280, capH: 720}
+	session.handleResolution("480p")
+	if session.capW != 1280 || session.capH != 720 {
+		t.Fatalf("une taille inconnue a changé le plafond : %dx%d", session.capW, session.capH)
+	}
+	session.handleResolution(consoles.ConsoleResolution)
+	if session.capW != 0 || session.capH != 0 {
+		t.Fatalf("la taille de la console garde un plafond : %dx%d", session.capW, session.capH)
+	}
+	if w, h, _ := canvasFor(256, 224, 0, session.capW, session.capH); w != 512 || h != 448 {
+		t.Errorf("le canevas sans plafond = %dx%d ; attendu 512x448", w, h)
+	}
+	session.handleResolution("360p")
+	if session.capW != 640 || session.capH != 360 {
+		t.Errorf("le 360p : %dx%d", session.capW, session.capH)
 	}
 }

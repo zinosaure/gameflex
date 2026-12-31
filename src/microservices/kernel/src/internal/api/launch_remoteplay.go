@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -52,20 +53,28 @@ func normalizeRemoteplayStream(stream remoteplayStream) remoteplayStream {
 type remoteplayDoorBody struct {
 	HostID   string `json:"hostId"`
 	Username string `json:"username"`
+	// LaunchID — ce lancement, tel que le centre de messages l'a frappé : c'est à sa page que se demande le code de connexion
+	// d'une console protégée (launch_passcode.go).
+	LaunchID string `json:"launchId"`
 	remoteplayStream
 }
 
 // askRemoteplayHandshake — la poignée de main Takion sur le conteneur que la
 // porte vient de créer, AVEC LE FLUX DE CE LANCEMENT : c'est lui que le runtime
 // envoie à la partie (`/session/start`), puis la partie à la console. Il n'en
-// sort jamais qu'un flux revalidé.
-func (server *Server) askRemoteplayHandshake(deviceID string, port int, username string, stream remoteplayStream) error {
-	return server.askRemoteplayControl("/internal/remoteplay/handshake", map[string]any{
+// sort jamais qu'un flux revalidé. `wantsPasscode` : la console est là, et veut son code de connexion avant de jouer.
+func (server *Server) askRemoteplayHandshake(deviceID string, port int, username string, stream remoteplayStream) (wantsPasscode bool, err error) {
+	var answer struct {
+		Status string `json:"status"`
+	}
+	err = server.askRemoteplayControl("/internal/remoteplay/handshake", map[string]any{
 		"deviceId": deviceID,
 		"port":     port,
 		"username": username,
 		"stream":   normalizeRemoteplayStream(stream),
-	}, nil)
+	}, &answer)
+
+	return answer.Status == "passcode", err
 }
 
 // remoteplayControlClient — le plan interne vers le service remote-play.
@@ -228,7 +237,14 @@ func (server *Server) handleRemoteplayThroughDoor(w http.ResponseWriter, r *http
 		return
 	}
 
-	if err := server.askRemoteplayHandshake(device.DeviceID, result.Port, username, body.remoteplayStream); err != nil {
+	wantsPasscode, err := server.askRemoteplayHandshake(device.DeviceID, result.Port, username, body.remoteplayStream)
+	if err == nil && wantsPasscode {
+		record, _ := server.manager.LookupRemoteplay(result.SessionID)
+		asking, asked := context.WithCancel(r.Context())
+		err = server.enterConsolePasscode(asking, body.LaunchID, result.SessionID, result.Port, server.manager.WaitExited(asking, record.Container))
+		asked()
+	}
+	if err != nil {
 		// LE CONTENEUR MEURT AVEC LA POIGNÉE DE MAIN RATÉE.
 		//
 		// On vient de le créer, et la console n'a pas répondu : le laisser
@@ -243,9 +259,11 @@ func (server *Server) handleRemoteplayThroughDoor(w http.ResponseWriter, r *http
 		// celui de la console, pas celui du ménage, et masquer le premier par
 		// le second ferait perdre la seule information utile au joueur.
 		server.manager.StopRemoteplay(r.Context(), result.SessionID)
-		// Le conteneur tourne mais la console n'a pas répondu : on le dit, et
-		// on ne prétend pas que la partie a commencé.
-		writeErrorCode(w, http.StatusBadGateway, "rp_failed", err.Error())
+		// Le conteneur tourne mais la console n'a pas répondu, ou attend un
+		// code que personne n'a tapé : on le dit, et on ne prétend pas que la
+		// partie a commencé.
+		status, code := remoteplayRefusal(err)
+		writeErrorCode(w, status, code, err.Error())
 
 		return
 	}

@@ -203,11 +203,8 @@ func (e *Engine) environment(cmd uint32, data unsafe.Pointer) bool {
 	}
 }
 
-// variable répond à GET_VARIABLE : ce que l'appelant impose, puis la
-// résolution du flux, la langue de l'application (languageVariables), ce que
-// la console exige (forcedVariables), puis la valeur par défaut que le cœur a
-// déclarée — comme RetroArch et LibretroDroid, sur le serveur comme sur le
-// téléphone (décidé par le porteur le 2026-10-11).
+// variable répond à GET_VARIABLE (answer), sur le serveur comme sur le téléphone (décidé par le porteur le 2026-10-11) ; le journal
+// garde ce qui n'est pas le défaut du cœur.
 //
 // Le serveur répondait `false` jusque-là (« garde ton défaut compilé »), et
 // les deux ne disent pas la même chose : parallel_n64 déclare `gliden64` et,
@@ -216,32 +213,40 @@ func (e *Engine) environment(cmd uint32, data unsafe.Pointer) bool {
 // que le cœur n'a pas déclarée.
 func (e *Engine) variable(data unsafe.Pointer) bool {
 	key := libretro.GetVariableKey(data)
+	value, reason, known := e.answer(key)
+	if !known {
+		return false
+	}
+	if reason != "" {
+		log.Printf("[engine] GET_VARIABLE %s -> %s (%s)", key, value, reason)
+	}
+	libretro.SetVariableValue(data, value)
+
+	return true
+}
+
+// answer — la valeur d'une option, et pourquoi elle n'est pas celle du cœur : ce que l'appelant impose, la résolution du flux, la langue
+// de l'application, ce que la console exige, le rendu qui lui est accordé ; puis la valeur par défaut que le cœur a déclarée, sans
+// raison, comme RetroArch et LibretroDroid.
+func (e *Engine) answer(key string) (value, reason string, known bool) {
 	if value, imposed := e.config.Game.Variables[key]; imposed {
-		log.Printf("[engine] GET_VARIABLE %s -> %s (imposé)", key, value)
-		libretro.SetVariableValue(data, value)
-		return true
+		return value, "imposé", true
 	}
 	if value, chosen := e.resolutions[key]; chosen {
-		log.Printf("[engine] GET_VARIABLE %s -> %s (résolution du flux)", key, value)
-		libretro.SetVariableValue(data, value)
-		return true
+		return value, "résolution du flux", true
 	}
-	if value, known := languageVariables[key][e.config.Language]; known {
-		log.Printf("[engine] GET_VARIABLE %s -> %s (langue de l'application)", key, value)
-		libretro.SetVariableValue(data, value)
-		return true
+	if value, spoken := languageVariables[key][e.config.Language]; spoken {
+		return value, "langue de l'application", true
 	}
 	if value, forced := forcedVariables[e.config.ConsoleID][key]; forced {
-		log.Printf("[engine] GET_VARIABLE %s -> %s", key, value)
-		libretro.SetVariableValue(data, value)
-		return true
+		return value, "la console l'exige", true
 	}
-	if value, declared := e.defaults[key]; declared {
-		libretro.SetVariableValue(data, value)
-		return true
+	if value, software := softwareVariables[key]; software && e.hw == nil {
+		return value, "rendu logiciel", true
 	}
+	value, known = e.defaults[key]
 
-	return false
+	return value, "", known
 }
 
 // declaredDefault lit la valeur par défaut d'une option déclarée par
@@ -354,12 +359,12 @@ func valueHeight(value string, native int) int {
 // acceptHWRender garde la demande de rendu matériel ; le contexte s'ouvre
 // après retro_load_game (openGL), sur le fil du moteur.
 //
-// SEULEMENT AUX CONSOLES ÉPROUVÉES (HWRenderAllowed), et seulement ce que la
+// SEULEMENT AUX CONSOLES ÉPROUVÉES (hwRenderConsoles), et seulement ce que la
 // plateforme sait ouvrir : Android n'a que GLES. Refuser l'OpenGL de bureau
 // ici laisse au cœur la chance de demander autre chose ou de rendre en
 // logiciel, quand l'accepter ferait échouer le démarrage plus loin.
 func (e *Engine) acceptHWRender(data unsafe.Pointer) bool {
-	if !HWRenderAllowed(e.config.ConsoleID) {
+	if !hwRenderConsoles[e.config.ConsoleID] {
 		log.Printf("[engine] rendu matériel refusé : pas accordé à la console %q", e.config.ConsoleID)
 		return false
 	}
@@ -378,6 +383,11 @@ func (e *Engine) acceptHWRender(data unsafe.Pointer) bool {
 	default:
 		// Vulkan, Direct3D… : aucun contexte pour eux.
 		log.Printf("[engine] rendu matériel refusé : contexte de type %d non pris en charge", request.ContextType)
+		return false
+	}
+
+	if softwareConsoles[e.config.ConsoleID] && !gl_context.HasCard(request.ContextType, int(request.VersionMajor), int(request.VersionMinor)) {
+		log.Printf("[engine] rendu matériel refusé : aucune carte graphique pour un contexte de type %d, le cœur rend en logiciel", request.ContextType)
 		return false
 	}
 

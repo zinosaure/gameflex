@@ -1,8 +1,11 @@
 package remote_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +96,31 @@ func TestUnePorteeAccordeeSeVoitSansReTelecharger(t *testing.T) {
 	}
 }
 
+// LES TAILLES DU FLUX DE SES CONSOLES (chantier 108) se voient dans la copie à la question suivante, sans tout
+// re-télécharger, comme une portée ; un serveur d'avant, qui ne les dit pas, n'en a pas.
+func TestLesTaillesDuFluxSeVoientSansReTelecharger(t *testing.T) {
+	fake := newFakePeer(t, "bon-jeton")
+	copies := &remote.Copies{Dir: t.TempDir(), Every: time.Nanosecond}
+	peer := peerAt(fake, 3)
+	if header, err := copies.Fresh(peer); err != nil || header.StreamSizes != nil {
+		t.Fatalf("un serveur d'avant : %v (%v)", header.StreamSizes, err)
+	}
+
+	fake.mu.Lock()
+	fake.listing.Header.StreamSizes = map[string][]string{"ps1": {"360p", "540p"}}
+	fake.mu.Unlock()
+	header, err := copies.Fresh(peer)
+	if err != nil || fmt.Sprint(header.StreamSizes["ps1"]) != "[360p 540p]" {
+		t.Fatalf("après le réglage chez l'ami : %v (%v)", header.StreamSizes, err)
+	}
+	if kept, _ := copies.Header(peer); fmt.Sprint(kept.StreamSizes["ps1"]) != "[360p 540p]" {
+		t.Fatalf("la copie garde %v", kept.StreamSizes)
+	}
+	if served, _ := fake.counts(); served != 1 {
+		t.Fatalf("listings servis = %d, attendu 1 : les tailles ne re-téléchargent rien", served)
+	}
+}
+
 // LA FICHE D'UN JEU DEMANDE MAINTENANT (Check) : une portée retirée chez l'ami
 // dans la minute se voit tout de suite — là où la liste, elle, attend.
 func TestCheckDemandeSansAttendreLaMinute(t *testing.T) {
@@ -147,6 +175,72 @@ func TestLaQuestionSeRetientLaMinute(t *testing.T) {
 	}
 }
 
+// LA VERSION D'UN AMI SE LIT À CHAQUE LECTURE (chantier 107, point 3c) : jumelé à la même version, il passe ensuite à une
+// autre — un GameFlex mis à jour d'un côté seulement. Sa copie part, et sa ligne dit lequel des deux mettre à jour, au
+// lieu d'une liste vide qui laisserait croire qu'il n'a rien ; ses fichiers et sa session se refusent de même. Revenu à
+// notre version, il se relit.
+func TestAPeerOfAnotherVersionIsSaidAtEveryRead(t *testing.T) {
+	fake := newFakePeer(t, "bon-jeton")
+	copies := &remote.Copies{Dir: t.TempDir(), Every: time.Nanosecond}
+	peer := peerAt(fake, 3)
+	if _, err := copies.Refresh(peer); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, check := range []struct {
+		protocol, state string
+		err             error
+	}{
+		{"none", "peerOutdated", remote.ErrPeerOutdated},
+		{"0", "peerOutdated", remote.ErrPeerOutdated},
+		{"2", "selfOutdated", remote.ErrSelfOutdated},
+	} {
+		fake.speaks(check.protocol)
+		if _, err := copies.Check(peer); !errors.Is(err, check.err) {
+			t.Fatalf("version %q : %v, attendu %v", check.protocol, err, check.err)
+		}
+		if state := copies.State(peer); state != check.state {
+			t.Fatalf("version %q : état %q, attendu %q", check.protocol, state, check.state)
+		}
+		if _, kept := copies.Header(peer); kept {
+			t.Fatalf("version %q : sa copie est restée", check.protocol)
+		}
+		client, _ := remote.New(fake.URL, "bon-jeton")
+		if _, err := client.StreamRom(context.Background(), "nes", marioID, nil); !errors.Is(err, check.err) {
+			t.Fatalf("version %q : son jeu = %v", check.protocol, err)
+		}
+		account, _ := remote.New(fake.URL, accountToken)
+		if _, err := account.OpenSession(remote.Caller{Name: "Salon"}); !errors.Is(err, check.err) {
+			t.Fatalf("version %q : sa session = %v", check.protocol, err)
+		}
+		if status, code, ok := remote.RefusalCode(wrapped(check.err)); !ok || code != check.state || status != http.StatusConflict {
+			t.Fatalf("version %q : RefusalCode %d %q %v", check.protocol, status, code, ok)
+		}
+	}
+
+	fake.speaks("")
+	if _, err := copies.Check(peer); err != nil {
+		t.Fatalf("revenu à notre version : %v", err)
+	}
+	if state := copies.State(peer); state != "online" {
+		t.Fatalf("revenu à notre version : %q", state)
+	}
+
+	// UN 5XX SANS ANNONCE est le proxy devant un kernel arrêté : une panne, jamais « à mettre à jour » — sa copie reste.
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer down.Close()
+	stopped := remote.Peer{ID: 4, Link: down.URL, Token: "bon-jeton"}
+	if _, err := copies.Check(stopped); err == nil || remote.Outdated(err) != "" {
+		t.Fatalf("un kernel arrêté derrière son proxy : %v", err)
+	}
+	if state := copies.State(stopped); state != "offline" {
+		t.Fatalf("un kernel arrêté derrière son proxy : %q", state)
+	}
+}
+
+// wrapped — l'erreur telle qu'un geste la reçoit, enveloppée.
+func wrapped(cause error) error { return fmt.Errorf("lecture : %w", cause) }
+
 // UN AMI QUI REFUSE NOTRE JETON PERD SA COPIE ; un ami muet garde la sienne.
 func TestUnRefusEffaceLaCopieUnSilenceLaGarde(t *testing.T) {
 	fake := newFakePeer(t, "bon-jeton")
@@ -189,6 +283,44 @@ func TestUnRefusEffaceLaCopieUnSilenceLaGarde(t *testing.T) {
 	if _, kept := copies.Header(other); kept {
 		t.Fatal("un ami qui refuse notre jeton a gardé sa copie")
 	}
+	if state := copies.State(other); state != "refused" {
+		t.Fatalf("un ami qui refuse : %q", state)
+	}
+}
+
+// UN AMI RETENU HORS LIGNE QUI RÉPOND AILLEURS (une session ouverte chez lui) ne l'est plus, et sa copie se redemande sans
+// attendre la minute ; un ami qui refuse, ou à qui l'on n'a rien demandé, garde sa réponse.
+func TestAnAnswerElsewhereEndsTheOfflineState(t *testing.T) {
+	fake := newFakePeer(t, "bon-jeton")
+	copies := &remote.Copies{Dir: t.TempDir()}
+	peer, unknown := peerAt(fake, 3), remote.Peer{ID: 9, Link: "http://203.0.113.9:10200", Token: "bon-jeton"}
+	if _, err := copies.Fresh(peer); err != nil {
+		t.Fatal(err)
+	}
+	fake.Close()
+	if _, err := copies.Check(peer); err == nil {
+		t.Fatal("un ami éteint a répondu")
+	}
+	copies.Heard(peer)
+	copies.Heard(unknown)
+	if state := copies.State(peer); state != "online" {
+		t.Fatalf("après sa réponse : %q", state)
+	}
+	if state := copies.State(unknown); state != "" {
+		t.Fatalf("un ami à qui l'on n'a rien demandé : %q", state)
+	}
+	// La minute ne retient pas l'ancienne erreur : on lui redemande, et il est toujours éteint.
+	if _, err := copies.Fresh(peer); err == nil || copies.State(peer) != "offline" {
+		t.Fatalf("la copie n'a pas été redemandée : %v, %q", err, copies.State(peer))
+	}
+
+	refusing := newFakePeer(t, "bon-jeton")
+	other := peerAt(refusing, 4)
+	refusing.mu.Lock()
+	refusing.denied = true
+	refusing.mu.Unlock()
+	_, _ = copies.Fresh(other)
+	copies.Heard(other)
 	if state := copies.State(other); state != "refused" {
 		t.Fatalf("un ami qui refuse : %q", state)
 	}

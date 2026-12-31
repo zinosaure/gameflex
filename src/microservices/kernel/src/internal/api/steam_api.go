@@ -1,15 +1,18 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"gameflex/consoles"
-	"gameflex/kernel/internal/catalog"
 	"gameflex/kernel/internal/config"
 	"gameflex/kernel/internal/docker"
+	"gameflex/kernel/internal/manager"
+	"gameflex/kernel/internal/retro_files"
+	"gameflex/storage"
 )
 
 // LE COMPTE STEAM DU SERVEUR (chantier 98), pour Réglages › PC › Steam : le nom public du compte que Steam garde connecté,
@@ -91,7 +94,7 @@ func rewriteSteamFile(path string, change func(string) string) error {
 
 // keyValuesNext — la position du prochain élément d'un fichier de Steam (KeyValues) à partir de `from` : une chaîne
 // entre guillemets (`end` juste après le guillemet fermant), ou une accolade ; -1 à la fin. Les commentaires « // »
-// sont sautés, comme catalog.KeyValuesTokens.
+// sont sautés, comme storage.KeyValuesTokens.
 func keyValuesNext(text string, from int) (start, end int) {
 	for index := from; index < len(text); index++ {
 		switch character := text[index]; {
@@ -173,7 +176,7 @@ func steamAccount(path string) string {
 	if err != nil {
 		return ""
 	}
-	tokens := catalog.KeyValuesTokens(string(raw))
+	tokens := storage.KeyValuesTokens(string(raw))
 	var (
 		first, recent string
 		depth         int
@@ -220,23 +223,36 @@ func steamAccount(path string) string {
 // du listing se refait : la bibliothèque, et celle d'un serveur ami, les voient tels que la partie les a laissés.
 // « Tout relire » (Réglages) fait de même.
 func (server *Server) followInstallSessions() {
-	running := map[string]string{}
+	running := map[string]manager.Session{}
 	for range server.manager.Subscribe() {
-		current := map[string]string{}
+		current := map[string]manager.Session{}
 		for _, session := range server.manager.List() {
 			if consoles.HasInstalls(session.Console) {
-				current[session.SessionID] = session.Console
+				current[session.SessionID] = session
 			}
 		}
 		ended := map[string]bool{}
-		for sessionID, consoleID := range running {
+		for sessionID, session := range running {
 			if _, goesOn := current[sessionID]; !goesOn {
-				ended[consoleID] = true
+				ended[session.Console] = true
+				server.weighInstalled(session.Reference)
 			}
 		}
 		running = current
 		for consoleID := range ended {
 			server.refreshConsoleRoms(consoleID)
+		}
+	}
+}
+
+// weighInstalled — les installations du jeu PC de cette référence ont pu grossir (un installateur, une mise à jour, une
+// partie) : ce qu'elles pèsent se remesure.
+func (server *Server) weighInstalled(reference string) {
+	for _, place := range server.pcPlaces(context.Background()) {
+		for _, installation := range docker.PCInstallations(place) {
+			if installation.Reference() == reference {
+				retro_files.Sizes.Again(installation.Dir())
+			}
 		}
 	}
 }

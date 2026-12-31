@@ -30,7 +30,7 @@ func TestTheServerDeclaresItsConfiguration(t *testing.T) {
 
 // LA CONSOLE DE GAMEFLEX OS QUI A REJOINT CE SERVEUR (chantier 93, #865, #868) : sa fenêtre, nommée
 // « GameFlexConsole/ », apprend `consoleWindow`, sans cast ; la fenêtre ordinaire du PC garde le cast par son lien.
-func TestTheConsoleWindowOfGameFlexOSHasNoCast(t *testing.T) {
+func TestThePCWindowHasNoCast(t *testing.T) {
 	declared := func(agent string) map[string]any {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
@@ -48,8 +48,16 @@ func TestTheConsoleWindowOfGameFlexOSHasNoCast(t *testing.T) {
 	}
 
 	window := "Mozilla/5.0 (X11; Linux aarch64) Chrome/140.0 Electron/38.0 Safari/537.36 GameFlexDesktop/0.23.0"
-	if got := declared(window); got["consoleWindow"] != false || got["castToTv"] != true || got["castLink"] != true || got["fullscreen"] != true {
+	// Pas de cast dans la fenêtre du PC (#979).
+	if got := declared(window); got["consoleWindow"] != false || got["castToTv"] != false || got["castLink"] != false || got["fullscreen"] != true {
 		t.Errorf("la fenêtre du PC = %v", got)
+	}
+	// La WebView du téléphone caste par son lien ; un navigateur, par le SDK de Chrome.
+	if got := declared("Mozilla/5.0 (Linux; Android 15; wv) Chrome/140.0 Mobile Safari/537.36"); got["castToTv"] != true || got["castLink"] != true {
+		t.Errorf("la WebView du téléphone = %v", got)
+	}
+	if got := declared("Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36"); got["castToTv"] != true || got["castLink"] != false {
+		t.Errorf("un navigateur = %v", got)
 	}
 	// Ni cast, ni interrupteur « Plein écran » : elle l'est toujours (#861).
 	if got := declared(window + " GameFlexConsole/0.23.0"); got["consoleWindow"] != true || got["castToTv"] != false || got["castLink"] != false || got["fullscreen"] != false {

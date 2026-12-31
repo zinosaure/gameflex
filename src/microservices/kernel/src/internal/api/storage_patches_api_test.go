@@ -15,7 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gameflex/emuparams"
+	"gameflex/federation"
 	"gameflex/storage/listing"
+	"gameflex/storage/remote"
 )
 
 // withColdRoot — une racine froide à ce test : `params/` et `patches/`
@@ -59,6 +61,7 @@ func lendingPeer(t *testing.T) *httptest.Server {
 	_ = archive.Close()
 
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remote.Announce(w.Header())
 		if r.Header.Get("Authorization") != "Bearer jeton" {
 			w.WriteHeader(http.StatusUnauthorized)
 
@@ -159,7 +162,7 @@ func TestLeCorrectifDUnAmiSeRapatrie(t *testing.T) {
 	server := &Server{}
 	freshListing(t)
 	withColdRoot(t)
-	server.serverRegistry.items = []registeredServer{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
+	server.serverRegistry.items = []federation.Entry{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
 	server.serverRegistry.fetchedAt = time.Now()
 
 	router := chi.NewRouter()
@@ -221,7 +224,7 @@ func TestUnReglagePreteSeLitAvecSesValeursEtNeSImportePlus(t *testing.T) {
 	borrower := &Server{}
 	freshListing(t)
 	withColdRoot(t)
-	borrower.serverRegistry.items = []registeredServer{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
+	borrower.serverRegistry.items = []federation.Entry{{ID: 3, Link: peer.URL, Token: "jeton", Hostname: "ami"}}
 	borrower.serverRegistry.fetchedAt = time.Now()
 	borrowing := chi.NewRouter()
 	borrowing.Post("/servers/{id}/storage/{section}", borrower.handleRemoteStorageImport)

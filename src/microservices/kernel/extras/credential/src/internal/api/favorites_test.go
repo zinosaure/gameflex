@@ -11,6 +11,38 @@ import (
 	"gameflex/credential/internal/auth"
 )
 
+// LES FAVORIS D'UN SERVEUR EXPLORÉ SE LISENT D'UNE AUTRE PAGE (chantier 107 ; le porteur, 2026-12-25 : « les favoris ne
+// se charges pas depuis la fédération ») : l'accueil et Mon compte d'un serveur exploré lisent et écrivent les favoris
+// chez lui, depuis la page d'un autre GameFlex. Le pré-vol répond, et la réponse dit l'origine permise ; une route qui
+// n'est pas ouverte aux autres pages (les connexions du compte) ne le dit pas.
+func TestTheFavoritesAnswerAPageOfAnotherServer(t *testing.T) {
+	server, _ := tokenServer(t)
+	server.mux = http.NewServeMux()
+	server.routes()
+	marc, err := auth.CreateToken(server.config.JWTSecret, 2, "marc", auth.RoleUser, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, nil)
+		request.Header.Set("Origin", "https://autre.example")
+		request.Header.Set("Authorization", "Bearer "+marc)
+		recorder := httptest.NewRecorder()
+		server.ServeHTTP(recorder, request)
+
+		return recorder
+	}
+	for _, method := range []string{http.MethodOptions, http.MethodGet} {
+		answer := call(method, "/api/v1/auth/me/favorites")
+		if answer.Header().Get("Access-Control-Allow-Origin") != "*" || answer.Code >= 300 {
+			t.Fatalf("%s des favoris d'une autre page : %d, origine permise %q", method, answer.Code, answer.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+	if answer := call(http.MethodOptions, "/api/v1/auth/me/tokens"); answer.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("les connexions du compte s'ouvrent aux autres pages : %q", answer.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
 // LES FAVORIS SUIVENT LE COMPTE (le porteur, 2026-11-16) : par les vraies routes de ce service, /api/v1/auth/me/favorites
 // — chacun les siens ; un jeu d'ici sans serveur, un jeu fédéré avec le sien, et le refus de ce qui ne désigne rien ; le
 // même favori reposé n'en fait pas deux ; un serveur retiré du registre emporte les siens, un compte supprimé aussi.

@@ -1,56 +1,60 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { fetchMe, openRemoteAdminSession } from "./api.js";
 import { peerHost } from "./federation.js";
-import { CONSOLE_ICON } from "../globals/icons.js";
 
-// ADMINISTRER UN SERVEUR FÉDÉRÉ DEPUIS LE SIEN (chantier 73) : les mêmes pages des Réglages, sous
-// `/settings/remote/<serveur>/…`, dont chaque appel part chez ce serveur (libs/api.js, `setRemoteTarget`) avec la session
-// de mon compte de là-bas — administrateur seulement si je l'y ai autorisé (son interrupteur, coupé par défaut).
-// `RemoteAdminContext` : le serveur visé (`{serverId, name}`), null en local ; les pages ne le lisent pas, seuls la
-// navigation (`toRemote`) et le titre (la pastille orange) le font.
+// ADMINISTRER UN SERVEUR FÉDÉRÉ DEPUIS LE SIEN (chantier 73) : les mêmes pages de l'administration, sous son code
+// (`/<code>/admin/…`, le porteur, 2026-12-21), dont chaque appel part chez ce serveur (libs/api.js, `setRemoteTarget`).
+// PAR FÉDÉRER MON COMPTE (chantier 107 ; le porteur, 2026-12-25 : « Je pense que c'est mieux de mettre "Ce serveur peut
+// m'admistrer" dans fédérer mon compte. C'est mieux comme ça, parce que là au moins on saura qui fait des modifications
+// sur le serveur ») : la session d'administration vient de MON compte de là-bas, par la connexion qui m'y fait jouer,
+// quand elle le permet (« Ce serveur peut m'administrer », coupé par défaut) — ce sont mes modifications, à mon nom. Plus
+// par le jumelage. `RemoteAdminContext` : le serveur visé (`{serverId, name}`), null en local ; les pages ne le lisent
+// pas, seul le titre (la pastille orange) le fait. Le routeur a son code pour base : une adresse `/admin/…` y reste chez
+// lui.
 export const RemoteAdminContext = createContext(null);
 
 export const useRemoteAdmin = () => useContext(RemoteAdminContext);
 
-// La racine des pages distantes d'un serveur.
-export const remoteRoot = (serverId) => `/settings/remote/${encodeURIComponent(serverId)}`;
-
-// UNE ADRESSE DES RÉGLAGES, RAMENÉE CHEZ LE SERVEUR VISÉ : `/settings/members/3` devient
-// `/settings/remote/<serveur>/members/3` quand on y est ; le reste ne change pas. La liste des Réglages (`/settings`)
-// devient la page du serveur rejoint, d'où l'on est venu.
-export function toRemote(path, remote) {
-    if (!remote || typeof path !== "string" || !path.startsWith("/settings") || path.startsWith("/settings/remote/")) {
-        return path;
-    }
-    const rest = path.slice("/settings".length);
-
-    return rest === "" || rest === "/" ? remote.home : `${remoteRoot(remote.serverId)}${rest}`;
-}
-
 // CE QU'ON ADMINISTRE D'UN SERVEUR FÉDÉRÉ (le porteur, 2026-11-19 : « membres, fédération, consoles, remoteplay, logs et
-// rescan dans un premier temps ») : la clé de sa page des Réglages, son icône et sa teinte (celles de la liste).
-// Leurs données sont les siennes : un second fournisseur de données, lu chez lui (DataProvider `remote`, P3).
-export const REMOTE_PAGES = [
-    { key: "members", path: "members", icon: "bi-person-badge", tone: "green" },
-    { key: "federation", path: "federation", icon: "bi-arrow-left-right", tone: "green" },
-    { key: "consoles", path: "consoles", icon: CONSOLE_ICON, tone: "indigo" },
-    { key: "remotePlay", path: "remote-play", icon: "bi-playstation", tone: "sky" },
-    { key: "logs", path: "logs", icon: "bi-journal-text", tone: "slate" },
-    { key: "rescan", path: "rescan", icon: "bi-arrow-repeat", tone: "slate" },
-];
+// rescan dans un premier temps ») : la clé de chaque entrée de l'administration — les consoles par leurs deux listes, Tout
+// rescanner par les Réglages du serveur, qui n'en montrent alors que lui (admin/Settings.jsx) ; la fédération par ses
+// trois lignes, ses jumelages, le code d'un autre serveur et le mode découverte (le 2026-12-22 : des lignes de la liste,
+// plus des sections de sa page). Leurs données sont les siennes : un second fournisseur de données, lu chez lui
+// (DataProvider `remote`, P3).
+export const REMOTE_PAGES = ["members", "federation", "fedPairingCode", "fedDiscovery", "retrogaming", "streamex", "consoles", "remotePlay", "logs", "serverConfig",
+    "rescan"].map((key) => ({ key }));
 
-// SUIS-JE ADMINISTRATEUR CHEZ CE SERVEUR, D'ICI ? La session de mon compte de là-bas, puis son `/auth/me` : vrai seulement
-// si j'y ai autorisé l'administration à distance (son rang n'est alors pas rabattu). `server` : `{id, link}`.
+// PUIS-JE ADMINISTRER CE SERVEUR, D'ICI ? Ma session chez lui (peerHost, celle qui joue), puis son `/auth/me` : la
+// connexion le permet (`remote_admin`, vrai pour un compte administrateur seulement), et exige ou non mon code PIN de
+// fédération (`pin_required`). `{ok: true, host, pinRequired, account}` (`account` : mon nom affiché là-bas), ou
+// `{ok: false, code}` — `adminOff` (elle ne le permet pas), ou le refus de la session (`noFederatedAccount`,
+// `accountRefused`, `serverUnreachable`). `server` : `{id, link}`, l'entrée de ma liste FE.
 export async function adminThere(server) {
     const opened = await peerHost(server);
 
     if (!opened.ok) {
-        return { ok: false, code: opened.code };
+        return { ok: false, code: opened.code || "serverUnreachable" };
     }
-    const me = await fetch(`${opened.host.origin}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${opened.host.token}` } })
-        .then((answer) => (answer.ok ? answer.json() : null)).catch(() => null);
-    const role = me?.item?.role_level ?? me?.role_level;
+    const me = await fetchMe(opened.host);
 
-    return { ok: typeof role === "number" && role <= 1, host: opened.host, code: "notAdmin" };
+    if (!me.ok) {
+        return { ok: false, code: me.status === 0 ? "serverUnreachable" : "adminOff" };
+    }
+
+    return me.item?.remote_admin
+        ? { ok: true, host: opened.host, pinRequired: Boolean(me.item.pin_required), account: me.item.display_name || me.item.username || "" }
+        : { ok: false, code: "adminOff" };
+}
+
+// LA SESSION D'ADMINISTRATION, ouverte chez lui avec ma session de joueur (`host`) et le code PIN tapé quand la connexion
+// l'exige : `{ok: true, host}` — la même adresse, la session d'administration —, ou `{ok: false, code, retryAfter}` :
+// `pinRequired`, `pinRefused`, `pinBlocked` (comme au lancement), `remote_admin_off`.
+export async function openAdminThere(host, pin = "") {
+    const answer = await openRemoteAdminSession(host, pin);
+
+    return answer.ok && answer.item?.access_token
+        ? { ok: true, host: { origin: host.origin, token: answer.item.access_token } }
+        : { ok: false, code: answer.refusal || (answer.status === 0 ? "serverUnreachable" : "remote_admin_off"), retryAfter: answer.retryAfter || 0 };
 }
 
 export function useAdminThere(server) {

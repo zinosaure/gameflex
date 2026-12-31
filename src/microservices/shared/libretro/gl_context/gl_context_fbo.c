@@ -22,6 +22,7 @@ int gl_context_load_functions(gl_context *ctx) {
     LOAD(glClear, "glClear")
     LOAD(glReadPixels, "glReadPixels")
     LOAD(glFinish, "glFinish")
+    LOAD(glGetString, "glGetString")
     LOAD(glGetError, "glGetError")
     LOAD(glDeleteFramebuffers, "glDeleteFramebuffers")
     LOAD(glDeleteRenderbuffers, "glDeleteRenderbuffers")
@@ -63,6 +64,11 @@ int gl_context_resize(gl_context *ctx, int width, int height) {
     ctx->width = width;
     ctx->height = height;
     return 0;
+}
+
+const char *gl_context_renderer(gl_context *ctx) {
+    const char *name = (const char *)ctx->glGetString(GL_RENDERER);
+    return name ? name : "";
 }
 
 uint32_t gl_context_framebuffer(gl_context *ctx) {

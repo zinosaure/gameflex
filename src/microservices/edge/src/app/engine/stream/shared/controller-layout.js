@@ -12,12 +12,8 @@
 // slightly different expressions that could disagree about which pad was
 // actually on screen (see retrogaming/Player.jsx's own controllerToggle
 // comment, still true of the logic moved here).
-import {
-	DefaultGamepad,
-	DualSense,
-	RETRO_CONTROLLER_PRESET_MAP,
-	PRESET_COMPONENT_BY_NAME,
-} from "../../controllers/Controllers.jsx";
+import { DefaultGamepad, DualSense, PRESET_COMPONENT_BY_NAME } from "../../controllers/Controllers.jsx";
+import { RETRO_CONTROLLER_PRESET_MAP } from "../../controllers/wires.js";
 import { CONTROLLER_PRESETS } from "../../controllers/presets.js";
 import { CONSOLE_PADS as STREAMEX_CONSOLE_PADS, CONSOLE_PAD_LABELS as STREAMEX_CONSOLE_PAD_LABELS } from "../streamex/controllers/index.js";
 
@@ -50,8 +46,8 @@ export function resolveControllerLayout({
 		};
 	}
 
-	// LA MANETTE QUE LE JEU LIT (`pad`, posé par le kernel quand ce n'est pas celle de la console) : un port
-	// déclare la sienne — Astro Bot, sur la console des ports, se joue à la DualSense.
+	// LA MANETTE QUE LE JEU LIT (`pad`, quand ce n'est pas celle de la console) : un port déclare la sienne au kernel — Astro
+	// Bot, sur la console des ports, se joue à la DualSense —, et un jeu PC ou Steam a celle que le joueur choisit (pc-games.js).
 	if (session.platform === "streamex") {
 		const pad = session.pad || session.consoleId;
 

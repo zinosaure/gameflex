@@ -420,6 +420,28 @@ func PushOnChange(ctx context.Context, conn *Conn, frame Push, wake <-chan struc
 	}
 }
 
+// Either — un réveil de l'une ou l'autre source, pour un sujet que deux choses changent.
+func Either(ctx context.Context, first, second <-chan struct{}) <-chan struct{} {
+	wake := make(chan struct{}, 1)
+
+	go func() {
+		for {
+			select {
+			case <-first:
+			case <-second:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	}()
+
+	return wake
+}
+
 // PushEvery pousse `read()` tout de suite, puis toutes les `every`. Un relevé
 // qui échoue (le child ne répond pas à cet instant) est SAUTÉ : la page garde
 // l'état précédent, comme elle le faisait d'une requête manquée.

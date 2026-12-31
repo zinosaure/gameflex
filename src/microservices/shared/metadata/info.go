@@ -78,7 +78,7 @@ func Info(ctx context.Context, roots Roots, accounts Accounts, consoleID, gamePa
 	if consoles.MethodOf(consoleID) == consoles.MethodRetroGaming {
 		order = retroInfoOrder
 	}
-	gameDir := gameDirectory(roots.Game, consoleID, gamePath, reference)
+	gameDir := gameDirectory(roots.Of(consoleID, gamePath, reference), consoleID, gamePath, reference)
 	gameID := filepath.Base(gameDir)
 	name := GameName(gamePath)
 	info := GameInfo{GameID: gameID, Sources: map[string]string{}}

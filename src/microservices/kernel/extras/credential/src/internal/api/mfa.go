@@ -339,7 +339,7 @@ func (server *Server) grantSession(w http.ResponseWriter, r *http.Request, userI
 	answer := map[string]any{
 		"access_token": token,
 		"token_type":   "bearer",
-		"user":         server.fetchUserResponse(userID),
+		"user":         server.ownAccount(userID),
 	}
 	if recovery != nil {
 		answer["recovery_codes"] = recovery

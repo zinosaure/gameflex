@@ -44,6 +44,10 @@ type installEntry struct {
 	Disk string `json:"disk,omitempty"`
 	// InUse — sa partie tourne : il ne se désinstalle pas.
 	InUse bool `json:"inUse"`
+	// Portable — un jeu sans installateur : il se lance depuis sa source, là où elle est.
+	Portable bool `json:"portable,omitempty"`
+	// Moving — il est en train de partir pour un autre disque (pc_move.go).
+	Moving bool `json:"moving,omitempty"`
 }
 
 // handleStorageInstalls — GET /api/v1/retrogaming/storage/installs/{consoleId}.
@@ -93,8 +97,14 @@ func (server *Server) handleStorageInstallsDelete(w http.ResponseWriter, r *http
 
 		return
 	}
-	if server.installInUse(consoleID, pcInstallReference(installs.InstalledDir(place.Root, consoleID, name))) {
+	prefix := installs.InstalledDir(place.Root, consoleID, name)
+	if server.installInUse(consoleID, pcInstallReference(prefix)) {
 		writeErrorCode(w, http.StatusConflict, "game_running", "sa partie est en cours")
+
+		return
+	}
+	if docker.PCMoving(prefix) {
+		writeErrorCode(w, http.StatusConflict, "game_moving", docker.ErrPCMoving.Error())
 
 		return
 	}
@@ -141,13 +151,18 @@ func (server *Server) installInUse(consoleID, reference string) bool {
 // pcInstalls — les installations d'une console PC à un emplacement : un préfixe par jeu, un jeu installé quand son
 // installateur a fini ou qu'il n'en a pas.
 func pcInstalls(place docker.PCPlace, consoleID string) []installEntry {
+	names, dirs := installs.Installed(place.Root, consoleID), []string{}
+	for _, name := range names {
+		dirs = append(dirs, installs.InstalledDir(place.Root, consoleID, name))
+	}
+	sizes := installedSizes(consoleID, dirs)
 	entries := []installEntry{}
-	for _, entry := range installs.ListInstalled(place.Root, consoleID) {
-		dir := installs.InstalledDir(place.Root, consoleID, entry.Name)
-		shown := installEntry{Name: entry.Name, Title: entry.Name, Reference: pcInstallReference(dir), Kind: installKindPrefix, SizeBytes: entry.SizeBytes, Disk: place.Disk}
+	for index, name := range names {
+		dir := dirs[index]
+		shown := installEntry{Name: name, Title: name, Reference: pcInstallReference(dir), Kind: installKindPrefix, SizeBytes: sizes[dir], Disk: place.Disk, Moving: docker.PCMoving(dir)}
 		for _, marker := range []string{docker.PCInstalledFile, docker.PCPortableFile} {
 			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
-				shown.Kind = installKindGame
+				shown.Kind, shown.Portable = installKindGame, marker == docker.PCPortableFile
 			}
 		}
 		entries = append(entries, shown)

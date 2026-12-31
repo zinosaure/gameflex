@@ -7,7 +7,19 @@ import (
 	"testing"
 
 	"gameflex/kernel/internal/config"
+	"gameflex/storage/listing"
 )
+
+// LES CARTES GRAPHIQUES QUE LA PAGE PROPOSE (`#1026`) : par leur nom, sinon leur fabricant ; une puce sans adresse PCI, celle
+// d'un téléphone, ne se choisit pas.
+func TestTheServerConfigNamesItsGraphicsCards(t *testing.T) {
+	cards := graphicsCards(listing.Machine{GPUs: []listing.GPU{
+		{Vendor: "AMD", Name: "Radeon RX 6700 XT", Address: "0000:0a:00.0"}, {Vendor: "NVIDIA", Address: "0000:0b:00.0"}, {Vendor: "Qualcomm", Name: "Adreno 830"},
+	}})
+	if len(cards) != 2 || cards[0] != (graphicsCard{"0000:0a:00.0", "Radeon RX 6700 XT"}) || cards[1] != (graphicsCard{"0000:0b:00.0", "NVIDIA"}) {
+		t.Fatalf("les cartes = %+v", cards)
+	}
+}
 
 // LA CONFIGURATION DU SERVEUR (chantier 81) : enregistrée, elle vaut aussitôt
 // et se relit au démarrage ; une valeur fausse est refusée et ne change rien.

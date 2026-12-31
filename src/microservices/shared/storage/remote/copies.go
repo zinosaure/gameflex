@@ -18,10 +18,14 @@ package remote
 // UN REFUS N'EST PAS UNE PANNE. Un ami qui refuse notre jeton voit sa copie
 // supprimée — on ne montre plus ce qu'il ne nous prête plus — et la page dit
 // « ce serveur n'autorise pas l'accès » ; un ami qui ne répond pas se dit
-// autrement (« ce serveur ne répond pas »), et sa copie attend son retour.
+// autrement (« ce serveur ne répond pas »), et sa copie attend son retour. Un
+// ami d'une autre version de la fédération perd aussi sa copie, et la page dit
+// lequel des deux mettre à jour (chantier 107).
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,12 +46,16 @@ type Peer struct {
 	ID    int64
 	Link  string
 	Token string
+	// Member — le compte d'ici dont ce serveur est dans la liste FE (chantier 107) : chaque compte a sa copie, lue avec
+	// le jeton de sa connexion là-bas — ce que le serveur montre à CE compte. Vide : le jumelage (GameFlex EX).
+	Member string
 }
 
 // Key — la clé de la copie d'un ami : dérivée de son adresse, comme celle
-// d'une ressource. Un autre ami ne peut pas la prendre.
+// d'une ressource, et du compte dont c'est la liste FE. Un autre ami, ou un
+// autre compte, ne peut pas la prendre.
 func Key(peer Peer) string {
-	return listing.Key(listing.PeerSource, peer.Link, "")
+	return listing.Key(listing.PeerSource, peer.Link, peer.Member)
 }
 
 // Copies — les copies des listings des amis. Le zéro est prêt à servir dès que
@@ -115,8 +123,10 @@ func (copies *Copies) lastAnswer(key string) (answer, bool) {
 }
 
 // State — LA DERNIÈRE RÉPONSE D'UN AMI, retenue (chantier 100, idée 1) : `online` (il a répondu), `offline` (il ne
-// répond pas), `refused` (il refuse notre jeton : l'accès qu'il nous a délivré ne vaut plus), vide tant qu'on ne lui a
-// rien demandé depuis le démarrage. Elle ne pose aucune question : la liste des serveurs la montre sans rien demander.
+// répond pas), `refused` (il refuse notre jeton : l'accès qu'il nous a délivré ne vaut plus), `peerOutdated` ou
+// `selfOutdated` (il parle une autre version de la fédération : lui ou nous à mettre à jour, chantier 107), vide tant
+// qu'on ne lui a rien demandé depuis le démarrage. Elle ne pose aucune question : la liste des serveurs la montre sans
+// rien demander.
 func (copies *Copies) State(peer Peer) string {
 	last, known := copies.lastAnswer(Key(peer))
 	switch {
@@ -126,14 +136,29 @@ func (copies *Copies) State(peer Peer) string {
 		return "online"
 	case errors.Is(last.err, ErrDenied):
 		return "refused"
+	case Outdated(last.err) != "":
+		return Outdated(last.err)
 	}
 
 	return "offline"
 }
 
-// failed — un ami qui refuse notre jeton perd sa copie ; un ami muet la garde.
+// Heard — CET AMI VIENT DE RÉPONDRE à autre chose que son listing (une session ouverte chez lui) : retenu hors ligne, il ne
+// l'est plus, et sa copie se redemande au prochain affichage, sans attendre la minute. Un refus ou une autre version
+// restent retenus : c'est son listing qui les dit.
+func (copies *Copies) Heard(peer Peer) {
+	if copies.State(peer) != "offline" {
+		return
+	}
+	copies.mu.Lock()
+	defer copies.mu.Unlock()
+	copies.asked[Key(peer)] = answer{}
+}
+
+// failed — un ami qui refuse notre jeton perd sa copie, comme celui d'une autre version : on ne montre pas ce qui ne se
+// lance plus d'ici. Un ami muet la garde.
 func (copies *Copies) failed(key string, err error) {
-	if errors.Is(err, ErrDenied) {
+	if errors.Is(err, ErrDenied) || Outdated(err) != "" {
 		_ = listing.Remove(copies.Dir, key)
 	}
 	copies.remember(key, err)
@@ -223,21 +248,22 @@ func (copies *Copies) fresh(peer Peer, now bool) (listing.Header, error) {
 				header.Scopes = fresh.Scopes
 			}
 		}
-		// LES CONSOLES QUE NOTRE ACCÈS OUVRE, ET CELLES QU'IL A COUPÉES (chantier 66) : la page grise Jouer d'après elles.
-		if fresh.Consoles != nil || fresh.DisabledConsoles != nil {
-			consoles, disabled := header.Consoles, header.DisabledConsoles
-			if fresh.Consoles != nil {
-				consoles = *fresh.Consoles
+		// LES CONSOLES QU'IL A COUPÉES (chantier 66) : la page grise Jouer d'après elles.
+		if fresh.DisabledConsoles != nil && (!sameScopes(*fresh.DisabledConsoles, header.DisabledConsoles) || header.DisabledConsoles == nil) {
+			disabled := *fresh.DisabledConsoles
+			if err := listing.SaveHeader(copies.Dir, key, func(copied *listing.Header) {
+				copied.DisabledConsoles = disabled
+			}); err == nil {
+				header.DisabledConsoles = disabled
 			}
-			if fresh.DisabledConsoles != nil {
-				disabled = *fresh.DisabledConsoles
-			}
-			if !sameScopes(consoles, header.Consoles) || !sameScopes(disabled, header.DisabledConsoles) || (consoles == nil) != (header.Consoles == nil) {
-				if err := listing.SaveHeader(copies.Dir, key, func(copied *listing.Header) {
-					copied.Consoles, copied.DisabledConsoles = consoles, disabled
-				}); err == nil {
-					header.Consoles, header.DisabledConsoles = consoles, disabled
-				}
+		}
+		// LES TAILLES DU FLUX DE SES CONSOLES (chantier 108) : l'engrenage d'un de ses jeux ne montre qu'elles.
+		if fresh.StreamSizes != nil && !maps.EqualFunc(*fresh.StreamSizes, header.StreamSizes, slices.Equal[[]string]) {
+			sizes := *fresh.StreamSizes
+			if err := listing.SaveHeader(copies.Dir, key, func(copied *listing.Header) {
+				copied.StreamSizes = sizes
+			}); err == nil {
+				header.StreamSizes = sizes
 			}
 		}
 		// LE RELAIS (chantier 83) : ce que notre accès permet, et ce qu'il nous relaie.

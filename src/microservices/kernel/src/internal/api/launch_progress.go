@@ -30,6 +30,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -61,9 +62,10 @@ const launchWaitingRooms = 64
 // launchStep — une étape, telle qu'elle part sur le fil.
 //
 // Step est un IDENTIFIANT stable que la page traduit, jamais une phrase : ce
-// service ne connaît pas la langue de celui qui regarde. Detail porte le
-// renseignement qui n'a de sens que pour cette étape (le nom d'un cœur, une
-// géométrie), et Error la remplace quand l'étape a échoué.
+// service ne connaît pas la langue de celui qui regarde. Vide pour un refus :
+// rien n'a échoué (settle). Detail porte le renseignement qui n'a de sens que
+// pour cette étape (le nom d'un cœur, une géométrie), et Error la remplace
+// quand l'étape a échoué.
 type launchStep struct {
 	Type   string `json:"type"`
 	Step   string `json:"step"`
@@ -247,19 +249,6 @@ func (progress *launchProgress) publish(id, step, detail string) {
 	progress.send(id, launchStep{Type: "progress", Step: step, Detail: detail})
 }
 
-// fail annonce l'étape qui a échoué, et termine le lancement.
-func (progress *launchProgress) fail(id, step, code, reason string) {
-	if id == "" {
-		return
-	}
-
-	progress.mu.Lock()
-	defer progress.mu.Unlock()
-
-	progress.send(id, launchStep{Type: "failed", Step: step, Error: reason, ErrorCode: code})
-	progress.closeRoom(id)
-}
-
 // done annonce la session obtenue, et termine le lancement.
 func (progress *launchProgress) done(id, sessionID string) {
 	if id == "" {
@@ -293,17 +282,14 @@ func (progress *launchProgress) closeRoom(id string) {
 	room.finishedAt = time.Now()
 }
 
-// settle termine un lancement que son gestionnaire a laissé ouvert.
+// settle termine un lancement avec la réponse de son gestionnaire : le centre de messages la connaît (facadeLaunch), et
+// personne d'autre n'annonce un échec. Un lancement déjà terminé (`done`) reste tel quel.
 //
-// Deux chemins rendaient leur réponse sans rien dire au salon — une image de
-// console manquante, et tout lancement remote-play, qui ne publie aucune
-// étape. Celui qui écoutait attendait alors jusqu'à l'expiration (dix
-// minutes) une fin qui ne venait pas. Le centre de messages, lui, connaît la
-// réponse : il la reporte ici, et un lancement déjà terminé reste tel quel.
-//
-// L'échec est placé sur la dernière étape franchie — c'est là que le
-// lancement s'est arrêté — ou sur la demande elle-même quand rien n'avait
-// commencé.
+// UN REFUS N'EST PAS UNE PANNE, et c'est ici, et ici seulement, que la différence se fait (#1002) : une réponse 4xx dit
+// ce que cette demande ne peut pas — une partie déjà en cours, trop de parties, un jeu absent de la bibliothèque, un code
+// PIN bloqué, un émulateur ou un BIOS à installer. Rien n'a cassé : le refus part SANS étape, et la page ne propose pas
+// « Signaler l'erreur ». Une 5xx est une panne, placée sur la dernière étape franchie : c'est là que le lancement s'est
+// arrêté (ou sur la demande elle-même, quand rien n'avait commencé).
 func (progress *launchProgress) settle(id string, status int, answer []byte) {
 	if id == "" {
 		return
@@ -331,9 +317,12 @@ func (progress *launchProgress) settle(id string, status int, answer []byte) {
 		return
 	}
 
-	step := "session.requested"
-	if last := len(room.history); last > 0 {
-		step = room.history[last-1].Step
+	step := ""
+	if status >= http.StatusInternalServerError {
+		step = "session.requested"
+		if last := len(room.history); last > 0 {
+			step = room.history[last-1].Step
+		}
 	}
 	reason := body.ErrorMessage
 	if reason == "" {

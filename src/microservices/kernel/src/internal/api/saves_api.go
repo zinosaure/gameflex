@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,7 +161,8 @@ func (server *Server) saveLibrary(ctx context.Context) func(string) []metadata.L
 // quitte la bibliothèque avant qu'une liste l'ait nommée. Le catalogue du lancement, lui, nomme un jeu par son fichier
 // (« FINAL FANTASY II [01006B7014156000][USA][v0] ») : vu à l'épreuve du 2026-11-23.
 func (server *Server) rememberLaunched(ctx context.Context, username, console, reference string) {
-	if reference == "" || !saves.Supported(console) {
+	// Le rétro range la sienne sous la référence du jeu, ou la retient à la fin de la partie (saves.NameWritten).
+	if reference == "" || !saves.Supported(console) || saves.Retro(console) {
 		return
 	}
 	tree, err := saves.Tree(server.retroSavesRoot(), username, "")
@@ -178,6 +180,25 @@ func (server *Server) rememberLaunched(ctx context.Context, username, console, r
 
 		return
 	}
+}
+
+// playedCopy — la copie que ce compte joue d'une archive qui en tient plusieurs, retenue avec le nom de ses sauvegardes
+// (metadata.PlayedCopy) ; vide quand elle n'en tient qu'une.
+func (server *Server) playedCopy(ctx context.Context, username, consoleID, reference, gamePath, language string) string {
+	tree, err := saves.Tree(server.retroSavesRoot(), username, "")
+	if err != nil {
+		return ""
+	}
+
+	return metadata.PlayedCopy(tree, consoleID, reference, gamePath, consoles.Language(language), func() saves.KnownGame {
+		for _, game := range server.saveLibrary(ctx)(consoleID) {
+			if game.Reference == reference {
+				return saves.KnownGame{Title: game.Title, ID: reference, Path: game.RelPath}
+			}
+		}
+
+		return saves.KnownGame{Title: reference, ID: reference}
+	})
 }
 
 // relativeTo — un chemin de jeu depuis son dossier des jeux (« ps5/Astro Bot ») :
@@ -318,13 +339,10 @@ func (server *Server) handleStreamexSaveDelete(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if r.URL.Query().Get("source") == "" {
-		username := auth.Username(r.Context())
-		for _, session := range server.streamexSessions() {
-			if session.Owner == username && session.Console == console {
-				writeErrorCode(w, http.StatusConflict, "game_running", "a game of this console is running: stop it first")
+		if server.consoleBusy(auth.Username(r.Context()), console) {
+			writeErrorCode(w, http.StatusConflict, "game_running", "a game of this console is running: stop it first")
 
-				return
-			}
+			return
 		}
 	}
 	if err := saves.Remove(filepath.Join(root, owner), console, id); err != nil {
@@ -419,12 +437,10 @@ func (server *Server) handleStreamexSaveRestore(w http.ResponseWriter, r *http.R
 		return
 	}
 	username := auth.Username(r.Context())
-	for _, session := range server.streamexSessions() {
-		if session.Owner == username && session.Console == body.Console {
-			writeErrorCode(w, http.StatusConflict, "game_running", "a game of this console is running: stop it first")
+	if server.consoleBusy(username, body.Console) {
+		writeErrorCode(w, http.StatusConflict, "game_running", "a game of this console is running: stop it first")
 
-			return
-		}
+		return
 	}
 
 	results := []copyResult{}
@@ -589,4 +605,16 @@ func (server *Server) streamexSessions() []manager.Session {
 	}
 
 	return server.manager.List()
+}
+
+// consoleBusy — ce compte joue-t-il à cette console ? Son émulateur tient ses sauvegardes ouvertes, et réécrit les siennes en quittant.
+func (server *Server) consoleBusy(username, console string) bool {
+	if server.manager == nil {
+		return false
+	}
+
+	return slices.ContainsFunc(server.manager.List(), func(session manager.Session) bool { return session.Owner == username && session.Uses(console) }) ||
+		slices.ContainsFunc(server.manager.ListRetro(), func(session manager.RetroSession) bool {
+			return session.Owner == username && session.ConsoleID == console
+		})
 }

@@ -2,7 +2,9 @@ package engine
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,6 +162,65 @@ func TestTheStreamKeepsOneFrameInAWholeStride(t *testing.T) {
 				t.Fatalf("pas de %d : un écart de %d images à l'image %d", stride, i-last, i)
 			}
 			last = i
+		}
+	}
+}
+
+// LA SAUVEGARDE DE CARTOUCHE S'ÉCRIT À CÔTÉ DE LA BOUCLE (`#1028`) : un disque lent ne retient pas le jeu, une seule écriture à
+// la fois, un refus se redemande au passage suivant, et l'arrêt attend la dernière.
+func TestTheCartridgeSaveDoesNotHoldTheGame(t *testing.T) {
+	disk := make(chan error)
+	var written []string
+	e := &Engine{config: Config{OnSaveRAM: func(data []byte, reason string) error {
+		err := <-disk
+		if err == nil {
+			written = append(written, string(data)+" "+reason)
+		}
+
+		return err
+	}}}
+	idle := func() {
+		e.sramWriting.Lock()
+		e.sramWriting.Unlock()
+	}
+
+	e.keepSaveRAM([]byte("un"), "périodique", false)
+	e.keepSaveRAM([]byte("deux"), "périodique", false) // le disque n'a pas fini : au prochain passage
+	disk <- errors.New("plus de place")
+	idle()
+	e.keepSaveRAM([]byte("deux"), "périodique", false)
+	disk <- nil
+	idle()
+	e.keepSaveRAM([]byte("deux"), "périodique", false) // rien n'a changé
+	e.keepSaveRAM(nil, "périodique", false)            // un cœur sans sauvegarde
+	e.keepSaveRAM([]byte("trois"), "périodique", false)
+	go func() {
+		disk <- nil
+		disk <- nil
+	}()
+	e.keepSaveRAM([]byte("quatre"), "fin de partie", true)
+
+	if got := strings.Join(written, " | "); got != "deux périodique | trois périodique | quatre fin de partie" {
+		t.Errorf("écrites : %s", got)
+	}
+}
+
+// CE QUI EMPÊCHE UNE PARTIE DE DÉMARRER SE DIT DANS LA LANGUE DE LA PAGE (`#1062`), que le moteur le dise lui-même ou que l'application du
+// téléphone ou du PC le relaie avec ses mots.
+func TestAGameThatDoesNotStartSaysWhy(t *testing.T) {
+	refused := &LoadError{Stage: "game", Err: errors.New("retro_load_game returned false")}
+	for message, code := range map[string]string{
+		refused.Error():                              "game_refused",
+		"engine: " + refused.Error():                 "game_refused",
+		"moteur GameFlex : " + refused.Error():       "game_refused",
+		(&LoadError{"prepare", io.EOF}).Error():      "game_refused",
+		(&LoadError{"core", io.EOF}).Error():         "emulator_failed",
+		(&LoadError{"graphics", io.EOF}).Error():     "graphics_failed",
+		"no host":                                    "",
+		"video encoder: exec: \"ffmpeg\": not found": "",
+	} {
+		if got := Refusal(message); got != code {
+			t.Errorf("%q : %q, attendu %q", message, got, code)
 		}
 	}
 }

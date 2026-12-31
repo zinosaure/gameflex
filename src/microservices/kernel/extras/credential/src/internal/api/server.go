@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gameflex/credential/internal/auth"
 	"gameflex/credential/internal/config"
@@ -34,6 +35,12 @@ type Server struct {
 	pairing *pairing
 	// mfa — les connexions qui attendent leur code, et la clé des secrets (mfa.go, chantier 80).
 	mfa *mfaChallenges
+	// guesses — QUELQUES CHIFFRES SANS MOT DE PASSE SE JUGENT UN PAR UN (chantier 107 ; le porteur, 2026-12-17 : « il faut
+	// avoir le mécanisme pour éviter les brute force ») : un code d'appairage (redeemPairingCode), le code seul d'un
+	// compte (codeOnlyAccount), le code PIN de fédération (pin.go). Leurs freins lisent un compteur, jugent le code, puis
+	// comptent l'échec : des essais lancés tous en même temps passaient tous la lecture avant le premier échec compté —
+	// quarante jugés au lieu de cinq.
+	guesses sync.Mutex
 	// vpn — le serveur WireGuard intégré, quand il est allumé (vpn.go, chantier 101).
 	vpn vpnState
 	// vpnClient — ceux qui suivent le client VPN de cet appareil (vpn_client.go, V4).
@@ -49,8 +56,10 @@ func NewServer(config config.Config, db *sql.DB, registry *presence.Registry, pu
 
 func (server *Server) routes() {
 	// Root routes stay outside the /api envelope, same as Python.
-	server.mux.HandleFunc("GET /", server.handleHome)
+	server.mux.HandleFunc("GET /{$}", server.handleHome)
 	server.mux.HandleFunc("GET /health", server.handleHealth)
+	// Une route qui n'existe pas (`#1056`) : elle répondait « up », 200, à une page d'une autre version.
+	server.mux.HandleFunc("GET /", handleNoRoute)
 
 	// Auth.
 	//
@@ -101,6 +110,7 @@ func (server *Server) routes() {
 	}
 	server.mux.HandleFunc("OPTIONS /api/v1/controller-mapping/{console_id}/{kind}", handleAuthPreflight)
 	server.mux.HandleFunc("GET /api/v1/auth/me", server.withUser(server.handleMe))
+	// Mon nom affiché, mon mot de passe, l'apparence de l'interface (`#1073`).
 	server.mux.HandleFunc("PATCH /api/v1/auth/me", server.withUser(server.handleUpdateMe))
 	server.mux.HandleFunc("POST /api/v1/auth/logout", server.withUser(server.handleLogout))
 	// LA GÉNÉRATION DES SESSIONS (chantier 55, sessions.go) : couper ses autres
@@ -131,9 +141,20 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /api/v1/users/{id}/mfa/reset", server.withUser(server.withAdmin(server.handleMfaReset)))
 
 	// Profile data (history, mappings).
-	server.mux.HandleFunc("GET /api/v1/history", server.withUser(server.handleListHistory))
 	server.mux.HandleFunc("POST /api/v1/history/start", server.withUser(server.handleStartHistory))
 	server.mux.HandleFunc("PATCH /api/v1/history/{id}", server.withUser(server.handleUpdateHistory))
+	// LES DONNÉES D'UTILISATION (chantier 109, usage.go) : les miennes ; celles du serveur et de ses membres, les effacer
+	// et choisir ce qui se retient, pour l'administration ; le kernel ferme les lignes qu'une page a laissées ouvertes.
+	server.mux.HandleFunc("GET /api/v1/history/usage", server.withUser(server.handleMyUsage))
+	server.mux.HandleFunc("GET /api/v1/history/recent", server.withUser(server.handleRecentGames))
+	server.mux.HandleFunc("GET /api/v1/history/played", server.withUser(server.handlePlayed))
+	server.mux.HandleFunc("GET /api/v1/users/usage", server.withUser(server.withAdmin(server.handleServerUsage)))
+	server.mux.HandleFunc("DELETE /api/v1/users/usage", server.withUser(server.withAdmin(server.handleResetServerUsage)))
+	server.mux.HandleFunc("GET /api/v1/users/usage/settings", server.withUser(server.withAdmin(server.handleGetUsageSettings)))
+	server.mux.HandleFunc("PUT /api/v1/users/usage/settings", server.withUser(server.withAdmin(server.handlePutUsageSettings)))
+	server.mux.HandleFunc("GET /api/v1/users/{id}/usage", server.withUser(server.withAdmin(server.handleMemberUsage)))
+	server.mux.HandleFunc("DELETE /api/v1/users/{id}/usage", server.withUser(server.withAdmin(server.handleResetMemberUsage)))
+	server.mux.HandleFunc("POST /internal/history/close", server.handleCloseHistory)
 	server.mux.HandleFunc("GET /api/v1/controller-mapping/{console_id}/{kind}", server.withUser(server.handleGetControllerMapping))
 	server.mux.HandleFunc("PUT /api/v1/controller-mapping/{console_id}/{kind}", server.withUser(server.handleSaveControllerMapping))
 	server.mux.HandleFunc("GET /api/v1/key-mapping", server.withUser(server.handleListKeyMappings))
@@ -162,8 +183,8 @@ func (server *Server) routes() {
 	// Deux services derrière un même préfixe, c'est un routage qui dépend de
 	// l'ordre des entrées d'un proxy — c'est-à-dire une panne qui attend son
 	// tour. Ici l'adresse dit à qui elle s'adresse.
+	// Un accès ne se crée plus à la main (chantier 107) : il naît d'un jumelage, ou de l'échange d'un code par un appareil.
 	server.mux.HandleFunc("GET /api/v1/catalog-tokens", server.withUser(server.withAdmin(server.handleListFederationTokens)))
-	server.mux.HandleFunc("POST /api/v1/catalog-tokens", server.withUser(server.withAdmin(server.handleCreateFederationToken)))
 	server.mux.HandleFunc("PATCH /api/v1/catalog-tokens/{id}", server.withUser(server.withAdmin(server.handleUpdateFederationToken)))
 	server.mux.HandleFunc("DELETE /api/v1/catalog-tokens/{id}", server.withUser(server.withAdmin(server.handleRevokeFederationToken)))
 	server.mux.HandleFunc("POST /internal/federation/verify", server.handleVerifyFederationToken)
@@ -172,17 +193,21 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("PUT /api/v1/console-switches/{id}", server.withUser(server.withAdmin(server.handleSetConsoleSwitch)))
 
 	// LES CONNEXIONS VERS MON COMPTE (chantier 90, account_tokens.go) — pour JOUER ici depuis un autre serveur ou un
-	// appareil : une par geste de son propriétaire (jeton classique, invitation, code d'appairage), chacune prolongée,
-	// régénérée ou révoquée seule ; ses invitations en attente. Lues dans le profil (pas dans /auth/me, ouverte aux autres
-	// origines). Le kernel échange un jeton contre une session par le plan interne : jamais un navigateur.
+	// appareil : une par code de « Fédérer mon compte » échangé (le porteur, 2026-12-23 : plus d'OTP ni de durée),
+	// chacune renommée, son code PIN de fédération exigé ou non, ou révoquée seule. Lues dans le profil (pas dans /auth/me, ouverte
+	// aux autres origines). Le kernel échange un jeton contre une session par le plan interne : jamais un navigateur.
 	server.mux.HandleFunc("GET /api/v1/auth/me/tokens", server.withUser(server.handleListMyAccountTokens))
-	server.mux.HandleFunc("POST /api/v1/auth/me/tokens", server.withUser(server.handleCreateMyAccountToken))
 	server.mux.HandleFunc("GET /api/v1/auth/me/tokens/{id}", server.withUser(server.handleMyAccountToken))
-	server.mux.HandleFunc("PATCH /api/v1/auth/me/tokens/{id}", server.withUser(server.handleExtendMyAccountToken))
+	server.mux.HandleFunc("PATCH /api/v1/auth/me/tokens/{id}", server.withUser(server.handleUpdateMyAccountToken))
+	// MON CODE PIN DES JEUX (pin.go ; le porteur, 2026-12-23) : le lire et le changer, depuis une session ouverte avec le
+	// mot de passe ; le kernel le fait juger avant une partie lancée depuis un kiosque.
+	// M'ADMINISTRER D'AILLEURS (le porteur, 2026-12-25, remote_admin.go) : la session d'une connexion qui le permet contre
+	// une session d'administration à mon compte, après le code PIN quand elle l'exige.
+	server.mux.HandleFunc("POST /api/v1/auth/me/admin-session", server.withUser(server.handleRemoteAdminSession))
+	server.mux.HandleFunc("GET /api/v1/auth/me/pin", server.withUser(server.handleMyPin))
+	server.mux.HandleFunc("PUT /api/v1/auth/me/pin", server.withUser(server.handleSetMyPin))
+	server.mux.HandleFunc("POST /internal/federation/pin", server.handleVerifyPin)
 	server.mux.HandleFunc("DELETE /api/v1/auth/me/tokens/{id}", server.withUser(server.handleRevokeMyAccountToken))
-	server.mux.HandleFunc("POST /api/v1/auth/me/tokens/{id}/regenerate", server.withUser(server.handleRegenerateMyAccountToken))
-	server.mux.HandleFunc("GET /api/v1/auth/me/invitations", server.withUser(server.handleListMyInvitations))
-	server.mux.HandleFunc("DELETE /api/v1/auth/me/invitations/{id}", server.withUser(server.handleRevokeMyInvitation))
 	// MES COMPTES CHEZ LES SERVEURS FÉDÉRÉS (federated_accounts.go) : chez qui je suis connecté, et quand je m'en suis
 	// servi la dernière fois — jamais les jetons.
 	server.mux.HandleFunc("GET /api/v1/auth/me/federated-accounts", server.withUser(server.handleListMyFederatedAccounts))
@@ -190,10 +215,6 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("GET /api/v1/auth/me/favorites", server.withUser(server.handleListFavorites))
 	server.mux.HandleFunc("POST /api/v1/auth/me/favorites", server.withUser(server.handleAddFavorite))
 	server.mux.HandleFunc("DELETE /api/v1/auth/me/favorites", server.withUser(server.handleRemoveFavorite))
-	// LES SERVEURS FÉDÉRÉS DONT CE COMPTE NE VOIT PAS LES JEUX (hidden_servers.go ; le porteur, 2026-11-16).
-	server.mux.HandleFunc("GET /api/v1/auth/me/hidden-servers", server.withUser(server.handleListHiddenServers))
-	server.mux.HandleFunc("PUT /api/v1/auth/me/hidden-servers/{id}", server.withUser(server.handleHideServer))
-	server.mux.HandleFunc("DELETE /api/v1/auth/me/hidden-servers/{id}", server.withUser(server.handleShowServer))
 	// LES DISQUES INTERNES DONT CE COMPTE NE VOIT PAS LES JEUX (hidden_disks.go ; chantier 88).
 	server.mux.HandleFunc("GET /api/v1/auth/me/hidden-disks", server.withUser(server.handleListHiddenDisks))
 	server.mux.HandleFunc("PUT /api/v1/auth/me/hidden-disks/{name}", server.withUser(server.handleHideDisk))
@@ -201,19 +222,19 @@ func (server *Server) routes() {
 	server.mux.HandleFunc("POST /internal/federation/session", server.handleFederationSession)
 	server.mux.HandleFunc("POST /internal/federation/session/revoke", server.handleRevokeFederationSession)
 
-	// LES INVITATIONS (chantier 33) : un code à usage unique, valable 12
-	// heures, que le serveur d'en face échange contre le jeton — un jeton de
-	// catalogue, ou le jeton d'un compte. Créer celle d'un compte est à son
-	// titulaire ; le reste à l'administrateur (invitations.go).
-	server.mux.HandleFunc("POST /api/v1/token-invitations", server.withUser(server.handleCreateInvitation))
-	server.mux.HandleFunc("GET /api/v1/token-invitations", server.withUser(server.withAdmin(server.handleListInvitations)))
-	server.mux.HandleFunc("DELETE /api/v1/token-invitations/{id}", server.withUser(server.withAdmin(server.handleRevokeInvitation)))
 	// LE CODE D'APPAIRAGE (chantier 60, pairing.go) : six chiffres, valables cinq minutes ou jusqu'à ce qu'ils servent ;
 	// le créer ouvre son mode découverte (le serveur, à l'administrateur ; le compte, à chacun pour le sien), l'annuler
 	// ou l'échanger le referme.
 	server.mux.HandleFunc("POST /api/v1/token-invitations/pairing/codes", server.withUser(server.handleCreatePairingCode))
 	server.mux.HandleFunc("DELETE /api/v1/token-invitations/pairing/codes/{id}", server.withUser(server.handleCancelPairingCode))
 	server.mux.HandleFunc("POST /internal/federation/redeem", server.handleRedeemInvitation)
+	// LES JUMELAGES (GameFlex EX, chantier 107, twins.go) : le kernel les fait et les défait, des deux côtés — il parle à
+	// l'autre serveur ; ici, les deux moitiés se rangent.
+	server.mux.HandleFunc("POST /internal/federation/twins/pending", server.handlePendingTwin)
+	server.mux.HandleFunc("DELETE /internal/federation/twins/pending/{id}", server.handleDropPendingTwin)
+	server.mux.HandleFunc("POST /internal/federation/twins", server.handleCompleteTwin)
+	server.mux.HandleFunc("DELETE /internal/federation/twins/{id}", server.handleRemoveTwin)
+	server.mux.HandleFunc("POST /internal/federation/twins/forget", server.handleForgetTwin)
 	// L'état des comptes, poussé au kernel (accounts_ws.go) : il coupe un compte
 	// retiré sans attendre l'expiration de ses jetons.
 	server.mux.HandleFunc("GET /internal/accounts/ws", server.handleAccountsWS)
@@ -221,15 +242,14 @@ func (server *Server) routes() {
 	// L'autre sens — les serveurs auxquels NOUS avons accès. Même service
 	// parce que c'est la même question : à qui fait-on confiance, et qui
 	// nous fait confiance.
+	// Les jumelages : leur liste et leur nom ; ils se font et se retirent par le kernel (twins.go).
 	server.mux.HandleFunc("GET /api/v1/server-registry", server.withUser(server.withAdmin(server.handleListFederationServers)))
-	server.mux.HandleFunc("POST /api/v1/server-registry", server.withUser(server.withAdmin(server.handleAddFederationServer)))
 	server.mux.HandleFunc("PATCH /api/v1/server-registry/{id}", server.withUser(server.withAdmin(server.handleRenameFederationServer)))
-	server.mux.HandleFunc("DELETE /api/v1/server-registry/{id}", server.withUser(server.withAdmin(server.handleRemoveFederationServer)))
-	// MON COMPTE CHEZ UN SERVEUR FÉDÉRÉ (chantier 20) : le jeton qu'un membre
-	// d'ici a collé pour y jouer. Le kernel le vérifie chez l'ami avant de le
-	// confier ici, puis le relit pour échanger une session — par le plan
-	// interne : il ne repasse jamais par un navigateur.
+	// LA LISTE FE D'UN COMPTE (chantier 107, federated_accounts.go) : les serveurs qu'un membre a ajoutés, chacun avec
+	// l'accès de son compte là-bas. Le kernel l'essaie chez le serveur avant de le confier ici, puis le relit pour lire
+	// son catalogue et y ouvrir une session — par le plan interne : il ne repasse jamais par un navigateur.
 	server.mux.HandleFunc("GET /internal/federation/accounts", server.handleInternalFederatedAccount)
+	server.mux.HandleFunc("POST /internal/federation/accounts", server.handleInternalAddFederatedAccount)
 	server.mux.HandleFunc("PUT /internal/federation/accounts", server.handleInternalSetFederatedAccount)
 	server.mux.HandleFunc("DELETE /internal/federation/accounts", server.handleInternalForgetFederatedAccount)
 
@@ -269,10 +289,12 @@ func (server *Server) routes() {
 
 // crossOriginAuthPaths — les SEULES routes qu'un autre GameFlex peut appeler.
 //
-// Deux, et pas le service entier. L'administration des membres, les favoris,
-// la présence n'ont aucune raison d'être joints d'ailleurs ; les ouvrir « tant
-// qu'on y est » est très exactement la façon dont /api/v1/remoteplay s'est
-// retrouvé sans authentification pendant des mois.
+// Trois, et pas le service entier : la connexion, le compte, et la session
+// d'administration qu'une connexion ouvre d'en face (le porteur, 2026-12-25,
+// remote_admin.go). L'administration des membres, la présence n'ont aucune
+// raison d'être joints d'ailleurs ; les ouvrir « tant qu'on y
+// est » est très exactement la façon dont /api/v1/remoteplay s'est retrouvé
+// sans authentification pendant des mois.
 //
 // Origine libre et AUCUN cookie, même raisonnement que federationCORS côté
 // kernel : l'autorisation tient entièrement dans ce que la requête porte
@@ -280,8 +302,9 @@ func (server *Server) routes() {
 // n'ait déjà — il lui faudrait le mot de passe, et s'il l'a, il n'a pas
 // besoin de nous.
 var crossOriginAuthPaths = map[string]bool{
-	"/api/v1/auth/login": true,
-	"/api/v1/auth/me":    true,
+	"/api/v1/auth/login":            true,
+	"/api/v1/auth/me":               true,
+	"/api/v1/auth/me/admin-session": true,
 }
 
 // crossOriginStreamingPaths — CE QUE LA PAGE DE STREAMING DEMANDE À SON HÔTE.
@@ -290,7 +313,11 @@ var crossOriginAuthPaths = map[string]bool{
 // posée en C9-P4c) : elle y joue sous le compte qu'on y a ouvert, elle y lit
 // donc les préférences de ce compte-là. Ce sont toutes des préférences de
 // joueur — la forme d'une manette à l'écran, le mapping d'une manette
-// physique, l'historique, le nom d'affichage des autres joueurs.
+// physique, l'historique, le nom d'affichage des autres joueurs. Et ses
+// favoris (chantier 107) : l'accueil et Mon compte d'un serveur exploré les
+// lisent et les écrivent chez lui, sous la session qu'on y a ; sans le
+// pré-vol, le navigateur refusait la lecture et la page disait « Vos favoris
+// n'ont pas pu se lire » (le porteur, 2026-12-25).
 //
 // ÉNUMÉRÉES, ET PAS LE SERVICE ENTIER. L'administration des membres, les
 // jetons de fédération, les notifications et les invitations n'ont aucune
@@ -301,8 +328,8 @@ var crossOriginAuthPaths = map[string]bool{
 var crossOriginStreamingPaths = []string{
 	"/api/v1/key-positioning",
 	"/api/v1/key-mapping",
-	"/api/v1/history",
 	"/api/v1/users/resolve",
+	"/api/v1/auth/me/favorites",
 }
 
 // allowsCrossOrigin — les deux listes, plus la famille à paramètres.
@@ -322,6 +349,11 @@ func allowsCrossOrigin(path string) bool {
 	}
 
 	if strings.HasPrefix(path, "/api/v1/controller-mapping/") {
+		return true
+	}
+	// L'HISTORIQUE DES PARTIES (chantier 109, usage.go) : la page d'un autre serveur, qui joue ici avec le compte d'ici,
+	// y ouvre et ferme la ligne de sa partie, et y lit les données d'utilisation de ce compte.
+	if strings.HasPrefix(path, "/api/v1/history/") {
 		return true
 	}
 	for _, family := range crossOriginAdminFamilies {
@@ -357,6 +389,8 @@ func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		// L'attente après cinq codes PIN faux (respondPinVerdict) : la page d'en face la dit, à l'heure près.
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
 		// Le pré-vol d'une route ouverte aux autres origines : sans lui, le navigateur n'envoie jamais la requête.
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -415,12 +449,13 @@ func (server *Server) withAdmin(next func(http.ResponseWriter, *http.Request, au
 			respondErrorCode(w, http.StatusForbidden, "admin_only", "Admin access required.")
 			return
 		}
-		// L'ADMINISTRATION À DISTANCE LAISSE SA TRACE (chantier 73 ; le porteur : « oui, ce serait mieux ») : qui, depuis
-		// quel accès délivré (donc quel serveur ami), quoi.
-		if principal.Federated && r.Method != http.MethodGet {
+		// L'ADMINISTRATION À DISTANCE LAISSE SA TRACE (chantier 73 ; le porteur : « oui, ce serait mieux ») : qui, par
+		// quelle connexion (le porteur, 2026-12-25 : « on saura qui fait des modifications sur le serveur » ; son nom dit
+		// d'où), quoi.
+		if principal.RemoteAdmin && r.Method != http.MethodGet {
 			var from string
-			_ = server.db.QueryRow(`SELECT label FROM federation_tokens WHERE id = ?`, principal.Access).Scan(&from)
-			slog.Info("remote administration", "username", principal.Username, "access", principal.Access, "from", from,
+			_ = server.db.QueryRow(`SELECT label FROM account_tokens WHERE id = ?`, principal.Connection).Scan(&from)
+			slog.Info("remote administration", "username", principal.Username, "connection", principal.Connection, "from", from,
 				"method", r.Method, "path", r.URL.Path)
 		}
 		next(w, r, principal)
@@ -429,6 +464,10 @@ func (server *Server) withAdmin(next func(http.ResponseWriter, *http.Request, au
 
 func (server *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "up", "timestamp": nowStamp()})
+}
+
+func handleNoRoute(w http.ResponseWriter, r *http.Request) {
+	respondErrorCode(w, http.StatusNotFound, "not_found", "No such route: "+r.URL.Path)
 }
 
 func (server *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

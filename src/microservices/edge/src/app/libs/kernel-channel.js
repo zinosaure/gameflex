@@ -4,7 +4,7 @@ import { can } from "./capabilities.js";
 import { federatedServerName } from "./federated-host.js";
 import { forgetFederationToken } from "./federation.js";
 import i18n from "../i18n.js";
-import { explained, loseAuth, readToken, remoteTargetNow } from "./api.js";
+import { explained, loseAuth, readToken, remoteTargetNow, renewalDone, renewedToken, within } from "./api.js";
 import { CLIENT } from "./client.js";
 import { followClientVPN } from "./client-vpn.js";
 import { onWake, openSocket } from "./open-socket.js";
@@ -66,6 +66,13 @@ const RELEASE_GRACE_MS = 2000;
 // et se rouvre. Le kernel répond `reply` ; un kernel plus ancien répond « type inconnu » sous le même `id`, et c'est une
 // réponse aussi.
 const PROBE_TIMEOUT_MS = 4000;
+// CE KERNEL RÉPOND-IL (`#1020`), le nôtre ou celui d'un serveur fédéré ? Demandé deux secondes après une coupure que le canal n'a pas réparée, sans
+// attendre sa réponse plus de quatre : une seconde de réseau perdu ne dit rien, un serveur arrêté se voit en six au plus.
+const EXAMINE_AFTER_MS = 2000;
+const ANSWER_WITHIN_MS = 4000;
+// kernelAnswers — LUI, pas le service des comptes : au serveur, ce sont deux services, et le canal est au kernel.
+const kernelAnswers = (origin) => fetch(`${origin}/api/v1/capabilities`, { cache: "no-store", ...within(ANSWER_WITHIN_MS) })
+    .then((response) => response.ok, () => false);
 
 const channels = new Map();
 onWake(() => channels.forEach((channel) => channel.wake()));
@@ -130,6 +137,11 @@ class KernelChannel {
         // Les commandes posées avant l'ouverture partent à l'ouverture.
         this.outbox = [];
         this.stateListeners = new Set();
+        // CE KERNEL RÉPOND-IL (`#1020`) ? `true` dès que le canal s'ouvre, `false` quand il ne s'ouvre pas et que le
+        // kernel ne répond pas non plus à une requête : ni une coupure d'une seconde, ni un relais qui refuse les WebSocket.
+        this.reachable = null;
+        this.reachListeners = new Set();
+        this.examineTimer = null;
         // Un canal qui ne s'ouvre pas se diagnostique une fois — pas à chaque
         // nouvel essai, toutes les 10 s ; et à chaque commande restée sans
         // réponse.
@@ -145,6 +157,7 @@ class KernelChannel {
         }
         clearTimeout(this.retryTimer);
         this.retryTimer = null;
+        this.renewToken();
 
         const socket = openSocket(socketUrl(this.origin, this.token));
         this.socket = socket;
@@ -165,6 +178,7 @@ class KernelChannel {
                 this.write(message);
             }
             this.stateListeners.forEach((listener) => listener(true));
+            this.setReachable(true);
         };
 
         socket.onmessage = (event) => {
@@ -202,8 +216,10 @@ class KernelChannel {
             // par exemple, va au bout côté kernel — et la liste des
             // sessions le montrera.
             pending.forEach((entry) => entry.resolve(connectionLost()));
+            this.examineTimer = setTimeout(() => this.examine(), EXAMINE_AFTER_MS);
         } else if (pending.length > 0 || !this.diagnosed) {
             this.diagnosed = true;
+            this.examine();
             this.diagnose().then((result) => pending.forEach((entry) => entry.resolve(result)));
         }
         // ET ELLE NE PART PLUS. Une commande annoncée « injoignable » à son
@@ -363,13 +379,66 @@ class KernelChannel {
         });
     }
 
-    // onState — `true` à l'ouverture, `false` à la coupure. Appelé tout de
+    // onState — `true` à l'ouverture, `false` à la coupure (la page de jeu et le canal de son child). Appelé tout de
     // suite avec l'état présent.
     onState(listener) {
         this.stateListeners.add(listener);
         listener(this.isOpen);
 
         return () => this.stateListeners.delete(listener);
+    }
+
+    // onReach — chaque fois que le kernel cesse de répondre ou répond de nouveau. Appelé tout de suite quand on le sait.
+    onReach(listener) {
+        this.reachListeners.add(listener);
+        if (this.reachable !== null) {
+            listener(this.reachable);
+        }
+
+        return () => this.reachListeners.delete(listener);
+    }
+
+    async examine() {
+        clearTimeout(this.examineTimer);
+        if (this.isOpen || this.closed) {
+            return;
+        }
+        const answers = await kernelAnswers(this.origin);
+        if (!answers && !this.isOpen && !this.closed) {
+            this.setReachable(false);
+        }
+    }
+
+    setReachable(reachable) {
+        if (this.reachable !== reachable) {
+            this.reachable = reachable;
+            this.reachListeners.forEach((listener) => listener(reachable));
+        }
+    }
+
+    // LE JETON DE LA PAGE A ÉTÉ RENOUVELÉ (mon mot de passe changé, « Déconnecter les autres appareils ») : le serveur a
+    // coupé ce canal, ouvert avec l'ancien ; il se rouvre avec le neuf, ses abonnés avec lui. Il se fermait pour de bon :
+    // la liste des parties ne bougeait plus avant un rechargement de la page (`#1021`).
+    renewToken() {
+        const renewed = this.token && this.isOwn() ? renewedToken(this.token) : null;
+
+        if (!renewed) {
+            return;
+        }
+        if (channels.get(this.key) === this) {
+            channels.delete(this.key);
+        }
+        this.token = renewed;
+        this.key = channelKey(this.origin, renewed);
+        // Une commande a pu ouvrir un canal avec le jeton neuf avant lui : les deux vivent, chacun avec ses usages.
+        while (channels.has(this.key)) {
+            this.key += "+";
+        }
+        channels.set(this.key, this);
+    }
+
+    isOwn() {
+        return !this.origin || this.origin === serverOrigin();
     }
 
     retain() {
@@ -402,6 +471,7 @@ class KernelChannel {
         this.closed = true;
         clearTimeout(this.retryTimer);
         clearTimeout(this.probeTimer);
+        clearTimeout(this.examineTimer);
         if (channels.get(this.key) === this) {
             channels.delete(this.key);
         }
@@ -412,17 +482,25 @@ class KernelChannel {
     // Pourquoi le canal ne s'ouvre pas — voir « UNE COMMANDE SANS RÉPONSE DIT
     // POURQUOI », en tête de fichier.
     async diagnose() {
-        const own = !this.origin || this.origin === serverOrigin();
+        const own = this.isOwn();
         const server = own ? "" : federatedServerName(this.origin);
         let status;
         try {
             const response = await fetch(`${this.origin}/api/v1/auth/me`, {
                 headers: this.token ? { Authorization: `Bearer ${this.token}` } : {},
                 cache: "no-store",
+                ...within(ANSWER_WITHIN_MS),
             });
             status = response.status;
         } catch {
             return serverUnreachable(server);
+        }
+        if (own && status === 401) {
+            // Un jeton neuf est là, ou en route : le prochain essai le prend (renewToken).
+            await renewalDone();
+            if (renewedToken(this.token)) {
+                return channelRefused(server);
+            }
         }
         if (this.token && status === 401) {
             const refused = sessionRefused(server);
@@ -437,10 +515,16 @@ class KernelChannel {
 
             return refused;
         }
+        // LE SERVICE DES COMPTES RÉPOND, PAS LE KERNEL.
+        if (own && !(await kernelAnswers(this.origin))) {
+            return serverUnreachable(server);
+        }
 
         return channelRefused(server);
     }
 }
+
+const channelKey = (origin, token) => `${origin}|${token}`;
 
 // kernelChannel — LA connexion vers ce kernel, avec ce jeton.
 //
@@ -448,7 +532,7 @@ class KernelChannel {
 // l'appareil lui-même, sur un téléphone sans comptes — le seul cas où un
 // kernel accepte un canal sans jeton.
 export function kernelChannel({ origin = "", token = "" } = {}) {
-    const key = `${origin}|${token}`;
+    const key = channelKey(origin, token);
     let channel = channels.get(key);
     if (!channel) {
         channel = new KernelChannel(key, origin, token);
@@ -592,6 +676,18 @@ export function subscribeTopic(topic, onData, onRefused = null) {
 export const kernelCommand = (type, data) => (CLIENT && !remoteTargetNow()
     ? Promise.resolve({ ok: false, status: 501, data: null, errorCode: "not_served", errorMessage: explained("not_served") })
     : kernelRequest(pageTarget(), type, data));
+
+// LE SERVEUR PRINCIPAL RÉPOND-IL (`onReach`, ci-dessus) : le canal de la page le dit. Rend de quoi se désabonner.
+export const followReach = (onReach) => {
+    const channel = kernelChannel(pageTarget());
+    channel.retain();
+    const stop = channel.onReach(onReach);
+
+    return () => {
+        stop();
+        channel.release();
+    };
+};
 
 // Les parties en cours, en direct (le sujet `sessions`).
 export const subscribeSessions = (onList) => subscribeTopic("sessions", (data) => onList(Array.isArray(data) ? data : []));

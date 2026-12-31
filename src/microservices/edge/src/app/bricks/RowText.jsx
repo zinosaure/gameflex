@@ -1,74 +1,46 @@
 import React from "react";
-import { helpLines, isFact, roomAfter, SUBTITLES } from "../globals/subtitles.jsx";
-import { linesOf } from "../globals/subtitles.jsx";
+import { partsOf, isFact, subtitleLines, valueLine } from "../globals/subtitles.jsx";
 import { useInListing } from "../globals/listing.js";
-import { useInSettings } from "../globals/backoffice.js";
-import { isStateTone, Pill } from "./Pill.jsx";
+import { DEFAULT_PILL, isStateTone, Pill } from "./Pill.jsx";
 
-// DANS UN LISTING, LE SOUS-TITRE EST EN PASTILLES (le porteur, 2026-11-25 : « Au lieu de mettre les sous-titres des éléments
-// du listing en "a • b" tu peux les mettre en 2 pastilles à la place ? La couleur par défaut c'est le primary mais si par
-// exemple c'est une information comme status, ou autres alors ça prend des couleurs ») : la valeur et l'aide, deux au plus,
-// chacune sa pastille (Pill) — bleue, ou celle que l'appelant donne (`pill(texte, tone)` : un statut, installé, manquant).
-// Une phrase (une raison, un refus) garde sa ligne de texte, sous les pastilles.
-const LISTED_MAX = 2;
-const isPhrase = (item) => typeof item === "string" && item.length > 40;
-
-function ListedLine({ items }) {
-    const shown = items.slice(0, LISTED_MAX);
-    const pills = shown.filter((item) => !isPhrase(item));
-    const phrases = shown.filter(isPhrase);
-
+// LES MARQUES APRÈS UN TITRE, écrites une fois : celui d'une ligne, et le serveur exploré.
+//   - CHOISI (le porteur, 2026-11-25 : « au lieu de mettre en bold et couleur primary, on mettra un petit icône check en
+//     vert à côté du titre ») : l'émulateur en service, une console activée, un jeu déjà ici ;
+//   - UN SERVEUR EN LIGNE (chantier 107 ; le porteur, 2026-12-16 : « pour en ligne et hors ligne on va utiliser des
+//     icônes shield (couleur success) ou x (danger) ») : le bouclier ;
+//   - LE CONTRAIRE (chantier 100, idée 1) : un serveur fédéré qui ne répond pas, ou qui refuse ce qui nous y relie ;
+//   - LE SENS D'UNE CONNEXION, juste après le titre (chantier 107 ; le porteur, 2026-12-17 : « les icônes diagonale
+//     haut-droit pour sortant couleur success et diagonale bas-gauche couleur primary pour entrant juste après le
+//     titre ») : `outgoing`, `incoming` — les deux pour une connexion dans les deux sens ;
+//   - UNE NOUVEAUTÉ À VOIR LÀ (`#1041`) : `notice`, le point d'exclamation orange de l'application Android.
+export function Marks({ checked = false, crossed = false, shielded = false, outgoing = false, incoming = false, notice = false }) {
     return (
         <>
-            {pills.length > 0 && (
-                <span className="gf-row-pills">
-                    {pills.map((item,
-                        index) => (React.isValidElement(item) ? (item.type === Pill ? React.cloneElement(item, { key: index, index }) : <React.Fragment key={index}>{item}</React.Fragment>)
-                        : <Pill key={index} index={index}>{isFact(item) ? item.value : item}</Pill>))}
-                </span>
-            )}
-            {phrases.map((item, index) => <small key={index} className="gf-row-help d-block">{item}</small>)}
+            {outgoing && <i className="bi bi-arrow-up-right gf-mark gf-state-success" role="img" aria-label="↗"></i>}
+            {incoming && <i className="bi bi-arrow-down-left gf-mark gf-state-primary" role="img" aria-label="↙"></i>}
+            {checked && <i className="bi bi-check-circle-fill gf-mark gf-state-success" role="img" aria-label="✓"></i>}
+            {shielded && <i className="bi bi-shield-fill-check gf-mark gf-state-success" role="img" aria-label="✓"></i>}
+            {crossed && <i className="bi bi-x-circle-fill gf-mark gf-state-danger" role="img" aria-label="✗"></i>}
+            {notice && <i className="bi bi-exclamation-circle-fill gf-mark gf-state-warning" role="img" aria-label="!"></i>}
         </>
     );
 }
 
-// Le texte d'une ligne : son libellé, sa valeur DESSOUS (comme une ligne d'informations, InfoRow ; le porteur, 2026-11-16 :
-// « Le lien Vidéo n'est pas affiché comme sur 2 lignes comme on s'est dit »), puis son aide.
-// `pill` : la valeur en pastille, sur sa ligne, au-dessus de l'aide (Pill : success, danger, info) — une ligne qui ouvre
-// une page (NavRow) l'a toujours.
-export function RowText({ label, value = null, help, checked = false, crossed = false, max = Infinity, separator = SUBTITLES.separator, noKey = SUBTITLES.noKey, pill = null, children = null }) {
-    // Avec un séparateur, la valeur et l'aide ne font qu'UNE ligne de sous-titre, la valeur d'abord.
-    // Hors des Réglages, un listing garde son sous-titre en texte, « a • b » (globals/backoffice.js). Une ligne qui demande
-    // une information par ligne (`separator` à null : l'historique d'un statut) garde sa forme, même dans un listing.
-    const inSettings = useInSettings();
-    const listed = useInListing() && inSettings && separator !== null;
-    const joined = separator !== null;
-    const items = listed ? [...linesOf(value), ...linesOf(help)].filter((item) => !isFact(item) || (item.value !== "" && item.value !== null && item.value !== undefined)) : [];
-    const pills = pill && !listed && (inSettings || isStateTone(pill))
-        ? linesOf(value).map((item) => (isFact(item) ? item.value : item)).filter((item) => item !== null && item !== undefined && item !== "")
-        : [];
-    const lines = pills.length ? helpLines(help, Math.max(0, max - 1), separator, noKey)
-        : joined ? helpLines([...linesOf(value), ...linesOf(help)], max, separator, noKey) : helpLines(help, roomAfter(value, max), null, noKey);
-    const shown = joined ? null : Array.isArray(value) || isFact(value) ? helpLines(value, max, null, noKey) : value;
+// LE TEXTE D'UNE LIGNE, TOUJOURS DANS CET ORDRE (le porteur, 2026-12-30 : « Évite les valeurs sur le côté droit. […] Le format est toujours ainsi :
+// Titres (icône), Valeur (colorée), Sous-titres ») : son titre ; sa valeur dessous, en couleur, celle d'un état quand elle en dit un ; puis son
+// aide (globals/subtitles.jsx). Le bord droit n'a que l'icône de ce que fait la ligne. DANS UNE LISTE (Listing), tout ce qu'on sait d'un élément
+// est son sous-titre, joint par « • ».
+// `state` : l'état que dit la valeur (Pill : success, danger…). `max` : combien de renseignements au plus.
+export function RowText({ label, value = null, state = DEFAULT_PILL, help = null, max = Infinity, children = null, ...marks }) {
+    const listed = useInListing();
+    const told = isStateTone(state) ? partsOf(value).map((part, index) => <Pill key={index} tone={state}>{isFact(part) ? part.value : part}</Pill>)
+        : partsOf(value).map((part, index) => (React.isValidElement(part) || isFact(part) ? part : <Pill key={index}>{part}</Pill>));
 
     return (
         <span className="gf-row-text">
-            <span className="gf-row-label navrow-title">
-                {label}
-                {/* CHOISI (le porteur, 2026-11-25 : « au lieu de mettre en bold et couleur primary, on mettra un petit icône
-                    check en vert à côté du titre ») : l'émulateur en service, une console activée, un jeu déjà ici. */}
-                {checked && <i className="bi bi-check-circle-fill text-success ms-2" role="img" aria-label="✓"></i>}
-                {/* SON CONTRAIRE (chantier 100, idée 1 ; le porteur : « un check-circle vert et cross-circle rouge. C'est juste
-                    pour indiquer ») : un serveur fédéré qui ne répond pas, ou qui refuse ce qui nous y relie. */}
-                {crossed && <i className="bi bi-x-circle-fill text-danger ms-2" role="img" aria-label="✗"></i>}
-            </span>
-            {listed ? items.length > 0 && <ListedLine items={items} /> : (
-                <>
-                    {pills.length > 0 && <span className="gf-row-pills">{pills.map((item, index) => <Pill key={index} tone={pill} index={index}>{item}</Pill>)}</span>}
-                    {!pills.length && shown !== null && shown !== undefined && shown !== "" && <span className="gf-row-value text-wrap text-break">{shown}</span>}
-                    {lines && <small className="gf-row-help">{lines}</small>}
-                </>
-            )}
+            <span className="gf-row-label">{label}<Marks {...marks} /></span>
+            {!listed && valueLine(told)}
+            {subtitleLines(listed ? [told, help] : help, max)}
             {children}
         </span>
     );

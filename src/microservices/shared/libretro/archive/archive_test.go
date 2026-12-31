@@ -45,7 +45,7 @@ func TestAZippedGameIsUnpacked(t *testing.T) {
 	rom := strings.Repeat("rom", 5000)
 	archive := zipped(t, filepath.Join(root, "Jeu (Europe).ZIP"), "Lisez-moi.txt", "court", "Dossier/", "", "Dossier/Jeu (Europe).nds", rom)
 
-	path, dir, err := Stage(archive, "nds", "", scratch, nil)
+	path, dir, err := Stage(archive, "nds", "", scratch, nil, "")
 	if err != nil || filepath.Dir(dir) != scratch || path != filepath.Join(dir, "Jeu (Europe)", "Jeu (Europe).nds") {
 		t.Fatalf("Stage = %q, %q, %v ; want « Jeu (Europe).nds » dans un dossier de %q", path, dir, err, scratch)
 	}
@@ -69,7 +69,7 @@ func TestTheOtherDiscsAreUnpackedToo(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		path, dir, err := Stage(launched, "amstrad", "", filepath.Join(root, "cache"), nil)
+		path, dir, err := Stage(launched, "amstrad", "", filepath.Join(root, "cache"), nil, "")
 		if err != nil || filepath.Base(path) != names[0] {
 			t.Fatalf("Stage = %q, %q, %v", path, dir, err)
 		}
@@ -101,7 +101,7 @@ func TestAZippedDiscGameComesOutWhole(t *testing.T) {
 		{"une fiche que le cœur ne lit pas", []string{"Jeu.ccd", "fiche", "Jeu.img", strings.Repeat("données", 900), "Jeu.sub", "sous-canal"}, "Jeu.img", nil},
 	} {
 		disc := zipped(t, filepath.Join(root, cas.name+".zip"), cas.files...)
-		path, _, err := Stage(disc, "ps1", "", filepath.Join(root, "cache"), reads)
+		path, _, err := Stage(disc, "ps1", "", filepath.Join(root, "cache"), reads, "")
 		if err != nil || filepath.Base(path) != cas.want {
 			t.Errorf("%s : Stage = %q, %v ; want %s", cas.name, path, err, cas.want)
 
@@ -131,7 +131,7 @@ func TestAGameThatNeedsNoPreparation(t *testing.T) {
 		{"gba", filepath.Join(root, "Jeu.gba"), bios}, {"cps1", set, bios}, {"cps2", set, bios},
 		{"neogeo", set, filepath.Join(root, "vide")}, {"neogeo", complete, bios},
 	} {
-		if path, dir, err := Stage(game.path, game.console, game.system, scratch, nil); path != game.path || dir != "" || err != nil {
+		if path, dir, err := Stage(game.path, game.console, game.system, scratch, nil, ""); path != game.path || dir != "" || err != nil {
 			t.Errorf("%s, %s : Stage = %q, %q, %v ; want le jeu tel quel", game.console, game.path, path, dir, err)
 		}
 	}
@@ -154,7 +154,7 @@ func TestAnArcadeGameFindsItsBios(t *testing.T) {
 		if !links {
 			link = func(string, string) error { return os.ErrPermission }
 		}
-		path, dir, err := Stage(variant, "neogeo", bios, scratch, nil)
+		path, dir, err := Stage(variant, "neogeo", bios, scratch, nil, "")
 		if err != nil || path != filepath.Join(dir, "variante.zip") {
 			t.Fatalf("liens %v : Stage = %q, %q, %v", links, path, dir, err)
 		}
@@ -197,11 +197,64 @@ func TestABrokenArchiveLeavesNothing(t *testing.T) {
 	}
 
 	for _, broken := range []string{damaged, cut, zipped(t, filepath.Join(root, "vide.zip"))} {
-		if path, dir, err := Stage(broken, "gba", "", scratch, nil); err == nil || path != "" || dir != "" {
+		if path, dir, err := Stage(broken, "gba", "", scratch, nil, ""); err == nil || path != "" || dir != "" {
 			t.Errorf("%s : Stage = %q, %q, %v ; want une erreur", filepath.Base(broken), path, dir, err)
 		}
 	}
 	if left, _ := os.ReadDir(scratch); len(left) != 0 {
 		t.Errorf("il reste %v", left)
+	}
+}
+
+// UNE ARCHIVE QUI TIENT PLUSIEURS COPIES DU JEU (`#1057`) : la meilleure se joue, et un nom choisi l'emporte. Le jeu (Game), lui, reste le
+// plus gros : il fait la clé de ses fiches et de ses codes.
+func TestTheChosenCopyIsTheOneUnpacked(t *testing.T) {
+	root := t.TempDir()
+	files := []string{"Jeu (U) [b1].gba", "abîmé, et plus gros", "Jeu (U) [!].gba", "vérifié", "Jeu (E) (M5).gba", "européen", "Jeu (J).gba", "japonais", "Lisez-moi.txt", "rien"}
+	archive := zipped(t, filepath.Join(root, "Jeu.zip"), files...)
+	opened, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+
+	copies := Copies(opened.File, "gba")
+	if len(copies) != 4 || Game(opened.File).Name != "Jeu (U) [b1].gba" {
+		t.Fatalf("%d copies, le jeu est %q ; attendu 4 et la plus grosse", len(copies), Game(opened.File).Name)
+	}
+	for language, wanted := range map[string]string{"fr": "Jeu (E) (M5).gba", "en": "Jeu (U) [!].gba"} {
+		if best := Best(copies, language); best.Name != wanted {
+			t.Errorf("%s : %q, attendu %q", language, best.Name, wanted)
+		}
+	}
+	for chosen, content := range map[string]string{"Jeu (J).gba": "japonais", "": "abîmé, et plus gros", "Jeu (partie).gba": "abîmé, et plus gros"} {
+		path, _, err := Stage(archive, "gba", "", filepath.Join(root, "cache"), nil, chosen)
+		if read, _ := os.ReadFile(path); err != nil || string(read) != content {
+			t.Errorf("Stage(%q) = %q (%q), %v ; attendu %q", chosen, path, read, err, content)
+		}
+	}
+}
+
+// LES PARTIES D'UN JEU NE SONT PAS SES COPIES : des faces, des disques, des pistes, un jeu décrit par sa fiche ; ni les puces d'une borne.
+func TestThePartsOfAGameAreNotCopies(t *testing.T) {
+	root := t.TempDir()
+	for name, test := range map[string]struct {
+		console string
+		files   []string
+	}{
+		"faces":  {"sms", []string{"Jeu (Side 1).sms", "a", "Jeu (Side 2).sms", "b"}},
+		"fiche":  {"ps1", []string{"Jeu.cue", "a", "Jeu.bin", "b", "Jeu 2.bin", "c"}},
+		"pistes": {"ps1", []string{"Jeu (Track 1).bin", "a", "Jeu (Track 2).bin", "b"}},
+		"borne":  {"cps1", []string{"1.rom", "a", "2.rom", "b"}},
+		"seul":   {"gba", []string{"Jeu (U).gba", "a", "Jeu.txt", "b"}},
+	} {
+		opened, err := zip.OpenReader(zipped(t, filepath.Join(root, name+".zip"), test.files...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if copies := Copies(opened.File, test.console); copies != nil {
+			t.Errorf("%s : %d copies, attendu aucune", name, len(copies))
+		}
+		opened.Close()
 	}
 }

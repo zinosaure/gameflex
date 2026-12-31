@@ -74,39 +74,28 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 	}
 
 	// LE SERVEUR QUI OUVRE LA SESSION PRÉSENTE SON ACCÈS (chantier 66) : un jeton de catalogue d'ici.
-	issued := call(t, service, http.MethodPost, "/api/v1/catalog-tokens", admin, map[string]any{"label": "Serveur de Marc"})
-	if issued.Code != http.StatusCreated {
-		t.Fatalf("accès délivré : %d %s", issued.Code, issued.Body.String())
-	}
-	var delivered struct {
-		Item struct {
-			Token string `json:"token"`
-		} `json:"item"`
-	}
-	if err := json.Unmarshal(issued.Body.Bytes(), &delivered); err != nil || delivered.Item.Token == "" {
-		t.Fatalf("jeton de l'accès : %s (%v)", issued.Body.String(), err)
-	}
-	caller := Caller{Access: delivered.Item.Token}
+	caller := Caller{Name: "Serveur de Marc", Kind: "server"}
 
 	if _, _, err := service.OpenFederatedSession("un-jeton-que-personne-n-a-cree", caller); !errors.Is(err, ErrTokenRefused) {
 		t.Fatalf("un jeton inconnu : %v, attendu ErrTokenRefused", err)
 	}
-	// UNE CONNEXION VERS LE COMPTE (chantier 90), créée par son propriétaire.
-	opened := call(t, service, http.MethodPost, "/api/v1/auth/me/tokens", marc, map[string]any{"label": "Gamebox", "duration": "1w"})
-	var connection struct {
+	// UNE CONNEXION VERS LE COMPTE (chantier 90), née du code d'appairage de son propriétaire (chantier 107 : le seul
+	// chemin, avec l'OTP).
+	opened := call(t, service, http.MethodPost, "/api/v1/token-invitations/pairing/codes", marc, map[string]any{"kind": "account"})
+	var code struct {
 		Item struct {
-			Token string `json:"token"`
+			Code string `json:"code"`
 		} `json:"item"`
 	}
-	if opened.Code != http.StatusCreated || json.Unmarshal(opened.Body.Bytes(), &connection) != nil || connection.Item.Token == "" {
-		t.Fatalf("la connexion : %d %s", opened.Code, opened.Body.String())
+	if opened.Code != http.StatusCreated || json.Unmarshal(opened.Body.Bytes(), &code) != nil || code.Item.Code == "" {
+		t.Fatalf("le code d'appairage : %d %s", opened.Code, opened.Body.String())
 	}
-	token := connection.Item.Token
+	redeemed, err := service.RedeemInvitation(code.Item.Code, "account", "marc", "Gamebox", "10.0.0.5", "server", "", Twin{})
+	if err != nil || redeemed.Token == "" {
+		t.Fatalf("la connexion : %+v (%v)", redeemed, err)
+	}
+	token := redeemed.Token
 	waitChange("connexion")
-	// Sans accès, pas de session.
-	if _, _, err := service.OpenFederatedSession(token, Caller{}); !errors.Is(err, ErrAccessRefused) {
-		t.Fatalf("une session sans accès : %v, attendu ErrAccessRefused", err)
-	}
 	session, account, err := service.OpenFederatedSession(token, caller)
 	if err != nil || account.Username != "marc" || len(account.Consoles) != 1 || account.Consoles[0] != "*" {
 		t.Fatalf("le compte du jeton : %+v (%v)", account, err)
@@ -129,7 +118,8 @@ func TestTheDeviceJudgesAccountTokensLikeAServer(t *testing.T) {
 
 // MON COMPTE CHEZ UN AMI (chantier 20) : le jeton qu'un membre du téléphone
 // colle pour un serveur fédéré se garde avec son compte, se remplace, s'oublie
-// — et part avec le serveur retiré, ou avec le membre supprimé.
+// — et part avec le membre supprimé. Le serveur, ici jumelé, est posé dans la base : le téléphone se jumelle par le
+// kernel (chantier 107).
 func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 	service, err := New(Options{
 		DBPath:       filepath.Join(t.TempDir(), "identity.db"),
@@ -140,21 +130,18 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := administrator(t, service)
-	added := call(t, service, http.MethodPost, "/api/v1/server-registry", admin, map[string]any{
-		"link": "https://ami.example", "token": "jeton-du-lien", "hostname": "Chez l'ami",
-	})
-	if added.Code != http.StatusCreated {
-		t.Fatalf("ajout du serveur : %d %s", added.Code, added.Body.String())
+	if _, err := service.DB.Exec(`INSERT INTO federation_servers (link, account, code, token, hostname) VALUES ('https://ami.example', 'gino', 'ami', '', 'Chez l''ami')`); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := service.FederatedAccountToken("gino", 1); !errors.Is(err, ErrNoFederatedAccount) {
 		t.Fatalf("avant d'avoir collé quoi que ce soit : %v", err)
 	}
-	if err := service.SetFederatedAccountToken("gino", 99, "jeton"); !errors.Is(err, ErrNoFederatedAccount) {
+	if err := service.SetFederatedAccountToken("gino", 99, FederatedAccess{Token: "jeton", Account: "gino"}); !errors.Is(err, ErrNoFederatedAccount) {
 		t.Fatalf("un serveur inconnu : %v", err)
 	}
 	for _, pasted := range []string{"premier-jeton", "second-jeton"} {
-		if err := service.SetFederatedAccountToken("gino", 1, pasted); err != nil {
+		if err := service.SetFederatedAccountToken("gino", 1, FederatedAccess{Token: pasted, Account: "gino"}); err != nil {
 			t.Fatal(err)
 		}
 		if kept, err := service.FederatedAccountToken("gino", 1); err != nil || kept != pasted {
@@ -168,18 +155,6 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 		t.Fatalf("oublié : %v", err)
 	}
 
-	// Le serveur retiré emporte les jetons qu'on avait pour lui.
-	if err := service.SetFederatedAccountToken("gino", 1, "jeton"); err != nil {
-		t.Fatal(err)
-	}
-	if removed := call(t, service, http.MethodDelete, "/api/v1/server-registry/1", admin, nil); removed.Code != http.StatusNoContent {
-		t.Fatalf("retrait du serveur : %d %s", removed.Code, removed.Body.String())
-	}
-	var left int
-	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM federated_accounts`).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("après le retrait du serveur, %d jeton(s) restent (%v)", left, err)
-	}
-
 	// Le membre supprimé emporte les siens.
 	created := call(t, service, http.MethodPost, "/api/v1/users", admin, map[string]any{
 		"username": "marc", "display_name": "Marc", "role_level": 2,
@@ -187,17 +162,17 @@ func TestTheDeviceKeepsAMembersTokenForAFriend(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("création : %d %s", created.Code, created.Body.String())
 	}
-	if again := call(t, service, http.MethodPost, "/api/v1/server-registry", admin, map[string]any{
-		"link": "https://ami.example", "token": "jeton-du-lien", "hostname": "Chez l'ami",
-	}); again.Code != http.StatusCreated {
-		t.Fatalf("nouvel ajout du serveur : %d %s", again.Code, again.Body.String())
+	// L'entrée de gino est partie avec le dernier qui l'avait : celle de marc, la sienne.
+	if _, err := service.DB.Exec(`INSERT INTO federation_servers (id, link, account, code, token, hostname) VALUES (1, 'https://ami.example', 'marc', 'ami', '', 'Chez l''ami')`); err != nil {
+		t.Fatal(err)
 	}
-	if err := service.SetFederatedAccountToken("marc", 2, "jeton-de-marc"); err != nil {
+	if err := service.SetFederatedAccountToken("marc", 1, FederatedAccess{Token: "jeton-de-marc", Account: "marc"}); err != nil {
 		t.Fatal(err)
 	}
 	if deleted := call(t, service, http.MethodDelete, "/api/v1/users/3", admin, nil); deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
 		t.Fatalf("suppression : %d %s", deleted.Code, deleted.Body.String())
 	}
+	var left int
 	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM federated_accounts`).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("après la suppression du membre, %d jeton(s) restent (%v)", left, err)
 	}

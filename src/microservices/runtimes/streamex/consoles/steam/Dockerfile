@@ -89,6 +89,7 @@ RUN id pulse >/dev/null 2>&1 || useradd -r -d /var/run/pulse -s /usr/sbin/nologi
 RUN groupadd -f pulse-access && usermod -aG pulse-access root && usermod -aG pulse-access pulse
 
 COPY --from=skeleton /streamex /usr/local/bin/streamex
+COPY --from=skeleton /openbox.xml /etc/xdg/openbox/rc.xml
 COPY --from=skeleton /ffmpeg/lib/ /usr/local/lib/
 COPY --from=skeleton /ffmpeg/*.tar.xz /usr/share/doc/gameflex/sources/
 RUN ldconfig
@@ -103,8 +104,7 @@ COPY src/microservices/runtimes/streamex/consoles/steam/dbus-login1.conf /usr/sh
 # LA MANETTE : la même que la console PC, une manette Xbox 360 (045e:028e).
 # Steam Input la reconnaît, et son remappage reste possible dans Steam.
 ENV STREAMEX_PAD_VENDOR=0x045e \
-    STREAMEX_PAD_PRODUCT=0x028e \
-    STREAMEX_PAD_NAME="Microsoft X-Box 360 pad"
+    STREAMEX_PAD_PRODUCT=0x028e
 ENV SDL_GAMECONTROLLERCONFIG="030000005e0400008e02000011010000,Xbox 360 Controller,a:b0,b:b1,x:b3,y:b2,back:b6,guide:b8,start:b7,leftstick:b9,rightstick:b10,leftshoulder:b4,rightshoulder:b5,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5,platform:Linux,"
 
 # LE DOSSIER DE STEAM (le client, la bibliothèque, le jeton de connexion) :
